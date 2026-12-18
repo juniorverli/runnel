@@ -79,7 +79,7 @@ impl OutputProducer for Reader {
             chrono::Utc::now(),
         )
         .and_then(|filter| filter.read(rows))
-        .map_err(|error| refuse_row(&error))?;
+        .map_err(|error| refuse_row(&self.pipeline, &error))?;
         let executor = Executor::new(
             &self.block,
             table,

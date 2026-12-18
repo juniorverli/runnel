@@ -101,14 +101,14 @@ fn a_repair_checks_the_cursor_and_key_columns_of_the_table() {
     };
     for cursor in ["day", "seen_at"] {
         assert_eq!(
-            crate::apply::repair_columns_supported(&schema, RepairDedup::None, cursor, &[]),
+            crate::apply::repair_columns_supported(&schema, RepairDedup::Replace, cursor, &[]),
             Ok(()),
             "{cursor}"
         );
     }
     for cursor in ["id", "note", "absent"] {
         assert_eq!(
-            crate::apply::repair_columns_supported(&schema, RepairDedup::None, cursor, &[]),
+            crate::apply::repair_columns_supported(&schema, RepairDedup::Replace, cursor, &[]),
             Err("RNL-REPAIR-CURSOR-COLUMN-TYPE"),
             "{cursor}"
         );

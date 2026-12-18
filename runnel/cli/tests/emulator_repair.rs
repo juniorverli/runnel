@@ -12,6 +12,9 @@
 //! 5. `repair abandon` on an open partial repair leaves zero unreferenced staged objects.
 //! 6. Deduplication with `--dedup skip_existing` and `--dedup when_changed` writes only missing or
 //!    changed rows against committed Parquet objects in the emulator.
+//! 7. `--dedup replace` replaces the period of each window (no duplicate, empty windows keep their
+//!    period), deletes the superseded objects only after the commit, settles a crash between the commit
+//!    and the delete on the next run, and leaves a window whose source failed as it was.
 //!
 //! The proof matrix (`proof_*` functions) runs one test per destination and cell, against a
 //! loopback source: `gcs` (`staging` and `flat_parts`), `s3` and `azure_blob` on their emulators,
@@ -22,7 +25,11 @@
 //! extraction, no `--dedup`), `resume` (a kill after the first committed window, then the next
 //! run goes on at the next window and never reads a committed window again), `source_failure` (a
 //! failed or killed window leaves the view as it was), `plan_list_abandon` (and the live cursor)
-//! and `telemetry` (spans and counters of the repair).
+//! `telemetry` (spans, counters and events of the repair, the replace ones included) and
+//! `partitioned` (a stream with two partitions is replaced as one period). `local` and `gcs`
+//! with `flat_parts` add `cell_9`, a crash between the commit and the delete; the other stores have
+//! `*_emulator_repair_replace_crash_before_delete`. The test-only hook that causes the crash is
+//! named in one place, `crash_before_delete`.
 #![cfg(all(
     feature = "localfs",
     any(feature = "gcs", feature = "s3", feature = "azure")
@@ -170,6 +177,13 @@ struct SourceState {
     fail_from: Mutex<Option<String>>,
     /// The `updated_since` of every request, in the order the source received them.
     starts: Mutex<Vec<String>>,
+    /// When set, a request whose `updated_since` is this string is answered with a 400.
+    fail_on_start: Mutex<Option<String>>,
+    /// When `true`, the source serves two partitions through the `region` parameter: `a` holds the
+    /// rows of even ids and `b` those of odd ids.
+    partitioned: AtomicBool,
+    /// A request of this partition (`a` or `b`) is answered with a server error.
+    fail_region: Mutex<Option<String>>,
 }
 
 struct MockApi {
@@ -187,16 +201,22 @@ fn serve_request(request: tiny_http::Request, st: &SourceState) {
     let query = url.split_once('?').map_or("", |(_, q)| q);
     let mut start = String::new();
     let mut end = String::new();
+    let mut region = String::new();
     for pair in query.split('&') {
         if let Some((k, v)) = pair.split_once('=') {
             match k {
                 "updated_since" => start = v.to_owned(),
                 "updated_until" => end = v.to_owned(),
+                "region" => region = v.to_owned(),
                 _ => {}
             }
         }
     }
     st.starts.lock().unwrap().push(start.clone());
+    if st.fail_on_start.lock().unwrap().as_deref() == Some(start.as_str()) {
+        let _ = request.respond(Response::from_string("{}").with_status_code(400));
+        return;
+    }
     let pause = {
         let mut guard = st.pause_on_start.lock().unwrap();
         if guard.as_ref().is_some_and(|(s, _)| *s == start) {
@@ -220,6 +240,11 @@ fn serve_request(request: tiny_http::Request, st: &SourceState) {
         let _ = request.respond(Response::from_string("unavailable").with_status_code(500));
         return;
     }
+    if !region.is_empty() && st.fail_region.lock().unwrap().as_deref() == Some(region.as_str()) {
+        let _ = request.respond(Response::from_string("unavailable").with_status_code(500));
+        return;
+    }
+    let partitioned = st.partitioned.load(Ordering::Relaxed);
     let mutated = *st.mutated_id.lock().unwrap();
     let include_march = st.include_march.load(Ordering::Relaxed);
     let dropped = st.dropped.lock().unwrap().clone();
@@ -229,6 +254,9 @@ fn serve_request(request: tiny_http::Request, st: &SourceState) {
     let mut rows: Vec<Value> = all_rows(mutated, include_march)
         .into_iter()
         .filter(|row| !dropped.contains(&row["id"].as_i64().unwrap()))
+        .filter(|row| {
+            !partitioned || (row["id"].as_i64().unwrap() % 2 == 0) == (region.as_str() == "a")
+        })
         .map(|mut row| {
             if let Some(date) = moved.get(&row["id"].as_i64().unwrap()) {
                 row["updated_at"] = json!(date);
@@ -272,6 +300,9 @@ impl MockApi {
             values: Mutex::new(BTreeMap::new()),
             fail_from: Mutex::new(None),
             starts: Mutex::new(Vec::new()),
+            fail_on_start: Mutex::new(None),
+            partitioned: AtomicBool::new(false),
+            fail_region: Mutex::new(None),
         });
         let shutdown = Arc::new(AtomicBool::new(false));
         let st = Arc::clone(&state);
@@ -863,6 +894,137 @@ output:
         (code, value, stderr)
     }
 
+    /// `exec_json` with extra environment variables for the child.
+    fn exec_env_json(&self, env: &[(&str, &str)], args: &[&str]) -> (Option<i32>, Value, String) {
+        let child = self
+            .command()
+            .envs(env.iter().copied())
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start runnel");
+        let out = finish(child, &format!("runnel {}", args.join(" ")), CHILD_TIMEOUT);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        (
+            out.status.code(),
+            serde_json::from_str(stdout.trim()).unwrap_or(Value::Null),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    /// Writes the pipeline's destination with `layout: flat_parts` (`gcs` only).
+    fn use_flat_parts(&self) {
+        let path = self.dir.join("pipelines/emu-repair/pipeline.yaml");
+        let text = fs::read_to_string(&path).expect("read pipeline");
+        assert!(text.contains("    format: parquet\n"));
+        fs::write(
+            &path,
+            text.replacen(
+                "    format: parquet\n",
+                "    format: parquet\n    layout: flat_parts\n",
+                1,
+            ),
+        )
+        .expect("write pipeline");
+    }
+
+    /// Gives the stream two partitions, `a` and `b`, read through the `region` parameter: the
+    /// source then serves the rows of even ids to `a` and those of odd ids to `b`.
+    fn use_partitions(&self) {
+        let path = self.dir.join("manifests/items/manifest.yaml");
+        let text = fs::read_to_string(&path).expect("read manifest");
+        assert!(text.contains("    schema:\n"));
+        fs::write(
+            &path,
+            text.replacen(
+                "    schema:\n",
+                "    partitions:\n      values: [a, b]\n      param: region\n      inject_into: request_parameter\n    schema:\n",
+                1,
+            ),
+        )
+        .expect("write manifest");
+    }
+
+    /// Gives the pipeline the shortest run deadline, so the lease of a killed run ends soon.
+    fn use_short_deadline(&self) {
+        let path = self.dir.join("pipelines/emu-repair/pipeline.yaml");
+        let text = fs::read_to_string(&path).expect("read pipeline");
+        assert!(text.contains("streams:\n  - name: items\n"));
+        fs::write(
+            &path,
+            text.replacen(
+                "streams:\n  - name: items\n",
+                "limits:\n  deadline_seconds: 20\nstreams:\n  - name: items\n",
+                1,
+            ),
+        )
+        .expect("write pipeline");
+    }
+
+    /// The paths of the objects the stream's committed view names.
+    fn view_paths(&self) -> BTreeSet<String> {
+        let pointer = self.pointer();
+        pointer["streams"]
+            .as_object()
+            .expect("streams")
+            .values()
+            .flat_map(|view| view["objects"].as_array().expect("objects").iter())
+            .map(|object| object["path"].as_str().expect("path").to_owned())
+            .collect()
+    }
+
+    /// The objects the repair's superseded record names, or none when it is absent or empty.
+    fn superseded_record(&self) -> Vec<String> {
+        let objects = list_objects(self.kind, &self.endpoint, &self.bucket);
+        let Some(name) = objects
+            .iter()
+            .find(|name| name.ends_with("repair-superseded.json"))
+        else {
+            return Vec::new();
+        };
+        let bytes = get_object(self.kind, &self.endpoint, &self.bucket, name);
+        let record: Value = serde_json::from_slice(&bytes).expect("parse repair-superseded.json");
+        record["objects"]
+            .as_array()
+            .expect("objects")
+            .iter()
+            .map(|object| object["path"].as_str().expect("path").to_owned())
+            .collect()
+    }
+
+    /// The rows the plan counts for `day` from the data (`--count data`), over January.
+    fn rows_of_day(&self, day: &str) -> u64 {
+        let (code, plan, err) = self.exec_json(&[
+            "repair",
+            "plan",
+            "--pipeline",
+            "pipelines/emu-repair/pipeline.yaml",
+            "--stream",
+            "items",
+            "--from",
+            "2026-01-01",
+            "--to",
+            "2026-02-01",
+            "--count",
+            "data",
+            "--json",
+        ]);
+        assert_eq!(
+            code,
+            Some(0),
+            "{}: plan --count data: {err}",
+            self.kind.label()
+        );
+        plan["days"]
+            .as_array()
+            .expect("days")
+            .iter()
+            .find(|entry| entry["day"] == day)
+            .and_then(|entry| entry["rows"].as_u64())
+            .unwrap_or_else(|| panic!("no rows for {day} in {plan}"))
+    }
+
     fn pointer(&self) -> Value {
         let objects = list_objects(self.kind, &self.endpoint, &self.bucket);
         let pointer_name = objects
@@ -1132,7 +1294,7 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
         "--to",
         "2026-02-01",
         "--dedup",
-        "none",
+        "replace",
         "--step",
         "P10D",
         "--json",
@@ -1170,7 +1332,7 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
             "--to",
             "2026-02-01",
             "--dedup",
-            "none",
+            "replace",
             "--step",
             "P10D",
             "--json",
@@ -1259,7 +1421,7 @@ fn run_emulator_repair_suite(kind: StoreKind, endpoint: &str) {
         "--to",
         "2026-02-01",
         "--dedup",
-        "none",
+        "replace",
         "--step",
         "P10D",
         "--json",
@@ -1417,7 +1579,7 @@ fn run_middle_day_proof(kind: StoreKind, endpoint: &str) {
         "--step",
         "P1D",
         "--dedup",
-        "none",
+        "replace",
         "--json",
     ]);
     assert_eq!(code, Some(0), "{}: partial repair: {err}", kind.label());
@@ -1479,10 +1641,13 @@ fn run_append_deduped_proof(kind: StoreKind, endpoint: &str) {
         "--step",
         "P1D",
     ];
-    let run_args = |dedup: &'static str| {
+    let run_args = |dedup: Option<&'static str>| {
         let mut args = vec!["repair", "run", "--pipeline", PIPELINE, "--stream", "items"];
         args.extend_from_slice(&day);
-        args.extend_from_slice(&["--dedup", dedup, "--json"]);
+        if let Some(dedup) = dedup {
+            args.extend_from_slice(&["--dedup", dedup]);
+        }
+        args.push("--json");
         args
     };
 
@@ -1500,15 +1665,19 @@ fn run_append_deduped_proof(kind: StoreKind, endpoint: &str) {
     let (code, plan, err) = ws.exec_json(&plan_args);
     assert_eq!(code, Some(0), "{}: plan: {err}", kind.label());
     assert_eq!(plan["windows"], 1, "{plan}");
-    assert_eq!(plan["dedup"]["value"], "none", "{plan}");
+    assert_eq!(plan["dedup"]["value"], "merge", "{plan}");
     assert_eq!(
         plan["dedup"]["basis"], "write_mode_append_deduped",
         "{plan}"
     );
+    assert!(
+        plan["run_arguments"].get("dedup").is_none(),
+        "the arguments carry no --dedup: {plan}"
+    );
 
-    // A row filter of the append write mode does not apply: refused, nothing written.
+    // A row filter does not apply to this write mode: refused, nothing written.
     let objects_before = list_objects(kind, endpoint, &bucket);
-    let (code, _, err) = ws.exec_json(&run_args("skip_existing"));
+    let (code, _, err) = ws.exec_json(&run_args(Some("skip_existing")));
     assert_eq!(code, Some(2), "{}: {err}", kind.label());
     assert!(err.contains("RNL-REPAIR-DEDUP-NOT-APPLICABLE"), "{err}");
     assert_eq!(
@@ -1519,7 +1688,7 @@ fn run_append_deduped_proof(kind: StoreKind, endpoint: &str) {
 
     // The run merges the day into the view: the changed row replaces its stored copy, so the view
     // holds the same 18 rows, and the live cursor stays.
-    let (code, first, err) = ws.exec_json(&run_args("none"));
+    let (code, first, err) = ws.exec_json(&run_args(None));
     assert_eq!(code, Some(0), "{}: repair run: {err}", kind.label());
     assert_eq!(first["repair_status"], "complete", "{first}");
     assert_eq!(first["windows"]["committed_total"], 1, "{first}");
@@ -1535,11 +1704,294 @@ fn run_append_deduped_proof(kind: StoreKind, endpoint: &str) {
     );
 
     // The same repair again answers `complete` and runs nothing.
-    let (code, again, err) = ws.exec_json(&run_args("none"));
+    let (code, again, err) = ws.exec_json(&run_args(None));
     assert_eq!(code, Some(0), "{}: repeated repair: {err}", kind.label());
     assert_eq!(again["repair_status"], "complete", "{again}");
     assert_eq!(again["ran"], false, "{again}");
     assert_eq!(committed_records(&ws.pointer()), 18, "still 18 rows");
+}
+
+/// Arguments of a `--dedup replace` repair of `from..to` by one-day windows.
+fn replace_args<'a>(from: &'a str, to: &'a str) -> Vec<&'a str> {
+    vec![
+        "repair",
+        "run",
+        "--pipeline",
+        "pipelines/emu-repair/pipeline.yaml",
+        "--stream",
+        "items",
+        "--from",
+        from,
+        "--to",
+        to,
+        "--step",
+        "P1D",
+        "--dedup",
+        "replace",
+        "--json",
+    ]
+}
+
+/// A `--dedup replace` repair of four days of a stream a live run loaded: the day that changed at
+/// the source holds one row (the old copy is gone, not beside the new one), the two quiet days keep
+/// their period, no object the view dropped is left in the store, the record of superseded objects
+/// is empty, the live cursor is the same, and a second repair of the range converges. When the
+/// source then fails inside a later window, the committed windows stay and the failed one leaves
+/// its period as it was.
+fn run_replace_proof(kind: StoreKind, endpoint: &str, flat_parts: bool) {
+    const PIPELINE: &str = "pipelines/emu-repair/pipeline.yaml";
+    let api = MockApi::start();
+    let bucket = create_store_namespace(kind, endpoint, "replace");
+    let ws = Workspace::new(kind, endpoint, &bucket, &api);
+    ws.write_pipeline("2026-01-01", "2026-02-20", None, &api.host);
+    if flat_parts {
+        ws.use_flat_parts();
+    }
+    let (code, live, err) = ws.exec_json(&["run", "--pipeline", PIPELINE, "--json"]);
+    assert_eq!(code, Some(0), "{}: live run: {err}", kind.label());
+    assert_eq!(live["status"], "succeeded", "{live}");
+    let cursor = ws.pointer()["cursor_states"].clone();
+    assert_eq!(committed_records(&ws.pointer()), 18, "live rows");
+    assert_eq!(ws.rows_of_day("2026-01-10"), 1);
+    assert_eq!(ws.rows_of_day("2026-01-12"), 1);
+    let view_before = ws.view_paths();
+
+    // The source changes the row of 2026-01-12 (id 6). Days 10 and 12 have a row, 11 and 13 none.
+    *api.state.mutated_id.lock().unwrap() = Some(6);
+    let (code, first, err) = ws.exec_json(&replace_args("2026-01-10", "2026-01-14"));
+    assert_eq!(code, Some(0), "{}: replace repair: {err}", kind.label());
+    assert_eq!(first["repair_status"], "complete", "{first}");
+    assert_eq!(first["windows"]["committed_total"], 4, "{first}");
+    assert_eq!(first["rows"]["written"], 2, "{first}");
+    assert_eq!(
+        committed_records(&ws.pointer()),
+        18,
+        "the period was replaced, not added to"
+    );
+    assert_eq!(ws.rows_of_day("2026-01-10"), 1, "no duplicate on 10");
+    assert_eq!(ws.rows_of_day("2026-01-12"), 1, "no duplicate on 12");
+    assert_eq!(
+        ws.pointer()["cursor_states"],
+        cursor,
+        "live cursor unchanged"
+    );
+    // Nothing the view dropped is left behind, and nothing is pending.
+    let view_after = ws.view_paths();
+    let stored = list_objects(kind, endpoint, &bucket);
+    for gone in view_before.difference(&view_after) {
+        assert!(
+            !stored.contains(gone),
+            "{}: a superseded object was not deleted: {gone}",
+            kind.label()
+        );
+    }
+    assert!(ws.superseded_record().is_empty(), "no object is pending");
+    ws.assert_no_unreferenced_staging();
+
+    // Repeating the repair converges on the same rows.
+    let id = first["repair_id"].as_str().expect("repair id").to_owned();
+    let (code, _, err) = ws.exec_json(&[
+        "repair",
+        "abandon",
+        "--pipeline",
+        PIPELINE,
+        id.as_str(),
+        "--json",
+    ]);
+    assert_eq!(code, Some(0), "{}: abandon: {err}", kind.label());
+    let (code, second, err) = ws.exec_json(&replace_args("2026-01-10", "2026-01-14"));
+    assert_eq!(code, Some(0), "{}: second repair: {err}", kind.label());
+    assert_eq!(second["ran"], true, "{second}");
+    assert_eq!(committed_records(&ws.pointer()), 18, "still 18 rows");
+    assert_eq!(ws.rows_of_day("2026-01-12"), 1, "still no duplicate");
+    assert!(ws.superseded_record().is_empty(), "no object is pending");
+
+    // The source fails inside the second window of a new repair: the first window stays committed,
+    // and the failed one leaves its period as it was.
+    *api.state.fail_on_start.lock().unwrap() = Some("2026-01-16".to_owned());
+    let (code, failed, _) = ws.exec_json(&replace_args("2026-01-14", "2026-01-18"));
+    assert_eq!(code, Some(3), "{}: the run failed: {failed}", kind.label());
+    assert_eq!(
+        committed_records(&ws.pointer()),
+        18,
+        "no row lost, none added"
+    );
+    assert_eq!(
+        ws.rows_of_day("2026-01-14"),
+        1,
+        "the first window replaced day 14"
+    );
+    assert_eq!(
+        ws.rows_of_day("2026-01-16"),
+        1,
+        "the failed window kept day 16"
+    );
+    *api.state.fail_on_start.lock().unwrap() = None;
+    let (code, done, err) = ws.exec_json(&replace_args("2026-01-14", "2026-01-18"));
+    assert_eq!(code, Some(0), "{}: resumed repair: {err}", kind.label());
+    assert_eq!(done["repair_status"], "complete", "{done}");
+    assert_eq!(committed_records(&ws.pointer()), 18, "still 18 rows");
+    assert_eq!(ws.rows_of_day("2026-01-16"), 1, "day 16 replaced once");
+    assert!(ws.superseded_record().is_empty(), "no object is pending");
+    ws.assert_no_unreferenced_staging();
+}
+
+/// The one place that names the test-only hook which stops a repair after the commit that replaced
+/// a period and before the objects it superseded are deleted, as a crash does. It is an environment
+/// variable of the child today; when the hook moves, this function is the only one to change.
+fn crash_before_delete() -> [(&'static str, &'static str); 1] {
+    [("RUNNEL_TEST_ABORT_AT", "repair_before_delete")]
+}
+
+/// A process that dies after the commit that replaced a period and before the delete of what the
+/// commit superseded leaves the objects in the record, out of the view; the next run deletes them
+/// and the repair completes without a duplicate. `flat_parts` is the `gcs` layout of that name.
+fn run_replace_crash_proof(kind: StoreKind, endpoint: &str, flat_parts: bool) {
+    const PIPELINE: &str = "pipelines/emu-repair/pipeline.yaml";
+    let Proof { api, ws } = Proof::start(kind, endpoint, flat_parts, "replace-crash");
+    let (code, live, err) = ws.exec_json(&["run", "--pipeline", PIPELINE, "--json"]);
+    assert_eq!(code, Some(0), "{}: live run: {err}", kind.label());
+    assert_eq!(live["status"], "succeeded", "{live}");
+    // The repair runs under the shortest deadline, so the lease of the aborted run ends soon.
+    ws.use_short_deadline();
+    let cursor = ws.pointer()["cursor_states"].clone();
+    let view_before = ws.view_paths();
+
+    *api.state.mutated_id.lock().unwrap() = Some(5);
+    let args = replace_args("2026-01-10", "2026-01-12");
+    let (code, _, _) = ws.exec_env_json(&crash_before_delete(), &args);
+    assert_ne!(code, Some(0), "{}: the process aborted", kind.label());
+
+    // The commit landed: the view no longer holds the superseded objects, and the record names
+    // them, and they are still in the store.
+    let pending = ws.superseded_record();
+    assert!(
+        !pending.is_empty(),
+        "{}: the record names the objects",
+        kind.label()
+    );
+    let view_now = ws.view_paths();
+    let stored = list_objects(kind, endpoint, &ws.bucket);
+    for path in &pending {
+        assert!(
+            !view_now.contains(path),
+            "a superseded object is in the view: {path}"
+        );
+        assert!(
+            stored.contains(path),
+            "the object is deleted only after the commit: {path}"
+        );
+    }
+    assert!(
+        view_before.difference(&view_now).count() > 0,
+        "the commit replaced objects of the view"
+    );
+    assert_eq!(
+        committed_records(&ws.pointer()),
+        18,
+        "the new view holds 18 rows"
+    );
+    assert_eq!(
+        ws.pointer()["cursor_states"],
+        cursor,
+        "live cursor unchanged"
+    );
+
+    // The dead run holds the lease until it ends; the same command then settles the record.
+    let started = Instant::now();
+    let (done, settled_log) = loop {
+        let (code, done, err) = ws.exec_json(&args);
+        if code == Some(0) {
+            break (done, err);
+        }
+        assert!(
+            err.contains("pipeline_active") || done.to_string().contains("pipeline_active"),
+            "{}: only the lease may refuse the run: {err} {done}",
+            kind.label()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(180),
+            "the lease did not end"
+        );
+        thread::sleep(Duration::from_secs(5));
+    };
+    assert_eq!(done["repair_status"], "complete", "{done}");
+    assert!(
+        settled_log.contains("runnel_repair_replace_settled"),
+        "{}: the run that settled the record says so: {settled_log}",
+        kind.label()
+    );
+    let stored = list_objects(kind, endpoint, &ws.bucket);
+    for path in &pending {
+        assert!(!stored.contains(path), "the next run deleted {path}");
+    }
+    assert!(ws.superseded_record().is_empty(), "nothing is pending");
+    assert_eq!(committed_records(&ws.pointer()), 18, "still 18 rows");
+    assert_eq!(ws.rows_of_day("2026-01-10"), 1, "no duplicate");
+    ws.assert_no_unreferenced_staging();
+}
+
+#[cfg(feature = "gcs")]
+#[test]
+#[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
+fn gcs_emulator_repair_replace_staging() {
+    if let Some(endpoint) = gcs_endpoint() {
+        run_replace_proof(StoreKind::Gcs, &endpoint, false);
+    }
+}
+
+#[cfg(feature = "gcs")]
+#[test]
+#[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
+fn gcs_emulator_repair_replace_flat_parts() {
+    if let Some(endpoint) = gcs_endpoint() {
+        run_replace_proof(StoreKind::Gcs, &endpoint, true);
+    }
+}
+
+#[cfg(feature = "gcs")]
+#[test]
+#[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
+fn gcs_emulator_repair_replace_crash_before_delete() {
+    if let Some(endpoint) = gcs_endpoint() {
+        run_replace_crash_proof(StoreKind::Gcs, &endpoint, false);
+    }
+}
+
+#[cfg(feature = "s3")]
+#[test]
+#[ignore = "needs the floci AWS S3 emulator (RUNNEL_TEST_FLOCI_AWS=1)"]
+fn s3_emulator_repair_replace() {
+    if let Some(endpoint) = s3_endpoint() {
+        run_replace_proof(StoreKind::S3, &endpoint, false);
+    }
+}
+
+#[cfg(feature = "s3")]
+#[test]
+#[ignore = "needs the floci AWS S3 emulator (RUNNEL_TEST_FLOCI_AWS=1)"]
+fn s3_emulator_repair_replace_crash_before_delete() {
+    if let Some(endpoint) = s3_endpoint() {
+        run_replace_crash_proof(StoreKind::S3, &endpoint, false);
+    }
+}
+
+#[cfg(feature = "azure")]
+#[test]
+#[ignore = "needs the floci-az Azure Blob emulator (RUNNEL_TEST_FLOCI_AZ=http://127.0.0.1:4577)"]
+fn azure_blob_emulator_repair_replace() {
+    if let Some(endpoint) = azure_endpoint() {
+        run_replace_proof(StoreKind::Azure, &endpoint, false);
+    }
+}
+
+#[cfg(feature = "azure")]
+#[test]
+#[ignore = "needs the floci-az Azure Blob emulator (RUNNEL_TEST_FLOCI_AZ=http://127.0.0.1:4577)"]
+fn azure_blob_emulator_repair_replace_crash_before_delete() {
+    if let Some(endpoint) = azure_endpoint() {
+        run_replace_crash_proof(StoreKind::Azure, &endpoint, false);
+    }
 }
 
 #[cfg(feature = "gcs")]
@@ -2283,8 +2735,89 @@ fn proof_plan_list_abandon(kind: StoreKind, endpoint: &str) {
     p.ws.assert_no_unreferenced_staging();
 }
 
-/// Cell 7. A repair exports its spans and counters: the window span, the replace span of the
-/// period, and the counters of windows and rows.
+/// Cell 8. A stream with two partitions is replaced as one period: when the source fails for one
+/// partition the window commits nothing and the rows of both stay as they were; when it answers,
+/// the rows of both partitions are replaced together in one window, a repeated row goes, a dropped
+/// row goes, and no partition's cursor moves.
+fn proof_partitioned_replace(kind: StoreKind, endpoint: &str, flat_parts: bool) {
+    let p = Proof::start(kind, endpoint, flat_parts, "proof-partitioned");
+    let label = p.label();
+    p.ws.use_partitions();
+    p.api.state.partitioned.store(true, Ordering::Relaxed);
+    // Id 6 (partition `a`) is served twice: the live run appends both copies.
+    p.api.state.doubled.lock().unwrap().insert(6);
+    p.live();
+    let seeded = p.ws.rows();
+    assert_eq!(seeded.len(), 19, "{label}: 18 rows and the repeated one");
+    let cursor = p.cursor();
+    assert!(!cursor.is_null(), "{label}: the live run left cursors");
+
+    // The source now returns id 6 once, no longer returns id 7 (partition `b`) and has changed id 8
+    // (partition `a`). Partition `b` is down: the window commits nothing, and both partitions keep
+    // their rows of the period.
+    p.api.state.doubled.lock().unwrap().clear();
+    p.api.state.dropped.lock().unwrap().insert(7);
+    p.api
+        .state
+        .values
+        .lock()
+        .unwrap()
+        .insert(8, "v2".to_owned());
+    p.ws.deadline_seconds.set(Some(30));
+    p.ws.write_pipeline("2026-01-01", "2026-02-20", None, &p.api.host);
+    *p.api.state.fail_region.lock().unwrap() = Some("b".to_owned());
+    let (from, to) = ("2026-01-09", "2026-01-17");
+    let args = repair_args("run", from, to, "P8D", Some("replace"));
+    let (code, failed, _) = p.ws.exec_json(&args);
+    assert_ne!(code, Some(0), "{label}: a partition failed: {failed}");
+    assert_eq!(
+        p.ws.rows(),
+        seeded,
+        "{label}: a window with one partition down changes no row of either"
+    );
+    assert_eq!(
+        p.cursor(),
+        cursor,
+        "{label}: the live cursors are unchanged"
+    );
+
+    // Partition `b` is back: one window replaces the period of both partitions.
+    *p.api.state.fail_region.lock().unwrap() = None;
+    let done = p.run(from, to, "P8D", Some("replace"));
+    assert_eq!(done["repair_status"], "complete", "{label}: {done}");
+    assert_eq!(done["windows"]["committed_total"], 1, "{label}: {done}");
+    assert_eq!(done["rows"]["written"], 3, "{label}: {done}");
+    let rows = p.ws.rows();
+    assert_eq!(
+        inside(&rows, from, to),
+        vec![
+            row(5, "2026-01-10", "v1"),
+            row(6, "2026-01-12", "v1"),
+            row(8, "2026-01-16", "v2"),
+        ],
+        "{label}: the period holds the rows of both partitions, once each"
+    );
+    assert_eq!(
+        outside(&rows, from, to),
+        outside(&seeded, from, to),
+        "{label}: the rows outside the period are untouched"
+    );
+    assert_eq!(
+        p.cursor(),
+        cursor,
+        "{label}: the live cursors are unchanged"
+    );
+    assert!(
+        p.ws.superseded_record().is_empty(),
+        "{label}: no object is pending"
+    );
+    p.ws.assert_no_unreferenced_staging();
+}
+
+/// Cell 7. A repair exports its spans, counters and events: the window span and the replace span
+/// of the period, the counters of windows, rows, rows removed and objects deleted, and, for a
+/// window whose source answered with no row, the kept counter and event (the period stays). The
+/// settled event of the delete after the commit is in the process log.
 #[cfg(feature = "otel-otlp")]
 fn proof_telemetry(kind: StoreKind, endpoint: &str) {
     let p = Proof::start(kind, endpoint, false, "proof-telemetry");
@@ -2302,11 +2835,8 @@ fn proof_telemetry(kind: StoreKind, endpoint: &str) {
             Some("replace"),
         ));
     let output = otlp::run(&mut command, b"");
-    assert!(
-        output.status.success(),
-        "{label}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let log = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{label}: {log}");
     let spans = receiver.span_names("runnel");
     for name in ["runnel.repair.window", "runnel.repair.replace"] {
         assert!(
@@ -2315,15 +2845,61 @@ fn proof_telemetry(kind: StoreKind, endpoint: &str) {
         );
     }
     let metrics = receiver.metric_names("runnel");
-    for name in ["runnel.repair.windows", "runnel.repair.rows"] {
+    for name in [
+        "runnel.repair.windows",
+        "runnel.repair.rows",
+        "runnel.repair.rows_removed",
+        "runnel.repair.objects_deleted",
+    ] {
         assert!(
             metrics.iter().any(|seen| seen == name),
             "{label}: {name} in {metrics:?}"
         );
+        assert!(
+            receiver.metric_total("runnel", name, None) >= 1,
+            "{label}: {name} counted nothing"
+        );
     }
+    // The delete after the commit is announced in the log, as an event or an OTLP log record.
+    assert!(
+        log.contains("runnel_repair_replace_settled")
+            || receiver
+                .log_text()
+                .contains("runnel_repair_replace_settled"),
+        "{label}: no settled event: {log}"
+    );
+
+    // A window whose source answers with no row keeps its period: the kept counter and event.
+    p.api.state.dropped.lock().unwrap().insert(5);
+    let mut command = p.ws.command();
+    command
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint())
+        .args(repair_args(
+            "run",
+            "2026-01-10",
+            "2026-01-11",
+            "P1D",
+            Some("replace"),
+        ));
+    let output = otlp::run(&mut command, b"");
+    let log = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "{label}: {log}");
+    assert!(
+        receiver.metric_total("runnel", "runnel.repair.replace.kept", None) >= 1,
+        "{label}: the kept counter counted nothing"
+    );
+    assert!(
+        log.contains("runnel_repair_replace_kept")
+            || receiver.log_text().contains("runnel_repair_replace_kept"),
+        "{label}: no kept event: {log}"
+    );
+    assert!(
+        p.ws.rows().contains(&row(5, "2026-01-10", "v1")),
+        "{label}: a source that returned nothing did not empty the period"
+    );
 }
 
-/// The seven cells of one destination as tests. `$endpoint` is an `Option<String>`: `None` when the
+/// The eight cells of one destination as tests. `$endpoint` is an `Option<String>`: `None` when the
 /// emulator is not configured, which the test reports as skipped and the Gate counts as a failure.
 macro_rules! proof_cells {
     ($(#[$meta:meta])* $kind:expr, $endpoint:expr) => {
@@ -2382,6 +2958,15 @@ macro_rules! proof_cells {
         }
 
         $(#[$meta])*
+        #[test]
+        fn cell_8_a_partitioned_stream_is_replaced_as_one_period() {
+            match $endpoint {
+                Some(endpoint) => proof_partitioned_replace($kind, &endpoint, false),
+                None => eprintln!("cell 8: skipped, the store is not configured"),
+            }
+        }
+
+        $(#[$meta])*
         #[cfg(feature = "otel-otlp")]
         #[test]
         fn cell_7_the_repair_exports_its_spans_and_counters() {
@@ -2398,26 +2983,58 @@ mod local_repair_proof {
     use super::*;
 
     proof_cells!(StoreKind::Local, Some(String::new()));
+
+    /// A crash between the commit and the delete: the same proof the three emulators have
+    /// (`*_emulator_repair_replace_crash_before_delete`), on a directory.
+    #[test]
+    fn cell_9_a_crash_between_the_commit_and_the_delete_is_settled_by_the_next_run() {
+        run_replace_crash_proof(StoreKind::Local, "", false);
+    }
+}
+
+/// The endpoint of an emulator, or `None` after a line the Gate counts as a skip (a job that skips
+/// a proof fails).
+fn emulator_endpoint(
+    variable: &str,
+    wanted: &str,
+    default: &str,
+    override_variable: &str,
+) -> Option<String> {
+    let set = std::env::var(variable).ok();
+    if set.as_deref() != Some(wanted) {
+        eprintln!("{variable}: skipped, it is not {wanted}");
+        return None;
+    }
+    Some(std::env::var(override_variable).unwrap_or_else(|_| default.to_owned()))
 }
 
 #[cfg(feature = "gcs")]
 fn gcs_endpoint() -> Option<String> {
-    (std::env::var("RUNNEL_TEST_FLOCI_GCP").ok().as_deref() == Some("1")).then(|| {
-        std::env::var("RUNNEL_FLOCI_GCP_ENDPOINT")
-            .unwrap_or_else(|_| "http://127.0.0.1:4588".to_owned())
-    })
+    emulator_endpoint(
+        "RUNNEL_TEST_FLOCI_GCP",
+        "1",
+        "http://127.0.0.1:4588",
+        "RUNNEL_FLOCI_GCP_ENDPOINT",
+    )
 }
 
 #[cfg(feature = "s3")]
 fn s3_endpoint() -> Option<String> {
-    (std::env::var("RUNNEL_TEST_FLOCI_AWS").ok().as_deref() == Some("1")).then(|| {
-        std::env::var("FLOCI_AWS_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:4566".to_owned())
-    })
+    emulator_endpoint(
+        "RUNNEL_TEST_FLOCI_AWS",
+        "1",
+        "http://127.0.0.1:4566",
+        "FLOCI_AWS_ENDPOINT",
+    )
 }
 
 #[cfg(feature = "azure")]
 fn azure_endpoint() -> Option<String> {
-    std::env::var("RUNNEL_TEST_FLOCI_AZ").ok()
+    let endpoint = std::env::var("RUNNEL_TEST_FLOCI_AZ").ok();
+    if endpoint.is_none() {
+        eprintln!("RUNNEL_TEST_FLOCI_AZ: skipped, it is unset");
+    }
+    endpoint
 }
 
 #[cfg(feature = "gcs")]
@@ -2473,6 +3090,26 @@ mod gcs_emulator_repair_flat_parts_proof {
         match gcs_endpoint() {
             Some(endpoint) => proof_source_failure(StoreKind::Gcs, &endpoint, true),
             None => eprintln!("cell 5: skipped, the store is not configured"),
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
+    fn cell_8_a_partitioned_stream_is_replaced_as_one_period() {
+        match gcs_endpoint() {
+            Some(endpoint) => proof_partitioned_replace(StoreKind::Gcs, &endpoint, true),
+            None => eprintln!("cell 8: skipped, the store is not configured"),
+        }
+    }
+
+    /// A crash between the commit and the delete with `layout: flat_parts`: the staging layout has
+    /// `gcs_emulator_repair_replace_crash_before_delete`.
+    #[test]
+    #[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
+    fn cell_9_a_crash_between_the_commit_and_the_delete_is_settled_by_the_next_run() {
+        match gcs_endpoint() {
+            Some(endpoint) => run_replace_crash_proof(StoreKind::Gcs, &endpoint, true),
+            None => eprintln!("cell 9: skipped, the store is not configured"),
         }
     }
 

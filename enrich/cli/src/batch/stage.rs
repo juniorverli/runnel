@@ -168,6 +168,7 @@ impl BatchStage {
                 Ok(())
             }
             _ => Err(refuse(
+                self.store.pipeline(),
                 "ENR-BATCH-SUBMIT-FAILED",
                 "/enrich/model",
                 "The provider refused a batch job call, so the run stopped and committed nothing.",
@@ -414,6 +415,7 @@ impl BatchStage {
         }
         notice::stopped(Stop::BATCH_FAILED, None, Some("batch_job"));
         Err(refuse(
+            self.store.pipeline(),
             "ENR-BATCH-JOB-FAILED",
             "/enrich/batch",
             "A batch job failed, was submitted once more and failed again, so the window failed and committed nothing. The answers already collected are cached.",

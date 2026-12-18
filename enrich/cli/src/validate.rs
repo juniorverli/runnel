@@ -5,7 +5,7 @@
 //!
 //! 1. The source, pipeline and destination documents load as every Runnel tool loads them
 //!    ([`crate::documents::load_documents_offline`]), so the same registrations and diagnostics apply.
-//! 2. The pipeline has an `enrich` block, and its destination is one the tool writes (GCS or local).
+//! 2. The pipeline holds an `enrich` stage, and its destination is one the tool writes (GCS or local).
 //! 3. `runnel-enrich-engine` parses the block: unknown keys, names, `from` references, classification modes,
 //!    labels, the budget and its prices.
 //! 4. The files the block names are read: a smart classification's taxonomy file (a draft is
@@ -36,7 +36,7 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// The flags of `runnel-enrich validate`: the document flags of `runnel-transform validate` and `--json`.
 #[derive(clap::Args, Clone, Default)]
 pub struct ValidateArgs {
-    /// Pipeline document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` stage. It names its source and
     /// destination documents itself.
     #[arg(long)]
     pub pipeline: Option<PathBuf>,
@@ -155,7 +155,6 @@ pub(crate) fn check_block(
 ) -> Result<(Valid, Option<BTreeSet<String>>), Failure> {
     read_block(pipeline, stage)
         .map(|(mut valid, input)| {
-            remember_stage(&valid.loaded.pipeline_id);
             valid.warnings = std::mem::take(&mut valid.warnings)
                 .into_iter()
                 .map(in_stage)
@@ -165,35 +164,11 @@ pub(crate) fn check_block(
         .map_err(|Failure(found)| Failure(found.into_iter().map(in_stage).collect()))
 }
 
-/// The id of the stage this process loaded last: a command runs one stage, and a stop it reports
-/// later, from another thread, names that stage's pointer.
-static STAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-fn remember_stage(id: &str) {
-    *STAGE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id.to_owned());
-}
-
-/// `pointer` of the rebuilt block (`/enrich/model`) at the stage the process loaded
-/// (`/enrich/<stage>/model`). A pointer that is not in the block, or is in a stage already, is
-/// returned as it is.
-pub(crate) fn at_stage(pointer: &str) -> String {
-    let stage = STAGE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    let Some(stage) = stage else {
-        return pointer.to_owned();
-    };
-    if pointer == "/enrich"
-        || (pointer.starts_with("/enrich/")
-            && runnel_enrich::diagnostics::stage_of_path(pointer).is_none())
-    {
-        format!("/enrich/{stage}{}", &pointer["/enrich".len()..])
-    } else {
-        pointer.to_owned()
-    }
+/// `pointer` of the rebuilt block (`/enrich/model`, `/output/stream_schemas/t`) at the stage `stage`
+/// (`/enrich/<stage>/model`, `/enrich/<stage>/outputs/t/schema`). A pointer that is not in the block,
+/// or is in a stage already, is returned as it is.
+pub(crate) fn at_stage(stage: &str, pointer: &str) -> String {
+    runnel_core::transform::shown_in(runnel_core::transform::Tool::Enrich, stage, pointer)
 }
 
 fn read_block(
@@ -204,10 +179,10 @@ fn read_block(
     let pipeline = pipeline_value(&loaded);
     let Some(block_value) = pipeline.get("enrich") else {
         return Err(Failure(vec![Diagnostic::new(
-            "ENR-BLOCK-REQUIRED",
+            "ENR-STAGE-REQUIRED",
             "pipeline",
             "/enrich",
-            "This pipeline has no enrich block, so there is nothing for Runnel Enrich to run. Run it with `runnel run` or `runnel-transform run`.",
+            "This pipeline holds no enrich stage, so there is nothing for Runnel Enrich to run. Run it with `runnel run` or `runnel-transform run`.",
         )]));
     };
     if !runnel_core::destinations::runtime(&loaded.destination_type)
@@ -304,8 +279,8 @@ fn require_token_limit(block: &EnrichBlock) -> Result<(), Failure> {
 }
 
 /// The pipeline as the engine reads it: the Pipeline document, with the `output` block that the
-/// loader folded into the destination put back, so the pointers of a finding (`/output/stream_schemas/
-/// ...`) are the ones of the document the person wrote.
+/// loader folded into the destination put back. The pointers of a finding are those of the rebuilt
+/// block (`/output/stream_schemas/...`); [`in_stage`] shows them where the document holds the value.
 pub(crate) fn pipeline_value(loaded: &ValidatedConfiguration) -> Value {
     let mut pipeline =
         runnel_core::transform::pipeline_document(&loaded.pipeline_bytes).unwrap_or(Value::Null);

@@ -644,6 +644,18 @@ impl<O: ObjectPort> RecordSink for ConfiguredRecordSink<O> {
         self.take_objects(stream_index, |checkpoints, _| checkpoints)
     }
 
+    fn repair_rewrite_rows(
+        &mut self,
+        stream_index: usize,
+        rows: &[Value],
+    ) -> Result<Vec<runnel_core::commit::ObjectRef>, ExecutionError> {
+        // The window's own objects were taken before this call, so the sink holds nothing of the
+        // stream: what it stages now is the rewrite and nothing else.
+        self.page(stream_index, rows)?;
+        let staged = self.take_checkpoint_objects(stream_index)?;
+        staged.ok_or(ExecutionError::Unsupported)
+    }
+
     fn repair_merges_window(&self) -> bool {
         matches!(self, Self::Deduplicating(_))
     }

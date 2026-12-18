@@ -43,7 +43,7 @@ pub fn check_stream_schemas(
                     "ENR-STREAM-SCHEMA-MISSING",
                     "pipeline",
                     STREAM_SCHEMAS,
-                    "An output table needs its schema in output.stream_schemas.",
+                    "An output table needs a `schema` under `outputs.<table>` of its enrich stage.",
                 )
                 .with_detail(format!("table `{}`", output.table)),
             );
@@ -133,7 +133,7 @@ pub fn check_stream_schemas(
             "ENR-STREAM-SCHEMA-UNKNOWN-TABLE",
             "pipeline",
             format!("{STREAM_SCHEMAS}/{}", segment(name)),
-            "output.stream_schemas names a table that is not an output of the enrich block.",
+            "A table schema is declared for a table that is not an output of the enrich stage.",
         ));
     }
     found

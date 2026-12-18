@@ -164,7 +164,7 @@ pub fn run_postgres_with_ports(
     // between windows and reads no checkpoint of its own.
     if let Some(repair) = loaded.plan.repair() {
         sink = sink.with_repair_commits(config.clone(), &loaded.pipeline_id);
-        if repair.dedup != runnel_core::commit::RepairDedup::None {
+        if repair.dedup.compares_keys() {
             sink = sink.with_required_primary_keys(true);
         }
     }

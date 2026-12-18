@@ -5,6 +5,7 @@ use opentelemetry_proto::tonic::{
         trace::v1::ExportTraceServiceRequest,
     },
     common::v1::{AnyValue, KeyValue, any_value::Value},
+    metrics::v1::{metric::Data, number_data_point::Value as Number},
     trace::v1::Span,
 };
 use prost::Message;
@@ -135,6 +136,57 @@ impl Receiver {
         names.sort();
         names.dedup();
         names
+    }
+
+    /// The value of the counter `name` exported for `service`, over the data points that carry
+    /// `label` (a key and a string value) when it is given, and 0 when it was never exported. A
+    /// request holds the counter as the process saw it, so the greatest total of any one request is
+    /// the answer: it holds for a cumulative counter exported again and for one exported once.
+    #[allow(dead_code)]
+    pub fn metric_total(&self, service: &str, name: &str, label: Option<(&str, &str)>) -> i64 {
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .filter(|(path, _)| path == "/v1/metrics")
+            .map(|(_, body)| {
+                ExportMetricsServiceRequest::decode(body.as_slice())
+                    .unwrap()
+                    .resource_metrics
+                    .into_iter()
+                    .filter(|signal| {
+                        signal
+                            .resource
+                            .as_ref()
+                            .is_some_and(|r| service_matches(&r.attributes, service))
+                    })
+                    .flat_map(|signal| signal.scope_metrics)
+                    .flat_map(|scope| scope.metrics)
+                    .filter(|metric| metric.name == name)
+                    .filter_map(|metric| match metric.data {
+                        Some(Data::Sum(sum)) => Some(sum.data_points),
+                        _ => None,
+                    })
+                    .flatten()
+                    .filter(|point| {
+                        label.is_none_or(|(key, wanted)| {
+                            point.attributes.iter().any(|entry| {
+                                entry.key == key
+                                    && matches!(
+                                        entry.value.as_ref().and_then(|value| value.value.as_ref()),
+                                        Some(Value::StringValue(text)) if text == wanted
+                                    )
+                            })
+                        })
+                    })
+                    .map(|point| match point.value {
+                        Some(Number::AsInt(number)) => number,
+                        Some(Number::AsDouble(number)) => number as i64,
+                        None => 0,
+                    })
+                    .sum::<i64>()
+            })
+            .max()
+            .unwrap_or(0)
     }
 
     /// The name of every span exported for `service`, each once and sorted.

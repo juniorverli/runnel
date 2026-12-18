@@ -771,30 +771,51 @@ pub fn note_stage(tool: Tool, id: Option<&str>) {
     NOTED.with(|noted| *noted.borrow_mut() = id.map(|id| (tool, id.to_owned())));
 }
 
-/// `path` at the pointer of the noted stage: `/enrich/outputs/t` becomes `/enrich/<stage>/outputs/t`.
-/// A path that names no block, or no stage noted, is returned as it is.
+/// `path` of the rebuilt companion at the pointer of the stage `id` of `tool`, or `None` when the
+/// path is not in the companion or is in the stage already. The block (`/enrich/outputs/t`) becomes
+/// the stage (`/enrich/<stage>/outputs/t`), and the table schemas the companion collects under
+/// `output.stream_schemas` (`/output/stream_schemas/t/properties/p`) become the `schema` the
+/// document holds in the stage (`/enrich/<stage>/outputs/t/schema/properties/p`).
+fn at_stage(tool: Tool, id: &str, path: &str) -> Option<String> {
+    let old = format!("/{}", tool.key());
+    let own = at(tool, id, "");
+    if path == own || path.starts_with(&format!("{own}/")) {
+        return None;
+    }
+    if path == old || path.starts_with(&format!("{old}/")) {
+        return Some(format!("{own}{}", &path[old.len()..]));
+    }
+    const SCHEMAS: &str = "/output/stream_schemas";
+    if path == SCHEMAS {
+        return Some(format!("{own}/outputs"));
+    }
+    let rest = path.strip_prefix(SCHEMAS)?.strip_prefix('/')?;
+    let (table, tail) = rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
+    Some(format!("{own}/outputs/{table}/schema{tail}"))
+}
+
+/// `path` of the rebuilt companion of the stage `id` of `tool` as the Pipeline document holds it: what
+/// [`retarget`] does for the noted stage, for a caller that knows the stage and notes none.
+#[must_use]
+pub fn shown_in(tool: Tool, id: &str, path: &str) -> String {
+    at_stage(tool, id, path).unwrap_or_else(|| path.to_owned())
+}
+
+/// `path` at the pointer of the noted stage: `/enrich/outputs/t` becomes `/enrich/<stage>/outputs/t`,
+/// and `/output/stream_schemas/t` becomes `/enrich/<stage>/outputs/t/schema`. A path that names no
+/// block and no schema, or no stage noted, is returned as it is.
 #[must_use]
 pub fn retarget(path: &str) -> String {
     NOTED.with(|noted| match noted.borrow().as_ref() {
-        Some((tool, id)) => {
-            let old = format!("/{}", tool.key());
-            let own = at(*tool, id, "");
-            let already = path == own || path.starts_with(&format!("{own}/"));
-            if !already && (path == old || path.starts_with(&format!("{old}/"))) {
-                format!("{}{}", at(*tool, id, ""), &path[old.len()..])
-            } else {
-                path.to_owned()
-            }
-        }
+        Some((tool, id)) => at_stage(*tool, id, path).unwrap_or_else(|| path.to_owned()),
         None => path.to_owned(),
     })
 }
 
 /// Moves the pointer of a diagnostic of the rebuilt block (`/transform/...`) to the stage's.
 fn remap(tool: Tool, id: &str, mut error: Diagnostic) -> Diagnostic {
-    let old = format!("/{}", tool.key());
-    if error.path == old || error.path.starts_with(&format!("{old}/")) {
-        error.path = format!("{}{}", at(tool, id, ""), &error.path[old.len()..]);
+    if let Some(path) = at_stage(tool, id, &error.path) {
+        error.path = path;
     }
     error
 }

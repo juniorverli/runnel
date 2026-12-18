@@ -177,7 +177,7 @@ impl Config {
         }
     }
 
-    /// Whether the table's columns can carry a repair of `dedup`: `none` replaces rows by the
+    /// Whether the table's columns can carry a repair of `dedup`: `replace` replaces rows by the
     /// cursor column, which must hold a date or a timestamp, and the other modes compare the
     /// primary key, whose paths must each be a declared scalar column. The refusal is a registered
     /// code.
@@ -195,7 +195,7 @@ impl Config {
             dedup
         };
         let columns = sql::columns(&self.schema).map_err(|_| "destination_invalid")?;
-        if dedup == runnel_core::commit::RepairDedup::None {
+        if dedup == runnel_core::commit::RepairDedup::Replace {
             return match columns.iter().find(|column| column.name == cursor_field) {
                 Some(column)
                     if matches!(

@@ -366,7 +366,7 @@ impl Executor {
             .outputs
             .iter()
             .find(|o| o.table == table)
-            .ok_or_else(|| format!("the block has no output table `{table}`"))?;
+            .ok_or_else(|| format!("the stage has no output table `{table}`"))?;
         let mut by_name: BTreeMap<String, PlannedOperation> = BTreeMap::new();
         for plan in plans {
             if output.operation(&plan.operation.name).is_none() {

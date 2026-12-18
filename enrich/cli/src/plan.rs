@@ -49,7 +49,7 @@ const PLAN_MEMORY_BYTES: u64 = 1 << 30;
 
 #[derive(clap::Args, Clone, Default)]
 pub struct PlanArgs {
-    /// Pipeline document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` stage. It names its source and
     /// destination documents itself.
     #[arg(long)]
     pub pipeline: Option<PathBuf>,
@@ -210,7 +210,7 @@ impl OutputProducer for PlanProducer {
             chrono::Utc::now(),
         )
         .and_then(|filter| filter.read(rows))
-        .map_err(|error| refuse_row(&error))?;
+        .map_err(|error| refuse_row(&self.pipeline, &error))?;
         let mut options = RunOptions::new(self.pipeline.clone(), "1970-01-01T00:00:00Z");
         options.backfill = self.backfill.clone();
         let executor = Executor::new(&self.block, table, plan.operations.clone(), options)
@@ -595,12 +595,13 @@ fn report(
     {
         let each = period.map_or(String::new(), |period| format!(" each {}", period.name()));
         console.out(&format!(
-            "  Over max_tokens ({cap}{each}): a run stops at the limit and publishes nothing; paid results stay cached, and the window is published by the run that completes it."
+            "  Over {} ({cap}{each}): a run stops at the limit and publishes nothing; paid results stay cached, and the window is published by the run that completes it.",
+            crate::limits::stage_key(pipeline)
         ));
     }
     if input_items > limit {
         console.out(&format!(
-            "  Input window has {input_items} rows and would exceed limits.max_items_per_run ({limit})."
+            "  Input window has {input_items} rows and would exceed enrich.{pipeline}.limits.max_items_per_run ({limit})."
         ));
     }
     if let Some(cap) = run_cap
@@ -609,11 +610,11 @@ fn report(
         let rest = skips.over_run_cap;
         if block.mode == runnel_enrich::Mode::Batch {
             console.out(&format!(
-                "  Over limits.max_calls_per_run ({cap}): a job holds {cap} call(s); {rest} row(s) wait for a later submission."
+                "  Over enrich.{pipeline}.limits.max_calls_per_run ({cap}): a job holds {cap} call(s); {rest} row(s) wait for a later submission."
             ));
         } else {
             console.out(&format!(
-                "  Over limits.max_calls_per_run ({cap}): a run stops at {cap} call(s); {rest} row(s) wait for a later run."
+                "  Over enrich.{pipeline}.limits.max_calls_per_run ({cap}): a run stops at {cap} call(s); {rest} row(s) wait for a later run."
             ));
         }
     }

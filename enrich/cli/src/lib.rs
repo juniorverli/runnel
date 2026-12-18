@@ -1,6 +1,6 @@
 //! The `runnel-enrich` binary's library: `runnel-enrich validate`, `runnel-enrich plan` and `runnel-enrich run`.
 //!
-//! `runnel-enrich validate` is the offline check of a pipeline with an `enrich` block. `runnel-enrich plan` reads the
+//! `runnel-enrich validate` is the offline check of a pipeline with an `enrich` stage. `runnel-enrich plan` reads the
 //! pipeline's input and prints what a run would call and cost, with nothing paid and nothing
 //! written. `runnel-enrich run` enriches the input rows and commits each output table through the shared
 //! derived-output runner of `runnel-runtime`, the path `runnel-transform run` takes for its tables. The Vertex

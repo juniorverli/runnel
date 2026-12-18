@@ -62,7 +62,7 @@ pub enum TaxonomyCommand {
 /// The documents of a pipeline, as every Runnel Enrich command names them.
 #[derive(clap::Args, Clone, Default)]
 pub struct Documents {
-    /// Pipeline document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` stage. It names its source and
     /// destination documents itself.
     #[arg(long)]
     pub pipeline: Option<PathBuf>,

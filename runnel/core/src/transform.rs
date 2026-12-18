@@ -24,7 +24,7 @@ pub use block::{MAX_OUTPUTS, TransformBlock, TransformOutput, order_column_is_ty
 /// Stages: the `runnel-transform` and `enrich` keys as maps from a stage id to a stage.
 pub use stage::{
     Companion, Entry, Tool, check as check_stages, check_bundle, companion, in_place, note_stage,
-    remap_all, retarget, select, stages, strip_stages,
+    remap_all, retarget, select, shown_in, stages, strip_stages,
 };
 
 use serde_json::Value;

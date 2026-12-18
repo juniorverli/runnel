@@ -320,7 +320,7 @@ pub struct RepairProgress {
 
 /// Apply a window's progress to the entry. `Ok(false)` when there is nothing to record (no
 /// window, no count, no movement).
-fn apply_progress(
+pub(super) fn apply_progress(
     pointer: &mut CommitPointer,
     progress: &RepairProgress,
     now: DateTime<Utc>,
@@ -602,6 +602,9 @@ pub fn abandon_repair(
                 CommitError::LeaseAlreadyHeld
             });
         }
+        // The objects a window of a replacing repair superseded are deleted before the entry that
+        // records them leaves the pointer. The rows they held are in the view's replacements.
+        super::repair_replace::settle_superseded(store, pipeline_id, timeout)?;
         if let Some(repairs) = pointer.repairs.as_mut() {
             repairs.entries.remove(id);
         }

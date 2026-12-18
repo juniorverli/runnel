@@ -1,12 +1,12 @@
 //! Runnel Enrich's enrichment contract.
 //!
-//! Runnel Enrich is to enrichment what Runnel Transform is to transform. A Pipeline document with an `enrich` block
+//! Runnel Enrich is to enrichment what Runnel Transform is to transform. A Pipeline document with an `enrich` stage
 //! says which operations (transcription, summary, sentiment, classification) run over each input row
 //! and which columns the output tables hold. This library holds the part that needs no file, no
 //! network and no store:
 //!
-//! - [`parse_enrich`] reads and checks the `enrich` block, and [`check_stream_schemas`] checks the
-//!   output tables the pipeline declares in `output.stream_schemas`;
+//! - [`parse_enrich`] reads and checks the `enrich` stage the loader rebuilds, and [`check_stream_schemas`] checks the
+//!   output tables the stage declares under `outputs.<table>.schema`;
 //! - [`parse_taxonomy`] reads and checks a taxonomy document, [`propose()`] drafts one from a sample
 //!   of texts and [`approve_taxonomy`] stamps a draft approved;
 //! - [`operation_columns`], [`row_columns`] and [`output_schema`] name the output columns;

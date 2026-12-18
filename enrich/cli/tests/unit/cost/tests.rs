@@ -72,6 +72,6 @@ fn an_operation_with_its_own_model_is_marked() {
     assert_eq!(cost.to_json()["model_overridden"], true);
     assert!(
         cost.line()
-            .ends_with("; the operation's own model, priced by the block's list")
+            .ends_with("; the operation's own model, priced by the stage's list")
     );
 }

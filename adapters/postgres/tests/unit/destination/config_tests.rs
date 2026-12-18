@@ -229,14 +229,14 @@ fn a_repair_without_deduplication_replaces_rows_by_a_date_or_timestamp_cursor() 
     let config = DestinationConfig::parse(&repair_document("append")).unwrap();
     for cursor in ["day", "seen_at"] {
         assert_eq!(
-            config.repair_columns_supported(RepairDedup::None, cursor, &[]),
+            config.repair_columns_supported(RepairDedup::Replace, cursor, &[]),
             Ok(()),
             "{cursor}"
         );
     }
     for cursor in ["id", "note", "detail", "absent"] {
         assert_eq!(
-            config.repair_columns_supported(RepairDedup::None, cursor, &[]),
+            config.repair_columns_supported(RepairDedup::Replace, cursor, &[]),
             Err("RNL-REPAIR-CURSOR-COLUMN-TYPE"),
             "{cursor}"
         );

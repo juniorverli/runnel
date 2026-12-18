@@ -153,7 +153,7 @@ impl Sink {
             // extracted last, so its staging table keeps the position of each row.
             let ordinal = plan
                 .repair()
-                .is_some_and(|repair| repair.dedup != runnel_core::commit::RepairDedup::None);
+                .is_some_and(|repair| repair.dedup.compares_keys());
             db.lock().map_err(|_| STORAGE)?.text(
                 &sql::create_with_ordinal(&stage, &columns, keyed, true, ordinal, ""),
                 IO,
@@ -198,7 +198,7 @@ impl Sink {
             window_checkpoints: false,
             require_keys: plan
                 .repair()
-                .is_some_and(|repair| repair.dedup != runnel_core::commit::RepairDedup::None),
+                .is_some_and(|repair| repair.dedup.compares_keys()),
         })
     }
 
@@ -264,7 +264,7 @@ impl Sink {
             stream.stage.clone(),
             stream.descriptor.source_mode,
         );
-        let keys = if window.dedup == RepairDedup::None {
+        let keys = if window.dedup == RepairDedup::Replace {
             Vec::new()
         } else {
             self.repair_key_columns(stream)?
@@ -300,14 +300,14 @@ impl Sink {
                     // does: the same statement merges the window, so the row with the greatest
                     // cursor value stays and a tie goes to the row extracted last. Rows of keys
                     // the window does not hold stay as they are.
-                    RepairDedup::None if self.keyed => {
+                    RepairDedup::Replace | RepairDedup::Merge if self.keyed => {
                         db.text(
                             &sql::move_rows(&stage, &target, &self.columns, true, true),
                             REPAIR_STATEMENT,
                         )?;
                         staged
                     }
-                    RepairDedup::None => {
+                    RepairDedup::Replace | RepairDedup::Merge => {
                         let cursor = cursor.as_deref().ok_or(CommitError::InvalidPreparedOutput)?;
                         let kind = cursor_kind.ok_or(CommitError::InvalidPreparedOutput)?;
                         db.text(
@@ -335,7 +335,7 @@ impl Sink {
                 counts.rows_written = inserted;
                 let kept_out = staged.saturating_sub(inserted);
                 match window.dedup {
-                    RepairDedup::None => {}
+                    RepairDedup::Replace | RepairDedup::Merge => {}
                     RepairDedup::SkipExisting => counts.rows_skipped_existing += kept_out,
                     RepairDedup::WhenChanged => counts.rows_skipped_unchanged += kept_out,
                 }

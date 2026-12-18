@@ -2,11 +2,11 @@
 //! the online and the batch rate kept apart.
 //!
 //! No price is stored here and none is invented. The only price data is the stage's `model.pricing`,
-//! the block's one price list (USD per million tokens), which the document says applies to every
-//! model of the block. The list belongs to the mode of the block: an online block's list is the
-//! online rate, and a batch block's list is the batch rate (see "Prices and caps" of
+//! the stage's one price list (USD per million tokens), which the document says applies to every
+//! model of the stage. The list belongs to the mode of the stage: an online stage's list is the
+//! online rate, and a batch stage's list is the batch rate (see "Prices and caps" of
 //! `docs/operations/enrich.md`). The rate of the other mode is therefore "no price declared". A
-//! block without a list has no price for its model: the line says `unknown`, and the USD figures of
+//! stage without a list has no price for its model: the line says `unknown`, and the USD figures of
 //! reports stay zero, as `ENR-PRICING-MISSING` already warns.
 //!
 //! An operation that sets its own `model` calls that model, and the block's list is applied to it
@@ -108,7 +108,7 @@ impl OperationCost {
             self.mode_text(other)
         );
         if self.overridden {
-            line.push_str("; the operation's own model, priced by the block's list");
+            line.push_str("; the operation's own model, priced by the stage's list");
         }
         line
     }

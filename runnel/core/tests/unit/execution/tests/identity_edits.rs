@@ -3,7 +3,7 @@
 //!
 //! Written without a build. The scenarios reuse the control store and the helpers of
 //! `idle_runs.rs`.
-use super::idle_runs::{At, Counting, Outcome, POINTER, load_documents, run_with, start};
+use super::idle_runs::{At, Counting, Outcome, load_documents, run_with, start};
 use super::*;
 
 const STREAM_A: &str = "[null,\"a\"]";

@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 autotests = false
 publish = false
-description = "The Runnel Enrich enrichment contract: parses the Pipeline document's enrich block and the taxonomy document, names the output columns, checks the declared table schemas and computes the digests. The library reads no file and opens no connection."
+description = "The Runnel Enrich enrichment contract: parses the Pipeline document's enrich stage and the taxonomy document, names the output columns, checks the declared table schemas and computes the digests. The library reads no file and opens no connection."
 
 [lib]
 name = "runnel_enrich"

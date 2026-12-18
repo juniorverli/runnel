@@ -276,7 +276,7 @@ fn describe_value(stages: &[Stage<'_>], table: Option<&str>, limits: &[Limits]) 
     })
 }
 
-/// The text description: one block per stage.
+/// The text description: one section per stage.
 fn describe_text(
     stages: &[Stage<'_>],
     table: Option<&str>,

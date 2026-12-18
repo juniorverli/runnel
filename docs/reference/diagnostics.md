@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-875 codes in 106 families.
+874 codes in 105 families.
 
 ## adapter
 
@@ -107,7 +107,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-BATCH-JOB-FAILED` | A batch job failed or expired, was submitted once more and failed again, so the window failed and committed nothing. | Read the provider's job state, fix the cause (quota, model, input), then run again: the collected answers are cached. |
-| `ENR-BATCH-REQUIRES-BATCH-MODE` | A batch block is set but the mode is not batch. | Set enrich.<stage>.mode to batch, or remove the batch block. |
+| `ENR-BATCH-REQUIRES-BATCH-MODE` | enrich.<stage>.batch is set but the mode is not batch. | Set enrich.<stage>.mode to batch, or remove enrich.<stage>.batch. |
 | `ENR-BATCH-SUBMIT-FAILED` | The provider refused a batch job call (create, search or status), so the run stopped and committed nothing. | Check the model settings, the quota and the access of the Vertex service agent to the destination bucket. |
 
 ## bigquery
@@ -131,17 +131,11 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED` | BigQuery denied the read-only preflight that checks the ownership metadata of the destination table. | Grant the runtime identity read access to the destination table metadata. |
 | `RNL-BIGQUERY-TABLE-NOT-OWNED` | An existing BigQuery table lacks this pipeline's runnel-pipeline label, so Runnel refuses it. |  |
 
-## block
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `ENR-BLOCK-REQUIRED` | The pipeline has no enrich block, so there is nothing for Runnel Enrich to run. | Add an enrich block, or run the pipeline with runnel or runnel-transform. |
-
 ## budget
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-BUDGET-EXHAUSTED` | The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
+| `ENR-BUDGET-EXHAUSTED` | The next model call would pass enrich.<stage>.limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
 
 ## circuit
 
@@ -701,7 +695,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-ITEM-LIMIT` | The captured input window has more rows than limits.max_items_per_run permits. | Use a smaller input window or raise the limit for the instance. |
+| `ENR-ITEM-LIMIT` | The captured input window has more rows than enrich.<stage>.limits.max_items_per_run permits. | Use a smaller input window or raise the limit for the instance. |
 
 ## kafka
 
@@ -895,13 +889,13 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-ORDER-BY-NOT-DECLARED` | order_by names a column that the table's schema does not declare. | Declare the column in output.stream_schemas, or use _runnel_enrich_enriched_at. |
+| `ENR-ORDER-BY-NOT-DECLARED` | order_by names a column that the table's schema does not declare. | Declare the column in the table schema under enrich.<stage>.outputs.<table>.schema, or use _runnel_enrich_enriched_at. |
 
 ## output
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-OUTPUT-INVALID` | The enriched rows do not fit the table schema in output.stream_schemas, or the table is not an output of the block. | Declare each column with the type the operation produces, and list required columns every row has. |
+| `ENR-OUTPUT-INVALID` | The enriched rows do not fit the table schema under enrich.<stage>.outputs.<table>.schema, or the table is not an output of the enrich stage. | Declare each column with the type the operation produces, and list required columns every row has. |
 
 ## partition
 
@@ -1055,25 +1049,28 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-REPAIR-BEFORE-START-DATE` | A repair's --from is before the stream's start date. | Move the start date earlier, or add --allow-before-start-date. |
 | `RNL-REPAIR-BOUND-FROM-CONFIG` | A request template reads a configuration key that the cursor's start or end also reads, so the request would carry the configured date instead of the window's. | Send the window through the start and end options or stream_interval. |
 | `RNL-REPAIR-BOUND-UNREPRESENTABLE` | A window bound is not held by the table's cursor column (a DATE column and a bound that is not midnight, or a narrower timestamp). It stops before any request. | Use bounds and a --step the column's type can hold (whole days for a DATE column), or declare the cursor column as a timestamp of the precision the bounds need. |
-| `RNL-REPAIR-COUNT-UNSUPPORTED` | The plan asks for --count source with skip_existing or when_changed on a table destination, which cannot compare source rows to the table's before reading them. | Use --count metadata or --count data, or --dedup none. |
-| `RNL-REPAIR-CURSOR-COLUMN-TYPE` | A repair with --dedup none replaces rows by the cursor column, and the table's cursor column is not a date or a timestamp. The repair stops before it reads. | Use --dedup skip_existing or --dedup when_changed on a stream with a primary key, or declare the cursor column as a date or a timestamp. |
+| `RNL-REPAIR-COUNT-UNSUPPORTED` | The plan asks for --count source with skip_existing or when_changed on a table destination, which cannot compare source rows to the table's before reading them. | Use --count metadata or --count data, or --dedup replace. |
+| `RNL-REPAIR-CURSOR-COLUMN-TYPE` | A repair with --dedup replace replaces rows by the cursor column, and the table's cursor column is not a date or a timestamp. The repair stops before it reads. | Use --dedup skip_existing or --dedup when_changed on a stream with a primary key, or declare the cursor column as a date or a timestamp. |
 | `RNL-REPAIR-CURSOR-FORMAT-COARSER` | The request cursor format is coarser than a format the stream reads, so the tail of each window is never requested. The repair stops before its first request. | Use a stream whose request format is as fine as the formats it reads, or remove the finer read formats from the manifest. |
 | `RNL-REPAIR-CURSOR-MISSING` | A record read for a repair has no cursor value in the cursor's date format, so the repair cannot place it in a window. | Fix the source data, or abandon the repair. |
 | `RNL-REPAIR-CURSOR-UNSUPPORTED` | A repair names a stream that is not incremental on a datetime cursor, so it has no range to repair. | Run the pipeline; this stream has no range to repair. |
-| `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED` | A repair asks for skip_existing or when_changed on non-Parquet output, which the deduplication read cannot open. | Use --dedup none. |
-| `RNL-REPAIR-DEDUP-MEMORY` | The keys of a folder a repair window touches do not fit the run's memory budget, so nothing of the window was committed. | Raise --memory-limit-bytes, or repair that range with --dedup none. |
-| `RNL-REPAIR-DEDUP-NOT-APPLICABLE` | A repair asks for skip_existing or when_changed on an append_deduped stream, which merges each window by its own rule. | Use --dedup none. |
+| `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED` | A repair asks for skip_existing or when_changed on non-Parquet output, which the deduplication read cannot open. | Use --dedup replace. |
+| `RNL-REPAIR-DEDUP-MEMORY` | The keys of a folder a repair window touches do not fit the run's memory budget, so nothing of the window was committed. | Raise --memory-limit-bytes, or repair that range with --dedup replace, which keeps no keys in memory. |
+| `RNL-REPAIR-DEDUP-NOT-APPLICABLE` | A repair gives a --dedup value for an append_deduped stream, which merges each window by its own rule and takes none. | Leave --dedup out. |
 | `RNL-REPAIR-DEDUP-READ` | The committed rows of a folder could not be read for a repair's deduplication, so nothing of the window was committed. | Run the repair again once storage is readable. |
-| `RNL-REPAIR-DEDUP-REQUIRES-KEY` | A repair asks for skip_existing or when_changed on a stream that declares no primary key. | Use --dedup none, or declare the key in the manifest. |
+| `RNL-REPAIR-DEDUP-REQUIRED` | A repair of an append stream names no --dedup value. | Use --dedup replace, skip_existing or when_changed; repair plan prints the value to use. |
+| `RNL-REPAIR-DEDUP-REQUIRES-KEY` | A repair asks for skip_existing or when_changed on a stream that declares no primary key. | Use --dedup replace, or declare the key in the manifest. |
 | `RNL-REPAIR-DESTINATION-UNSUPPORTED` | The destination type takes no part in a repair, or not in this mode. Object stores and table destinations that name a repair in their manifest do. | Run the pipeline; this destination type is not repaired in this release. |
 | `RNL-REPAIR-IDENTITY-MISMATCH` | The documents give another cursor or output identity than the committed view, so a repair would append under a different identity. | Restore the documents the view was written with, or abandon the repair. |
-| `RNL-REPAIR-KEY-COLUMN` | A repair with --dedup skip_existing or when_changed compares the primary key in the table, and a key path is not a declared column. It stops before it reads. | Use --dedup none, or declare each key path as a top-level column in the destination's schema. |
+| `RNL-REPAIR-KEY-COLUMN` | A repair with --dedup skip_existing or when_changed compares the primary key in the table, and a key path is not a declared column. It stops before it reads. | Use --dedup replace, or declare each key path as a top-level column in the destination's schema. |
 | `RNL-REPAIR-LIMIT` | A pipeline holds as many repairs as its commit pointer carries, so a new repair is not created. | Abandon repairs you no longer need, complete ones first. |
 | `RNL-REPAIR-NO-END-BOUND` | A repair names a stream that sends no window end to the API, so a repair could not bound what it reads or how many requests it takes. | Declare the end option on the incremental block if the API takes one, or add `--client-side-range` to read each partition to the present and keep only the rows of the range. |
 | `RNL-REPAIR-NO-LIVE-CURSOR` | A repair names a stream with no committed cursor, so there is no live position for the repair to fill behind. | Run the pipeline with runnel run, then repair. |
 | `RNL-REPAIR-NO-START-BOUND` | A repair names a stream that sends no window start to the API, so each window would read the same data. | Declare the start option on the incremental block, or add `--client-side-range` to read each partition to the present once and keep only the rows of the range. |
 | `RNL-REPAIR-NOT-FOUND` | No repair of the pipeline has the given ID, so nothing is abandoned. | Check the ID with runnel repair list. |
 | `RNL-REPAIR-OVERLAP` | A repair's range overlaps an open repair of the same stream. | Continue that repair, or abandon it. |
+| `RNL-REPAIR-REPLACE-MEMORY` | The objects of the stream that hold rows of a replacing repair's window do not fit the run's memory budget to be rewritten without them, so nothing of the window was committed or deleted. | Raise --memory-limit-bytes and run the repair again. |
+| `RNL-REPAIR-REPLACE-READ` | The objects that hold rows of a replacing repair's window could not be read, so nothing of the window was committed or deleted. | Run the repair again once storage is readable. |
 | `RNL-REPAIR-RUNNING` | The named repair's run holds the pipeline's lease, so the repair is not abandoned. | Cancel the run, or wait for it. |
 | `RNL-REPAIR-STEP-INVALID` | A repair's --step is not positive, is longer than the manifest's step, is not a whole number of granularities, or cuts a window the format cannot write. | Use the manifest's step or a divisor of it, or a shorter range. |
 | `RNL-REPAIR-STREAM-NOT-SELECTED` | A repair names a stream the pipeline does not select, so the repair stops before its first request. | Name a stream listed in the pipeline's streams, as runnel repair list shows it. |
@@ -1238,6 +1235,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
+| `ENR-STAGE-REQUIRED` | The pipeline holds no enrich stage, so there is nothing for Runnel Enrich to run. | Add a stage under enrich, or run the pipeline with runnel or runnel-transform. |
 | `RNL-STAGE-BELONGS-IN-ORIGIN` | A view Pipeline with a stage reads a Pipeline of the same bundle on the same store, so the stage has two places to be written. | Write the stage in the Pipeline it reads, under its transform or enrich key, and remove the view Pipeline. |
 | `RNL-STAGE-DESTINATION-UNSUPPORTED` | A stage's Pipeline writes to a destination type a stage cannot be rebuilt for; stages support gcs and local. | Use a gcs or local destination for the Pipeline, or keep the companion as its own Pipeline. |
 | `RNL-STAGE-ID-INVALID` | A stage id is not a valid document id or is a key of the tool's own block, or the tool's key is not a map from stage id to stage. | Use lower-case letters, digits and hyphens, starting with a letter, and not a tool's block key. |
@@ -1277,9 +1275,9 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-STREAM-SCHEMA-MISSING` | An output table has no schema in output.stream_schemas. | Declare the table's schema; `runnel-enrich describe` prints one to copy. |
+| `ENR-STREAM-SCHEMA-MISSING` | An output table has no schema under enrich.<stage>.outputs.<table>.schema. | Declare the table's schema; `runnel-enrich describe` prints one to copy. |
 | `ENR-STREAM-SCHEMA-PROPERTY-UNKNOWN` | A property of a table's schema is neither an input column nor a column an operation or the row produces. | Remove it, or fix the name; `runnel-enrich describe` lists the columns. |
-| `ENR-STREAM-SCHEMA-UNKNOWN-TABLE` | output.stream_schemas names a table that is not an output of the enrich block. | Remove the schema or add the output. |
+| `ENR-STREAM-SCHEMA-UNKNOWN-TABLE` | A table schema is declared for a table that is not an output of the enrich stage. | Remove the schema or add the output under enrich.<stage>.outputs. |
 | `ENR-STREAM-UNKNOWN` | The enrich stream is not one of the pipeline's streams. | Name a stream of the pipeline. |
 | `RNL-STREAM-DESCRIPTOR-INVALID` | Each selected stream requires a non-empty name and optional string namespace. |  |
 | `RNL-STREAM-DUPLICATE` | Stream is selected more than once. |  |
@@ -1300,7 +1298,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-TABLE-UNKNOWN` | describe names a table that is not an output of the enrich block. | Use the name of an output table. |
+| `ENR-TABLE-UNKNOWN` | describe names a table that is not an output of the enrich stage. | Use the name of an output table. |
 
 ## taxonomy
 
@@ -1338,7 +1336,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-TRANSFORM-BLOCK-PRESENT` | A pipeline holds both a transform block and an enrich block. | Split them: enrich in one pipeline, transform in a pipeline that reads its output. |
 | `RNL-TRANSFORM-CANCELLED` | A transform query was cancelled before any output committed. | Retry the run once the cancellation reason (such as shutdown) clears. |
 | `RNL-TRANSFORM-DEADLINE-EXCEEDED` | The run deadline left too little time for the next output table, so the run stopped without committing it. | Raise the run deadline. Outputs already committed stay committed, and the next run reads the same window and skips them. |
 | `RNL-TRANSFORM-ENGINE-FAILED` | The SQL engine failed for a reason that is not the SQL or the input, so no output was written. | Retry the run; if it repeats, report the code with the pipeline document. |

@@ -29,7 +29,7 @@ pub struct RepairDefaults {
     /// The stream's primary key, one path per column; empty when it declares none.
     pub primary_key: Vec<Vec<String>>,
     /// The destination's write mode for the stream: `append_deduped` takes no row filter in a
-    /// repair, so its default `--dedup` is `none`.
+    /// repair, so it takes no `--dedup` value (the request carries `merge`).
     pub write_mode: WriteMode,
     /// The source path the stream's date partitioning reads its day from, or `None` for a stream
     /// that is not date-partitioned.
