@@ -391,6 +391,31 @@ impl SourceHttpDiagnostic {
             Some(_) => "other",
         }
     }
+    /// Whether running again can end differently, as one closed class (see [`retry_class`]).
+    /// Derived from [`Self::kind`] and the status of a token endpoint, so there is one rule.
+    pub fn retry_class(&self) -> &'static str {
+        let kind = self.kind();
+        // A token endpoint that stayed unavailable is the provider's state, not a refused
+        // credential: the same run can pass later.
+        if kind == "auth"
+            && matches!(
+                self.stop_reason,
+                Some(
+                    SourceHttpStopReason::OAuthTokenEndpoint
+                        | SourceHttpStopReason::SessionLoginEndpoint
+                )
+            )
+            && matches!(self.status, None | Some(408 | 429 | 500..=599))
+        {
+            return "transient";
+        }
+        match kind {
+            "transport" | "rate_limited" | "server" | "budget" | "deadline" => "transient",
+            "auth" | "permission" => "config",
+            "not_found" | "rejected" | "redirect" => "input",
+            _ => "unknown",
+        }
+    }
     pub(super) fn exhausted(mut self) -> Self {
         self.retry_exhausted = true;
         self
@@ -882,6 +907,43 @@ impl std::error::Error for ExecutionError {
     }
 }
 pub(super) type Result<T> = std::result::Result<T, ExecutionError>;
+
+/// Whether a failed run can end differently when it runs again, as a closed class for schedulers
+/// and monitors: `transient` (the network, a server error, a rate limit, a budget or a deadline),
+/// `config` (a refused or missing credential or secret), `input` (a request the API rejects, or a
+/// manifest or configuration that is invalid) and `unknown`. A failure with an HTTP diagnostic is
+/// judged by [`SourceHttpDiagnostic::retry_class`]; any other by its code.
+pub fn retry_class(
+    http_error: Option<&SourceHttpDiagnostic>,
+    error_code: Option<&str>,
+) -> &'static str {
+    if let Some(diagnostic) = http_error {
+        return diagnostic.retry_class();
+    }
+    match error_code {
+        Some(
+            "deadline_exceeded"
+            | "budget_exceeded"
+            | "storage_failed"
+            | "commit_concurrent_modification"
+            | "commit_outcome_unknown"
+            | "cancelled"
+            | "RNL-COMMIT-STORE-FAILURE"
+            | "RNL-COMMIT-OUTCOME-UNKNOWN",
+        ) => "transient",
+        Some("configuration_invalid") => "input",
+        Some(code) if code.starts_with("RNL-MANIFEST-") => "input",
+        Some("RNL-EXECUTION-SECRET") => "config",
+        _ => "unknown",
+    }
+}
+
+/// False only when running the same input again cannot succeed: the `config` and `input`
+/// classes. An `unknown` failure stays retryable, as every failed run was before the class
+/// existed.
+pub fn is_retryable(class: &str) -> bool {
+    !matches!(class, "config" | "input")
+}
 
 #[cfg(test)]
 #[path = "../../tests/unit/execution/error/tests.rs"]

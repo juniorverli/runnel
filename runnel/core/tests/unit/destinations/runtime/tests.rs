@@ -11,6 +11,7 @@ const CUSTOM: HttpTransportOptions = HttpTransportOptions {
     connect_timeout: Some(Duration::from_secs(1)),
     read_timeout: None,
     tcp_keepalive: None,
+    total_timeout: None,
 };
 
 fn request() -> HttpRequest {

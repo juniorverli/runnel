@@ -49,7 +49,7 @@ Each capability below has a native key, and the key is part of Runnel's contract
 
 | Capability | What works | What does not |
 |---|---|---|
-| HTTP requests | `base_url` and `path`, or a complete `url`; `GET` and `POST`; `params`, `headers`, `use_cache`; `body` | Other methods, request timeouts |
+| HTTP requests | `base_url` and `path`, or a complete `url`; `GET` and `POST`; `params`, `headers`, `use_cache`; `body`; per-attempt time limits `timeout_seconds` or `timeout` (`connect_seconds`, `read_seconds`, `total_seconds`) | Other methods |
 | OAuth 2.0 | The three grants above | Refresh-token rotation, a signed JWT assertion for a token request, custom token-error classification |
 | JWT | The keys above | `additional_jwt_headers`, `additional_jwt_payload`, `passphrase` and `request_option` |
 | Incremental reads by a datetime cursor ([example 2](runnel-manifest.md#2-fixed-window-incremental-date-cursor)) | `incremental`: `cursor_field`, `format`, `start`, `end`, `read_formats`, `step`, `lookback`, `granularity`, `start_param`, `end_param`, `inject_into`, `is_data_feed`, `is_client_side_incremental` | `partition_field_start` and `partition_field_end` (the engine accepts only the default names), `clamping`, `is_compare_strictly`, `global_substream_cursor`, `allow_catalog_defined_cursor_field` |

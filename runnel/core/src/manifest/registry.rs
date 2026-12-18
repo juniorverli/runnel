@@ -269,6 +269,7 @@ pub(crate) fn component_fields(
             "connect_timeout_in_seconds",
             "read_timeout_in_seconds",
             "use_tcp_keepalive",
+            "total_timeout_in_seconds",
         ]),
         Some("ApiKeyAuthenticator") => Some(&["api_token", "header", "inject_into"]),
         Some("BasicHttpAuthenticator") => Some(&["username", "password"]),

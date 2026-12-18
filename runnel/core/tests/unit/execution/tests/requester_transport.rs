@@ -76,6 +76,7 @@ fn options(connect: u64, read: u64, keepalive: bool) -> HttpTransportOptions {
         connect_timeout: Some(Duration::from_secs(connect)),
         read_timeout: Some(Duration::from_secs(read)),
         tcp_keepalive: Some(keepalive),
+        total_timeout: None,
     }
 }
 fn set_options(requester: &mut Value, connect: u64, read: u64, keepalive: bool) {
@@ -483,10 +484,44 @@ fn dynamic_schema_requester_preserves_its_own_policy() {
         HttpTransportOptions {
             connect_timeout: None,
             read_timeout: Some(Duration::from_secs(7)),
-            tcp_keepalive: Some(false)
+            tcp_keepalive: Some(false),
+            total_timeout: None,
         }
     );
     assert_eq!(http.seen[1].transport, options(2, 3, true));
+}
+
+#[test]
+fn a_declared_total_timeout_bounds_each_attempt() {
+    let (mut source, pipeline) = documents();
+    source["streams"][0]["retriever"]["requester"]["total_timeout_in_seconds"] = json!(20);
+    let plan = compile(&source, &pipeline).unwrap();
+    let mut http = RecordingPort::new(vec![(200, json!({"items":[{"id":1}]}))]);
+    execute(&plan, &mut http, &mut Secrets::default()).unwrap();
+    assert_eq!(http.seen.len(), 1);
+    assert_eq!(
+        http.seen[0].transport.total_timeout,
+        Some(Duration::from_secs(20))
+    );
+    assert!(http.seen[0].total <= Duration::from_secs(20));
+    // Without one, an attempt may take up to the engine's ceiling.
+    let (source, pipeline) = documents();
+    let plan = compile(&source, &pipeline).unwrap();
+    let mut http = RecordingPort::new(vec![(200, json!({"items":[{"id":1}]}))]);
+    execute(&plan, &mut http, &mut Secrets::default()).unwrap();
+    assert_eq!(http.seen[0].transport.total_timeout, None);
+    assert!(http.seen[0].total > Duration::from_secs(20));
+    assert!(http.seen[0].total <= Duration::from_secs(300));
+}
+
+#[test]
+fn a_total_timeout_above_the_engine_ceiling_is_refused_before_source_effects() {
+    let (mut source, pipeline) = documents();
+    source["streams"][0]["retriever"]["requester"]["total_timeout_in_seconds"] = json!(301);
+    let plan = compile(&source, &pipeline).unwrap();
+    let mut http = RecordingPort::new(vec![(200, json!({"items":[{"id":1}]}))]);
+    assert!(execute(&plan, &mut http, &mut Secrets::default()).is_err());
+    assert!(http.seen.is_empty());
 }
 
 #[test]
@@ -721,6 +756,7 @@ fn omitted_controls_and_fractional_seconds_reach_the_port() {
             connect_timeout: Some(Duration::from_millis(1500)),
             read_timeout: Some(Duration::from_millis(125)),
             tcp_keepalive: Some(false),
+            total_timeout: None,
         }
     );
 }

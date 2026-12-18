@@ -298,12 +298,18 @@ streams:
 
 ### 9. Retry Rules and Backoff Strategies
 `retry` describes one handler: `max_attempts`, an ordered `backoff` list (the first strategy that yields a wait decides), and `rules`, which are matched in order against each response. Each backoff item has one key: `constant`, `exponential`, `from_header`, `until_header` or `from_response`. A rule `action` is `success`, `fail`, `retry`, `ignore`, `rate_limited`, `refresh_token_then_retry`, `reset_pagination`, `reduce_page_size` or `split_request_window`. `retry.handlers` replaces the three keys with a list of such handlers, tried in order.
+
+`timeout_seconds` (1 to 300) bounds one attempt of a request, from the first byte sent to the last byte read; `timeout` bounds it in three parts: `connect_seconds` (the connection, 10 by default), `read_seconds` (the wait for the server's next bytes, none by default, so only the total applies) and `total_seconds` (one whole attempt; 300 is the default and the ceiling, and an attempt never outlasts what remains of the run). Give one of the two keys, never both. Both are defaults at the top of the document, inherited by every stream and by the `create` and `poll` requests of a job, and a stream (or job request) that gives either key replaces the top-level one. A timed-out attempt counts as no response and is retried like any other. `timeout` does not apply to the download of a file a `files` block names, which has its own limits.
 ```yaml
 api_version: runnel/v1
 kind: manifest
 id: resilient-api
 version: 0.1.0
 base_url: https://api.example.com/v1/
+timeout:
+  connect_seconds: 5
+  read_seconds: 30
+  total_seconds: 120
 retry:
   max_attempts: 4
   backoff:
@@ -321,6 +327,7 @@ streams:
   - name: records
     path: records
     method: GET
+    timeout_seconds: 30
 ```
 
 ### 10. JWT and Selective Authenticators
@@ -395,7 +402,7 @@ streams:
 ```
 
 ### 13. Session Token, Concurrency and Rate Policies
-`auth.type: session_token` logs in with the `login` request, reads the token at `session_token_path` and sends it as `inject` says (`bearer`, or a `header`, `param`, `body_json` or `body_data` name, with an optional `token` template). `concurrency` sets the request level; do not combine it with `api_budget.max_concurrency`. Rate `policies` take `matchers` that narrow the requests a policy counts.
+`auth.type: session_token` logs in with the `login` request, reads the token at `session_token_path` and sends it as `inject` says (`bearer`, or a `header`, `param`, `body_json` or `body_data` name, with an optional `token` template). `concurrency` sets the request level; do not combine it with `api_budget.max_concurrency`. Rate `policies` take `matchers` that narrow the requests a policy counts. `rate_limit_statuses` lists the statuses that empty the window (default `[429]`); an empty list `[]` means no status does, and only the `Retry-After` of a response paces the next call. `max_requests` and each rate's `limit` are whole numbers, not templates.
 ```yaml
 api_version: runnel/v1
 kind: manifest
@@ -426,6 +433,7 @@ api_budget:
         - method: GET
           path_pattern: "/records.*"
     - type: unlimited
+  rate_limit_statuses: []
 streams:
   - name: records
     path: records

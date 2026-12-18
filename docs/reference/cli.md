@@ -15,7 +15,7 @@ pipeline), it probes the executable with `--version --json`: its product must be
 | 0 | Command succeeded. |
 | 1 | A non-run operation was unsuccessful or returned a negative result, such as an operator lookup that found nothing or a failed `runnel-transform develop` command. |
 | 2 | Invalid configuration or a command refused before it could start. |
-| 3 | A run or run-like operation started and failed. |
+| 3 | A run or run-like operation started and failed. A failed `runnel run --json` says in `retryable` and `retry_class` whether running it again can end differently ([Can this failure be retried](../operations/run-status-and-logs.md#can-this-failure-be-retried)); the code is the same either way. |
 | 4 | A run was cancelled. |
 | 64 | The argument parser rejected the command line. |
 

@@ -213,7 +213,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     };
                     // A byte or API wait can consume the old timeout or lease.
                     self.before_effect()?;
-                    let timeout = self.remaining()?.min(execution::limits::REQUEST_TIMEOUT);
+                    let timeout = self.remaining()?.min(request.transport.attempt_ceiling());
                     usage.reserve_request(self.limits.requests)?;
                     break (reservation, authorization, pooled, timeout);
                 };

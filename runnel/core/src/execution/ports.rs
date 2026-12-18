@@ -21,6 +21,10 @@ pub struct HttpTransportOptions {
     pub connect_timeout: Option<Duration>,
     pub read_timeout: Option<Duration>,
     pub tcp_keepalive: Option<bool>,
+    /// The longest one attempt may take, from the first byte sent to the last byte read. It never
+    /// exceeds the engine's per-attempt ceiling or what remains of the run. It is read by the
+    /// engine at each send, not by the transport, so it plays no part in client selection.
+    pub total_timeout: Option<Duration>,
 }
 impl HttpTransportOptions {
     /// Whether these values are within the supported requester transport bounds.
@@ -29,6 +33,17 @@ impl HttpTransportOptions {
             .into_iter()
             .flatten()
             .all(|value| !value.is_zero() && value <= Duration::from_secs(1_000_000))
+            && self
+                .total_timeout
+                .is_none_or(|value| !value.is_zero() && value <= super::limits::REQUEST_TIMEOUT)
+    }
+
+    /// The most one attempt may take: the declared total, else the engine's ceiling.
+    pub(crate) fn attempt_ceiling(&self) -> Duration {
+        self.total_timeout
+            .map_or(super::limits::REQUEST_TIMEOUT, |total| {
+                total.min(super::limits::REQUEST_TIMEOUT)
+            })
     }
 }
 

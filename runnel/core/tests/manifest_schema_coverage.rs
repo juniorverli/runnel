@@ -368,6 +368,26 @@ fn cases() -> BTreeMap<String, Value> {
             top(json!({"retry": {"max_attempts": 3}})),
         ),
         (
+            "/properties/timeout_seconds".into(),
+            top(json!({"timeout_seconds": 60})),
+        ),
+        (
+            "/properties/timeout".into(),
+            top(json!({"timeout": {"connect_seconds": 5}})),
+        ),
+        (
+            "/$defs/timeout/properties/connect_seconds".into(),
+            top(json!({"timeout": {"connect_seconds": 5}})),
+        ),
+        (
+            "/$defs/timeout/properties/read_seconds".into(),
+            top(json!({"timeout": {"read_seconds": 30}})),
+        ),
+        (
+            "/$defs/timeout/properties/total_seconds".into(),
+            top(json!({"timeout": {"total_seconds": 120}})),
+        ),
+        (
             "/properties/api_budget".into(),
             top(json!({"api_budget": {"max_requests": 10, "window_seconds": 60}})),
         ),
@@ -704,6 +724,16 @@ fn cases() -> BTreeMap<String, Value> {
         (
             format!("{STREAM}/retry"),
             stream(json!({"retry": {"max_attempts": 2}})),
+        ),
+        (
+            format!("{STREAM}/timeout_seconds"),
+            stream(json!({"timeout_seconds": 60})),
+        ),
+        (
+            format!("{STREAM}/timeout"),
+            stream(
+                json!({"timeout": {"connect_seconds": 5, "read_seconds": 30, "total_seconds": 120}}),
+            ),
         ),
         (
             format!("{STREAM}/pagination"),
@@ -1722,10 +1752,14 @@ fn add_job_cases(cases: &mut Vec<(String, Value)>) {
             "body": {"scope": "all"},
             "auth": {"type": "api_key", "header": "X-Api-Key", "token": SECRET},
             "auth_header_shorthand": true,
-            "retry": {"max_attempts": 2}
+            "retry": {"max_attempts": 2},
+            "timeout_seconds": 30
         },
         "poll": {
-            "request": {"base_url": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}"},
+            "request": {
+                "base_url": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}",
+                "timeout": {"read_seconds": 20}
+            },
             "status_path": ["status"],
             "statuses": {
                 "running": ["PENDING"], "completed": ["READY"], "failed": ["ERROR"],
@@ -1779,6 +1813,8 @@ fn add_job_cases(cases: &mut Vec<(String, Value)>) {
                 "auth",
                 "auth_header_shorthand",
                 "retry",
+                "timeout_seconds",
+                "timeout",
             ],
         ),
         ("job_poll", &["timeout_minutes"]),

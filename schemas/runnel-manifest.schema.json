@@ -11,6 +11,7 @@
     "streams"
   ],
   "additionalProperties": false,
+  "not": { "required": ["timeout_seconds", "timeout"] },
   "properties": {
     "api_version": {
       "description": "The only api_version a Runnel document may declare.",
@@ -141,6 +142,12 @@
     "retry": {
       "$ref": "#/$defs/retry"
     },
+    "timeout_seconds": {
+      "$ref": "#/$defs/timeout_seconds"
+    },
+    "timeout": {
+      "$ref": "#/$defs/timeout"
+    },
     "schemas": {
       "type": "object",
       "additionalProperties": { "type": "object" }
@@ -206,9 +213,8 @@
           "minLength": 1
         },
         "rate_limit_statuses": {
-          "description": "HTTP status codes that mean a limit was hit.",
+          "description": "HTTP status codes that mean a limit was hit (default [429]). An empty list means no status empties the window: only the Retry-After of a response paces the next call.",
           "type": "array",
-          "minItems": 1,
           "items": { "type": "integer", "minimum": 100, "maximum": 599 }
         },
         "policies": {
@@ -757,6 +763,23 @@
         }
       }
     },
+    "timeout_seconds": {
+      "description": "The longest one attempt of a request may take, in seconds, from the first byte sent to the last byte read. A timed-out attempt counts as no response and is retried like any other. Never more than 300 and never more than what remains of the run. Without it an attempt may take up to 300 seconds. Do not combine with timeout.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 300
+    },
+    "timeout": {
+      "description": "The time limits of a request, one by one. connect_seconds bounds the connection (default 10), read_seconds bounds the wait for the server's next bytes (default none: only the total applies), total_seconds bounds one whole attempt (default and ceiling 300, and never more than what remains of the run). A stream's own timeout_seconds or timeout replaces the top-level one. Do not combine with timeout_seconds.",
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "connect_seconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "read_seconds": { "type": "integer", "minimum": 1, "maximum": 300 },
+        "total_seconds": { "type": "integer", "minimum": 1, "maximum": 300 }
+      }
+    },
     "retry": {
       "description": "One retry handler (max_attempts, backoff, rules), or handlers: several of them, tried in order. handlers excludes the other keys.",
       "type": "object",
@@ -799,6 +822,7 @@
     "job_request": {
       "type": "object",
       "additionalProperties": false,
+      "not": {"required": ["timeout_seconds","timeout"]},
       "properties": {
         "url": {"$ref":"#/$defs/stream/properties/url"},
         "base_url": {"type":"string"},
@@ -809,7 +833,9 @@
         "body": {"$ref":"#/$defs/stream/properties/body"},
         "auth": {"$ref":"#/$defs/stream/properties/auth"},
         "auth_header_shorthand": {"$ref":"#/$defs/stream/properties/auth_header_shorthand"},
-        "retry": {"$ref":"#/$defs/stream/properties/retry"}
+        "retry": {"$ref":"#/$defs/stream/properties/retry"},
+        "timeout_seconds": {"$ref":"#/$defs/timeout_seconds"},
+        "timeout": {"$ref":"#/$defs/timeout"}
       }
     },
     "job_poll": {
@@ -1292,6 +1318,7 @@
       "type": "object",
       "required": ["name"],
       "additionalProperties": false,
+      "not": { "required": ["timeout_seconds", "timeout"] },
       "properties": {
         "name": { "type": "string", "minLength": 1 },
         "when": { "type": "string", "minLength": 1 },
@@ -1435,6 +1462,12 @@
         },
         "retry": {
           "$ref": "#/$defs/retry"
+        },
+        "timeout_seconds": {
+          "$ref": "#/$defs/timeout_seconds"
+        },
+        "timeout": {
+          "$ref": "#/$defs/timeout"
         },
         "pagination": {
           "type": "object",

@@ -31,6 +31,8 @@ pub(super) fn lower_job(
         "auth",
         "auth_header_shorthand",
         "retry",
+        "timeout_seconds",
+        "timeout",
         "pagination",
         "decoder",
         "records_path",
