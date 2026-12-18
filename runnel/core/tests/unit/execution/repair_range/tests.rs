@@ -135,7 +135,7 @@ fn request<'a>(from: &'a str, to: &'a str, step: &'a str) -> RepairRequest<'a> {
         from,
         to,
         step,
-        dedup: RepairDedup::None,
+        dedup: RepairDedup::Replace,
         allow_before_start_date: false,
         destination_supported: true,
         now: at("2026-06-01"),
@@ -434,13 +434,13 @@ fn the_key_changes_with_the_range_the_dedup_and_the_identities() {
         asked.dedup = dedup;
         plan.resolve_repair(&asked, Some(&pointer)).unwrap().key
     };
-    let base = key("2026-03-01", "2026-03-04", RepairDedup::None);
+    let base = key("2026-03-01", "2026-03-04", RepairDedup::Replace);
     assert_eq!(
         base,
-        key("2026-03-01", "2026-03-04T00:00:00Z", RepairDedup::None)
+        key("2026-03-01", "2026-03-04T00:00:00Z", RepairDedup::Replace)
     );
-    assert_ne!(base, key("2026-03-02", "2026-03-04", RepairDedup::None));
-    assert_ne!(base, key("2026-03-01", "2026-03-05", RepairDedup::None));
+    assert_ne!(base, key("2026-03-02", "2026-03-04", RepairDedup::Replace));
+    assert_ne!(base, key("2026-03-01", "2026-03-05", RepairDedup::Replace));
     assert_ne!(
         base,
         key("2026-03-01", "2026-03-04", RepairDedup::SkipExisting)
@@ -518,7 +518,7 @@ fn the_start_date_and_the_live_cursor_come_from_the_configuration_and_the_pointe
 }
 
 #[test]
-fn an_append_deduped_stream_resolves_with_dedup_none_and_keeps_its_write_mode() {
+fn an_append_deduped_stream_resolves_with_the_merge_rule_and_keeps_its_write_mode() {
     let (source, pipeline) = with_cursor(day_cursor());
     let plan = plan_for(
         &source,
@@ -526,11 +526,11 @@ fn an_append_deduped_stream_resolves_with_dedup_none_and_keeps_its_write_mode() 
         destination(DestinationFormat::Parquet, WriteMode::AppendDeduped),
     );
     let pointer = pointer(&plan, "2026-05-01");
-    let resolved = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
-        .unwrap();
+    let mut asked = request("2026-03-01", "2026-03-04", "P1D");
+    asked.dedup = RepairDedup::Merge;
+    let resolved = plan.resolve_repair(&asked, Some(&pointer)).unwrap();
     assert_eq!(resolved.write_mode, WriteMode::AppendDeduped);
-    assert_eq!(resolved.dedup, RepairDedup::None);
+    assert_eq!(resolved.dedup, RepairDedup::Merge);
     assert_eq!(resolved.live_cursor, at("2026-05-01"));
     let appended = day_plan_and_pointer();
     let resolved = appended
@@ -872,6 +872,30 @@ fn rows() -> Vec<Row> {
             },
         },
         Row {
+            name: "append with no --dedup value",
+            code: Code::DedupRequired,
+            build: || {
+                let (plan, pointer) = day_plan_and_pointer();
+                let mut asked = day_request();
+                asked.dedup = RepairDedup::Merge;
+                (plan, pointer, asked)
+            },
+        },
+        Row {
+            name: "append_deduped with replace",
+            code: Code::DedupNotApplicable,
+            build: || {
+                let (source, pipeline) = with_cursor(day_cursor());
+                let plan = plan_for(
+                    &source,
+                    &pipeline,
+                    destination(DestinationFormat::Parquet, WriteMode::AppendDeduped),
+                );
+                let pointer = pointer(&plan, "2026-05-01");
+                (plan, pointer, day_request())
+            },
+        },
+        Row {
             name: "append_deduped with skip_existing",
             code: Code::DedupNotApplicable,
             build: || {
@@ -1077,6 +1101,7 @@ fn every_refusal_code_is_a_registered_diagnostic() {
         Code::DestinationUnsupported,
         Code::DedupRequiresKey,
         Code::DedupNotApplicable,
+        Code::DedupRequired,
         Code::DedupFormatUnsupported,
         Code::NoLiveCursor,
         Code::ToAheadOfCursor,

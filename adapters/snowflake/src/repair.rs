@@ -48,7 +48,7 @@ pub(crate) fn columns_supported(
     cursor_field: &str,
     primary_key: &[Vec<String>],
 ) -> Result<(), &'static str> {
-    if dedup == RepairDedup::None {
+    if dedup == RepairDedup::Replace {
         return match cursor_kind(columns, cursor_field) {
             Some(_) => Ok(()),
             None => Err("RNL-REPAIR-CURSOR-COLUMN-TYPE"),
@@ -271,13 +271,13 @@ mod tests {
         let columns = columns();
         for ok in ["updated_at", "day"] {
             assert_eq!(
-                columns_supported(&columns, RepairDedup::None, ok, &[]),
+                columns_supported(&columns, RepairDedup::Replace, ok, &[]),
                 Ok(())
             );
         }
         for refused in ["id", "note", "tags", "_runnel_loaded_at", "missing"] {
             assert_eq!(
-                columns_supported(&columns, RepairDedup::None, refused, &[]),
+                columns_supported(&columns, RepairDedup::Replace, refused, &[]),
                 Err("RNL-REPAIR-CURSOR-COLUMN-TYPE"),
                 "{refused}"
             );

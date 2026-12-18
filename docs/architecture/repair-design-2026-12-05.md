@@ -7,6 +7,11 @@ protocol, what each failure leaves, which alternatives were rejected, and in whi
 integrity corrections of the commit path (the second pass of the integrity review, the lease-bounded publication
 and the correction of unit 0) are merged, because a repair uses the same files.
 
+> **Update 2026-12-18.** The deduplication value `none` that this note names was renamed `replace` and now replaces the
+> period of a window instead of adding its rows beside the old ones (see
+> [Replacing the period](../reference/repair.md#replacing-the-period)); `append_deduped` takes no value. Where this
+> note says `--dedup none`, read the behaviour of the day it was written.
+
 Each answer names the code it rests on, as `path:line` in the tree the integrity corrections left (merge
 `3880a18b`). Lines in the files that units 1 to 3 change (`pointer.rs`, `archive.rs`, `publish.rs`, `lease.rs`)
 name the function as well, because those lines move.

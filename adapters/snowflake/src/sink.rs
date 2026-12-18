@@ -430,7 +430,7 @@ impl Sink {
         let source_mode = state.descriptor.source_mode;
         let cursor = state.descriptor.cursor_field.clone();
         let table_name = state.target.clone();
-        let keys = if window.dedup == RepairDedup::None {
+        let keys = if window.dedup == RepairDedup::Replace {
             Vec::new()
         } else {
             crate::repair::key_columns(&self.columns, &state.descriptor.primary_key_paths)
@@ -470,7 +470,7 @@ impl Sink {
         counts.rows_written = 0;
         let inserted = if staged == 0 {
             0
-        } else if window.dedup == RepairDedup::None {
+        } else if window.dedup == RepairDedup::Replace {
             staged
         } else {
             let sql = crate::repair::count_inserted_sql(
@@ -495,7 +495,7 @@ impl Sink {
         counts.rows_written = inserted;
         let kept_out = staged.saturating_sub(inserted);
         match window.dedup {
-            RepairDedup::None => {}
+            RepairDedup::Replace | RepairDedup::Merge => {}
             RepairDedup::SkipExisting => counts.rows_skipped_existing += kept_out,
             RepairDedup::WhenChanged => counts.rows_skipped_unchanged += kept_out,
         }
@@ -541,7 +541,7 @@ impl Sink {
         let next_generation = object.generation + 1;
         let swap = (pointer_path.clone(), object.generation, next_bytes);
         let cursor_kind = match window.dedup {
-            RepairDedup::None => Some(
+            RepairDedup::Replace | RepairDedup::Merge => Some(
                 cursor
                     .as_deref()
                     .and_then(|cursor| crate::repair::cursor_kind(&self.columns, cursor))
@@ -556,7 +556,7 @@ impl Sink {
             let mut statements = Vec::new();
             if staged > 0 {
                 match dedup {
-                    RepairDedup::None => {
+                    RepairDedup::Replace | RepairDedup::Merge => {
                         let (Some(cursor), Some(kind)) = (cursor.as_deref(), cursor_kind) else {
                             return Err(CommitError::InvalidPreparedOutput);
                         };

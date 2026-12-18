@@ -163,7 +163,7 @@ fn run_unnoted(
     let repair = loaded.plan.repair().cloned();
     if let Some(repair) = &repair {
         sink = sink.with_repair_commits(config.clone(), &loaded.pipeline_id);
-        if repair.dedup != runnel_core::commit::RepairDedup::None {
+        if repair.dedup.compares_keys() {
             sink = sink.with_required_primary_keys(true);
         }
     } else if loaded.commit_granularity == runnel_core::CommitGranularity::Window {

@@ -513,7 +513,7 @@ fn repair_key_columns(declared: &[Column], keys: &[Vec<String>]) -> Result<Vec<C
 /// Apply one window's staged rows to the output table inside the transaction that also moves the
 /// pointer.
 ///
-/// - `none` replaces the table's rows whose cursor lies in the window with the staged rows.
+/// - `replace` replaces the table's rows whose cursor lies in the window with the staged rows.
 /// - `skip_existing` adds the staged rows whose key the table does not hold.
 /// - `when_changed` replaces the table's rows whose key a staged row repeats with other content,
 ///   then adds the staged rows whose key the table does not hold.
@@ -535,7 +535,7 @@ pub(crate) fn apply_repair_stage(
     let values = stage_expressions(&declared, context)?.join(", ");
     let index_param = duckdb::params![index as i64];
     let inserted = match spec.dedup {
-        RepairDedup::None => {
+        RepairDedup::Replace | RepairDedup::Merge => {
             let cursor = spec.cursor.ok_or("repair_cursor_column_unsupported")?;
             let column = declared
                 .iter()
@@ -610,7 +610,7 @@ pub(crate) fn apply_repair_stage(
     })
 }
 
-/// Whether the table's columns can carry a repair of `dedup`: `none` replaces rows by the cursor
+/// Whether the table's columns can carry a repair of `dedup`: `replace` replaces rows by the cursor
 /// column, which must hold a date or a timestamp, and the other modes compare the primary key, whose
 /// paths must each be a declared column. The refusal is a registered code.
 pub(crate) fn repair_columns_supported(
@@ -620,7 +620,7 @@ pub(crate) fn repair_columns_supported(
     primary_key: &[Vec<String>],
 ) -> Result<(), &'static str> {
     let declared = columns::declared(schema).map_err(|_| "destination_invalid")?;
-    if dedup == runnel_core::commit::RepairDedup::None {
+    if dedup == runnel_core::commit::RepairDedup::Replace {
         return match declared.iter().find(|column| column.name == cursor_field) {
             Some(column)
                 if matches!(

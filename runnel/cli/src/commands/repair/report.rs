@@ -543,7 +543,7 @@ pub(super) struct PlanReport<'a> {
     /// What the documents say of the stream's partitions, for a stream that has some.
     pub partitions: Option<PartitionsReport>,
     pub dedup: &'static str,
-    /// `argument`, `primary_key`, `no_primary_key` or `write_mode_append_deduped`.
+    /// `argument`, `primary_key`, `no_primary_key` or `write_mode_append_deduped`; the value is `merge` for the last.
     pub dedup_basis: &'static str,
     /// The primary key as dotted paths, `None` when the stream declares none.
     pub primary_key: Option<Vec<String>>,
@@ -636,10 +636,10 @@ impl PlanReport<'_> {
     /// Warnings of the plan as `(code, message)`.
     fn warnings(&self) -> Vec<(&'static str, String)> {
         let mut warnings = Vec::new();
-        if self.dedup == "none" {
+        if self.dedup == "replace" {
             warnings.push((
-                "rows_written_again",
-                "every row of the range is written again, including rows already there".to_owned(),
+                "period_replaced",
+                "the rows the source returns for each window replace what the destination holds for that period, so a row the destination held that the source no longer returns for the period is removed; each window is read in full and written before the rows it replaces are removed".to_owned(),
             ));
         }
         warnings.extend(self.count.warnings());

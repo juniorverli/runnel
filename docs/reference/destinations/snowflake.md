@@ -187,7 +187,7 @@ the request is sent.
 `runnel repair` works on the stream's table of this destination when its `write_mode` is `append`. A window is one
 Snowflake transaction in one SQL API request: the pointer row of the pipeline moves by the window's progress, the
 rows of the window replace or join the table's as `--dedup` says, and the stream's staging table is emptied. The
-cursor column must be declared as a date, a `date-time` or a `date-time-local` for `--dedup none`; a primary key
+cursor column must be declared as a date, a `date-time` or a `date-time-local` for `--dedup replace`; a primary key
 of top-level, declared columns is needed for `skip_existing` and `when_changed`. See
 [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental). This path was exercised
 only against a statement-recording fake inside this repository, never against a Snowflake account: the tests

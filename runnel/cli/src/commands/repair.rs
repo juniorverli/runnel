@@ -39,7 +39,7 @@ enum RepairCommand {
 #[derive(Clone, Copy, clap::ValueEnum)]
 #[value(rename_all = "snake_case")]
 pub(crate) enum DedupArg {
-    None,
+    Replace,
     SkipExisting,
     WhenChanged,
 }
@@ -47,7 +47,7 @@ pub(crate) enum DedupArg {
 impl DedupArg {
     fn dedup(self) -> RepairDedup {
         match self {
-            Self::None => RepairDedup::None,
+            Self::Replace => RepairDedup::Replace,
             Self::SkipExisting => RepairDedup::SkipExisting,
             Self::WhenChanged => RepairDedup::WhenChanged,
         }

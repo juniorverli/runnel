@@ -1152,13 +1152,13 @@
           "value_name": "DEDUP",
           "value_type": "string",
           "possible_values": [
-            "none",
+            "replace",
             "skip_existing",
             "when_changed"
           ],
           "required": false,
           "repeatable": false,
-          "help": "Which rows of a window are written [default `skip_existing` with a primary key, else `none`; with write_mode append_deduped only `none`, and the stream's own rule decides]"
+          "help": "Which rows of a window are written [default `skip_existing` with a primary key, else `replace`; an append_deduped stream takes no value, and its own rule decides]"
         },
         {
           "long": "--step",
@@ -1266,13 +1266,13 @@
           "value_name": "DEDUP",
           "value_type": "string",
           "possible_values": [
-            "none",
+            "replace",
             "skip_existing",
             "when_changed"
           ],
-          "required": true,
+          "required": false,
           "repeatable": false,
-          "help": "Which rows of a window are written; with write_mode append_deduped only `none`, and the stream's own rule decides"
+          "help": "Which rows of a window are written [default `skip_existing` with a primary key, else `replace`; an append_deduped stream takes no value, and its own rule decides]"
         },
         {
           "long": "--step",

@@ -49,7 +49,7 @@ with DAG(
         "stream": Param("items", type="string"),
         "from_instant": Param("2025-10-01T00:00:00Z", type="string"),
         "to_instant": Param("2026-01-01T00:00:00Z", type="string"),
-        "dedup": Param("skip_existing", enum=["none", "skip_existing", "when_changed"]),
+        "dedup": Param("skip_existing", enum=["replace", "skip_existing", "when_changed"]),
         "step": Param("P1D", type="string"),
     },
     default_args={

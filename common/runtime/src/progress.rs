@@ -421,6 +421,14 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         Ok(merged)
     }
 
+    fn repair_rewrite_rows(
+        &mut self,
+        stream_index: usize,
+        rows: &[serde_json::Value],
+    ) -> Result<Vec<runnel_core::commit::ObjectRef>, ExecutionError> {
+        self.inner.repair_rewrite_rows(stream_index, rows)
+    }
+
     fn commit_repair_window(
         &mut self,
         stream_index: usize,

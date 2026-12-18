@@ -21,6 +21,14 @@ fn feature_metrics_export_bounded_values() {
     streaming_commit(6, Duration::from_secs(2), Duration::from_secs(4));
     streaming_reconnect();
     repair_commit(2, 19);
+    // A replacing repair removed 5 rows and deleted 2 objects, and failed twice at a step and once
+    // at a word outside the closed set, which counts nothing.
+    repair_rows_removed(5);
+    repair_objects_deleted(2);
+    repair_replace_failure("commit");
+    repair_replace_failure("delete");
+    repair_replace_failure("a row value");
+    repair_replace_kept();
     // Two partitions read, one with no live cursor: counted by outcome. A word outside the closed
     // set (a partition's own value, say) counts nothing.
     repair_partition("read");
@@ -69,6 +77,10 @@ fn feature_metrics_export_bounded_values() {
         ("runnel.streaming.reconnects", 1, 1),
         ("runnel.repair.windows", 2, 1),
         ("runnel.repair.rows", 19, 1),
+        ("runnel.repair.rows_removed", 5, 1),
+        ("runnel.repair.objects_deleted", 2, 1),
+        ("runnel.repair.replace.failures", 2, 2),
+        ("runnel.repair.replace.kept", 1, 1),
         ("runnel.repair.partitions", 3, 2),
         ("runnel.quality.checks", 4, 4),
         ("runnel.schema.drift", 2, 2),

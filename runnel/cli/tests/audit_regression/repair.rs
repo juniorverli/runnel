@@ -54,7 +54,7 @@ const JANUARY: [&str; 8] = [
     "--to",
     "2026-02-01",
     "--dedup",
-    "none",
+    "replace",
 ];
 
 fn run_january(scenario: &Scenario, extra: &[&str]) -> Outcome {
@@ -88,7 +88,14 @@ fn a_repair_fills_the_range_behind_the_live_cursor_and_moves_nothing_else() {
     let plan = repair(
         &scenario,
         "plan",
-        &["--stream", "items", "--to", "2026-02-01", "--dedup", "none"],
+        &[
+            "--stream",
+            "items",
+            "--to",
+            "2026-02-01",
+            "--dedup",
+            "replace",
+        ],
     );
     assert_eq!(plan.exit, Some(0), "{plan:?}");
     let plan = plan.json();
@@ -231,7 +238,7 @@ fn a_repair_stopped_by_the_window_limit_continues_where_it_ended() {
             "--to",
             "2026-01-25",
             "--dedup",
-            "none",
+            "replace",
             "--step",
             "P5D",
         ],
@@ -281,13 +288,13 @@ fn the_plan_refuses_what_the_run_would_refuse_before_it_asks_the_source_for_anyt
                 "--to",
                 "2026-02-01",
                 "--dedup",
-                "none",
+                "replace",
                 "--low-ratio=-1",
             ],
             "low_ratio_invalid",
         ),
         (
-            &["--stream", "nope", "--dedup", "none"],
+            &["--stream", "nope", "--dedup", "replace"],
             "RNL-REPAIR-STREAM-NOT-SELECTED",
         ),
         (
@@ -299,7 +306,7 @@ fn the_plan_refuses_what_the_run_would_refuse_before_it_asks_the_source_for_anyt
                 "--to",
                 "2026-01-01",
                 "--dedup",
-                "none",
+                "replace",
             ],
             "RNL-REPAIR-WINDOW-INVALID",
         ),
@@ -312,7 +319,7 @@ fn the_plan_refuses_what_the_run_would_refuse_before_it_asks_the_source_for_anyt
                 "--to",
                 "2026-02-01",
                 "--dedup",
-                "none",
+                "replace",
             ],
             "RNL-REPAIR-WINDOW-UNALIGNED",
         ),
@@ -323,14 +330,21 @@ fn the_plan_refuses_what_the_run_would_refuse_before_it_asks_the_source_for_anyt
                 "--to",
                 "2026-02-01",
                 "--dedup",
-                "none",
+                "replace",
                 "--step",
                 "P11D",
             ],
             "RNL-REPAIR-STEP-INVALID",
         ),
         (
-            &["--stream", "items", "--to", "2099-01-01", "--dedup", "none"],
+            &[
+                "--stream",
+                "items",
+                "--to",
+                "2099-01-01",
+                "--dedup",
+                "replace",
+            ],
             "RNL-REPAIR-TO-AHEAD-OF-CURSOR",
         ),
         (
@@ -342,7 +356,7 @@ fn the_plan_refuses_what_the_run_would_refuse_before_it_asks_the_source_for_anyt
                 "--to",
                 "2026-02-01",
                 "--dedup",
-                "none",
+                "replace",
             ],
             "RNL-REPAIR-BEFORE-START-DATE",
         ),
@@ -364,7 +378,7 @@ fn the_plan_refuses_what_the_run_would_refuse_before_it_asks_the_source_for_anyt
             "--to",
             "2026-02-01",
             "--dedup",
-            "none",
+            "replace",
             "--allow-before-start-date",
         ],
     );
@@ -380,7 +394,11 @@ fn the_plan_refuses_what_the_run_would_refuse_before_it_asks_the_source_for_anyt
 #[test]
 fn a_pipeline_that_never_ran_has_no_cursor_to_repair_behind() {
     let scenario = scenario("repair-never-ran", Backend::Local);
-    let plan = repair(&scenario, "plan", &["--stream", "items", "--dedup", "none"]);
+    let plan = repair(
+        &scenario,
+        "plan",
+        &["--stream", "items", "--dedup", "replace"],
+    );
     assert_eq!(plan.exit, Some(2), "{plan:?}");
     // The directory does not exist yet, so there is no commit pointer to read.
     assert_eq!(refusal(&plan), "pipeline_not_found", "{plan:?}");
@@ -450,7 +468,7 @@ fn the_commands_are_explicit_and_have_no_default_path() {
     for args in [
         &["repair"][..],
         &["repair", "--pipeline", "pipeline.yaml"][..],
-        // `run` takes every argument; none is resolved for it.
+        // `run` takes the range and the step; only a left-out `--dedup` is resolved for it.
         &[
             "repair",
             "run",
@@ -471,7 +489,7 @@ fn the_commands_are_explicit_and_have_no_default_path() {
             "--to",
             "2026-02-01",
             "--dedup",
-            "none",
+            "replace",
         ][..],
         &["repair", "run", "--dry-run", "--pipeline", "pipeline.yaml"][..],
         &["repair", "abandon", "--pipeline", "pipeline.yaml"][..],
@@ -932,7 +950,7 @@ fn repair_reads_a_view_that_mixes_the_schema_it_was_written_under_and_the_one_it
         args.extend(extra);
         args
     };
-    let counts = repair(&scenario, "plan", &with("none", &["--count", "data"]));
+    let counts = repair(&scenario, "plan", &with("replace", &["--count", "data"]));
     assert_eq!(counts.exit, Some(0), "{counts:?}");
     let counts = counts.json();
     assert_eq!(counts["count"]["basis"], "data", "{counts}");

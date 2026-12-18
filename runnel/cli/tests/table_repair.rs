@@ -21,7 +21,7 @@
 //! Every backend runs the same scenario:
 //! 1. A live run seeds six days of two rows each and sets the live cursor.
 //! 2. `repair plan --count metadata` counts the rows per day in the table, with no request.
-//! 3. A repair of the middle day with `--dedup none` replaces that day only: a row the source no
+//! 3. A repair of the middle day with `--dedup replace` replaces that day only: a row the source no
 //!    longer has goes, a changed row changes, a new row arrives, and the other days stay.
 //! 4. The same repair again changes nothing.
 //! 5. A repair whose second window fails at the source keeps the first window; running it again
@@ -522,6 +522,17 @@ output:
         ])
     }
 
+    /// The arguments of a repair of an `append_deduped` stream, which takes no `--dedup`.
+    fn repair_args_without_dedup<'a>(verb: &'a str, from: &'a str, to: &'a str) -> Vec<&'a str> {
+        let mut args = Self::repair_args(verb, from, to, "replace");
+        let at = args
+            .iter()
+            .position(|arg| *arg == "--dedup")
+            .expect("the dedup flag");
+        args.drain(at..=at + 1);
+        args
+    }
+
     fn repair_args<'a>(verb: &'a str, from: &'a str, to: &'a str, dedup: &'a str) -> Vec<&'a str> {
         vec![
             "repair",
@@ -614,7 +625,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-03",
         "2026-02-04",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: repair: {repair} {err}");
     assert_eq!(
@@ -654,7 +665,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-03",
         "2026-02-04",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: repeated repair: {again} {err}");
     assert_eq!(db.rows(), rows, "{label}: a repeated repair converges");
@@ -667,7 +678,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_ne!(code, Some(0), "{label}: the second window fails: {failed}");
     let partial = db.rows();
@@ -687,7 +698,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: resumed repair: {resumed} {err}");
     assert_eq!(resumed["repair_status"], "complete", "{label}: {resumed}");
@@ -709,7 +720,7 @@ fn run_scenario(db: &mut dyn Db) {
             "run",
             "2026-02-01",
             "2026-02-02",
-            "none",
+            "replace",
         ))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -793,7 +804,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-05",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: empty window: {empty} {err}");
     assert_eq!(
@@ -821,7 +832,7 @@ fn listed(ws: &Workspace) -> Value {
 fn rerun_after_kill(ws: &Workspace, label: &str, from: &str, to: &str) -> Value {
     let started = Instant::now();
     loop {
-        let (code, out, err) = ws.exec(&Workspace::repair_args("run", from, to, "none"));
+        let (code, out, err) = ws.exec(&Workspace::repair_args("run", from, to, "replace"));
         if code == Some(0) {
             return out;
         }
@@ -838,10 +849,10 @@ fn rerun_after_kill(ws: &Workspace, label: &str, from: &str, to: &str) -> Value 
     }
 }
 
-/// Spawn a repair of `from..to` with `--dedup none`.
+/// Spawn a repair of `from..to` with `--dedup replace`.
 fn spawn_repair(ws: &Workspace, from: &str, to: &str) -> std::process::Child {
     ws.command()
-        .args(Workspace::repair_args("run", from, to, "none"))
+        .args(Workspace::repair_args("run", from, to, "replace"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -869,7 +880,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_ne!(code, Some(0), "{label}: the second window fails: {failed}");
     let open = listed(&ws);
@@ -904,7 +915,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
     assert_eq!(
         by_day(&after_abandon, 5),
         by_day(&seeded, 5),
-        "{label}: the window that never ran is untouched"
+        "{label}: the window whose source failed is untouched: its period is not emptied"
     );
     assert_eq!(pointer_of(db)["cursor_states"], cursor_before, "{label}");
     *api.state.fail_from.lock().unwrap() = None;
@@ -912,7 +923,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_eq!(
         code,
@@ -957,7 +968,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-01",
         "2026-02-02",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: converging re-run: {err}");
     assert_eq!(db.rows(), after_b, "{label}: the re-run converged");
@@ -1032,7 +1043,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
                 "{label} ({case}): day {other} was not touched"
             );
         }
-        let (code, _, err) = ws.exec(&Workspace::repair_args("run", &from, &to, "none"));
+        let (code, _, err) = ws.exec(&Workspace::repair_args("run", &from, &to, "replace"));
         assert_eq!(code, Some(0), "{label} ({case}): converging re-run: {err}");
         assert_eq!(db.rows(), after, "{label} ({case}): the re-run converged");
         assert_eq!(
@@ -1709,7 +1720,7 @@ fn run_bounds_scenario(db: &mut dyn Db) {
     // February 3, which the range excludes after noon, and keep the old February 4 rows.
     let (from, to) = ("2026-02-03T12:00:00Z", "2026-02-04T12:00:00Z");
     for verb in ["plan", "run"] {
-        let result = ws.exec(&Workspace::repair_args(verb, from, to, "none"));
+        let result = ws.exec(&Workspace::repair_args(verb, from, to, "replace"));
         assert_eq!(result.0, Some(2), "{verb} refuses: {}", printed(&result));
         let text = printed(&result);
         assert!(
@@ -1735,7 +1746,7 @@ fn run_bounds_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04T00:00:00Z",
         "2026-02-05T00:00:00Z",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "midnight bounds: {done} {err}");
     let rows = db.rows();
@@ -1770,7 +1781,7 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
         "run",
         "2026-02-03",
         "2026-02-04",
-        "none",
+        "replace",
     ));
     assert_eq!(ok.0, Some(0), "an acceptable window: {}", printed(&ok));
     assert_eq!(ok.1["repair_status"], "complete", "{}", printed(&ok));
@@ -1783,7 +1794,7 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
         "run",
         "2026-02-04",
         "2026-02-05",
-        "none",
+        "replace",
     ));
     assert_ne!(failed.0, Some(0), "the check fails: {}", printed(&failed));
     assert!(
@@ -1815,7 +1826,7 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
         "run",
         "2026-02-04",
         "2026-02-05",
-        "none",
+        "replace",
     ));
     assert_eq!(resumed.0, Some(0), "{}", printed(&resumed));
     assert_eq!(by_day(&db.rows(), 4), pairs(&[(41, "v3")]));
@@ -1871,7 +1882,7 @@ fn duckdb_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
         "plan",
         "2026-02-01",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(2), "{refused} {err}");
     assert!(err.contains("RNL-REPAIR-CURSOR-COLUMN-TYPE"), "{err}");
@@ -1912,13 +1923,13 @@ fn duckdb_repair_of_an_append_deduped_stream_merges_each_window_by_the_streams_o
         "--json",
     ]);
     assert_eq!(code, Some(0), "plan: {plan} {err}");
-    assert_eq!(plan["dedup"]["value"], "none", "{plan}");
+    assert_eq!(plan["dedup"]["value"], "merge", "{plan}");
     assert_eq!(
         plan["dedup"]["basis"], "write_mode_append_deduped",
         "{plan}"
     );
 
-    // A row filter of the append write mode does not apply: it is refused and nothing changes.
+    // A row filter does not apply to this write mode: it is refused and nothing changes.
     for dedup in ["skip_existing", "when_changed"] {
         let refused = ws.exec(&Workspace::repair_args(
             "run",
@@ -1939,11 +1950,10 @@ fn duckdb_repair_of_an_append_deduped_stream_merges_each_window_by_the_streams_o
     // the changed key (the same cursor, extracted later), adds the new one, and leaves the key the
     // window does not hold; the other days stay as they were.
     api.set_day(3, &[(31, "v2"), (33, "v1")]);
-    let repaired = ws.exec(&Workspace::repair_args(
+    let repaired = ws.exec(&Workspace::repair_args_without_dedup(
         "run",
         "2026-02-03",
         "2026-02-04",
-        "none",
     ));
     assert_eq!(repaired.0, Some(0), "{}", printed(&repaired));
     assert_eq!(
@@ -1968,11 +1978,10 @@ fn duckdb_repair_of_an_append_deduped_stream_merges_each_window_by_the_streams_o
     );
 
     // The same repair again changes nothing.
-    let again = ws.exec(&Workspace::repair_args(
+    let again = ws.exec(&Workspace::repair_args_without_dedup(
         "run",
         "2026-02-03",
         "2026-02-04",
-        "none",
     ));
     assert_eq!(again.0, Some(0), "{}", printed(&again));
     assert_eq!(db.rows(), rows, "a repeated repair converges");

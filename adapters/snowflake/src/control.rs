@@ -226,7 +226,7 @@ impl Config {
         }
     }
 
-    /// Whether the table's columns can carry a repair of `dedup`: `none` replaces rows by the cursor
+    /// Whether the table's columns can carry a repair of `dedup`: `replace` replaces rows by the cursor
     /// column, which must be declared as a date or a timestamp, and the other modes compare the
     /// primary key, whose paths must each be a declared column that is not semi-structured. The
     /// refusal is a registered code.

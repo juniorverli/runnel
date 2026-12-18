@@ -283,7 +283,7 @@ command, and a missing subcommand is an error (exit 64):
 
 `runnel repair` works for every incremental stream with a datetime cursor: a child, a stream with a partition router, a stream whose partitions share one cursor and an asynchronous job stream included (see [Streams with partitions](repair.md#streams-with-partitions)). `--client-side-range` is for an API that takes no window start or end: each partition is read to the present in one window and only the rows of the range are kept. Incrementing and sync-token cursors, full refresh, `files` blocks and sources that are not APIs are refused with `RNL-REPAIR-CURSOR-UNSUPPORTED` or `RNL-REPAIR-STREAM-UNSUPPORTED`.
 
-On a stream with `write_mode: append_deduped`, `--dedup` takes `none` only (the stream's own rule decides which rows win) and `plan` fills it in; `skip_existing` and `when_changed` are refused with `RNL-REPAIR-DEDUP-NOT-APPLICABLE`.
+`--dedup` takes `replace`, `skip_existing` or `when_changed` on a stream with `write_mode: append`, and defaults to `skip_existing` with a primary key and `replace` without. On a stream with `write_mode: append_deduped` it takes no value: the stream's own rule decides which rows win, `plan` reports `merge` and leaves `--dedup` out of `run_arguments`, and any value is refused with `RNL-REPAIR-DEDUP-NOT-APPLICABLE`. See [Replacing the period](repair.md#replacing-the-period).
 
 ## Record and replay a source's HTTP exchanges
 

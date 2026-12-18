@@ -255,7 +255,7 @@ impl PostgresRecordSink {
             return Err("checkpoint_unsupported");
         }
         let merges = write_mode == WriteMode::AppendDeduped;
-        let key_columns = if window.dedup == RepairDedup::None && !merges {
+        let key_columns = if window.dedup == RepairDedup::Replace && !merges {
             Vec::new()
         } else {
             state
@@ -322,7 +322,7 @@ impl PostgresRecordSink {
                 // The stream's own rule, the live run's statement: one row per key, the version
                 // with the greatest cursor value, and on a tie the row extracted last. Rows of
                 // keys the window does not hold stay as they are.
-                RepairDedup::None if merges => {
+                RepairDedup::Replace | RepairDedup::Merge if merges => {
                     let ranked = match cursor.as_deref() {
                         Some(field) => {
                             runnel_core::dedup::declared_cursor(&config.schema, field)
@@ -336,7 +336,7 @@ impl PostgresRecordSink {
                         &upsert_winners_sql(&target, index, &self.columns, &key_columns, ranked),
                     )?
                 }
-                RepairDedup::None => {
+                RepairDedup::Replace | RepairDedup::Merge => {
                     let cursor = cursor
                         .as_deref()
                         .ok_or("repair_cursor_column_unsupported")?;
@@ -371,7 +371,7 @@ impl PostgresRecordSink {
             counts.rows_written = inserted;
             let kept_out = staged.saturating_sub(inserted);
             match window.dedup {
-                RepairDedup::None => {}
+                RepairDedup::Replace | RepairDedup::Merge => {}
                 RepairDedup::SkipExisting => counts.rows_skipped_existing += kept_out,
                 RepairDedup::WhenChanged => counts.rows_skipped_unchanged += kept_out,
             }

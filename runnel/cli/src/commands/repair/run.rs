@@ -7,7 +7,8 @@
 use std::process::ExitCode;
 
 use runnel_core::commit::{
-    RepairStatus, RunFailure, read_pointer_snapshot, stream_label, wait_for_yield_satisfied,
+    RepairDedup, RepairStatus, RunFailure, read_pointer_snapshot, stream_label,
+    wait_for_yield_satisfied,
 };
 use runnel_core::destinations::RunInvocation;
 use runnel_core::execution::{
@@ -44,9 +45,9 @@ pub(crate) struct RunArgs {
     /// Instant the range ends before, excluded.
     #[arg(long)]
     to: String,
-    /// Which rows of a window are written; with write_mode append_deduped only `none`, and the stream's own rule decides.
+    /// Which rows of a window are written [default `skip_existing` with a primary key, else `replace`; an append_deduped stream takes no value, and its own rule decides]
     #[arg(long, value_enum)]
-    dedup: DedupArg,
+    dedup: Option<DedupArg>,
     /// Length of one window, an ISO 8601 duration; it may change between runs of one repair.
     #[arg(long)]
     step: String,
@@ -163,16 +164,34 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
             },
             None => None,
         };
+        let now = runnel_core::execution::Clock::now(&clock);
+        // A flag that is left out takes the value `plan` would print: the stream's own rule for an
+        // `append_deduped` stream, else by its primary key.
+        let dedup = args.dedup.map_or_else(
+            || {
+                loaded
+                    .plan
+                    .repair_defaults(&args.stream, now, pointer.as_ref())
+                    .map_or(RepairDedup::Merge, |defaults| {
+                        super::shared::default_dedup(
+                            defaults.write_mode,
+                            defaults.primary_key.is_empty(),
+                        )
+                        .0
+                    })
+            },
+            DedupArg::dedup,
+        );
         let request = RepairRequest {
             pipeline_id: &loaded.pipeline_id,
             stream: &args.stream,
             from: &args.from,
             to: &args.to,
             step: &args.step,
-            dedup: args.dedup.dedup(),
+            dedup,
             allow_before_start_date: args.allow_before_start_date,
             destination_supported: supported,
-            now: runnel_core::execution::Clock::now(&clock),
+            now,
         };
         let options = RepairOptions {
             client_side_range: args.client_side_range,

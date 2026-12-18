@@ -211,6 +211,14 @@ impl RecordSink for NativeMetadataSink<'_> {
         self.sink.merge_repair_window(stream_index, input, progress)
     }
 
+    fn repair_rewrite_rows(
+        &mut self,
+        stream_index: usize,
+        rows: &[Value],
+    ) -> Result<Vec<crate::commit::ObjectRef>> {
+        self.sink.repair_rewrite_rows(stream_index, rows)
+    }
+
     fn commit_repair_window(
         &mut self,
         stream_index: usize,
