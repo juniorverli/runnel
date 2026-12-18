@@ -188,7 +188,9 @@ impl ExecutionPlan {
                         store,
                         pipeline_id,
                         identity,
-                        self.scope_tuning_predecessors.get(&index),
+                        self.scope_tuning_predecessors
+                            .get(&index)
+                            .map_or(&[][..], Vec::as_slice),
                         timeout,
                         |store, identity| {
                             crate::commit::preflight_full_refresh(
@@ -224,7 +226,9 @@ impl ExecutionPlan {
                         store,
                         pipeline_id,
                         identity,
-                        self.scope_tuning_predecessors.get(&index),
+                        self.scope_tuning_predecessors
+                            .get(&index)
+                            .map_or(&[][..], Vec::as_slice),
                         timeout,
                         |store, identity| {
                             crate::commit::preflight_incremental(

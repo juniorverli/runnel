@@ -70,7 +70,7 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
     record_plan
         .bind_partition_composition(&source, &pipeline, false)
         .unwrap();
-    // Parent routing and scope-bound values bind the stream's resolved definition and used config (policy v3).
+    // Parent routing and scope-bound values bind the partitions and the config its transformations read (policy v4).
     let (mut source, mut pipeline) = super::super::tests::documents();
     let mut parent = source["streams"][0].clone();
     parent["name"] = json!("parents");
@@ -109,8 +109,18 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
     );
     assert_eq!(
         composition(&scope_plan)["policy"],
-        "partition-scope-composition-v3"
+        "partition-scope-composition-v4"
     );
+    // A view committed in the forms 0.1.5 and earlier wrote continues once: each plan names them.
+    for plan in [&record_plan, &scope_plan] {
+        let predecessors = &plan.scope_tuning_predecessors[&0];
+        assert!(!predecessors.is_empty());
+        assert!(
+            predecessors
+                .iter()
+                .all(|p| *p != *plan.output_identity_of(0).unwrap())
+        );
+    }
     let got = [declarations(&record_plan), declarations(&scope_plan)];
     // re-record after the Gate: both digests hash the transformation declarations and the
     // stream's resolved definition, which carry the component names. Those were renamed to Runnel's

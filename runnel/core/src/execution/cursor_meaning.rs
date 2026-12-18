@@ -42,14 +42,16 @@ use serde_json::{Value, json};
 /// The version of the document, so a later change of its shape can be told from an edit.
 const VERSION: u32 = 1;
 
-fn router(partition: &Partition, stream_keys: &[String]) -> Value {
+/// One router as a document. `with_values` adds what the output of a partition depends on and a
+/// stored cursor does not: the values of a list and the fields a parent copies into the slice.
+fn router(partition: &Partition, stream_keys: &[String], with_values: bool) -> Value {
     let parents = |indices: Vec<usize>| -> Vec<&str> {
         indices
             .into_iter()
             .filter_map(|index| stream_keys.get(index).map(String::as_str))
             .collect()
     };
-    match partition {
+    let mut document = match partition {
         Partition::List { field, .. } => json!({"router": "list", "field": field}),
         Partition::Parent {
             key,
@@ -78,7 +80,17 @@ fn router(partition: &Partition, stream_keys: &[String]) -> Value {
             "deduplicate": deduplicate,
         }),
         Partition::Product(_) => Value::Null,
+    };
+    if with_values {
+        match partition {
+            Partition::List { values, .. } => document["values"] = json!(values),
+            Partition::Parent { extras, .. } | Partition::ParentGrouped { extras, .. } => {
+                document["extra_fields"] = json!(extras);
+            }
+            Partition::Product(_) => {}
+        }
     }
+    document
 }
 
 fn meaning_of(stream: &Stream, stream_key: &str, stream_keys: &[String]) -> Value {
@@ -86,7 +98,7 @@ fn meaning_of(stream: &Stream, stream_key: &str, stream_keys: &[String]) -> Valu
         partition
             .routers()
             .into_iter()
-            .map(|single| router(single, stream_keys))
+            .map(|single| router(single, stream_keys, false))
             .collect::<Vec<_>>()
     });
     let cursor = stream.cursor.as_ref().map(|cursor| {
@@ -171,6 +183,27 @@ impl ExecutionPlan {
             identity_change::note_changed(stream_key, stored, current);
         }
         Ok(())
+    }
+
+    /// What gives the partitions of the stream at `index` their meaning for what is written: the
+    /// partition routers (field, key, parent streams, `group_size`, `deduplicate`, the values of a
+    /// list, the fields a parent copies into the slice) and the cursor scope. The output identity
+    /// of a partition-scoped composition hashes this, and nothing else of the definition: not
+    /// authentication, requests, pagination or retries.
+    pub(super) fn partition_scope_of(&self, index: usize) -> Value {
+        let stream = &self.streams[index];
+        let routers = stream.partition.as_ref().map(|partition| {
+            partition
+                .routers()
+                .into_iter()
+                .map(|single| router(single, &self.available_stream_keys, true))
+                .collect::<Vec<_>>()
+        });
+        let scope = match stream.cursor.as_ref() {
+            Some(cursor) if cursor.global => "stream",
+            _ => "partition",
+        };
+        json!({"routers": routers, "scope": scope})
     }
 
     /// Whether the stored cursor value of the stream at `index` reads under the current cursor:

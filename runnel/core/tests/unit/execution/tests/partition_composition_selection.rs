@@ -96,7 +96,7 @@ fn partitioned_output_checks_both_branches_only_when_the_delegate_is_selected() 
 }
 
 #[test]
-fn scoped_composition_binds_parent_routing_config_and_immutable_versions() {
+fn scoped_composition_binds_the_partitions_and_what_its_transformations_read() {
     let (mut source, mut pipeline) = documents();
     let parent = stream("parents");
     source["streams"][0]["reader"]["partition_by"] = json!({
@@ -141,14 +141,30 @@ fn scoped_composition_binds_parent_routing_config_and_immutable_versions() {
     let mut unchanged = pipeline.clone();
     unchanged["config"]["unused"] = json!("still-ignored");
     assert_eq!(original, bind(&source, &unchanged, false).unwrap());
+    // Authentication and request settings are not in the identity: a changed config value or
+    // secret version they read keeps the partition outputs, and a mutable version is admitted.
     let mut changed = pipeline.clone();
     changed["config"]["account"] = json!("two");
-    assert_ne!(original, bind(&source, &changed, false).unwrap());
+    assert_eq!(original, bind(&source, &changed, false).unwrap());
     changed = pipeline.clone();
     changed["secrets"]["token"] = json!("projects/p/secrets/s/versions/2");
-    assert_ne!(original, bind(&source, &changed, false).unwrap());
+    assert_eq!(original, bind(&source, &changed, false).unwrap());
     changed["secrets"]["token"] = json!("projects/p/secrets/s/versions/latest");
-    assert!(bind(&source, &changed, false).is_err());
+    assert_eq!(original, bind(&source, &changed, false).unwrap());
+    // Nor are authentication and paging in the definition.
+    let mut edited = source.clone();
+    edited["streams"][0]["reader"]["request"]["request_auth"] =
+        json!({"type":"BearerAuth","api_token":"{{ config['token'] }}"});
+    edited["streams"][0]["reader"]["paging_rule"] = paginator("PageNumberPaging");
+    assert_eq!(original, bind(&edited, &pipeline, false).unwrap());
+    // A config value or secret reference that a transformation reads does bind it.
+    let mut reading = source.clone();
+    reading["streams"][0]["transformations"][0]["fields"][1]["value"] =
+        json!("{{ config['account'] }}");
+    let read_original = bind(&reading, &pipeline, false).unwrap();
+    let mut read_changed = pipeline.clone();
+    read_changed["config"]["account"] = json!("two");
+    assert_ne!(read_original, bind(&reading, &read_changed, false).unwrap());
     assert!(bind(&source, &pipeline, true).is_err());
     let mut changed_source = source.clone();
     changed_source["streams"][0]["reader"]["partition_by"]["parent_links"][0]["extra_fields"] =

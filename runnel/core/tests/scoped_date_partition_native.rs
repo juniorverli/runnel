@@ -1,7 +1,8 @@
 //! A stream of a Runnel manifest under a date-partitioned object destination: a record filter
 //! that reads only the record, and window fields written from the request interval, leave the
-//! stream partitionable. The window fields bind the stream's output to the config and to pinned
-//! secrets, as `scoped_date_partition.rs` shows for streams that read a parent.
+//! stream partitionable. Their output identity holds the composition and the partitions, not
+//! authentication or request settings, as `scoped_date_partition.rs` shows for streams that read a
+//! parent.
 #[path = "../../../dev/test-fixtures/src/pipeline.rs"]
 mod fixture_pipeline;
 
@@ -14,8 +15,7 @@ use serde_json::{Value, json};
 const PLAIN: &str = "orders";
 const PINNED: &str = "projects/12345/secrets/example-api-key/versions/1";
 const MUTABLE: &str = "projects/12345/secrets/example-api-key/versions/latest";
-const COMPOSITION_POLICY: &str = "partition-scope-composition-v3";
-const INVALID_DATE_PARTITIONING: &str = "RNL-DESTINATION-DATE-PARTITIONING-INVALID";
+const COMPOSITION_POLICY: &str = "partition-scope-composition-v4";
 
 fn source_manifest() -> Value {
     json!({
@@ -107,10 +107,6 @@ fn identity(loaded: &ValidatedConfiguration, name: &str) -> OutputIdentity {
     loaded.plan.output_identity_of(index).unwrap().clone()
 }
 
-fn codes(failure: &ValidationFailure) -> Vec<String> {
-    failure.0.iter().map(|d| d.code.to_string()).collect()
-}
-
 #[test]
 fn record_string_filters_and_window_fields_are_partitionable() {
     common::register_objects();
@@ -132,11 +128,14 @@ fn record_string_filters_and_window_fields_are_partitionable() {
         COMPOSITION_POLICY
     );
     let original = identity(&loaded, PLAIN);
+    // The account only reaches a request header, and the secret only authentication.
     project.pipeline["config"]["account"] = json!("two");
-    assert_ne!(identity(&project.load().unwrap(), PLAIN), original);
+    assert_eq!(identity(&project.load().unwrap(), PLAIN), original);
     project.pipeline["secrets"]["api_key"] = json!(MUTABLE);
-    assert_eq!(
-        codes(&project.load().err().unwrap()),
-        [INVALID_DATE_PARTITIONING]
-    );
+    assert_eq!(identity(&project.load().unwrap(), PLAIN), original);
+    // The composition itself is in it.
+    project.source["streams"][0]["transformations"] = json!({"add_fields": {
+        "window_start": "{{ stream_interval.start_time }}"
+    }});
+    assert_ne!(identity(&project.load().unwrap(), PLAIN), original);
 }

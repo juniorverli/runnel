@@ -257,3 +257,88 @@ fn tuning_transition_preserves_the_view_only_in_the_proven_direction() {
     assert!(!evolution_allowed(&mut store, "conn", &new, &old, T).unwrap());
     assert!(!evolution_allowed(&mut store, "conn", &different, &new, T).unwrap());
 }
+
+#[test]
+fn a_view_written_in_an_earlier_form_continues_once_through_the_predecessors() {
+    let mut store = MemoryStore::default();
+    let base = mapper(json!({"id":{"type":"integer"}}));
+    let composed = |policy: &str, digest: &str| {
+        base.clone()
+            .with_partition_composition(&json!({"policy": policy, "declarations_sha256": digest}))
+            .unwrap()
+    };
+    let earlier = recorded(
+        &mut store,
+        &composed("partition-scope-composition-v3", "earlier"),
+    );
+    let other = recorded(
+        &mut store,
+        &composed("partition-scope-composition-v3", "other"),
+    );
+    let current = recorded(
+        &mut store,
+        &composed("partition-scope-composition-v4", "current"),
+    );
+    let unrelated = recorded(
+        &mut store,
+        &composed("partition-scope-composition-v4", "unrelated"),
+    );
+    let accepted = std::cell::Cell::new(false);
+    // The committed view holds `earlier`; every other identity is refused until it moved.
+    let preflight = |_: &mut MemoryStore, identity: &OutputIdentity| {
+        if *identity == earlier {
+            accepted.set(true);
+            Ok("earlier")
+        } else if accepted.get() && *identity == current {
+            Ok("current")
+        } else {
+            Err(CommitError::AppendIdentityMismatch)
+        }
+    };
+    // Without a matching predecessor the refusal stands, and nothing is recorded.
+    assert_eq!(
+        preflight_with_scope_tuning(
+            &mut store,
+            "conn",
+            &unrelated,
+            &[other.clone()],
+            T,
+            preflight
+        ),
+        Err(CommitError::AppendIdentityMismatch)
+    );
+    assert!(!evolution_allowed(&mut store, "conn", &earlier, &unrelated, T).unwrap());
+    // With the earlier form among them, the run continues, and the transition is recorded once.
+    assert_eq!(
+        preflight_with_scope_tuning(
+            &mut store,
+            "conn",
+            &current,
+            &[other.clone(), earlier.clone()],
+            T,
+            preflight
+        ),
+        Ok("current")
+    );
+    assert!(evolution_allowed(&mut store, "conn", &earlier, &current, T).unwrap());
+    assert!(!evolution_allowed(&mut store, "conn", &other, &current, T).unwrap());
+    assert!(!evolution_allowed(&mut store, "conn", &current, &earlier, T).unwrap());
+}
+
+#[test]
+fn a_record_composition_of_an_earlier_form_may_join_the_transition_too() {
+    let mut store = MemoryStore::default();
+    let base = mapper(json!({"id":{"type":"integer"}}));
+    let composed = |digest: &str| {
+        base.clone()
+            .with_partition_composition(&json!({
+                "policy": "partition-record-composition-v1",
+                "declarations_sha256": digest
+            }))
+            .unwrap()
+    };
+    let earlier = recorded(&mut store, &composed("earlier"));
+    let current = recorded(&mut store, &composed("current"));
+    record_scope_tuning_transition(&mut store, "conn", &earlier, &current, T).unwrap();
+    assert!(evolution_allowed(&mut store, "conn", &earlier, &current, T).unwrap());
+}
