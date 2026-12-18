@@ -197,7 +197,9 @@ impl ExecutionPlan {
         let stored = checkpoint.identity.clone();
         if !kind_changed {
             if stored.cursor_definition_sha256 == current.cursor_definition_sha256 {
-                if stored.manifest_sha256 != current.manifest_sha256 {
+                if stored.manifest_sha256 != current.manifest_sha256
+                    || stored.manifest_version != current.manifest_version
+                {
                     identity_change::note_changed(stream_key, &stored, current);
                 }
                 return Ok(Some(checkpoint));

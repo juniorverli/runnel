@@ -122,16 +122,14 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
         );
     }
     let got = [declarations(&record_plan), declarations(&scope_plan)];
-    // re-record after the Gate: both digests hash the transformation declarations and the
-    // stream's resolved definition, which carry the component names. Those were renamed to Runnel's
-    // own (0.1.6), so these two values are stale until a build records them again. The test
-    // pins a digest on purpose: a change of what the digest covers must be seen, so it is not
-    // computed from the document here.
+    // Both digests hash the transformation declarations and the stream's resolved definition,
+    // which carry Runnel's own component names (0.1.6). The test pins a digest on purpose: a
+    // change of what the digest covers must be seen, so it is not computed from the document here.
     assert_eq!(
         got,
         [
-            "cd686180da6dfecba31d881c44e97bd9b5b6c48b6cea5dcfac90605bc2720583",
-            "527f5779779db23ab36561e62e9f2357b10ba7078cbdd1d1d418cbc1113ae913",
+            "840e4bf552a149f335cd49175329aec365bd355985c43a0050fdf8690f58def0",
+            "07b44fb338a52653f75b6a8a17faebf7d1d640d2243c7b5c9d4f459809124820",
         ]
     );
 }

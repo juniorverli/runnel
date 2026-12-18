@@ -508,12 +508,13 @@ fn a_run_with_nothing_new_only_claims_and_releases_the_lease() {
         // index note), which proves the run ID fresh through the run index: its root and one
         // page, whatever the chain's length. 7 + 2S before both. The schema drift check reads the
         // pointer and the stream's definition record once more, constant reads whatever the
-        // chain's length.
+        // chain's length. An incremental stream adds one read of the pointer, its capacity check
+        // before the first request: 8 + 2S.
         let index = if segments > 0 { 2 } else { 0 };
         assert_eq!(
             store.take(),
             Ops {
-                reads: 7 + index,
+                reads: 8 + index,
                 writes: 2,
                 output_reads: 0
             },
@@ -572,11 +573,12 @@ fn a_run_with_data_writes_what_it_wrote_before_the_idle_path() {
     assert!(manifest.idle.is_none());
     assert_eq!(manifest.counts.records, 1);
     let digests = store.digests();
-    // 9 before the lookup handed its pointer on (option E of the run index note).
+    // 9 before the lookup handed its pointer on (option E of the run index note), and the
+    // pointer's capacity check of an incremental stream.
     assert_eq!(
         store.take(),
         Ops {
-            reads: 9,
+            reads: 10,
             writes: 4,
             output_reads: 2
         }
@@ -671,7 +673,7 @@ fn an_idle_run_after_a_failed_run_still_leaves_the_failure_as_the_last_outcome()
     assert_eq!(
         store.take(),
         Ops {
-            reads: 7,
+            reads: 8,
             writes: 2,
             output_reads: 0
         }

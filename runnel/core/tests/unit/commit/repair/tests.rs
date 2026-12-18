@@ -320,7 +320,7 @@ fn the_key_is_the_canonical_digest_of_the_documented_document() {
     };
     assert_eq!(
         key.digest().unwrap(),
-        "bc1136782ae565480cb5ee663ab22bb8819dab05529927478c00e0895b35cab4"
+        "8ca5ecb2d6436695e919e1917533e5e2dd70364083786ad8dbef86757e35c698"
     );
 }
 

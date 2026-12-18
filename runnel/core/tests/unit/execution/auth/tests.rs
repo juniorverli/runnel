@@ -936,16 +936,18 @@ fn oauth_token_endpoint_failures_fail_safely_without_values() {
             )),
             ExecutionError::OAuthTokenEndpoint,
         ),
+        // A retried status waits as a source request does (1, 2, 4, 8 s, then 16 s), and the fifth
+        // retry no longer fits the run's 30 s retry-wait budget.
         (
             Some((503, canary(json!({"access_token":"CANARY-ACCESS-1"})))),
-            ExecutionError::OAuthTokenEndpoint,
+            ExecutionError::WaitExceedsBudget,
         ),
         (
             Some((302, canary(json!({"location":"CANARY-url"})))),
             ExecutionError::OAuthTokenEndpoint,
         ),
         // The port could not reach the endpoint.
-        (None, ExecutionError::OAuthTokenEndpoint),
+        (None, ExecutionError::WaitExceedsBudget),
         (
             Some((200, b"access_token=CANARY-ACCESS-1".to_vec())),
             ExecutionError::OAuthTokenMalformed,
@@ -1015,15 +1017,11 @@ fn oauth_token_endpoint_failures_fail_safely_without_values() {
             serde_json::to_string(&error).unwrap()
         ));
         assert!(sink.0.is_empty(), "no record reaches the sink");
-        // 503 and transport failures are retried under the per-request cap
-        // (the token endpoint's rule allows five); nothing else is. The stream
-        // request is never sent.
+        // 503 and transport failures are retried under the per-request cap and the run's
+        // retry-wait budget: the waits 1, 2, 4 and 8 s fit the 30 s default, the fifth (16 s)
+        // does not; nothing else is retried. The stream request is never sent.
         let retried = matches!(&reply, None | Some((503, _)));
-        let attempts = if retried {
-            1 + Limits::default().request_retries(5)
-        } else {
-            1
-        };
+        let attempts = if retried { 5 } else { 1 };
         assert_eq!(http.sent.len(), attempts);
         assert!(
             http.sent

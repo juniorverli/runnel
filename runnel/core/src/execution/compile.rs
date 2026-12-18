@@ -741,7 +741,7 @@ pub(super) fn compile_with_declarations(
             .flatten();
         // Each page is observed against the stream's schema (counts of matching and mismatching
         // records; a record that does not match is still delivered here), and the destination's
-        // mapper checks each record against the document as written (`RNL-MAPPING-*`). The
+        // mapper checks each record against the document as written (a mapping code). The
         // document compiles to a validator only when it is valid JSON Schema (a provider writes
         // `int` and `timestamp_without_timezone` as types), so a schema that is not leaves the
         // stream with no record validator and no observation.

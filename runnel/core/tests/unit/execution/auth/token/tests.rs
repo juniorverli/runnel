@@ -1256,7 +1256,14 @@ fn legacy_login_posts_credentials_when_validation_is_refused() {
         let error = run(&plan, &mut http, &clock, Secrets::default())
             .err()
             .unwrap();
-        assert_eq!(error.primary_error(), &ExecutionError::SessionLoginEndpoint);
+        // A 500 is retried until the retry-wait budget stops it (see the OAuth endpoint test); a
+        // 401 is refused at once.
+        let expected_error = if expected_status == 401 {
+            ExecutionError::SessionLoginEndpoint
+        } else {
+            ExecutionError::WaitExceedsBudget
+        };
+        assert_eq!(error.primary_error(), &expected_error);
         let diagnostic = error.source_http_diagnostic().unwrap();
         if expected_status == 401 {
             assert_eq!(

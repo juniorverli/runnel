@@ -9485,7 +9485,6 @@ fn grouping_partition_router_handles_group_size_boundaries_and_empty_lists() {
         (json!(["a", "b"]), 1, vec!["country=a", "country=b"]),
         (json!(["a", "b"]), 2, vec!["country=a&country=b"]),
         (json!(["a", "b"]), 5, vec!["country=a&country=b"]),
-        (json!([]), 2, vec![]),
     ] {
         let (mut source, mut pipeline) = documents();
         pipeline["config"] = json!({"country_ids": values});
@@ -9514,6 +9513,20 @@ fn grouping_partition_router_handles_group_size_boundaries_and_empty_lists() {
             .collect();
         assert_eq!(sent, expected, "group_size {group_size}");
     }
+    // A list with nothing in it reads no partition and says nothing: the run is refused.
+    let (mut source, mut pipeline) = documents();
+    pipeline["config"] = json!({"country_ids": []});
+    source["streams"][0]["reader"]["partition_by"] = json!({
+        "type":"GroupedPartitions",
+        "group_size":2,
+        "underlying_partition_router":{
+            "type":"ListPartitions",
+            "values":"{{ config.country_ids }}",
+            "cursor_field":"country",
+            "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
+        }
+    });
+    assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
@@ -10302,6 +10315,8 @@ fn a_cursor_format_may_carry_plain_text_around_a_known_format() {
         source["streams"][0]["cursor_sync"] = json!({
             "type":"DatetimeCursor", "cursor_field":"date",
             "cursor_datetime_formats":[format], "datetime_format":format,
+            // The records are dated after the fixed clock; this test reads formats, not the ceiling.
+            "beyond":"allow",
             "start_datetime":{"type":"DatetimeLimits","datetime":start,"datetime_format":format},
             "end_datetime":{"type":"DatetimeLimits","datetime":"2026-09-28T00:00:00+0000","datetime_format":"%Y-%m-%dT%H:%M:%S%z"},
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"since"}

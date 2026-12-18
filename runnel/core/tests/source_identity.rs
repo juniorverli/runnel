@@ -154,23 +154,26 @@ fn cursor_digest_matches_golden_when_absent_and_changes_with_source_identity() {
     );
 
     let unbound = fixture_pipeline::load(&source, &unbound_conn, &destination).unwrap();
-    // A pipeline without the label keeps the digest of the cursor definition alone: it is the
-    // same on every load, and it is the one the plan carries.
+    // The report's digest is for the report only. The plan carries the digest of the cursor's
+    // meaning, which decides a resume: it is the same on every load.
     let unbound_digest = unbound.report.cursor_definition_sha256.clone();
     assert!(!unbound_digest.is_empty());
-    assert_eq!(
-        unbound
+    let plan_digest = |loaded: &runnel_core::ValidatedConfiguration| {
+        loaded
             .plan
             .cursor_identity()
             .unwrap()
-            .cursor_definition_sha256,
-        unbound_digest
-    );
+            .cursor_definition_sha256
+            .clone()
+    };
+    let unbound_plan_digest = plan_digest(&unbound);
+    assert!(!unbound_plan_digest.is_empty());
     let unbound_again = fixture_pipeline::load(&source, &unbound_conn, &destination).unwrap();
     assert_eq!(
         unbound_again.report.cursor_definition_sha256,
         unbound_digest
     );
+    assert_eq!(plan_digest(&unbound_again), unbound_plan_digest);
 
     let tenant_a = fixture_pipeline::load(&source, &tenant_a_conn, &destination).unwrap();
     let tenant_b = fixture_pipeline::load(&source, &tenant_b_conn, &destination).unwrap();
@@ -180,14 +183,9 @@ fn cursor_digest_matches_golden_when_absent_and_changes_with_source_identity() {
         tenant_a.report.cursor_definition_sha256,
         tenant_b.report.cursor_definition_sha256
     );
-    assert_eq!(
-        tenant_a
-            .plan
-            .cursor_identity()
-            .unwrap()
-            .cursor_definition_sha256,
-        tenant_a.report.cursor_definition_sha256
-    );
+    assert_ne!(plan_digest(&tenant_a), unbound_plan_digest);
+    assert_ne!(plan_digest(&tenant_b), unbound_plan_digest);
+    assert_ne!(plan_digest(&tenant_a), plan_digest(&tenant_b));
 
     // Source-only execution matches full load.
     let source_only =

@@ -301,7 +301,7 @@ fn a_view_written_in_an_earlier_form_continues_once_through_the_predecessors() {
             &mut store,
             "conn",
             &unrelated,
-            &[other.clone()],
+            std::slice::from_ref(&other),
             T,
             preflight
         ),

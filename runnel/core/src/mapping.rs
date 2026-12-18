@@ -224,7 +224,7 @@ impl MappingError {
         &self.path
     }
 
-    /// The code a run reports and records for this refusal: its own `RNL-MAPPING-*` code, or
+    /// The code a run reports and records for this refusal: its own mapping code, or
     /// `None` for a code the run record's closed vocabulary does not hold (a partition date or a
     /// missing deduplication key, which keep their own paths).
     pub fn run_code(&self) -> Option<&'static str> {
@@ -232,7 +232,7 @@ impl MappingError {
     }
 }
 
-/// The `RNL-MAPPING-*` codes a failed run records as its outcome code instead of the generic
+/// The mapping codes a failed run records as its outcome code instead of the generic
 /// `execution_failed`.
 pub const RUN_CODES: [&str; 7] = [
     "RNL-MAPPING-INCOMPATIBLE",

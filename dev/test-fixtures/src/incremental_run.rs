@@ -316,7 +316,12 @@ pub(crate) fn succeeded(result: Result<(RunManifest, bool), RunFailure>) -> RunM
             assert_eq!(manifest.status, TerminalStatus::Succeeded);
             manifest
         }
-        Err(failure) => panic!("the run failed: {failure:?}"),
+        // The step the run noted (component, step, closed code; never a value) says which
+        // execution error ended it, which the generic `execution_failed` does not.
+        Err(failure) => {
+            let noted = runnel_core::sources::failure::take_failure();
+            panic!("the run failed: {failure:?}; noted step: {noted:?}")
+        }
     }
 }
 

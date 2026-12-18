@@ -934,7 +934,7 @@ mod execution_boundary {
               "base_url":"https://example.invalid/",
               "check":{"stream_names":["items"]},
               "streams":[{"name":"items","path":"items","records_path":["items"],
-                "incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2026-09-01"},
+                "incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2026-09-01","beyond":"allow"},
                 "schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}]
             }"#,
         )

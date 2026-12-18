@@ -188,11 +188,6 @@ fn sync_token_publication_validates_shape_and_kind_without_comparing_tokens() {
                 serde_json::json!({"state_type":"sync_token","token":"a"}),
                 PARTITIONED_CURSOR_STATE_SCHEMA_VERSION,
             ),
-            (
-                CursorStateKind::Datetime,
-                serde_json::json!("2026-11-01"),
-                CURSOR_STATE_SCHEMA_VERSION,
-            ),
         ] {
             candidate.kind = kind;
             candidate.value = value;
@@ -206,6 +201,26 @@ fn sync_token_publication_validates_shape_and_kind_without_comparing_tokens() {
             );
             assert!(pointer.prepare_incremental(output).is_err());
         }
+        // Another kind than the stored one is a cursor change: it never stops the stream, and the
+        // checkpoint keeps the one it replaced.
+        candidate.kind = CursorStateKind::Datetime;
+        candidate.value = serde_json::json!("2026-11-01");
+        candidate.schema_version = CURSOR_STATE_SCHEMA_VERSION;
+        let output = incremental_prepared(
+            "sync",
+            "staging/conn/sync/attempt/sync.avro",
+            Some(candidate.clone()),
+            None,
+            1,
+        );
+        let next = pointer.prepare_incremental(output).unwrap();
+        assert_eq!(
+            next.cursor_states["items"]
+                .previous
+                .as_ref()
+                .map(|p| p.kind),
+            Some(CursorStateKind::SyncToken)
+        );
     }
 }
 

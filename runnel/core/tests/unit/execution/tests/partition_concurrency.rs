@@ -71,7 +71,7 @@ fn fan_out(
     if incremental {
         source["streams"][0]["cursor_sync"] = json!({
             "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
-            "cursor_granularity":"P1D","start_datetime":"2026-08-01",
+            "start_datetime":"2026-08-01",
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         });
         pipeline["streams"][0]["sync_mode"] = json!("incremental");

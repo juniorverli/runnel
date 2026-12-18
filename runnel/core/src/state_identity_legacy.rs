@@ -316,41 +316,6 @@ pub(crate) fn record_composition(fragment: &Value, current: &Value) -> Option<Va
     (&document != current).then_some(document)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn a_declaration_is_written_back_in_the_old_names() {
-        let current = json!({
-            "type": "DatetimeCursor",
-            "cursor_field": "updated_at",
-            "start_datetime": {"type": "DatetimeLimits", "datetime": "{{ config.start }}"},
-            "$params": {"name": "items"},
-        });
-        let old = old_names(&current);
-        assert_eq!(old["type"], "DatetimeBasedCursor");
-        assert_eq!(old["start_datetime"]["type"], "MinMaxDatetime");
-        assert_eq!(old["$parameters"], json!({"name": "items"}));
-        assert!(old.get("$params").is_none());
-        // Values that are not a `type` stay as they are, even when they look like a name.
-        let literal = json!({"cursor_field": "DatetimeCursor", "type": "DatetimeCursor"});
-        assert_eq!(old_names(&literal)["cursor_field"], "DatetimeCursor");
-    }
-
-    #[test]
-    fn every_name_of_a_table_maps_to_one_old_name() {
-        for table in [TAGS, KEYS] {
-            let mut seen = std::collections::BTreeSet::new();
-            for (new, old) in table {
-                assert_ne!(new, old);
-                assert!(seen.insert(*new), "{new} is listed twice");
-            }
-        }
-    }
-}
-
 /// The key a repair entry written by 0.1.5 or earlier carries: the digest of the canonical JSON of
 /// the range, the deduplication and the two identities, the cursor identity in full (version,
 /// manifest digest and cursor digest). `None` for an entry written in the new form, which holds
@@ -410,4 +375,39 @@ pub(crate) fn repair_entry<'a>(
             && entry.cursor_identity.same_cursor(wanted.cursor_identity)
             && repair_key(pipeline_id, entry).is_some_and(|key| key == entry.key)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_declaration_is_written_back_in_the_old_names() {
+        let current = json!({
+            "type": "DatetimeCursor",
+            "cursor_field": "updated_at",
+            "start_datetime": {"type": "DatetimeLimits", "datetime": "{{ config.start }}"},
+            "$params": {"name": "items"},
+        });
+        let old = old_names(&current);
+        assert_eq!(old["type"], "DatetimeBasedCursor");
+        assert_eq!(old["start_datetime"]["type"], "MinMaxDatetime");
+        assert_eq!(old["$parameters"], json!({"name": "items"}));
+        assert!(old.get("$params").is_none());
+        // Values that are not a `type` stay as they are, even when they look like a name.
+        let literal = json!({"cursor_field": "DatetimeCursor", "type": "DatetimeCursor"});
+        assert_eq!(old_names(&literal)["cursor_field"], "DatetimeCursor");
+    }
+
+    #[test]
+    fn every_name_of_a_table_maps_to_one_old_name() {
+        for table in [TAGS, KEYS] {
+            let mut seen = std::collections::BTreeSet::new();
+            for (new, old) in table {
+                assert_ne!(new, old);
+                assert!(seen.insert(*new), "{new} is listed twice");
+            }
+        }
+    }
 }

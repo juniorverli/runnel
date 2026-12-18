@@ -255,7 +255,7 @@ fn a_definition_the_new_one_accepts_is_not_a_change_and_a_kind_change_is() {
 #[test]
 fn a_value_too_large_to_keep_leaves_only_the_identity_in_the_slot() {
     let mut first = datetime_under(&"1".repeat(64), "2026-01-01");
-    first.value = json!("x".repeat(MAX_CURSOR_STATE_BYTES - 100));
+    first.value = json!("x".repeat(MAX_CURSOR_STATE_BYTES));
     let second = carry_previous_cursor(Some(&first), datetime_under(&"2".repeat(64), "2026-03-01"));
     let kept = second.previous.clone().unwrap();
     assert_eq!(kept.value, Value::Null);

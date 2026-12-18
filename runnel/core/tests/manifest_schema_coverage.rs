@@ -603,6 +603,10 @@ fn cases() -> BTreeMap<String, Value> {
             signed_hmac(json!({"timestamp_header": "X-Timestamp"})),
         ),
         (
+            format!("{AUTH}/encoding"),
+            signed_hmac(json!({"encoding": "hex"})),
+        ),
+        (
             format!("{AUTH}/encoding=hex"),
             signed_hmac(json!({"encoding": "hex"})),
         ),

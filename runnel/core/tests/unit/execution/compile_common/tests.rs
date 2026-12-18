@@ -22,7 +22,12 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
     ),
     (
         "ErrorRules",
-        &["response_rules", "backoffs", "max_retries"] as &[&str],
+        &[
+            "response_rules",
+            "backoffs",
+            "max_retries",
+            "max_total_wait_seconds",
+        ] as &[&str],
     ),
     (
         "Paginator",

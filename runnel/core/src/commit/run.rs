@@ -543,7 +543,7 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
             ))
         }
         Err(error) => {
-            // A record the mapper refused persists its own `RNL-MAPPING-*` code; the stream, field
+            // A record the mapper refused persists its own mapping code; the stream, field
             // and record ordinal (never the value) are in the run's terminal event.
             let materialized = crate::commit::materialize_run_manifest(
                 control,

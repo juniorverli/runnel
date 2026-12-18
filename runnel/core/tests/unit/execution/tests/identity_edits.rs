@@ -168,6 +168,7 @@ fn replacement(manifest: &mut Value) {
     manifest["retry"] = json!({"max_attempts": 3});
     manifest["config_schema"] = json!({
         "type": "object",
+        "additionalProperties": false,
         "properties": {"api_key": {"type": "string", "secret": true}}
     });
     manifest["auth"] =
@@ -243,7 +244,8 @@ fn replacing_a_manifest_keeps_the_state_of_its_streams_and_starts_the_new_one() 
 
 #[test]
 fn each_edit_of_a_request_setting_resumes_on_its_own() {
-    let edits: [(&str, fn(&mut Value)); 4] = [
+    type Edit = fn(&mut Value);
+    let edits: [(&str, Edit); 4] = [
         ("headers", |manifest| {
             manifest["headers"] = json!({"X-Client": "runnel"})
         }),
@@ -438,17 +440,17 @@ fn a_changed_source_identity_is_still_refused() {
     pipeline["source_identity"] = json!("tenant-b");
     let second = load_documents("source-2", source, pipeline, 2);
     let (outcome, http) = run_on(&second, &mut store, "run-2", "2026-09-12");
-    let failure = outcome.expect_err("the cursor of another source is not used");
-    let result = Err(failure);
-    assert_eq!(
-        crate::commit::run_outcome_state(&result).1,
-        Some("RNL-STATE-IDENTITY-MISMATCH")
-    );
+    // The run ends with a failed record that keeps the closed `commit_failed`; the warning names
+    // the cause.
+    let (manifest, _) = outcome.expect("the refusal is recorded as a failed run");
+    assert_eq!(manifest.status, crate::commit::TerminalStatus::Failed);
+    assert_eq!(manifest.safe_error_code.as_deref(), Some("commit_failed"));
     assert!(http.requests.is_empty());
     assert!(
         crate::schema_drift::take_refused()
             .iter()
-            .any(|warning| warning.outcome == "refused")
+            .any(|warning| warning.code == "RNL-STATE-IDENTITY-MISMATCH"
+                && warning.outcome == "refused")
     );
     assert_eq!(cursor_of(&store, STREAM_A), json!("2026-09-05"));
 }
@@ -627,11 +629,12 @@ fn state_written_by_0_1_5_is_accepted_once_and_rewritten() {
     assert_eq!(migrated, [STREAM_A, STREAM_B]);
     // The run's commit wrote the identity in the form of this build.
     let pointer = store.pointer();
-    let identity = loaded
-        .plan
-        .cursor_identity_of(loaded.plan.selected_stream_descriptors()[0].source_index)
-        .unwrap();
-    for stream in [STREAM_A, STREAM_B] {
+    for selected in loaded.plan.selected_stream_descriptors() {
+        let stream = selected.stream_key.as_str();
+        let identity = loaded
+            .plan
+            .cursor_identity_of(selected.source_index)
+            .unwrap();
         let stored = &pointer.cursor_states[stream].identity;
         assert!(stored.cursor_meaning.is_some(), "{stream}");
         assert_eq!(

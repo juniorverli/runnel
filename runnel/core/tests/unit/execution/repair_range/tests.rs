@@ -80,7 +80,8 @@ fn plan_for(source: &Value, pipeline: &Value, destination: DestinationConfig) ->
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        accepts: None,
+        // The digest 0.1.5 computed for the same cursor, as the loader sets it.
+        accepts: Some("d".repeat(64)),
     });
     plan
 }
@@ -858,7 +859,7 @@ fn rows() -> Vec<Row> {
                     .get_mut(&stream_key(None, "items"))
                     .unwrap()
                     .identity
-                    .manifest_sha256 = "c".repeat(64);
+                    .cursor_definition_sha256 = "c".repeat(64);
                 (plan, pointer, day_request())
             },
         },

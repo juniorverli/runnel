@@ -2168,6 +2168,8 @@ mod tests {
         let mut manifest = golden(1);
         let mut child = manifest["streams"][0].clone();
         child["name"] = json!("details");
+        // A grouped stream is read in full on every run: it declares no incremental cursor.
+        child.as_object_mut().unwrap().remove("incremental");
         child["partitions"] = partitions;
         manifest["streams"].as_array_mut().unwrap().push(child);
         manifest

@@ -305,8 +305,8 @@ fn oauth_inline_secret_exemptions_hold_only_for_known_fields_in_authenticator_po
         [
             "/request_auth/api_token",
             "/request_auth/private_key",
-            "/request_auth/token_rotation/client_secret",
             "/request_auth/token_refresh_endpoint",
+            "/request_auth/token_rotation/client_secret",
         ]
     );
     let userinfo = json!({"type":"OAuth2Auth",

@@ -291,8 +291,13 @@ fn external_sync_token_checkpoint_rejects_invalid_state_before_mutating_pointer(
     cursor.kind = CursorStateKind::Datetime;
     cursor.value = serde_json::json!("2026-09-27");
     cursor.identity.cursor_definition_sha256 = "another-cursor".into();
+    let replaced = pointer.cursor_states["items"].clone();
     advance_external_checkpoint(&mut pointer, &output, &cursor, chrono::Utc::now()).unwrap();
-    assert_eq!(pointer.cursor_states["items"], cursor);
+    assert_eq!(
+        pointer.cursor_states["items"],
+        carry_previous_cursor(Some(&replaced), cursor.clone())
+    );
+    assert!(pointer.cursor_states["items"].previous.is_some());
 }
 
 #[test]

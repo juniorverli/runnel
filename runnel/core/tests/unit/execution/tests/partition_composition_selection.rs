@@ -153,6 +153,11 @@ fn scoped_composition_binds_the_partitions_and_what_its_transformations_read() {
     assert_eq!(original, bind(&source, &changed, false).unwrap());
     // Nor are authentication and paging in the definition.
     let mut edited = source.clone();
+    // The authentication moves from a header to the authenticator (both cannot set it).
+    edited["streams"][0]["reader"]["request"]["request_headers"]
+        .as_object_mut()
+        .unwrap()
+        .remove("Authorization");
     edited["streams"][0]["reader"]["request"]["request_auth"] =
         json!({"type":"BearerAuth","api_token":"{{ config['token'] }}"});
     edited["streams"][0]["reader"]["paging_rule"] = paginator("PageNumberPaging");
