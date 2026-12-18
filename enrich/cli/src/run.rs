@@ -2,7 +2,7 @@
 //! local destination.
 //!
 //! The command does what `runnel-transform run` does for a transform pipeline, step for step: read the limits
-//! and the transport pin, load the documents offline and check the `enrich` block ([`crate::validate`]),
+//! and the transport pin, load the documents offline and check the `enrich` stage ([`crate::validate`]),
 //! load them again with the run's ports, then run the logical run the idempotency key names. The run is
 //! the input run of the shared derived-output runner (`runnel_runtime::derived`). It reads its source
 //! (the committed view of another pipeline through a `runnel-view` source, or Parquet under a
@@ -173,7 +173,11 @@ pub fn output_specs(
                 failure_of(validate::Failure(vec![runnel_enrich::Diagnostic::new(
                     "ENR-STREAM-SCHEMA-MISSING",
                     "pipeline",
-                    format!("/output/stream_schemas/{}", output.table),
+                    format!(
+                        "{}/outputs/{}/schema",
+                        crate::limits::stage_pointer(&loaded.pipeline_id),
+                        output.table
+                    ),
                     "An output table has no `schema` under `outputs.<table>` of its enrich stage.",
                 )]))
             })?;

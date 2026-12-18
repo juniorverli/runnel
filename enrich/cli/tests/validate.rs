@@ -267,7 +267,7 @@ fn a_classification_that_lacks_its_taxonomy_version_column_fails() {
     assert_eq!(codes(&findings), ["ENR-REQUIRED-COLUMN-MISSING"]);
     assert_eq!(
         findings[0]["path"],
-        "/output/stream_schemas/memo_enrichment/required"
+        "/enrich/herbarium-memos-enriched/outputs/memo_enrichment/schema/required"
     );
     assert!(
         findings[0]["detail"]

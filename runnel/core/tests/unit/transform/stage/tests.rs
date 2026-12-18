@@ -552,3 +552,59 @@ fn t40_a_view_pipeline_whose_origin_is_in_the_bundle_belongs_in_the_origin() {
     // An origin that no file of the bundle writes keeps its form too.
     assert!(bundle_codes(&view, Some(&origin), &[]).is_empty());
 }
+
+#[test]
+fn a_pointer_of_the_rebuilt_companion_is_shown_where_the_document_holds_the_value() {
+    note_stage(Tool::Enrich, Some("tickets-raw-enrich"));
+    let shown = |path: &str| retarget(path);
+    // The block's own keys sit in the stage.
+    assert_eq!(shown("/enrich"), "/enrich/tickets-raw-enrich");
+    assert_eq!(
+        shown("/enrich/model/provider"),
+        "/enrich/tickets-raw-enrich/model/provider"
+    );
+    // The table schemas the companion collects sit in `outputs.<table>.schema` of the stage.
+    assert_eq!(
+        shown("/output/stream_schemas"),
+        "/enrich/tickets-raw-enrich/outputs"
+    );
+    assert_eq!(
+        shown("/output/stream_schemas/tickets_enriched"),
+        "/enrich/tickets-raw-enrich/outputs/tickets_enriched/schema"
+    );
+    assert_eq!(
+        shown("/output/stream_schemas/tickets_enriched/properties/id"),
+        "/enrich/tickets-raw-enrich/outputs/tickets_enriched/schema/properties/id"
+    );
+    // A pointer in the stage already, and one that is neither, stay as they are.
+    assert_eq!(
+        shown("/enrich/tickets-raw-enrich/outputs"),
+        "/enrich/tickets-raw-enrich/outputs"
+    );
+    assert_eq!(shown("/output/prefix"), "/output/prefix");
+    assert_eq!(shown("/streams/0"), "/streams/0");
+    note_stage(Tool::Enrich, None);
+    assert_eq!(
+        shown("/output/stream_schemas/tickets_enriched"),
+        "/output/stream_schemas/tickets_enriched"
+    );
+}
+
+#[test]
+fn a_failure_of_the_rebuilt_companion_is_remapped_the_same_way() {
+    let errors = vec![
+        problem("RNL-X", "/output/stream_schemas/t".to_owned(), "m"),
+        problem("RNL-X", "/enrich/stream".to_owned(), "m"),
+    ];
+    let paths: Vec<String> = remap_all(Tool::Enrich, "a-enrich", errors)
+        .into_iter()
+        .map(|error| error.path)
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "/enrich/a-enrich/outputs/t/schema",
+            "/enrich/a-enrich/stream"
+        ]
+    );
+}
