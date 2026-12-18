@@ -86,6 +86,7 @@ impl World {
     fn target(&self) -> RepairClaimTarget<'_> {
         RepairClaimTarget {
             key: &self.key,
+            replaces: None,
             stream: KEY,
             from: self.from,
             to: self.to,
@@ -309,6 +310,56 @@ fn the_next_run_continues_the_entry_at_its_last_boundary() {
     let continued = entry(&pointer(&store), "r1");
     assert_eq!((continued.runs, continued.windows_committed), (2, 1));
     assert_eq!(pointer(&store).repairs.unwrap().next_sequence, 2);
+}
+
+#[test]
+fn a_claim_of_a_repair_written_by_0_1_5_continues_its_entry_and_rewrites_the_key() {
+    let mut store = seeded();
+    let world = World::new();
+    let (run, fence, id, _) = claimed(&world, &mut store);
+    commit(
+        &mut store,
+        window(&run, 1, 2),
+        &progress(&id, day(1), 1, 2),
+        fence,
+    )
+    .unwrap();
+    end_run(&mut store, &run, fence);
+    // The entry holds the key 0.1.5 computed; the resolution computes the new one.
+    let old_key = "a".repeat(64);
+    let mut stored = pointer(&store);
+    stored
+        .repairs
+        .as_mut()
+        .unwrap()
+        .entries
+        .get_mut("r1")
+        .unwrap()
+        .key = old_key.clone();
+    store.objects.get_mut(POINTER).unwrap().bytes = serde_json::to_vec(&stored).unwrap();
+    let mut request = world.request();
+    request.target.replaces = Some(&old_key);
+    let RepairClaim::Claimed {
+        repair_id,
+        done_through,
+        created,
+        ..
+    } = claim_repair_run(&mut store, &request).unwrap()
+    else {
+        panic!("claimed")
+    };
+    assert_eq!(
+        (repair_id.as_str(), done_through, created),
+        ("r1", day(1), false)
+    );
+    let continued = pointer(&store).repairs.unwrap();
+    assert_eq!(
+        continued.entries.len(),
+        1,
+        "no second entry for the same repair"
+    );
+    let entry = &continued.entries["r1"];
+    assert_eq!((entry.key.as_str(), entry.runs), (world.key.as_str(), 2));
 }
 
 #[test]

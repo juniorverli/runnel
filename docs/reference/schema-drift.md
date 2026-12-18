@@ -64,7 +64,7 @@ A refusal names the part that changed and what the old and new settings were, an
 
 The schema and format of the append output are a different identity. They are governed by the `schema_drift` policy of the stream (the rest of this page), and a refusal there is `RNL-COMMIT-APPEND-IDENTITY-MISMATCH`, which says so.
 
-State written by 0.1.5 and earlier holds a digest of the former internal form. The first run of each stream on 0.1.6 accepts it when it equals the digest of the current definition in that form, emits `runnel_state_identity_migrated` once for the stream, and writes the new form with its normal commit. The release after 0.1.6 no longer accepts the old form, so every pipeline must run once on 0.1.6. State whose definition was also edited before that run is refused; reset it.
+State written by 0.1.5 and earlier holds a digest of the former internal form. The first run of each stream on 0.1.6 accepts it when it equals the digest of the current definition in that form, emits `runnel_state_identity_migrated` once for the stream, and writes the new form with its normal commit. The release after 0.1.6 no longer accepts the old form, so every pipeline must run once on 0.1.6. State whose definition was also edited before that run is refused; reset it. The same holds for the output identity of a partitioned stream written under the earlier form, and for a repair left open by 0.1.5: the first resolution accepts it, and the next claim writes its key and cursor identity in the new form.
 
 Runnel records each stream's definition (key, cursor field and cursor type) beside its committed state, at `pipelines/<pipeline_id>/definitions/<hash>.json`, and compares against it before any source request. Limits:
 

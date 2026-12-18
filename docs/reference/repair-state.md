@@ -69,7 +69,7 @@ every binary that runs, inspects or collects that pipeline must know version 11.
 | --- | --- | --- |
 | `schema_version` | integer | `1`. |
 | `id` | string | `r<sequence>`, for example `r7`. The handle the commands print and take. |
-| `key` | string | 64 lowercase hex digits: the SHA-256 of the canonical JSON of the repair key (below). Two invocations with the same key mean the same repair. |
+| `key` | string | 64 lowercase hex digits: the SHA-256 of the canonical JSON of the repair key (below). Two invocations with the same key mean the same repair. Only the digest of the cursor meaning is in it, so editing authentication or pagination between runs goes on with the same repair. An entry written by 0.1.5 holds the former key; the first claim on 0.1.6 matches it by range, deduplication and identities and rewrites the key. |
 | `stream` | string | The stream key exactly as the pointer stores it in `cursor_states` and `streams`: the JSON tuple of namespace and name, such as `[null,"items"]`. Commands print and take the label (`items`, or `namespace/items`). |
 | `from` | string | The first instant of the range, RFC 3339 in UTC with `Z`. Included. |
 | `to` | string | The instant the range ends before, RFC 3339 in UTC with `Z`. Excluded. |

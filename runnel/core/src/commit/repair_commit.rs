@@ -25,6 +25,9 @@ use std::collections::BTreeMap;
 pub struct RepairClaimTarget<'a> {
     /// The repair key (`RepairKey::digest`).
     pub key: &'a str,
+    /// The key an open repair written by 0.1.5 holds, when the resolution matched one (see
+    /// `state_identity_legacy`); the claim rewrites the entry under `key`.
+    pub replaces: Option<&'a str>,
     /// The stream key as the pointer stores it.
     pub stream: &'a str,
     pub from: DateTime<Utc>,
@@ -53,7 +56,9 @@ enum Located {
 impl RepairClaimTarget<'_> {
     fn locate(&self, pointer: &CommitPointer) -> Result<Located, CommitError> {
         let repairs = pointer.repairs.as_ref();
-        if let Some(entry) = repairs.and_then(|repairs| repairs.entry_by_key(self.key)) {
+        if let Some(entry) =
+            repairs.and_then(|repairs| repairs.entry_by_key_or(self.key, self.replaces))
+        {
             return Ok(match entry.status {
                 RepairStatus::Complete => Located::Complete(entry.id.clone()),
                 RepairStatus::Open => Located::Open {
@@ -120,6 +125,8 @@ impl RepairClaimTarget<'_> {
         match repairs.entries.get_mut(&id) {
             Some(entry) => {
                 entry.runs = run;
+                self.key.clone_into(&mut entry.key);
+                entry.cursor_identity = self.cursor_identity.clone();
                 entry.last_step = self.step.to_owned();
                 entry.updated_at = now;
             }
@@ -235,17 +242,20 @@ fn claim_repair_run_with_history(
             Located::Complete(id) => return Ok(RepairClaim::Complete { id }),
             Located::Open { id, run } => {
                 let created = run == 1
-                    && pointer
-                        .repairs
-                        .as_ref()
-                        .is_none_or(|repairs| repairs.entry_by_key(request.target.key).is_none());
+                    && pointer.repairs.as_ref().is_none_or(|repairs| {
+                        repairs
+                            .entry_by_key_or(request.target.key, request.target.replaces)
+                            .is_none()
+                    });
                 (id, run, created)
             }
         };
         let done_through = pointer
             .repairs
             .as_ref()
-            .and_then(|repairs| repairs.entry_by_key(request.target.key))
+            .and_then(|repairs| {
+                repairs.entry_by_key_or(request.target.key, request.target.replaces)
+            })
             .map_or(request.target.from, |entry| entry.done_through);
         let run_id = repair_run_id(&id, run);
         if request
