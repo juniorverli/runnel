@@ -214,11 +214,39 @@ fn failed_verification_cancellation_and_fence_loss_keep_the_old_view_and_state()
             after.metadata_generations, before.metadata_generations,
             "{case}"
         );
-        assert!(
-            !repartition_completed_resumable(&mut store, &plan, "maintenance", &binding(), TIMEOUT)
-                .unwrap(),
-            "{case}"
-        );
+        // The run never published. A failure the run cannot retry (a rejected output) closes
+        // the run id as failed, which completion answers with `RunAlreadyTerminal`; any other
+        // failure leaves the run id open and not completed.
+        match repartition_completed_resumable(&mut store, &plan, "maintenance", &binding(), TIMEOUT)
+        {
+            Ok(completed) => assert!(!completed, "{case}"),
+            Err(CommitError::RunAlreadyTerminal) => {
+                let manifest =
+                    read_run_manifest(&mut store, "conn", "maintenance", TIMEOUT).unwrap();
+                assert_eq!(manifest.status, TerminalStatus::Failed, "{case}");
+                assert!(manifest.outputs.is_empty(), "{case}");
+                let reused = run_repartition_resumable(
+                    &mut store,
+                    &plan,
+                    "maintenance",
+                    "again",
+                    "owner",
+                    &now,
+                    &NeverCancelled,
+                    lease_policy(),
+                    TIMEOUT,
+                    test_manifest_inputs(vec!["items".into()]),
+                    &binding(),
+                    |_, _, _, _| panic!("a closed run id must not rewrite ({case})"),
+                );
+                assert_eq!(
+                    reused.unwrap_err(),
+                    CommitError::RunAlreadyTerminal,
+                    "{case}"
+                );
+            }
+            Err(error) => panic!("{case}: unexpected {error:?}"),
+        }
     }
 }
 
