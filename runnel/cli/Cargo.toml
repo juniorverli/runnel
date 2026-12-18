@@ -240,6 +240,11 @@ path = "tests/http_error_conformance.rs"
 name = "iceberg_rest"
 path = "tests/iceberg_rest.rs"
 
+# standalone: it builds the `runnel-ops` binary with cargo
+[[test]]
+name = "contract_migration_local"
+path = "tests/contract_migration_local.rs"
+
 # standalone: it reads an environment variable and builds the companion binary with cargo
 [[test]]
 name = "local_destination"

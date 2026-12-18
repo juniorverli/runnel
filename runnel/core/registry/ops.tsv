@@ -33,6 +33,8 @@ commit_outcome_unknown	commit	runnel-ops	The commit may have landed, but its res
 commit_pointer_too_large	commit	runnel-ops	The control pointer would exceed its size limit.	Reduce the streams or retained history of the pipeline; see the commit pointer archive guide.
 compaction_busy	flat-parts	runnel-ops	Another operation holds the compaction lease.	Wait for the active compaction to finish before retrying.
 configuration_invalid	configuration	runnel-ops	The selected configuration failed validation.	Run runnel validate against the same pipeline and fix the diagnostics.
+databricks_column_mapping_required	migrate	runnel-ops	A Databricks table has no column mapping, so Delta cannot rename its column and the migration stops before it changes any table.	Enable column mapping on each table as the output says, after checking its readers, then run runnel-ops migrate again.
+migrate_columns_conflict	migrate	runnel-ops	A table or sheet holds both the old and the new name of a renamed column, so renaming would lose one of them and the migration stops.	Merge the two columns or drop the one you do not need, then run runnel-ops migrate again.
 pipeline_active	pipeline	runnel-ops	The pipeline has an active lease or needs reconciliation.	Wait for the active operation or reconcile its provider state before retrying.
 pipeline_not_found	pipeline	runnel-ops	No committed control state was found for the pipeline.	Check the pipeline ID and control location and confirm the pipeline has run.
 control_state_invalid	control	runnel-ops	The control state could not be validated.	Check the selected control location and investigate pointer or manifest integrity.

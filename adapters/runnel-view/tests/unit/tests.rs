@@ -1151,3 +1151,49 @@ fn t45_a_stream_of_another_pipeline_is_read_under_that_pipeline_id() {
     .unwrap();
     assert!(next.is_none());
 }
+
+#[test]
+fn an_origin_written_under_an_older_contract_version_is_refused_with_the_migration_code() {
+    let mut origin = Origin::default();
+    let part = ObjectRef {
+        path: "staging/origin/run-1/attempt/part.avro".to_owned(),
+        generation: 1,
+        sha256: format!("{:064x}", 1),
+        bytes: 1,
+        records: 1,
+    };
+    publish(&mut origin, &[part]);
+    // No version is recorded, so the origin is read as version 2.
+    let _ = runnel_core::sources::failure::take_failure();
+    let refused = require_current_origins(&mut origin, [ORIGIN].into_iter());
+    assert!(matches!(refused, Err(ExecutionError::Unsupported)));
+    let noted = runnel_core::sources::failure::take_failure().expect("the refusal is noted");
+    assert_eq!(noted.code, runnel_core::commit::MIGRATION_REQUIRED);
+    assert_eq!(origin.output_reads, 0, "an object was read");
+}
+
+#[test]
+fn an_origin_at_the_current_version_or_without_data_is_read() {
+    let mut origin = Origin::default();
+    // An origin that holds nothing is new.
+    require_current_origins(&mut origin, [ORIGIN].into_iter()).unwrap();
+    let part = ObjectRef {
+        path: "staging/origin/run-1/attempt/part.avro".to_owned(),
+        generation: 1,
+        sha256: format!("{:064x}", 1),
+        bytes: 1,
+        records: 1,
+    };
+    publish(&mut origin, &[part]);
+    origin.objects.insert(
+        runnel_core::commit::output_contract_version_path(
+            ORIGIN,
+            runnel_core::output_contract::CONTRACT_VERSION,
+        ),
+        VersionedObject {
+            bytes: b"{}".to_vec(),
+            generation: 1,
+        },
+    );
+    require_current_origins(&mut origin, [ORIGIN].into_iter()).unwrap();
+}

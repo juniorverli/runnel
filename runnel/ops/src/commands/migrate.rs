@@ -200,9 +200,16 @@ fn run(
         }
         ContractMigration::Objects => objects(args, loaded, timeout),
         ContractMigration::Tables => {
-            let mut control = open_control(loaded, args.dry_run)
-                .map_err(|error| control_failure(loaded, error))?
-                .ok_or_else(|| nothing_stored(loaded))?;
+            let control = match open_control(loaded, args.dry_run) {
+                Ok(control) => control,
+                // A destination with no control store (ClickHouse) records no version: the
+                // renames are idempotent by the column names the tables hold.
+                Err(ControlOpenError::Unsupported) => {
+                    return versionless_tables(args, loaded, &*runtime);
+                }
+                Err(error) => return Err(control_failure(loaded, error)),
+            };
+            let mut control = control.ok_or_else(|| nothing_stored(loaded))?;
             let mut secrets = runnel_runtime::composition::LazySecrets::default();
             let database = runtime.control_database_path(loaded);
             walk(
@@ -222,42 +229,8 @@ fn run(
                             renames: step.renames,
                             dry_run: args.dry_run,
                         })
-                        .map_err(|code| {
-                            note_failure(stage::TABLES, code);
-                            Failure {
-                                exit: EXIT_FAILURE,
-                                value: json!({
-                                    "code": "migrate_failed",
-                                    "stage": stage::TABLES,
-                                    "cause": code,
-                                }),
-                            }
-                        })?;
-                    let mut report = StepReport {
-                        from: step.from,
-                        to: step.to,
-                        streams: Vec::new(),
-                        lines: Vec::new(),
-                    };
-                    for table in &renamed {
-                        report.streams.push(json!({
-                            "stream": table.stream,
-                            "table": table.table,
-                            "missing": table.missing,
-                            "renamed": table.renamed.iter()
-                                .map(|(from, to)| json!({"from": from, "to": to}))
-                                .collect::<Vec<_>>(),
-                        }));
-                        report.lines.push(table_line(table, args.dry_run));
-                        if !args.dry_run && !table.renamed.is_empty() {
-                            count(
-                                "runnel.migrate.tables_renamed",
-                                "{table}",
-                                1,
-                                ("mode", "tables"),
-                            );
-                        }
-                    }
+                        .map_err(rename_failure)?;
+                    let mut report = table_step(step, &renamed, args.dry_run);
                     adopt_identities(control, loaded, args, timeout, &mut report)?;
                     Ok(report)
                 },
@@ -309,6 +282,102 @@ fn nothing_stored(loaded: &runnel_core::ValidatedConfiguration) -> Failure {
     }))
 }
 
+/// The failure of a destination that could not rename the columns of one step.
+fn rename_failure(code: &'static str) -> Failure {
+    note_failure(stage::TABLES, code);
+    let mut value = json!({
+        "code": "migrate_failed",
+        "stage": stage::TABLES,
+        "cause": code,
+    });
+    // Two causes have a precise instruction that no registry hint can hold.
+    let message = match code {
+        "databricks_column_mapping_required" => Some(
+            "A table has no column mapping, so Delta cannot rename its column, and Runnel does not change the table protocol itself. After you check that every reader of the table supports reader version 2, run ALTER TABLE <catalog>.<schema>.<table> SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', 'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5') on each table of the pipeline, then run this command again.",
+        ),
+        "migrate_columns_conflict" => Some(
+            "A table holds both the old and the new column, so renaming would lose one of them. Merge the two columns or drop the one you do not need, then run this command again.",
+        ),
+        _ => None,
+    };
+    if let Some(message) = message {
+        value["message"] = json!(message);
+    }
+    Failure {
+        exit: EXIT_FAILURE,
+        value,
+    }
+}
+
+/// The report of one step over the tables the destination answered for, with the count of the
+/// tables it renamed.
+fn table_step(
+    step: &Step,
+    renamed: &[runnel_core::destinations::TableRename],
+    dry_run: bool,
+) -> StepReport {
+    let mut report = StepReport {
+        from: step.from,
+        to: step.to,
+        streams: Vec::new(),
+        lines: Vec::new(),
+    };
+    for table in renamed {
+        report.streams.push(json!({
+            "stream": table.stream,
+            "table": table.table,
+            "missing": table.missing,
+            "renamed": table.renamed.iter()
+                .map(|(from, to)| json!({"from": from, "to": to}))
+                .collect::<Vec<_>>(),
+        }));
+        report.lines.push(table_line(table, dry_run));
+        if !dry_run && !table.renamed.is_empty() {
+            count(
+                "runnel.migrate.tables_renamed",
+                "{table}",
+                1,
+                ("mode", "tables"),
+            );
+        }
+    }
+    report
+}
+
+/// A table destination that keeps no control store: the destination names its tables from the
+/// pipeline and renames the columns it still finds under their old names, step by step. No
+/// version is recorded, so the report's `from` is the current version when nothing was renamed.
+fn versionless_tables(
+    args: &MigrateArgs,
+    loaded: &runnel_core::ValidatedConfiguration,
+    runtime: &dyn runnel_core::destinations::DestinationRuntime,
+) -> Result<Report, Failure> {
+    let mut secrets = runnel_runtime::composition::LazySecrets::default();
+    let mut report = Report {
+        mode: "tables",
+        from: Some(CONTRACT_VERSION),
+        steps: Vec::new(),
+        steps_remaining: 0,
+    };
+    for step in commit::STEPS.iter() {
+        let renamed = runtime
+            .rename_contract_columns(ContractRenameRequest {
+                loaded,
+                secrets: &mut secrets,
+                control_database: None,
+                tables: &[],
+                renames: step.renames,
+                dry_run: args.dry_run,
+            })
+            .map_err(rename_failure)?;
+        if renamed.iter().any(|table| !table.renamed.is_empty()) {
+            report.from = Some(report.from.map_or(step.from, |from| from.min(step.from)));
+            report.steps.push(table_step(step, &renamed, args.dry_run));
+        }
+    }
+    Ok(report)
+}
+
 fn table_line(table: &runnel_core::destinations::TableRename, dry_run: bool) -> String {
     if table.missing {
         return format!(
@@ -342,7 +411,7 @@ fn open_control(
     dry_run: bool,
 ) -> Result<Option<runnel_core::destinations::ControlHandle>, ControlOpenError> {
     let mut secrets = runnel_runtime::composition::LazySecrets::default();
-    runnel_core::destinations::open_control(ControlRequest {
+    match runnel_core::destinations::open_control(ControlRequest {
         loaded,
         secrets: &mut secrets,
         configured_bucket: std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
@@ -351,7 +420,31 @@ fn open_control(
         } else {
             ControlAccess::ReadWrite
         },
-    })
+    }) {
+        Err(ControlOpenError::Unsupported) => open_declared_control(loaded, &mut secrets),
+        other => other,
+    }
+}
+
+/// The control store a destination document declares in its `control` block (a message or sheet
+/// destination keeps its commit pointer there), for a type that has no control store of its own.
+/// `Unsupported` when the document declares none; `None` when the declared location holds nothing.
+fn open_declared_control(
+    loaded: &runnel_core::ValidatedConfiguration,
+    secrets: &mut runnel_runtime::composition::LazySecrets,
+) -> Result<Option<runnel_core::destinations::ControlHandle>, ControlOpenError> {
+    let document: Value = serde_json::from_slice(&loaded.destination_bytes)
+        .map_err(|_| ControlOpenError::Invalid("destination_invalid"))?;
+    let location = runnel_core::destinations::ControlLocation::parse(&document)
+        .map_err(|_| ControlOpenError::Invalid("destination_invalid"))?
+        .ok_or(ControlOpenError::Unsupported)?;
+    match location.open(secrets, StoreAccess::ExistingOnly) {
+        Ok(store) => Ok(Some(runnel_core::destinations::ControlHandle::new(
+            store, "control",
+        ))),
+        Err("destination_control_unavailable") => Ok(None),
+        Err(code) => Err(ControlOpenError::Invalid(code)),
+    }
 }
 
 fn control_failure(
@@ -579,6 +672,7 @@ fn objects(
             "code": MIGRATION_UNSUPPORTED,
             "destination_type": loaded.destination_type,
             "table": "iceberg",
+            "message": "The manifests of an Iceberg table name the data files of the stream, and Runnel reads those files by their column names, so neither a rewrite of the files nor a rename in the table keeps both readable. Publish the stream to a new table (a new pipeline id or a new table name) and drop the old table once its readers have moved to the column _runnel_record_json.",
         })));
     }
     let (bucket, prefix, compression) = loaded

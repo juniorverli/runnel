@@ -364,7 +364,8 @@ runnel-ops migrate --pipeline pipeline.yaml --json
 Object stores (local, GCS, S3, Azure Blob) are migrated by rewriting each committed part with the
 column renamed under a new commit, publishing the pointer atomically, recording the version, and
 deleting the old parts last. Tables (DuckDB, PostgreSQL, MySQL, SQL Server, BigQuery, Snowflake,
-Redshift) are migrated with `ALTER TABLE … RENAME COLUMN`. The command is idempotent and resumable:
+Redshift, ClickHouse, Databricks) are migrated with `ALTER TABLE … RENAME COLUMN`, and a Google Sheets
+tab by renaming its header cell. The command is idempotent and resumable:
 run it again after a crash and it finishes what is left. `status` is `migrated`, `planned` (dry run),
 `current` (nothing to do) or `new` (the destination holds nothing and is created as the current
 version). See [Existing data](output-contract.md#existing-data) for each destination type and for

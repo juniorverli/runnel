@@ -332,17 +332,39 @@ do and writes nothing, and `--json` prints the same report as one JSON object.
   destination that is already migrated is reported as current and left alone. A part that cannot be
   read, or whose row count differs after the rewrite, stops the command before it publishes
   anything.
-* **Tables** (DuckDB, PostgreSQL, MySQL, SQL Server, BigQuery, Snowflake, Redshift). The column is
-  renamed in place with `ALTER TABLE … RENAME COLUMN` (`sp_rename` on SQL Server), in one
-  transaction where the destination has transactional DDL (DuckDB, PostgreSQL, SQL Server and
-  Redshift). A table that already has the new name is left as it is, and a table that has both
-  names is refused without a change. The version is recorded after the renames. BigQuery, Snowflake
-  and Redshift are experimental here: no emulator or live suite covers their rename yet.
-* **Not migrated in place.** An Iceberg-published destination (its table metadata names the data
-  files), ClickHouse and Databricks are refused with `RNL-CONTRACT-MIGRATION-UNSUPPORTED`: write the
-  stream to a new destination. Kafka, Pub/Sub, Google Sheets and devnull only record the version:
-  messages already sent keep the old field name, and a Google Sheets tab keeps its old header until
-  the cell `_runnel_data_json` is renamed by hand.
+* **Tables** (DuckDB, PostgreSQL, MySQL, SQL Server, BigQuery, Snowflake, Redshift, ClickHouse,
+  Databricks). The column is renamed in place with `ALTER TABLE … RENAME COLUMN` (`sp_rename` on SQL
+  Server), in one transaction where the destination has transactional DDL (DuckDB, PostgreSQL, SQL
+  Server and Redshift). A table that already has the new name is left as it is, and a table that has
+  both names is refused without a change (`migrate_columns_conflict`). The version is recorded after
+  the renames. BigQuery, Snowflake and Redshift are experimental here: no emulator or live suite
+  covers their rename yet.
+  * *ClickHouse* keeps no commit control store, so no version is recorded: the column names a table
+    holds are its version. A run refuses a table that still has the old column
+    (`RNL-CONTRACT-MIGRATION-REQUIRED`) before it creates, alters or writes anything, because it would
+    add the new column beside the old one and split the stream.
+  * *Databricks* renames a column only on a Delta table with column mapping
+    (`delta.columnMapping.mode` of `name` or `id`). Runnel does not change the table protocol itself:
+    a table without it stops the migration before any table changes
+    (`databricks_column_mapping_required`), and the output gives the statement to run once you have
+    checked that every reader of the table supports reader version 2:
+    `ALTER TABLE <catalog>.<schema>.<table> SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name',
+    'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5')`.
+* **Google Sheets.** The header cell of each tab is renamed through the Sheets API (one update of the
+  first row), and the version is recorded when the destination has a `control` location. A tab that
+  holds both names is refused.
+* **Kafka, Pub/Sub and devnull** hold no column to rename: the migration records the version in the
+  `control` location when there is one. Messages already sent keep the old field name, and a consumer
+  reads `_runnel_record_json` from the first message after the upgrade.
+* **Iceberg-published destinations** are not migrated in place and are refused with
+  `RNL-CONTRACT-MIGRATION-UNSUPPORTED`. The manifests of an Iceberg table name the data files, and
+  Runnel reads those files by their column names, so neither a rewrite of the files nor a rename in
+  the table keeps both readable. Publish the stream to a new table (a new pipeline id or a new table
+  name), and drop the old table once its readers use `_runnel_record_json`.
+
+Runs that already finished keep their history entries: an entry that names a superseded part names
+the part that took its place. A pointer that has an archive of older history keeps the superseded
+parts, because the archived entries name them and cannot be rewritten.
 
 The command takes the pipeline's lease, so it refuses while a run is active
 (`pipeline_active`). It is stepwise: a destination more than one version behind moves one version at

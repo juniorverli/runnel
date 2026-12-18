@@ -325,6 +325,8 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
         let mut report = ObjectMigration::default();
         let mut identities: BTreeMap<String, OutputIdentity> = BTreeMap::new();
         let mut replaced: Vec<(String, Vec<ObjectRef>)> = Vec::new();
+        // Each superseded part with the part that took its place.
+        let mut moved: BTreeMap<String, ObjectRef> = BTreeMap::new();
         let streams = pointer.streams.keys().cloned().collect::<Vec<_>>();
         for stream in streams {
             let view = pointer.streams[&stream].clone();
@@ -385,6 +387,7 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
                 let new_path = migrated_part_path(&old.path, step.to);
                 new_objects.push(write_part(
                     store,
+                    objects_port,
                     new_path,
                     rewritten,
                     old.records,
@@ -395,10 +398,16 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
             super::record_output_schema(store, pipeline_id, &new_identity, &new_document, timeout)?;
             let mut next = view.clone();
             next.identity = new_identity.clone();
-            next.objects = new_objects;
+            next.objects = new_objects.clone();
             next.segments = Vec::new();
             identities.insert(stream.clone(), new_identity);
             pointer.streams.insert(stream.clone(), next);
+            moved.extend(
+                old_objects
+                    .iter()
+                    .map(|old| old.path.clone())
+                    .zip(new_objects),
+            );
             replaced.push((stream, old_objects));
             report.streams.push(entry);
         }
@@ -407,6 +416,15 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
         }
         // The superseded parts are written down before the swap and deleted after it, so a process
         // that stops between the two leaves the record and the next run finishes the deletion.
+        // A reader of the history reads the parts of a run by their references, so the entries
+        // that name a superseded part name the part that took its place.
+        for run in &mut pointer.history {
+            for object in &mut run.objects {
+                if let Some(part) = moved.get(&object.path) {
+                    *object = part.clone();
+                }
+            }
+        }
         write_superseded_parts(store, pipeline_id, step.to, &replaced, timeout)?;
         segment_stream_views(store, pipeline_id, &mut pointer, timeout)?;
         archive::archive_overflow(store, pipeline_id, &mut pointer, timeout)?;
@@ -576,6 +594,11 @@ pub fn settle_superseded_parts(
     let held = match super::read_pointer_snapshot(store, pipeline_id, timeout)? {
         Some(pointer) => {
             let mut held = std::collections::HashSet::new();
+            // The archived history names the parts of its runs and cannot be rewritten in place,
+            // so a pointer that has an archive keeps every superseded part.
+            if pointer.archive_head.is_some() {
+                held.extend(record.objects.iter().map(|object| object.path.clone()));
+            }
             for (stream, view) in &pointer.streams {
                 for object in super::view_objects(store, pipeline_id, stream, view, timeout)? {
                     held.insert(object.path);

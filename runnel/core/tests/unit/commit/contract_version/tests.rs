@@ -593,3 +593,37 @@ fn external_table_streams_adopt_the_current_format_identity_in_one_swap() {
     assert_eq!(again.already_current, ["items"]);
     assert_eq!(again.pointer_generation, None);
 }
+
+#[test]
+fn the_history_of_a_migrated_view_names_the_parts_that_took_the_place_of_the_old_ones() {
+    use crate::commit::{CommittedRun, SourceSyncMode, WriteMode};
+    let mut store = v2_destination(&[("part-1.parquet", b"one")]);
+    let mut pointer = read_pointer(&mut store);
+    let old = pointer.streams["items"].objects[0].clone();
+    pointer.history.push(CommittedRun {
+        repair_id: None,
+        source_schema_observation: None,
+        run_id: "run-1".into(),
+        attempt_id: "a".into(),
+        stream: "items".into(),
+        mode: WriteMode::Append,
+        source_mode: SourceSyncMode::FullRefresh,
+        objects: vec![old.clone()],
+        prepared_record: None,
+    });
+    let generation = store
+        .read(&pointer_path(PIPELINE), T)
+        .unwrap()
+        .unwrap()
+        .generation;
+    write_pointer(&mut store, &pointer, Some(generation));
+
+    migrate(&mut store, false).unwrap();
+    let after = read_pointer(&mut store);
+    let current = &after.streams["items"].objects;
+    assert_eq!(after.history[0].objects, *current);
+    assert_ne!(after.history[0].objects[0].path, old.path);
+    // The part the history names is there to be read.
+    let part = &after.history[0].objects[0];
+    assert_eq!(store.read_output(part, 1 << 20, T).unwrap(), b"v3:one");
+}
