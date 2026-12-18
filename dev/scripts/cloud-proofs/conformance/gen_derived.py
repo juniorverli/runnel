@@ -6,8 +6,8 @@ BUCKET = "example-bucket"
 TAG = os.environ.get("PROOF_TAG", "conf")
 DATA = os.environ.get("PROOF_DATA", "conformance")
 # Each raw set: (name, column profile of the origin, record layout of the origin).
-ALL = [("runnel", "runnel", "direct"), ("runnel-raw", "runnel", "legacy_raw")]
-WANTED = os.environ.get("PROOF_SETS", "runnel runnel-raw").split()
+ALL = [("runnel", "runnel", "direct")]
+WANTED = os.environ.get("PROOF_SETS", "runnel").split()
 for origin, profile, layout in [row for row in ALL if row[0] in WANTED]:
     name = "derived-" + origin
     d = os.path.join(root, name)

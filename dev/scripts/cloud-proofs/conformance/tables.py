@@ -1,7 +1,7 @@
 import json, sys
 
 work = sys.argv[1]
-for name, label in [("runnel", "runnel / direct"), ("runnel-raw", "runnel / legacy_raw")]:
+for name, label in [("runnel", "runnel / direct")]:
     ev = json.load(open(f"{work}/ev-{name}.json"))
     print(f"\n#### Column layout, {label}\n")
     print("| # | Column | Parquet physical | Logical type | Repetition |")

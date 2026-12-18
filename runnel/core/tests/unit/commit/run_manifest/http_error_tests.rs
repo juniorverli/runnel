@@ -94,7 +94,7 @@ fn source_http_failure_survives_terminal_manifest_and_status_without_advancing_d
 }
 
 #[test]
-fn legacy_failure_omits_http_field_and_remains_readable() {
+fn plain_failure_omits_http_field_and_remains_readable() {
     let mut store = MemoryStore::default();
     let fence = claim(&mut store);
     finish(&mut store, fence, None);

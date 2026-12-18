@@ -199,7 +199,7 @@ pub(super) fn header_name_ok(name: &str) -> bool {
 /// A header an authenticator may set its credential in: a sendable name
 /// ([`header_name_ok`]) that is not one the request body or connection
 /// framing owns. Every auth injection path (static API keys, JWT, session
-/// tokens, login requests, legacy sessions) uses this one check.
+/// tokens, login requests) uses this one check.
 pub(crate) fn credential_header_ok(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     header_name_ok(&name) && !matches!(name.as_str(), "content-type" | "connection")
@@ -787,7 +787,6 @@ impl Stream {
                 | RequestAuth::OAuth(_)
                 | RequestAuth::Jwt(_)
                 | RequestAuth::Session(_)
-                | RequestAuth::Legacy(_)
                 // Signed just before the send, by `Runner::authorize`; a pool's credential is
                 // set just before the send, by `Runner::acquire_pooled_call`.
                 | RequestAuth::Sigv4(_)

@@ -5,8 +5,8 @@
 //! are in `tests/fixtures/http-manifest-features/`; the server answers on `127.0.0.1` and the
 //! Pipeline lists that host in `network.insecure_http_hosts`, as a test of plain HTTP must.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -235,7 +235,7 @@ fn runnel(
         destination.to_string_lossy().into_owned(),
     ]);
     let mut run = Command::new(env!("CARGO_BIN_EXE_runnel"));
-    run.args(legacy_args::expand_in(&args, &workspace.0))
+    run.args(document_args::expand_in(&args, &workspace.0))
         .env_remove("RUNNEL_CONTROL_BUCKET")
         .env_remove("RUNNEL_PIPELINE_CONFIG_SHA256")
         .env_remove("RUNNEL_TEST_EGRESS_STRICT")
@@ -527,7 +527,7 @@ fn an_old_config_is_normalized_once_and_inspect_shows_the_normalized_form() {
     assert!(request.target.contains("limit=50"), "{}", request.target);
 
     // `inspect` reads the Pipeline the run was given, offline.
-    let (_, document) = legacy_args::last_documents().expect("the run composed its documents");
+    let (_, document) = document_args::last_documents().expect("the run composed its documents");
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(["inspect", "--json", "--file"])
         .arg(document)

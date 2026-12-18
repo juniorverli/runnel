@@ -2353,8 +2353,8 @@ fn serve_accepts_both_bearer_tokens_during_rotation() {
         assert!(result.starts_with("HTTP/1.1 401 Unauthorized"), "{result}");
     }
     assert!(auth::ServeAuth::from_tokens([" "]).is_err());
-    let legacy = response("Bearer old-token,new-token", &["old-token,new-token"]);
-    assert!(legacy.starts_with("HTTP/1.1 200 OK"), "{legacy}");
+    let comma_token = response("Bearer old-token,new-token", &["old-token,new-token"]);
+    assert!(comma_token.starts_with("HTTP/1.1 200 OK"), "{comma_token}");
     let partial = response("Bearer old-token", &["old-token,new-token"]);
     assert!(
         partial.starts_with("HTTP/1.1 401 Unauthorized"),

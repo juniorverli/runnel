@@ -828,12 +828,12 @@ mod history_callbacks {
         }
     }
     struct CallbackReader {
-        legacy_late: bool,
+        returns_late: bool,
     }
     impl TerminalRecordReader for CallbackReader {
         fn record_prefix(&self) -> &'static str {
-            if self.legacy_late {
-                "history-legacy-callback"
+            if self.returns_late {
+                "history-late-callback"
             } else {
                 "history-bounded-callback"
             }
@@ -876,8 +876,8 @@ mod history_callbacks {
             timeout: Duration,
             history: &mut HistoryReadContext<'_>,
         ) -> Result<ExternalRecovery, CommitError> {
-            if self.legacy_late {
-                // A legacy/custom adapter can return late: the core must check it too.
+            if self.returns_late {
+                // A custom adapter can return late: the core must check it too.
                 return self.recover_expired(store, pipeline_id, expired, now, timeout);
             }
             for path in ["callback/one", "callback/two", "callback/three"] {
@@ -935,9 +935,9 @@ mod history_callbacks {
                 .compare_and_swap(path, generation, bytes, timeout)
         }
     }
-    fn setup(legacy_late: bool) -> CallbackStore {
-        let kind = if legacy_late {
-            "history-legacy-callback"
+    fn setup(returns_late: bool) -> CallbackStore {
+        let kind = if returns_late {
+            "history-late-callback"
         } else {
             "history-bounded-callback"
         };
@@ -945,7 +945,7 @@ mod history_callbacks {
             destination_type: kind,
             contract: Arc::new(NoContract),
             flags: DestinationFlags::default(),
-            terminal_records: Some(Arc::new(CallbackReader { legacy_late })),
+            terminal_records: Some(Arc::new(CallbackReader { returns_late })),
         })
         .unwrap();
         let mut pointer = CommitPointer::empty();

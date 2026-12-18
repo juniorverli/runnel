@@ -100,8 +100,8 @@ tests against fake HTTP; it has not been exercised against a live provider.
 
 ## Numeric partition and job identifiers
 
-Persisted partition cursors and asynchronous job identities retain their legacy
-RFC 8785 hashes. Before using those hashes, Runnel checks that canonicalization
+Persisted partition cursors and asynchronous job identities retain their RFC 8785
+hashes. Before using those hashes, Runnel checks that canonicalization
 preserves each numeric value exactly. Equivalent spellings such as `1`, `1.0`,
 and `1e0` keep the same historical hash. A value that would round or underflow,
 such as `9007199254740995` becoming `9007199254740996` or `1e-400` becoming zero,

@@ -5,8 +5,8 @@ root = sys.argv[1]
 # PROOF_TAG and PROOF_DATA name the pipelines and the data directory; PROOF_SETS picks the sets (see cloud.sh).
 TAG = os.environ.get("PROOF_TAG", "conf")
 DATA = os.environ.get("PROOF_DATA", "conformance")
-ALL = [("runnel", "runnel", "direct"), ("runnel-raw", "runnel", "legacy_raw")]
-WANTED = os.environ.get("PROOF_SETS", "runnel runnel-raw").split()
+ALL = [("runnel", "runnel", "direct")]
+WANTED = os.environ.get("PROOF_SETS", "runnel").split()
 SETS = [row for row in ALL if row[0] in WANTED]
 for name, profile, layout in SETS:
     d = os.path.join(root, name)

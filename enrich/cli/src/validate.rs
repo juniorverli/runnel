@@ -111,7 +111,7 @@ pub struct Files {
 
 /// Runs every check and returns the first failing stage's diagnostics.
 pub fn check(args: &ValidateArgs) -> Result<Valid, Failure> {
-    // A refusal or a warning names the pointer of the stage, not of the old block.
+    // A refusal or a warning names the pointer of the stage, not of the rebuilt block.
     let retarget = |d: Diagnostic| Diagnostic {
         path: runnel_core::transform::retarget(&d.path),
         ..d

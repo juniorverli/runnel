@@ -30,12 +30,10 @@ type WindowTask = (usize, (Map<String, Value>, usize), Arc<Mutex<WorkerPorts>>);
 pub(super) fn eligible_stream(stream: &execution::Stream) -> bool {
     stream.partition.is_none()
         && stream.async_retriever.is_none()
-        && !stream.auth.as_ref().is_some_and(|auth| {
-            matches!(
-                auth,
-                execution::auth::RequestAuth::Session(_) | execution::auth::RequestAuth::Legacy(_)
-            )
-        })
+        && !stream
+            .auth
+            .as_ref()
+            .is_some_and(|auth| matches!(auth, execution::auth::RequestAuth::Session(_)))
         && stream.cursor.as_ref().is_some_and(|cursor| {
             cursor.kind == CursorKind::Datetime && cursor.step.is_some() && !cursor.data_feed
         })
@@ -80,7 +78,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     pub(super) fn parallel_windows(&self, window: &Window<'_>) -> bool {
         self.plan.concurrency_level > 1
             // Composed partition output needs its original row until mapping.
-            // Legacy uncomposed partition windows retain their scheduling.
+            // Uncomposed partition windows keep their scheduling.
             && !self.partition_requires_provenance(window)
             && !self.parallel_worker
             && !self.defer_mapping

@@ -139,12 +139,12 @@ fn low_level_object_compiler_retains_the_historical_serialized_destination_defau
         Some(object.config),
     )
     .unwrap();
-    let mut legacy = serde_json::to_value(&plan.manifest_inputs).unwrap();
-    legacy.as_object_mut().unwrap().remove("destination_type");
-    let legacy: crate::commit::ManifestInputs = serde_json::from_value(legacy).unwrap();
-    assert_eq!(legacy.destination_type, "gcs");
+    let mut inputs = serde_json::to_value(&plan.manifest_inputs).unwrap();
+    inputs.as_object_mut().unwrap().remove("destination_type");
+    let without_type: crate::commit::ManifestInputs = serde_json::from_value(inputs).unwrap();
+    assert_eq!(without_type.destination_type, "gcs");
     assert_eq!(
         plan.manifest_inputs.destination_type,
-        legacy.destination_type
+        without_type.destination_type
     );
 }

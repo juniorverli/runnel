@@ -1,14 +1,14 @@
 //! CLI subprocess tests. Each test that needs an adapter compiles only with the
 //! Cargo features that provide it.
 #![allow(dead_code, unused_imports)]
-// The project fixture shim also includes the legacy argument helpers.
+// The project fixture shim also includes the document argument helpers.
 #![allow(clippy::duplicate_mod)]
 
 #[path = "../../../dev/test-fixtures/src/pipeline.rs"]
 mod fixture_pipeline;
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     fs,
     path::PathBuf,
@@ -84,13 +84,13 @@ fn inputs(
     )
 }
 
-fn command_with_legacy(args: Vec<String>) -> Command {
+fn command_with_documents(args: Vec<String>) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
-    command.args(legacy_args::expand(&args));
+    command.args(document_args::expand(&args));
     command
 }
 
-/// A CLI invocation for a command that takes the legacy triple, through the document shim.
+/// A CLI invocation for a command that takes the source, pipeline and destination triple, via the shim.
 fn command_with_triple(
     command: &str,
     paths: &(PathBuf, PathBuf, PathBuf),
@@ -106,7 +106,7 @@ fn command_with_triple(
         paths.2.to_string_lossy().into_owned(),
     ];
     args.extend(extra.iter().map(|argument| (*argument).to_owned()));
-    command_with_legacy(args)
+    command_with_documents(args)
 }
 
 fn run_cli(paths: &(PathBuf, PathBuf, PathBuf)) -> std::process::Output {
@@ -121,7 +121,7 @@ fn run_cli(paths: &(PathBuf, PathBuf, PathBuf)) -> std::process::Output {
         "--json".to_owned(),
     ];
     Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(legacy_args::expand(&args))
+        .args(document_args::expand(&args))
         .output()
         .expect("run the Runnel CLI")
 }
@@ -237,7 +237,7 @@ fn run_cli_run(paths: &(PathBuf, PathBuf, PathBuf)) -> std::process::Output {
         "--json".to_owned(),
     ];
     Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(legacy_args::expand(&args))
+        .args(document_args::expand(&args))
         .output()
         .expect("run the Runnel CLI")
 }
@@ -609,7 +609,7 @@ fn native_read_emits_the_records_of_the_source() {
     );
     let pipeline = dir.write("pipeline.yaml", PIPELINE.as_bytes());
     let certificate_path = dir.write("test-ca.pem", &certificate);
-    let output = command_with_legacy(vec![
+    let output = command_with_documents(vec![
         "read".to_owned(),
         "--source".to_owned(),
         source.to_string_lossy().into_owned(),
@@ -658,7 +658,7 @@ fn native_check_and_dry_run_exercise_the_source() {
     let certificate_path = dir.write("test-ca.pem", &certificate);
 
     for operation in ["check", "dry-run"] {
-        let output = command_with_legacy(vec![
+        let output = command_with_documents(vec![
             (*operation).to_owned(),
             "--source".to_owned(),
             source.to_string_lossy().into_owned(),
@@ -687,7 +687,7 @@ fn native_discover_lists_the_streams_of_the_source() {
     let dir = FixtureDir::new();
     let source = dir.write("source.yaml", source_yaml("").as_bytes());
     let pipeline = dir.write("pipeline.yaml", PIPELINE.as_bytes());
-    let output = command_with_legacy(vec![
+    let output = command_with_documents(vec![
         "discover".to_owned(),
         "--source".to_owned(),
         source.to_string_lossy().into_owned(),
@@ -831,7 +831,7 @@ fn validate_reports_the_digests_of_its_documents_without_rewriting_the_source() 
     );
     let report: Value = serde_json::from_slice(&direct.stdout).unwrap();
     assert_eq!(report["source_sha256"], sha256(&source_bytes));
-    let (manifest_doc, pipeline_doc) = legacy_args::last_documents().unwrap();
+    let (manifest_doc, pipeline_doc) = document_args::last_documents().unwrap();
     assert_eq!(
         report["pipeline_sha256"],
         sha256(&fs::read(pipeline_doc).unwrap())
@@ -864,7 +864,7 @@ fn cli_validates_yaml_and_json_and_returns_provenance_without_external_effects()
     let yaml_report: Value = serde_json::from_slice(&yaml_output.stdout).unwrap();
     assert_eq!(yaml_report["selected_streams"], 1);
     assert_eq!(yaml_report["source_sha256"], sha256(yaml.as_bytes()));
-    let (_, pipeline_doc) = legacy_args::last_documents().unwrap();
+    let (_, pipeline_doc) = document_args::last_documents().unwrap();
     assert_eq!(
         yaml_report["pipeline_sha256"],
         sha256(&fs::read(pipeline_doc).unwrap())
@@ -887,7 +887,7 @@ fn cli_validates_yaml_and_json_and_returns_provenance_without_external_effects()
     );
     let json_report: Value = serde_json::from_slice(&json_output.stdout).unwrap();
     assert_eq!(json_report["source_sha256"], sha256(&json_source));
-    let (_, pipeline_doc) = legacy_args::last_documents().unwrap();
+    let (_, pipeline_doc) = document_args::last_documents().unwrap();
     assert_eq!(
         json_report["pipeline_sha256"],
         sha256(&fs::read(pipeline_doc).unwrap())

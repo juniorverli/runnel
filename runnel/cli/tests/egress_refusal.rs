@@ -3,8 +3,8 @@
 //! metadata address is refused as `UnsafeRequest` unless the pipeline allows the host, and a
 //! debug build reaches loopback addresses only when the strict hook is not set.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     path::PathBuf,
     process::{Command, Output},
@@ -100,7 +100,7 @@ fn run_cli(
     ]);
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
     command
-        .args(legacy_args::expand(&expanded))
+        .args(document_args::expand(&expanded))
         .env_remove("RUNNEL_TEST_CA_CERT");
     if strict_hook {
         command.env("RUNNEL_TEST_EGRESS_STRICT", "1");

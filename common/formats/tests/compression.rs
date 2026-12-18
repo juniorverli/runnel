@@ -782,7 +782,7 @@ fn previous_snappy_default_parquet_files_still_decode() {
     )
     .unwrap();
     // Preserve the exact 57.3.1 fixture, including its writer version metadata.
-    let legacy_default_props = WriterProperties::builder()
+    let snappy_default_props = WriterProperties::builder()
         .set_created_by("parquet-rs version 57.3.1".to_owned())
         .set_max_row_group_row_count(Some(64 * 1024))
         .set_compression(ParquetCodec::SNAPPY)
@@ -793,23 +793,23 @@ fn previous_snappy_default_parquet_files_still_decode() {
             KeyValue::new("runnel.stream_index".into(), "0".to_owned()),
         ]))
         .build();
-    let mut legacy_bytes = Vec::new();
+    let mut snappy_bytes = Vec::new();
     let mut writer = ArrowWriter::try_new(
-        &mut legacy_bytes,
+        &mut snappy_bytes,
         Arc::clone(&arrow_schema),
-        Some(legacy_default_props),
+        Some(snappy_default_props),
     )
     .unwrap();
     writer.write(&batch).unwrap();
     writer.close().unwrap();
 
     assert_eq!(
-        sha256_hex(&legacy_bytes),
+        sha256_hex(&snappy_bytes),
         "dcbfff5e43500988ea811b33b989cf0e62a5c427011bc732ae8f298576afbbac",
         "matches the exact bytes written by the previous Snappy default"
     );
     assert_eq!(
-        decode_parquet_records(&legacy_bytes, legacy_bytes.len(), 10).unwrap(),
+        decode_parquet_records(&snappy_bytes, snappy_bytes.len(), 10).unwrap(),
         vec![
             json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_data_json": "{\"extra\":1}"}),
             json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_data_json": "{}"}),

@@ -100,7 +100,7 @@ mod tests;
 | `fuzz/` | `dev/fuzz/` |
 | `tools/` | `dev/tools/` |
 | `scripts/` | `dev/scripts/` |
-| `runnel.yaml` | Removed from `examples/`; the legacy project form survives only as `runnel/core/tests/fixtures/legacy-project/pokeapi/runnel.yaml` for the `transform` project loader. |
+| `runnel.yaml` | Removed. |
 | `data/` | Removed; the DuckDB example uses `target/pokeapi.duckdb`. |
 
 There was no root `tests/` directory in the starting tree. Dated architecture records retain the paths they used when written.
@@ -121,7 +121,7 @@ These moves happened before the product layout.
 | (new) | `examples/pokeapi/{source,destination,pipeline}.yaml` |
 | (new) | `deploy/example/README.md` |
 | `infrastructure/terraform/**` | `runnel-deploy/gcp/**`, in the deployment repository that sits next to this one |
-| `pipelines/pokeapi.yaml` | `examples/pokeapi/pipeline.yaml` (single-file fixture under `runnel/core/tests/fixtures/legacy-project/`) |
+| `pipelines/pokeapi.yaml` | `examples/pokeapi/pipeline.yaml` (single-file fixture under `runnel/core/tests/fixtures/kindless-pokeapi/`) |
 | `destinations/gcs/destination.yaml` | `examples/pokeapi/destination.yaml` |
 | `destinations/duckdb/pokeapi.yaml` | `examples/pokeapi/destination-duckdb.yaml` |
 | The Fleetio example pipelines and destinations, in the two top-level folders | Deleted with their tests. Fleetio is a source, so its example documents are not kept. |

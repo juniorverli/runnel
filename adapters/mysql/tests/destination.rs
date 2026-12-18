@@ -2286,11 +2286,11 @@ fn conforms_to_output_contract() {
 #[test]
 #[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
 fn a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows() {
-    let world = World::new("legacy");
+    let world = World::new("earlier");
     let loaded = world.load("append", &plain_properties(), &["id"], false);
     // The first run builds the table with its marker; the earlier build's shape is made by
     // dropping the new columns and giving the payload back its `json` type.
-    run(&loaded, "legacy-run-1", &records(vec![record(1, "old")])).unwrap();
+    run(&loaded, "earlier-run-1", &records(vec![record(1, "old")])).unwrap();
     let table = world.table("runnel_items");
     let mut admin = admin();
     for column in [
@@ -2305,7 +2305,7 @@ fn a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows() {
     admin.run(&format!(
         "ALTER TABLE {table} MODIFY `_runnel_data_json` json NULL"
     ));
-    run(&loaded, "legacy-run-2", &records(vec![record(2, "new")])).unwrap();
+    run(&loaded, "earlier-run-2", &records(vec![record(2, "new")])).unwrap();
     let rows = world.rows(&format!(
         "SELECT CAST(id AS CHAR), _runnel_raw_id, CAST(_runnel_metadata_json AS CHAR) FROM {table} ORDER BY id"
     ));

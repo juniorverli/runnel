@@ -790,7 +790,7 @@ pub fn retarget(path: &str) -> String {
     })
 }
 
-/// Moves the pointer of a diagnostic of the old block (`/transform/...`) to the stage's.
+/// Moves the pointer of a diagnostic of the rebuilt block (`/transform/...`) to the stage's.
 fn remap(tool: Tool, id: &str, mut error: Diagnostic) -> Diagnostic {
     let old = format!("/{}", tool.key());
     if error.path == old || error.path.starts_with(&format!("{old}/")) {

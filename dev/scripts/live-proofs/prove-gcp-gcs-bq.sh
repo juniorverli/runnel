@@ -210,7 +210,7 @@ check_gcs() {
 
 bq_proof() { bq --project_id="$GCP_PROJECT" --location="$GCP_LOCATION" "$@"; }
 check_bq() {
-    local id=$1 expected=$2 profile=$3 layout=$4 target table raw_id envelope valid_row
+    local id=$1 expected=$2 profile=$3 layout=$4 target table raw_id valid_row
     run_fixture "$id" first
     run_fixture "$id" second
     # Reissue the exact invocation after a completed operation, preserving the original evidence.
@@ -226,15 +226,9 @@ check_bq() {
     bq_proof show --format=prettyjson "$GCP_PROJECT:$dataset.$table" >"$out/$id-table.json"
     raw_id="_${profile}_raw_id"
     valid_row="$raw_id IS NOT NULL AND id IS NOT NULL AND day = DATE '2025-01-01' AND JSON_VALUE(payload, '$.label') != ''"
-    if [[ "$layout" == legacy_raw ]]; then
-        envelope="_${profile}_data"
-        valid_row="$raw_id IS NOT NULL AND JSON_VALUE($envelope, '$.id') IS NOT NULL
-            AND JSON_VALUE($envelope, '$.day') = '2025-01-01' AND JSON_VALUE($envelope, '$.payload.label') != ''"
-    else
-        jq -e '(.schema.fields | map({key: .name, value: .type}) | from_entries) |
-            (.id == "INTEGER" or .id == "INT64") and .day == "DATE" and .payload == "JSON"' \
-            "$out/$id-table.json" >/dev/null
-    fi
+    jq -e '(.schema.fields | map({key: .name, value: .type}) | from_entries) |
+        (.id == "INTEGER" or .id == "INT64") and .day == "DATE" and .payload == "JSON"' \
+        "$out/$id-table.json" >/dev/null
     bq_proof query --use_legacy_sql=false --maximum_bytes_billed=104857600 --format=json \
         "SELECT COUNT(*) AS rows, COUNTIF($valid_row) AS valid FROM \`$target\`" >"$out/$id-count.json"
     jq -e --argjson expected "$expected" \
@@ -279,8 +273,7 @@ main() {
             check_gcs "$id" "$expected"
         done
         for profile in runnel; do
-            for layout in direct legacy_raw; do
-                if [[ "$mode" == *_deduped && "$layout" == legacy_raw ]]; then continue; fi
+            for layout in direct; do
                 id="bq-$profile-${layout//_/-}-${sync//_/-}-${mode//_/-}"
                 write_pipeline "$id" bigquery '' "$sync" "$mode" "$profile" "$layout"
                 check_bq "$id" "$expected" "$profile" "$layout"

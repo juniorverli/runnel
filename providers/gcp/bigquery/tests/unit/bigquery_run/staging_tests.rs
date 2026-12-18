@@ -477,7 +477,7 @@ fn a_committed_table_other_than_the_derived_target_is_refused_at_the_first_stage
     .unwrap();
     // An earlier run committed this stream to a table of an older naming scheme.
     let (schema, format) = config.output_identity().unwrap();
-    let legacy = BigQueryTableRef {
+    let previous = BigQueryTableRef {
         project: "demo-project".into(),
         dataset: "analytics".into(),
         table: "runnel_legacyname".into(),
@@ -516,7 +516,7 @@ fn a_committed_table_other_than_the_derived_target_is_refused_at_the_first_stage
             BigQueryStreamCommit {
                 source_schema_observation: None,
                 identity: OutputIdentity { schema, format },
-                target: legacy,
+                target: previous,
                 mode: WriteMode::Append,
                 source_mode: SourceSyncMode::FullRefresh,
                 records: 1,

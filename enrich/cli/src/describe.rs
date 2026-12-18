@@ -346,7 +346,7 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
             return EXIT_NOT_STARTED;
         }
     };
-    // A stage loads under its own id: the key of the map, or the Pipeline's id for the old block.
+    // A stage loads under its own id: its key in the map.
     let stages: Vec<Stage<'_>> = valids
         .iter()
         .map(|valid| Stage {

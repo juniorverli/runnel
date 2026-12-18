@@ -201,9 +201,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
             pointer
                 .as_ref()
                 .and_then(|pointer| pointer.repairs.as_ref())
-                .and_then(|repairs| {
-                    repairs.entry_by_key_or(&resolution.key, resolution.replaces.as_deref())
-                })
+                .and_then(|repairs| repairs.entry_by_key(&resolution.key))
                 .cloned()
         };
         let before = entry_of(&pointer);

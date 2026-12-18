@@ -2119,7 +2119,7 @@ fn conforms_to_output_contract() {
 #[test]
 #[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
 fn a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows() {
-    let world = World::new("legacy");
+    let world = World::new("earlier");
     let loaded = world.load("append", &plain_properties(), &["id"], false);
     // A table made before the contract columns existed: declared columns and a payload only.
     let marker = "runnel:v1:items-pipeline";
@@ -2133,7 +2133,7 @@ fn a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows() {
             t = world.table("runnel_items")
         ))
         .unwrap();
-    run(&loaded, "legacy-run", &records(vec![record(2, "new")])).unwrap();
+    run(&loaded, "earlier-run", &records(vec![record(2, "new")])).unwrap();
     let rows = world.rows(&format!(
         "SELECT id::text, name, _runnel_raw_id, _runnel_metadata_json::text FROM {} ORDER BY id",
         world.table("runnel_items")

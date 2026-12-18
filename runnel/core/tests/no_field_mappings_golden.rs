@@ -24,7 +24,7 @@ fn writing_golden() -> bool {
 
 /// The neutral incremental source and its documents, which this test reads as its fixture.
 fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/migration-incremental")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/incremental-orders")
 }
 
 struct Documents {

@@ -32,28 +32,28 @@ fn persisted_schema_documents_keep_exact_numeric_constraints() {
 }
 
 #[test]
-fn legacy_output_remains_readable_and_cannot_append_into_lossless_policy() {
+fn other_policy_output_remains_readable_and_cannot_append_into_lossless_policy() {
     use crate::commit::*;
     let mut store = MemoryStore::default();
     let current = mapper(json!({"id":{"type":"integer","minimum":9007199254740993_u64}}));
-    let mut legacy_document = current.identity_document().clone();
-    legacy_document["mapping_policy"] = json!(
+    let mut other_document = current.identity_document().clone();
+    other_document["mapping_policy"] = json!(
         "runnel-output-mapping-v6:declared-complex-properties-rfc8785-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;direct-mixed-metadata-column-names;unmapped-top-level-properties-rfc8785-json-in-_runnel_data_json"
     );
-    let legacy = OutputIdentity {
-        schema: crate::mapping::schema_document_identity(&legacy_document).unwrap(),
+    let other = OutputIdentity {
+        schema: crate::mapping::schema_document_identity(&other_document).unwrap(),
         format: current.identity().format,
     };
-    record_output_schema(&mut store, "conn", &legacy, &legacy_document, T).unwrap();
-    let old = read_schema_document(&mut store, "conn", &legacy.schema, T)
+    record_output_schema(&mut store, "conn", &other, &other_document, T).unwrap();
+    let old = read_schema_document(&mut store, "conn", &other.schema, T)
         .unwrap()
         .unwrap();
     assert_eq!(
         crate::mapping::schema_document_identity(&old),
-        Some(legacy.schema.clone())
+        Some(other.schema.clone())
     );
     let current = recorded(&mut store, &current);
-    assert!(!evolution_allowed(&mut store, "conn", &legacy, &current, T).unwrap());
+    assert!(!evolution_allowed(&mut store, "conn", &other, &current, T).unwrap());
     let mut first = incremental_prepared(
         "r1",
         "staging/conn/r1/attempt/part-0.avro",
@@ -61,7 +61,7 @@ fn legacy_output_remains_readable_and_cannot_append_into_lossless_policy() {
         None,
         1,
     );
-    first.identity = legacy.clone();
+    first.identity = other.clone();
     commit_for_test(&mut store, first, T).unwrap();
     let (_, fence) = claim_run(
         &mut store,
@@ -82,7 +82,7 @@ fn legacy_output_remains_readable_and_cannot_append_into_lossless_policy() {
         1,
     );
     next.identity = current;
-    next.evolves_from = Some(legacy);
+    next.evolves_from = Some(other);
     assert_eq!(
         commit_checkpoint(&mut store, next, "owner", fence, &now, &|| Some(T), T),
         Err(CommitError::AppendIdentityMismatch)

@@ -4,7 +4,7 @@ set -uo pipefail
 export GOOGLE_CLOUD_PROJECT="${RUNNEL_PROOF_PROJECT:-example-project}"
 W="${PROOF_WORK:?}"
 BIN="${PROOF_BIN:?}"
-read -r -a SETS <<<"${PROOF_SETS:-runnel runnel-raw}"
+read -r -a SETS <<<"${PROOF_SETS:-runnel}"
 for set in "${SETS[@]}"; do
     n="derived-${set}"
     echo "== view run $n $(date -u +%FT%TZ)"

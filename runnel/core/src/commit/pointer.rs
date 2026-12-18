@@ -22,7 +22,7 @@ pub const MANIFEST_INPUTS_SCHEMA_VERSION: u32 = 1;
 pub struct CommitPointer {
     pub schema_version: u32,
     /// Immutable data namespace for a separately composed data/control store.
-    /// Present only at schema6; absent legacy pointers retain their exact bytes.
+    /// Present only at schema6; when absent the pointer keeps its exact bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_namespace: Option<String>,
     #[serde(default)]
@@ -104,7 +104,7 @@ pub struct ManifestInputs {
     pub destination_sha256: String,
     pub destination_semantic_sha256: String,
     /// The source-family adapter that interpreted the source document.
-    /// Missing on legacy records, which predate source adapter selection.
+    /// Absent when no source adapter was recorded.
     #[serde(default)]
     pub source_type: Option<String>,
     #[serde(default = "default_destination_type")]
@@ -452,11 +452,11 @@ pub struct TerminalOutcome {
     #[serde(default)]
     pub cursor_boundaries: BTreeMap<String, String>,
     pub safe_error_code: Option<String>,
-    /// Bounded source HTTP failure evidence; absent in legacy outcomes.
+    /// Bounded source HTTP failure evidence; absent when not recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_error: Option<crate::execution::SourceHttpDiagnostic>,
-    /// The step of a deduplicating finish that failed, with its kind; absent in legacy outcomes
-    /// and in every other outcome.
+    /// The step of a deduplicating finish that failed, with its kind; absent in every other
+    /// outcome.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_failure: Option<crate::execution::ExecutionFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

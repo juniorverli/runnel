@@ -53,7 +53,7 @@ fn numeric_json_is_lossless_in_complex_and_payload_columns() {
 }
 
 #[test]
-fn lossless_policy_separates_new_numeric_identities_and_preserves_legacy_hashes() {
+fn lossless_policy_separates_new_numeric_identities_and_preserves_other_policy_hashes() {
     let schema: Value = serde_json::from_str(
         r#"{"type":"object","properties":{"id":{"type":"integer","minimum":9007199254740993}}}"#,
     )
@@ -65,25 +65,22 @@ fn lossless_policy_separates_new_numeric_identities_and_preserves_legacy_hashes(
         current.identity(),
         Mapper::compile(&adjacent, "avro").unwrap().identity()
     );
-    let mut legacy = current.identity_document().clone();
-    legacy["mapping_policy"] = json!(
+    let mut other = current.identity_document().clone();
+    other["mapping_policy"] = json!(
         "runnel-output-mapping-v6:declared-complex-properties-rfc8785-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;direct-mixed-metadata-column-names;unmapped-top-level-properties-rfc8785-json-in-_runnel_data_json"
     );
-    let legacy_bytes = serde_json_canonicalizer::to_vec(&legacy).unwrap();
-    let legacy_identity = OutputIdentity {
-        schema: sha256_hex(&legacy_bytes),
+    let other_bytes = serde_json_canonicalizer::to_vec(&other).unwrap();
+    let other_identity = OutputIdentity {
+        schema: sha256_hex(&other_bytes),
         format: current.identity().format,
     };
-    assert_eq!(schema_document_bytes(&legacy).unwrap(), legacy_bytes);
+    assert_eq!(schema_document_bytes(&other).unwrap(), other_bytes);
     assert_eq!(
-        schema_document_identity(&legacy),
-        Some(legacy_identity.schema.clone())
+        schema_document_identity(&other),
+        Some(other_identity.schema.clone())
     );
-    assert!(!current.append_compatible_with(&legacy_identity));
-    assert!(!additive_schema_change(
-        &legacy,
-        current.identity_document()
-    ));
+    assert!(!current.append_compatible_with(&other_identity));
+    assert!(!additive_schema_change(&other, current.identity_document()));
 }
 
 #[test]

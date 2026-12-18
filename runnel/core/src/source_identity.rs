@@ -50,7 +50,7 @@ pub(crate) fn validate_source_identity(pipeline: &Value, errors: &mut Vec<Diagno
 }
 
 /// Bind an operator-chosen, non-secret source/tenant label to a cursor definition.
-/// Omitting the label preserves the exact legacy digest and checkpoint behavior.
+/// Omitting the label preserves the unlabelled digest and checkpoint behavior.
 pub(crate) fn bind_source_identity(
     pipeline: &Value,
     cursor_digest: String,

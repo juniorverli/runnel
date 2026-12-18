@@ -3348,7 +3348,7 @@ fn retry_release_is_limited_to_protected_staging_owners() {
 }
 
 /// Production planning, registry lookup and commit projection select registered
-/// capabilities. One serialized default predates explicit destination identity.
+/// capabilities. One serialized default stays: a pointer without a destination type reads as gcs.
 #[test]
 fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
     let root = workspace_root();
@@ -3358,7 +3358,7 @@ fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
     // Its parent declaration, rather than a filename guess, establishes that it is test code.
     let declared_test_files = declared_test_files(&files);
     let mut measured = BTreeMap::new();
-    let mut legacy_defaults = 0;
+    let mut serialized_defaults = 0;
     for file in files {
         if declared_test_files.contains(&file) {
             continue;
@@ -3374,7 +3374,7 @@ fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
         let source = fs::read_to_string(&file).unwrap();
         for line in non_test_source(&source) {
             if relative == "runnel/core/src/commit/pointer.rs" && line.trim() == "\"gcs\".into()" {
-                legacy_defaults += 1;
+                serialized_defaults += 1;
                 continue;
             }
             for forbidden in [
@@ -3395,8 +3395,8 @@ fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
         }
     }
     assert_eq!(
-        legacy_defaults, 1,
-        "keep the historical serialized destination default explicit"
+        serialized_defaults, 1,
+        "keep the serialized destination default explicit"
     );
     assert_ratchet(
         "select storage through adapter contracts; preserve provider encodings in adapters",

@@ -55,7 +55,7 @@ pub(super) fn with_hidden_parents(source: &Value) -> Result<Cow<'_, Value>> {
         return Ok(Cow::Borrowed(source));
     };
     if declared.iter().any(uses_incremental_dependency) {
-        // Existing dependency checkpoints name their parent by its legacy alias. Keep that
+        // Existing dependency checkpoints name their parent by its numbered alias. Keep that
         // expansion unchanged whenever it fits, including its numbering of repeated parents.
         // If it exceeded the bound, this graph could not previously compile or commit state.
         // Retry with equivalent-parent reuse, still bounding the number of distinct parents.

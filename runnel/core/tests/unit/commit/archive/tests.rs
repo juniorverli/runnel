@@ -750,28 +750,28 @@ fn a_crash_between_segment_write_and_cas_leaves_the_old_pointer_authoritative() 
 }
 
 #[test]
-fn a_legacy_pointer_with_long_lists_reads_unchanged_and_archives_on_next_commit() {
+fn a_pointer_with_long_inline_lists_reads_unchanged_and_archives_on_next_commit() {
     let mut store = Store::default();
-    let mut legacy = CommitPointer::empty();
+    let mut long_pointer = CommitPointer::empty();
     let entries = 600;
     for index in 0..entries {
         let run = format!("run-{index}");
-        legacy
+        long_pointer
             .terminal_outcomes
             .push(failed_outcome(&mut store, &run));
-        legacy.history.push(history_entry(&run));
+        long_pointer.history.push(history_entry(&run));
     }
     for index in 0..100 {
-        legacy
+        long_pointer
             .state_reset_audits
             .push(audit(&format!("reset-{index}")));
     }
-    store.put_pointer(&legacy);
-    let legacy_bytes = store.pointer_bytes();
-    assert!(legacy_bytes.len() < MAX_POINTER_BYTES);
+    store.put_pointer(&long_pointer);
+    let long_bytes = store.pointer_bytes();
+    assert!(long_bytes.len() < MAX_POINTER_BYTES);
 
     assert_eq!(status(&mut store, "run-0"), TerminalStatus::Failed);
-    assert_eq!(store.pointer_bytes(), legacy_bytes);
+    assert_eq!(store.pointer_bytes(), long_bytes);
     assert!(store.segment_paths().is_empty());
 
     // The claim is the next pointer CAS, so it archives; the finish appends.
@@ -797,9 +797,9 @@ fn a_legacy_pointer_with_long_lists_reads_unchanged_and_archives_on_next_commit(
     assert_eq!(chain[0].history.len(), entries - INLINE_HISTORY_KEEP);
     assert_eq!(
         chain[0].terminal_outcomes,
-        legacy.terminal_outcomes[..chain[0].terminal_outcomes.len()]
+        long_pointer.terminal_outcomes[..chain[0].terminal_outcomes.len()]
     );
-    assert!(store.pointer_bytes().len() < legacy_bytes.len());
+    assert!(store.pointer_bytes().len() < long_bytes.len());
     assert_eq!(status(&mut store, "run-0"), TerminalStatus::Failed);
     assert_eq!(status(&mut store, "run-next"), TerminalStatus::Failed);
     let found = find_state_reset_audit(&mut store, CONN, &pointer, "reset-0", T).unwrap();
@@ -1068,25 +1068,25 @@ fn realistic_object_lists_trigger_byte_archiving_through_real_writers() {
 }
 
 #[test]
-fn a_claim_on_a_legacy_pointer_near_the_cap_archives_and_succeeds() {
+fn a_claim_on_a_pointer_near_the_cap_archives_and_succeeds() {
     let mut store = Store::default();
-    let mut legacy = CommitPointer::empty();
+    let mut near_cap = CommitPointer::empty();
     let mut index = 0;
-    while json_len(&legacy).unwrap() + 5_000 < MAX_POINTER_BYTES {
-        legacy
+    while json_len(&near_cap).unwrap() + 5_000 < MAX_POINTER_BYTES {
+        near_cap
             .history
             .push(heavy_entry(&format!("run-{index}"), "items", 20));
         index += 1;
     }
     // Top up one object at a time to land just under the cap.
     let mut part: usize = 20;
-    while json_len(&legacy).unwrap() + 400 < MAX_POINTER_BYTES {
+    while json_len(&near_cap).unwrap() + 400 < MAX_POINTER_BYTES {
         let filler = objects("filler", "items", part + 1).pop().unwrap();
-        legacy.history.last_mut().unwrap().objects.push(filler);
+        near_cap.history.last_mut().unwrap().objects.push(filler);
         part += 1;
     }
-    assert!(json_len(&legacy).unwrap() <= MAX_POINTER_BYTES);
-    store.put_pointer(&legacy);
+    assert!(json_len(&near_cap).unwrap() <= MAX_POINTER_BYTES);
+    store.put_pointer(&near_cap);
 
     claim(&mut store, "run-new", &["items"]).unwrap();
     let pointer = store.pointer();
@@ -1096,12 +1096,12 @@ fn a_claim_on_a_legacy_pointer_near_the_cap_archives_and_succeeds() {
     );
     assert!(store.pointer_bytes().len() <= POINTER_ARCHIVE_TARGET_BYTES + 2_000);
     // Without archiving, this claim's pointer would have exceeded the cap.
-    let mut unarchived = legacy.clone();
+    let mut unarchived = near_cap.clone();
     unarchived.active_run = pointer.active_run.clone();
     unarchived.fencing_epoch = pointer.fencing_epoch;
     assert!(json_len(&unarchived).unwrap() > MAX_POINTER_BYTES);
     let archived: usize = store.chain().iter().map(|s| s.history.len()).sum();
-    assert_eq!(archived + pointer.history.len(), legacy.history.len());
+    assert_eq!(archived + pointer.history.len(), near_cap.history.len());
 }
 
 #[test]

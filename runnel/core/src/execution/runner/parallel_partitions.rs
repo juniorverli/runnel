@@ -72,13 +72,10 @@ impl ExecutionPlan {
             || stream.query.iter().any(|(_, parameter)| {
                 matches!(parameter, QueryParameter::DynamicProperties { .. })
             })
-            || stream.auth.as_ref().is_some_and(|auth| {
-                matches!(
-                    auth,
-                    execution::auth::RequestAuth::Session(_)
-                        | execution::auth::RequestAuth::Legacy(_)
-                )
-            })
+            || stream
+                .auth
+                .as_ref()
+                .is_some_and(|auth| matches!(auth, execution::auth::RequestAuth::Session(_)))
             || stream.cursor.as_ref().is_some_and(|cursor| {
                 !stream.partitioned_state()
                     || cursor.kind == CursorKind::SyncToken

@@ -384,7 +384,7 @@ const UNLOCK_SQL: &str = "UNLOCK TABLES";
 const REPEATABLE_READ_SQL: &str = "SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ";
 const START_SNAPSHOT_SQL: &str = "START TRANSACTION WITH CONSISTENT SNAPSHOT";
 const BINLOG_STATUS_SQL: &str = "SHOW BINARY LOG STATUS";
-const LEGACY_BINLOG_STATUS_SQL: &str = "SHOW MASTER STATUS";
+const PRE_8_4_BINLOG_STATUS_SQL: &str = "SHOW MASTER STATUS";
 
 /// Refuse binlog capture unless the server writes full row images and full JSON values.
 ///
@@ -491,7 +491,7 @@ fn read_binlog_status(session: &mut dyn CaptureSession) -> Result<BinlogCoord, E
     // MySQL 8.4+ uses SHOW BINARY LOG STATUS; older MySQL 8.0 / 5.7 uses SHOW MASTER STATUS.
     let rows = session
         .text_rows(BINLOG_STATUS_SQL)
-        .or_else(|_| session.text_rows(LEGACY_BINLOG_STATUS_SQL))?;
+        .or_else(|_| session.text_rows(PRE_8_4_BINLOG_STATUS_SQL))?;
     let row = rows
         .into_iter()
         .next()
@@ -991,7 +991,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_falls_back_to_the_legacy_status_statement_inside_the_barrier() {
+    fn snapshot_falls_back_to_the_pre_8_4_status_statement_inside_the_barrier() {
         let mut session = FakeSession {
             fail_on: Some("SHOW BINARY LOG STATUS"),
             ..FakeSession::default()

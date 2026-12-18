@@ -438,7 +438,7 @@ fn read_pipeline(
             let merged = read(extraction)?;
             // A `view` or `files` source extracts nothing: its Pipeline is the companion of its
             // stages. It is read as its first stage, so that what is checked is something a tool
-            // runs, and `runnel run` refuses it as it refuses the old block.
+            // runs, and `runnel run` refuses it.
             match first_stage(&written).filter(|_| reads_in_place(&merged.source_type)) {
                 Some((tool, id)) => read(
                     crate::transform::in_place(&written, tool, &id).map_err(ValidationFailure)?,

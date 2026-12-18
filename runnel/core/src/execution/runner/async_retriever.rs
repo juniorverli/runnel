@@ -148,11 +148,11 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 "body":request.body,
                 "json_rpc_id":request.json_rpc_id,
             });
-            let bytes = super::super::numeric_identity::legacy_identity_bytes(&shape)?;
+            let bytes = super::super::numeric_identity::exact_identity_bytes(&shape)?;
             Ok(crate::digest::sha256_hex(bytes))
         };
         let request_digest = creation_digest(&self.config)?;
-        let partition_bytes = super::super::numeric_identity::legacy_identity_bytes(
+        let partition_bytes = super::super::numeric_identity::exact_identity_bytes(
             &Value::Object(partition.clone()),
         )?;
         let partition_key = crate::digest::sha256_hex(partition_bytes);

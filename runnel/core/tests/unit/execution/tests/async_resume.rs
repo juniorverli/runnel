@@ -328,7 +328,7 @@ fn rotated_grant(value: &str) -> (u16, Vec<u8>) {
 #[test]
 fn rotating_auxiliary_auth_hashes_fresh_creation_and_keeps_existing_pinned_job_identity() {
     use sha2::Digest;
-    for adopt_legacy in [false, true] {
+    for drop_locator in [false, true] {
         for status in [
             SourceJobStatus::Skipped,
             SourceJobStatus::Creating,
@@ -404,8 +404,8 @@ fn rotating_auxiliary_auth_hashes_fresh_creation_and_keeps_existing_pinned_job_i
                     assert!(!text.contains(secret));
                 }
             }
-            if adopt_legacy {
-                // An old deployment left only its original job record. Supplied
+            if drop_locator {
+                // Only the original job record remains, without its locator. Supplied
                 // recorded pins identify it before the new locator is adopted.
                 control.jobs.records.retain(|key, _| key == &original_key);
             }

@@ -10,7 +10,7 @@
 //! it a `[[test]]` table in Cargo.toml with a `# standalone:` comment.
 //! `test_layout.rs` fails when a file is declared in neither place.
 
-// Merged files load the same helper (support/native.rs, support/legacy_args.rs) through their own `mod`
+// Merged files load the same helper (support/native.rs, support/document_args.rs) through their `mod`
 // line, as they did when each file was its own crate; clippy::duplicate_mod would flag each repeat.
 #![allow(clippy::duplicate_mod)]
 
