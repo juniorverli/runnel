@@ -342,6 +342,13 @@ streams:
     timeout_seconds: 30
 ```
 
+Four details of the retry block that a reader tends to get wrong:
+
+- `max_attempts` counts the first request, so it is `1` to `6`: the engine never retries one request more than five times (`runnel validate` refuses a larger number, which would promise retries that never happen).
+- `exponential.factor` is not the first wait. The wait before retry *n* is `factor × 2^n` seconds, so `factor: 2` waits 4, 8, 16, 32 seconds. The default backoff, used when no strategy is declared, waits 1, 2, 4, 8, 16 seconds. A declared `jitter_seconds` is added to the wait: a draw between `0` and `2 × jitter_seconds`; the default backoff adds up to 20 percent. There is no full or decorrelated jitter.
+- A `200` response whose body is an error envelope is a normal page. Only a `rules` entry with a `predicate` over the body or the headers turns it into a failure, for example `{action: fail, predicate: "{{ 'error' in response }}"}`. Without such a rule the records of that page are read as they are.
+- A status the default table does not map, such as `402`, `409`, `422` or `501`, is retried like a server error until the attempts or the retry budget run out. A validation error that cannot succeed on a second try wastes the wait and the provider's quota: declare `rules: [{action: fail, http_codes: [409, 422]}]` to fail it at once.
+
 ### 10. JWT and Selective Authenticators
 ```yaml
 api_version: runnel/v1
@@ -811,6 +818,28 @@ the first is read, and nothing of that run is committed: a full refresh over mor
 ceiling does not finish by being repeated, so read it incrementally, narrow the parent list, or
 raise the limit.
 
+### Where a secret may be read
+
+A config key marked `secret: true` can be read in four kinds of place, and each is checked
+differently:
+
+- `auth`: every credential field of every authentication type, and `auth.token_pool.credentials`.
+  This is the place for a credential.
+- The `url` or the `path`: only as one plain `{{ config.key }}` read after a literal
+  `https://host/`, and the value must be one safe URL component (no delimiter, escape or space).
+  A `conditional_get` stream refuses it.
+- A `sync_token` or a backoff expression: refused when the manifest loads.
+- `headers`, `params` and `body` of a stream: **not checked for secrets by the loader.** A secret
+  read there is sent as written. Nothing prints its value (a run never does, and `--record`
+  removes it in four spellings), and the download request of an asynchronous job that reads one counts as
+  credentialed, so a download target outside its own origin and the pipeline's `allowed_origins`
+  is refused. Runnel does not
+  refuse the read, because an API that wants two credentials in two headers has no other place
+  for the second one.
+
+When one header is enough, prefer `auth`: `api_key` takes a composite token such as
+`Token token={{ config.key }}` in one header.
+
 ### The `protobuf` decoder
 
 A stream whose response body is one protobuf message sets `decoder` to `protobuf`:
@@ -863,7 +892,7 @@ A stream that pulls a snapshot the publisher replaces can ask the server for the
 it changed. Set `conditional_get: true` on a stream that is one `GET` with an `incrementing_count`
 cursor (no `pagination`, `partitions`, `body`, `job`, `files` or `streaming`, no secret in the
 `url` or the `path`, and no credential sent in the query; send a key in a header, and keep a secret
-out of `params`: the loader does not check `params` for one yet). The first request of a run sends the
+out of `params`: the loader does not check `params` for one; see [Where a secret may be read](#where-a-secret-may-be-read)). The first request of a run sends the
 `ETag` of the response the last run committed as `If-None-Match` and its `Last-Modified` as
 `If-Modified-Since`, whichever the response carried. A `304 Not Modified` ends the read with no
 record and changes nothing: the checkpoint stays as it was, and `runnel run --json` lists the

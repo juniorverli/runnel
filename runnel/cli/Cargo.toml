@@ -20,6 +20,8 @@ path = "src/main.rs"
 default = ["http", "gcs", "localfs", "secrets", "otel-otlp"]
 # The cloud secret backend alone: Secret Manager resolution, without the GCS control client.
 secrets = ["runnel-runtime/secrets", "runnel-destinations/secrets"]
+# AWS Secrets Manager references (`awssm:`), read with AWS Signature Version 4 and no AWS SDK. Opt-in.
+aws-secrets = ["runnel-runtime/aws-secrets"]
 # The shared GCS client for cloud control features.
 cloud-control = ["dep:runnel-gcs", "dep:runnel-gcs-client", "runnel-destinations/cloud-control"]
 # The cloud secret and control backend: both of the above.

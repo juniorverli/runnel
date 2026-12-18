@@ -23,6 +23,7 @@ const NEUTRAL_CRATES: &[&str] = &[CORE, "runnel-contract"];
 /// listed here although it performs no I/O itself: it is the commit protocol's object store over the
 /// storage client port, which the cloud object destinations share, and it names no provider.
 const ADAPTERS: &[&str] = &[
+    "runnel-aws-secrets",
     "runnel-azure-blob",
     "runnel-azure-blob-client",
     "runnel-bigquery",
@@ -317,6 +318,16 @@ const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
         "runnel-s3-client",
         "runnel-http",
         "permanent: the S3 client sends its requests through the shared hardened HTTP stack",
+    ),
+    (
+        "runnel-aws-secrets",
+        "runnel-s3-client",
+        "permanent: the AWS Secrets Manager reader signs its requests with the S3 client's SigV4 signer and credential chain",
+    ),
+    (
+        "runnel-aws-secrets",
+        "runnel-http",
+        "permanent: the AWS Secrets Manager reader sends its requests through the shared hardened HTTP stack",
     ),
     (
         "runnel-redshift",

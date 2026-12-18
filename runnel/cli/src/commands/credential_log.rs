@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use runnel_core::execution::{
     RequestObserver, RequestPurpose, RetryAttempt, RetryReason, RotationStage, SecretClass,
-    StatusClass,
+    StatusClass, TransportCause,
 };
 use runnel_core::file_download::{FileLandingEvent, FileSignal, FileStage, StorageClass};
 use serde_json::json;
@@ -103,6 +103,12 @@ impl RequestObserver for CredentialLog {
     fn attempt_finished(&self, stream: &str, status: StatusClass, duration: Duration) {
         if let Some(inner) = &self.inner {
             inner.attempt_finished(stream, status, duration);
+        }
+    }
+
+    fn attempt_failed(&self, stream: &str, cause: TransportCause, duration: Duration) {
+        if let Some(inner) = &self.inner {
+            inner.attempt_failed(stream, cause, duration);
         }
     }
 

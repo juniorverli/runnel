@@ -3,7 +3,7 @@
 //! verification off.
 use runnel_core::execution::{
     BidirectionalStream, ExecutionError, HttpMethod, HttpPort, HttpRequest, HttpResponse,
-    HttpStreamResponse, safe_url,
+    HttpStreamResponse, TransportCause, note_transport_cause, safe_url,
 };
 use rustls_pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
 use std::{
@@ -395,7 +395,57 @@ fn send_error(error: &reqwest::Error) -> ExecutionError {
         }
         source = current.source();
     }
+    note_transport_cause(transport_cause(error));
     ExecutionError::Http
+}
+/// The closed class of a request that got no answer, read from the type of each error in the
+/// chain and the kind of each `io::Error`. No message of the client is kept or passed on.
+fn transport_cause(error: &reqwest::Error) -> TransportCause {
+    let mut cause = if error.is_timeout() {
+        TransportCause::Timeout
+    } else if error.is_connect() {
+        TransportCause::Connect
+    } else {
+        TransportCause::Other
+    };
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(current) = source {
+        if let Some(found) = cause_of_link(current) {
+            // A timeout, a name that did not resolve or a TLS failure says more than "connect".
+            if cause == TransportCause::Connect || cause == TransportCause::Other {
+                cause = found;
+            }
+        }
+        source = current.source();
+    }
+    cause
+}
+/// What one error of the chain says, when it says anything: a TLS failure, a name that did not
+/// resolve (the resolver's own wording), or the kind of an `io::Error` and the error it wraps.
+fn cause_of_link(error: &(dyn std::error::Error + 'static)) -> Option<TransportCause> {
+    if error.downcast_ref::<rustls::Error>().is_some() {
+        return Some(TransportCause::Tls);
+    }
+    if let Some(io) = error.downcast_ref::<std::io::Error>() {
+        if let Some(inner) = io.get_ref().and_then(|inner| cause_of_link(inner)) {
+            return Some(inner);
+        }
+        return match io.kind() {
+            std::io::ErrorKind::TimedOut => Some(TransportCause::Timeout),
+            std::io::ErrorKind::ConnectionReset
+            | std::io::ErrorKind::ConnectionAborted
+            | std::io::ErrorKind::BrokenPipe
+            | std::io::ErrorKind::UnexpectedEof => Some(TransportCause::Reset),
+            std::io::ErrorKind::ConnectionRefused
+            | std::io::ErrorKind::NotConnected
+            | std::io::ErrorKind::AddrNotAvailable => Some(TransportCause::Connect),
+            _ => None,
+        };
+    }
+    error
+        .to_string()
+        .starts_with("dns error")
+        .then_some(TransportCause::Dns)
 }
 /// Whether `error` is, or is an `io::Error` wrapping (at any depth), a rustls certificate
 /// verification failure. `io::Error::source` skips the error it wraps, so the wrapped error is

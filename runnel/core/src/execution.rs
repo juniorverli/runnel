@@ -93,9 +93,12 @@ pub use repair_range::{
 };
 mod request_observer;
 mod requester_transport;
+#[cfg(feature = "otel")]
+pub(crate) use request_observer::peek_transport_cause;
 pub(crate) use request_observer::status_class_of;
 pub use request_observer::{
-    RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass,
+    RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass, TransportCause,
+    note_transport_cause, take_transport_cause,
 };
 mod secret_class;
 pub use secret_class::{RotationStage, SecretClass};

@@ -197,6 +197,29 @@ A version pin recorded for a run (an explicit `.../versions/<n>`, always in the 
 version of the same secret: `latest` is never accepted as a pin. A reference by ID and the same
 reference by number resolve to the same secret and run the same way.
 
+### AWS Secrets Manager references
+
+A build with the `aws-secrets` feature reads AWS Secrets Manager. A reference is
+`awssm:<region>/<secret>` for the current version of a secret, or `awssm:<region>/<secret>#<version>`
+for one version. `<region>` is an AWS region code such as `eu-west-1`, `<secret>` is the name of the
+secret (letters, digits and `/_+=.@-`; an ARN is not a reference), and `<version>` is the `VersionId`
+the service assigned: 32 to 64 hexadecimal digits and hyphens. A reference without a version reads
+`AWSCURRENT`.
+
+The run reads the secret with one signed `GetSecretValue` call to
+`https://secretsmanager.<region>.amazonaws.com/`, never retried, with the standard AWS credential chain
+(environment, shared config, web identity, then the instance metadata service). The identity needs
+`secretsmanager:GetSecretValue` on the secret, and `kms:Decrypt` on its key when the secret uses a
+customer managed key. Only a text secret (`SecretString`) of 1 to 65,536 bytes is accepted. A read
+reports the version it got as `awssm:<region>/<secret>#<VersionId>`, and a pinned reference is refused
+unless the service answers that same version. A failure is told by a closed class (`denied`, `not_found`,
+`deadline`, `unavailable`, `invalid`); the text of the service's answer is never kept, and a secret
+value is never printed.
+
+This backend only reads. Rotation of a refresh token needs `secrets` (Secret Manager and a Cloud Storage
+claim bucket): an `awssm:` reference is read, never written. A build without `aws-secrets` refuses the
+reference.
+
 ## Runtime identities and permissions
 
 The reference module takes five identities as inputs and grants each one only what is listed below. Grants are as the GCP reference module gives them.

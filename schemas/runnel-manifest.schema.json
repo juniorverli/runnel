@@ -832,7 +832,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 6, "description": "Attempts of one request, the first included: 1 to 6. A request never retries more than five times, so six attempts are the most that run." },
         "max_total_wait_seconds": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "The most a run waits between retries in all, when the Pipeline's limits.max_retry_delay_seconds does not say: the larger of this and the engine's 30 seconds. The run deadline still bounds every wait." },
         "backoff": {
           "type": "array",
@@ -868,7 +868,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "max_attempts": { "type": "integer", "minimum": 1, "maximum": 6, "description": "Attempts of one request, the first included: 1 to 6. A request never retries more than five times, so six attempts are the most that run." },
         "max_total_wait_seconds": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "The most a run waits between retries in all, when the Pipeline's limits.max_retry_delay_seconds does not say: the larger of this and the engine's 30 seconds. The run deadline still bounds every wait." },
         "backoff": {
           "type": "array",

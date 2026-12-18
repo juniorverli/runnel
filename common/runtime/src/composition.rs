@@ -33,14 +33,16 @@ const LOCAL_FILE_SYNTAX: SlashPathSyntax = SlashPathSyntax::new(
 /// Bounds the one environment read a preflight makes. Environment reads do not block.
 const ENV_PREFLIGHT_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The prefix of AWS Secrets Manager references. No build has an AWS route, so preflight refuses
-/// these references.
+/// The prefix of AWS Secrets Manager references. A build with `aws-secrets` reads them; any other
+/// build has no route for them, and preflight refuses them.
 const AWS_PREFIX: &str = "awssm:";
 
 /// Registers the secret reference syntaxes for this build: environment references in every build,
-/// plus Secret Manager references when `gcp` is compiled in (or local file syntax otherwise).
-/// Idempotent.
+/// plus Secret Manager references when `gcp` is compiled in (or local file syntax otherwise), and
+/// AWS Secrets Manager references with `aws-secrets`. Idempotent.
 pub fn register_secret_syntaxes() {
+    #[cfg(feature = "aws-secrets")]
+    runnel_aws_secrets::register_secret_syntax();
     #[cfg(feature = "secrets")]
     runnel_secret_manager::register_secret_syntax();
     #[cfg(not(feature = "secrets"))]
@@ -52,6 +54,13 @@ pub fn register_secret_syntaxes() {
 /// reference to the backend.
 pub struct Secrets {
     backend: Backend,
+    /// The AWS Secrets Manager reader, built when the first `awssm:` reference is read.
+    #[cfg(feature = "aws-secrets")]
+    aws: Option<Box<runnel_aws_secrets::AwsSecrets>>,
+    /// Whether the last read was of an AWS reference, so that its failure is classed by the AWS
+    /// reader that failed.
+    #[cfg(feature = "aws-secrets")]
+    aws_last: bool,
 }
 
 /// The backend that serves every reference the environment does not take.
@@ -65,7 +74,13 @@ enum Backend {
 
 impl Secrets {
     fn new(backend: Backend) -> Self {
-        Self { backend }
+        Self {
+            backend,
+            #[cfg(feature = "aws-secrets")]
+            aws: None,
+            #[cfg(feature = "aws-secrets")]
+            aws_last: false,
+        }
     }
 }
 
@@ -128,12 +143,14 @@ fn env_references_present(plan: &runnel_core::execution::ExecutionPlan) -> bool 
         .all(|reference| EnvSecrets.access(reference, ENV_PREFLIGHT_TIMEOUT).is_ok())
 }
 
-/// Whether the plan names no AWS Secrets Manager reference. Every build lacks an AWS route, so such
-/// a reference would reach no backend that serves it.
+/// Whether the plan names no AWS Secrets Manager reference that this build cannot serve. A build
+/// without `aws-secrets` has no AWS route, so such a reference would reach no backend.
 fn aws_references_absent(plan: &runnel_core::execution::ExecutionPlan) -> bool {
-    plan.secret_references()
-        .values()
-        .all(|reference| !reference.starts_with(AWS_PREFIX))
+    cfg!(feature = "aws-secrets")
+        || plan
+            .secret_references()
+            .values()
+            .all(|reference| !reference.starts_with(AWS_PREFIX))
 }
 
 impl Secrets {
@@ -202,8 +219,16 @@ impl Secrets {
         if timeout.is_zero() {
             return Err(ExecutionError::Deadline);
         }
-        if !runnel_core::secrets::reference_is_valid(reference) || reference.starts_with(AWS_PREFIX)
-        {
+        if !runnel_core::secrets::reference_is_valid(reference) {
+            return Err(ExecutionError::Secret);
+        }
+        if reference.starts_with(AWS_PREFIX) {
+            #[cfg(feature = "aws-secrets")]
+            return self
+                .aws
+                .get_or_insert_with(Box::default)
+                .check_reference(reference);
+            #[cfg(not(feature = "aws-secrets"))]
             return Err(ExecutionError::Secret);
         }
         if EnvSecrets::handles(reference) {
@@ -271,6 +296,13 @@ impl Secrets {
         if matches!(error, ExecutionError::Deadline) {
             return SecretClass::Deadline;
         }
+        #[cfg(feature = "aws-secrets")]
+        if self.aws_last {
+            return self
+                .aws
+                .as_ref()
+                .map_or(SecretClass::Unavailable, |aws| aws.failure_class(error));
+        }
         match &self.backend {
             #[cfg(feature = "secrets")]
             Backend::Cloud(port) => port.failure_class(error),
@@ -284,9 +316,26 @@ impl Secrets {
         if timeout.is_zero() {
             return Err(ExecutionError::Deadline);
         }
+        #[cfg(feature = "aws-secrets")]
+        {
+            self.aws_last = reference.starts_with(AWS_PREFIX);
+        }
         // Environment references go to the environment backend before any other backend.
         if EnvSecrets::handles(reference) {
             return EnvSecrets.access(reference, timeout);
+        }
+        // An AWS reference goes to the AWS reader, in a build that has one; a build without it has
+        // no route for the reference, and no AWS call is made to resolve it.
+        #[cfg(feature = "aws-secrets")]
+        if self.aws_last {
+            return self
+                .aws
+                .get_or_insert_with(Box::default)
+                .access(reference, timeout);
+        }
+        #[cfg(not(feature = "aws-secrets"))]
+        if reference.starts_with(AWS_PREFIX) {
+            return Err(ExecutionError::Secret);
         }
         match &mut self.backend {
             #[cfg(feature = "secrets")]

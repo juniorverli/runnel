@@ -417,3 +417,22 @@ fn an_unused_response_guard_returns_and_settles_the_whole_grant() {
         Ok(Some(48))
     );
 }
+
+#[test]
+fn a_wait_the_server_asked_for_is_read_once_and_a_new_answer_replaces_it() {
+    let usage = RunUsage::default();
+    assert_eq!(usage.take_server_wait(), None);
+    usage.note_server_wait(Some(std::time::Duration::from_millis(2_500)));
+    assert_eq!(
+        usage.take_server_wait(),
+        Some(std::time::Duration::from_millis(2_500))
+    );
+    assert_eq!(usage.take_server_wait(), None, "reading forgets it");
+    usage.note_server_wait(Some(std::time::Duration::from_secs(9)));
+    usage.note_server_wait(None);
+    assert_eq!(
+        usage.take_server_wait(),
+        None,
+        "an answer that asked for nothing clears it"
+    );
+}

@@ -2,7 +2,7 @@
 
 This page says how to schedule `runnel run` on AWS. **Nothing here was run.** No file in this repository creates AWS resources: the ECS Fargate templates were removed before any client used them ([ADR 50-3](../decisions/ADR-50-3-aws-azure-serverless-contracts.md)), and the JSON fragments below are written from the Runnel contract ([Orchestrators](orchestrators.md)) and from memory of the AWS documentation. Every statement about an AWS product is **unverified**: check it against the AWS documentation before you rely on it.
 
-The `s3` destination is **Emulator-tested** and has never run against Amazon S3 ([S3 destination](../reference/destinations/s3.md)). Secrets Manager references are planned, not built: give secrets as `env:` references and let the task definition inject them as environment variables.
+The `s3` destination is **Emulator-tested** and has never run against Amazon S3 ([S3 destination](../reference/destinations/s3.md)). `awssm:` references to Secrets Manager need a build with the `aws-secrets` feature, which has never run against the live service ([deployment contract](deployment-contract.md#aws-secrets-manager-references)); otherwise give secrets as `env:` references and let the task definition inject them as environment variables.
 
 ## The shape: EventBridge Scheduler to an ECS Fargate task
 
@@ -52,7 +52,7 @@ One scheduled call starts one Fargate task that runs `runnel run` once and exits
 }
 ```
 
-The pipeline reads the secret as `env:SOURCE_API_TOKEN`. The task definition injects it; Runnel does not call Secrets Manager.
+The pipeline reads the secret as `env:SOURCE_API_TOKEN`. The task definition injects it; a default build does not call Secrets Manager.
 
 ### Scheduler input
 

@@ -102,6 +102,31 @@ fn h45_a_name_that_does_not_resolve_is_a_transport_failure_not_an_egress_refusal
 }
 
 #[test]
+fn a_name_that_does_not_resolve_leaves_the_closed_cause_dns_beside_the_failure() {
+    let mut client = HttpsClient::new().unwrap();
+    let _ = runnel_core::execution::take_transport_cause();
+    assert_eq!(
+        client
+            .send(
+                &get("https://does-not-exist.invalid/records".into()),
+                64,
+                Duration::from_secs(15)
+            )
+            .err(),
+        Some(ExecutionError::Http)
+    );
+    assert_eq!(
+        runnel_core::execution::take_transport_cause(),
+        Some(runnel_core::execution::TransportCause::Dns)
+    );
+    assert_eq!(
+        runnel_core::execution::take_transport_cause(),
+        None,
+        "reading the cause forgets it"
+    );
+}
+
+#[test]
 fn h65_a_response_that_breaks_the_http_protocol_is_a_transport_failure() {
     let _serial = serial();
     // A header line with no colon, a status line that is not HTTP, an invalid status code, and a

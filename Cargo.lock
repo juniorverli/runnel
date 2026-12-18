@@ -5072,6 +5072,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "runnel-aws-secrets"
+version = "0.1.5"
+dependencies = [
+ "chrono",
+ "reqwest",
+ "runnel-core",
+ "runnel-http",
+ "runnel-s3-client",
+ "serde_json",
+ "tiny_http",
+ "url",
+]
+
+[[package]]
 name = "runnel-azure-blob"
 version = "0.1.5"
 dependencies = [
@@ -5710,6 +5724,7 @@ dependencies = [
  "opentelemetry-otlp",
  "opentelemetry_sdk",
  "reqwest",
+ "runnel-aws-secrets",
  "runnel-core",
  "runnel-formats",
  "runnel-gcp-auth",
