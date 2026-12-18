@@ -235,7 +235,7 @@ fn invalid(path: &str) -> Diagnostic {
         "RNL-TRANSFORM-INVALID",
         "pipeline",
         path.to_owned(),
-        "The transform block holds only outputs, a mapping of 1 to 16 output tables, each with a sql, a primary_key and an optional order_by field.",
+        "A transform stage names outputs: a mapping of 1 to 16 output tables, each with a sql, a primary_key, a schema and an optional order_by field.",
     )
 }
 

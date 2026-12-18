@@ -593,7 +593,7 @@ pub struct ValidatedConfiguration {
     /// Network and time consumed discovering HTTP-backed dynamic streams.
     pub resolver_report: execution::ExecutionReport,
     pub resolver_elapsed: Duration,
-    /// The directory of the Pipeline document, for the files it names (a transform block's SQL).
+    /// The directory of the Pipeline document, for the files it names (a transform stage's SQL).
     /// Only a registered source family's load sets it.
     pub pipeline_dir: Option<PathBuf>,
     /// The Pipeline's `config` after the manifest's `config_normalization` ran, as the

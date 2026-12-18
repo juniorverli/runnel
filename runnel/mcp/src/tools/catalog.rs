@@ -748,7 +748,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     ),
     command_tool!(
         "transform_validate",
-        "Validate the Runnel Transform block of a Pipeline offline.",
+        "Validate the Runnel Transform stages of a Pipeline offline.",
         Class::Read,
         false,
         Some(Companion::Transform),
@@ -770,7 +770,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     ),
     command_tool!(
         "enrich_validate",
-        "Validate the Runnel Enrich block of a Pipeline offline.",
+        "Validate the Runnel Enrich stages of a Pipeline offline.",
         Class::Read,
         false,
         Some(Companion::Enrich),

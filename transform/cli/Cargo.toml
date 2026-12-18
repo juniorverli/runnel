@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 autotests = false
 publish = false
-description = "The runnel-transform binary: `runnel-transform run` applies a pipeline's transform block to Parquet under a GCS prefix or to what Runnel committed to GCS or a local directory, and `runnel-transform develop` runs one SQL file over a local Parquet file."
+description = "The runnel-transform binary: `runnel-transform run` applies a pipeline's transform stage to Parquet under a GCS prefix or to what Runnel committed to GCS or a local directory, and `runnel-transform develop` runs one SQL file over a local Parquet file."
 
 [lib]
 name = "runnel_transform_cli"
