@@ -1,7 +1,9 @@
 name: Gate
 # The checks a change must pass: formatting, Clippy and the workspace tests, all
 # through dev/scripts/gate.sh, which CONTRIBUTING.md names for local runs. The feature matrix and
-# the PostgreSQL container checks and the Cloud Storage emulator checks run beside it. The feature
+# the PostgreSQL, MySQL and SQL Server container checks (with the repair proof of each) and the
+# Cloud Storage emulator checks run beside it, and so does `repair-emulators`, the repair proof of
+# the object stores. The feature
 # matrix is the parallel jobs `feature-group`, joined by the one check `feature-matrix`. Dependency
 # checks are in supply-chain.yml. The full release sweep is the manual workflow full-sweep.yml.
 on:
@@ -166,6 +168,12 @@ jobs:
         env:
           RUNNEL_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: dev/scripts/test-postgres-local.sh --external 2>&1 | tee target/ci/postgres/tests.log
+      - name: Repair proof on PostgreSQL (the table_repair cells, ignored without a server)
+        env:
+          RUNNEL_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          cargo test --locked -p runnel --no-default-features --features http,postgres-destination,otel-otlp --test table_repair -- --ignored postgres_ --nocapture --test-threads=4 2>&1 | tee target/ci/postgres/repair-tests.log
+          dev/scripts/count-executed-tests.sh 'PostgreSQL repair proof' target/ci/postgres/repair-tests.log
       - name: Capture PostgreSQL source RSS and separate service cgroup
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -210,6 +218,12 @@ jobs:
         env:
           RUNNEL_TEST_MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
         run: dev/scripts/test-mysql-local.sh --external 2>&1 | tee target/ci/mysql/tests.log
+      - name: Repair proof on MySQL (the table_repair cells, ignored without a server)
+        env:
+          RUNNEL_TEST_MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
+        run: |
+          cargo test --locked -p runnel --no-default-features --features http,mysql,otel-otlp --test table_repair -- --ignored mysql_ --nocapture --test-threads=4 2>&1 | tee target/ci/mysql/repair-tests.log
+          dev/scripts/count-executed-tests.sh 'MySQL repair proof' target/ci/mysql/repair-tests.log
       - name: Retain MySQL evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -280,3 +294,110 @@ jobs:
         with:
           name: gcs-emulator
           path: target/ci/gcs-emulator
+  mssql:
+    # The repair proof on SQL Server: the table_repair cells of the `mssql` destination against a
+    # disposable server of the hosted service container. The image is the amd64 manifest that
+    # `2022-latest` named when this job was written; update the digest deliberately, never by tag.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUNNEL_TEST_MSSQL_DISPOSABLE: '1'
+      RUNNEL_TEST_MSSQL_PASSWORD: Runnel-Test-1
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server@sha256:f30bcdd9ede0bc9edcea5423ce88a9aa1d67dd9ff91d0fd69b137a902b27acbb
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: Runnel-Test-1
+        ports:
+          - 1433/tcp
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Runnel-Test-1 -Q 'SELECT 1' -b"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/record-ci-environment.sh target/ci/mssql
+      - name: Record actual ephemeral SQL Server image
+        run: docker inspect --format '{{.Image}}' ${{ job.services.mssql.id }} > target/ci/mssql/image-id.txt
+      - name: Repair proof on SQL Server (the table_repair cells, ignored without a server)
+        env:
+          RUNNEL_TEST_MSSQL_PORT: ${{ job.services.mssql.ports['1433'] }}
+        run: |
+          cargo test --locked -p runnel --no-default-features --features http,mssql,otel-otlp --test table_repair -- --ignored mssql_ --nocapture --test-threads=4 2>&1 | tee target/ci/mssql/repair-tests.log
+          dev/scripts/count-executed-tests.sh 'SQL Server repair proof' target/ci/mssql/repair-tests.log
+      - name: Retain SQL Server evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mssql
+          path: target/ci/mssql
+  repair-emulators:
+    # The repair proof on the object stores: every test of runnel/cli/tests/emulator_repair.rs, once
+    # for each emulator (floci-gcp for `gcs`, floci for `s3`, floci-az for `azure_blob`) and, with no
+    # emulator, for `local`. This job gates a merge. The emulators are third-party implementations: a
+    # pass shows that the repair works over each store's protocol against a server Runnel did not
+    # write, and says nothing about the cloud services. The images are the multi-architecture
+    # indexes of floci-gcp 0.14.0, floci 2.6.0 and floci-az 0.18.0; update a digest deliberately,
+    # never by tag.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      RUNNEL_TEST_FLOCI_GCP: '1'
+      RUNNEL_FLOCI_GCP_ENDPOINT: http://127.0.0.1:4588
+      RUNNEL_TEST_FLOCI_AWS: '1'
+      FLOCI_AWS_ENDPOINT: http://127.0.0.1:4566
+      RUNNEL_TEST_FLOCI_AZ: http://127.0.0.1:4577
+    services:
+      floci-gcp:
+        image: floci/floci-gcp@sha256:30ebee6fd89537e7be300a2d0111549c6c8a8bae5a3284ec95397db700d1f760
+        ports:
+          - 4588:4588
+        options: >-
+          --memory 768m
+      floci-aws:
+        image: floci/floci@sha256:8e4febf54c41f18b68d7970e81143fea68ed5f50c54688fae0f23a122587a7b5
+        ports:
+          - 4566:4566
+        options: >-
+          --memory 768m
+      floci-az:
+        image: floci/floci-az@sha256:2fd1b14fb921e5039c81cb4faa1ae6d8c2cb4610c32ac1defc5f3cee8a394cfe
+        ports:
+          - 4577:4577
+        options: >-
+          --memory 768m
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/record-ci-environment.sh target/ci/repair-emulators
+      - name: Wait for the three emulators and record their images
+        run: |
+          wait_for() {
+            for _ in $(seq 1 60); do
+              # Any HTTP answer, including an error status, shows that the server listens.
+              if curl --silent --max-time 2 --output /dev/null "$1"; then return 0; fi
+              sleep 1
+            done
+            echo "the emulator at $1 did not answer" >&2
+            return 1
+          }
+          wait_for http://127.0.0.1:4588/_floci/health
+          wait_for http://127.0.0.1:4566/
+          wait_for http://127.0.0.1:4577/
+          docker inspect --format '{{.Image}}' ${{ job.services.floci-gcp.id }} ${{ job.services.floci-aws.id }} ${{ job.services.floci-az.id }} > target/ci/repair-emulators/image-ids.txt
+      - name: Repair proof on the emulators and on a directory
+        run: |
+          cargo test --locked -p runnel --features s3,azure --test emulator_repair -- --include-ignored --nocapture --test-threads=4 2>&1 | tee target/ci/repair-emulators/tests.log
+          # A test that finds no emulator returns early and counts as passed, so a skip fails the job.
+          if grep -q ': skipped, ' target/ci/repair-emulators/tests.log; then
+            echo 'a repair proof test skipped itself' >&2
+            exit 1
+          fi
+          dev/scripts/count-executed-tests.sh 'Repair proof (object stores)' target/ci/repair-emulators/tests.log
+      - name: Retain repair proof evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: repair-emulators
+          path: target/ci/repair-emulators

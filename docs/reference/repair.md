@@ -1,8 +1,11 @@
 # Repair a stream's history (`runnel repair`)
 
-> **Experimental:** `runnel repair` is experimental in this release, and its flags, JSON fields, and repair state format may change before 1.0.
+> **Status:** `runnel repair` is stable on `gcs` (`staging` and `flat_parts`), `s3`, `azure_blob`, `local`, `duckdb`,
+> `postgres`, `mysql` and `mssql`: each has an end-to-end proof, listed in [Evidence per destination](#evidence-per-destination),
+> that the Gate runs on every pull request against a real server or an official emulator. It is **experimental** on
+> `snowflake` and `redshift`, which only in-repository fakes have exercised.
 
-Status: `plan` (`--count metadata|data|source`), `run` (`--dedup replace|skip_existing|when_changed` for `write_mode: append`; none for `write_mode: append_deduped`, which merges by the stream's own rule), `list`, `abandon`, and their MCP tools (`repair_plan`, `repair_run`, `repair_list`, `repair_abandon`) are implemented for object-store destinations and, as an experiment, for the table destinations listed in [Repair on table destinations](#repair-on-table-destinations-experimental), with the limits in [Limits of this release](#limits-of-this-release). The state the commands keep is specified in [Repair state contract](repair-state.md), and the design and its reasons in [the repair design note](../architecture/repair-design-2026-12-05.md).
+Status: `plan` (`--count metadata|data|source`), `run` (`--dedup replace|skip_existing|when_changed` for `write_mode: append`; none for `write_mode: append_deduped`, which merges by the stream's own rule), `list`, `abandon`, and their MCP tools (`repair_plan`, `repair_run`, `repair_list`, `repair_abandon`) are implemented for object-store destinations and for the table destinations listed in [Repair on table destinations](#repair-on-table-destinations), with the limits in [Limits of this release](#limits-of-this-release). The state the commands keep is specified in [Repair state contract](repair-state.md), and the design and its reasons in [the repair design note](../architecture/repair-design-2026-12-05.md).
 
 A repair extracts a named period of one stream again and adds what is missing to the place the stream already
 writes to. Readers then see one stream: the same folder, the same file names and numbering, the same schema and
@@ -322,7 +325,7 @@ What a failure leaves behind:
   destination holds for that period, so a row it no longer returns is removed.
 - On a table destination the rows of the period are deleted and the window's rows inserted in one transaction. The
   whole window is read and staged before that transaction begins, so a failed read deletes nothing. See
-  [Repair on table destinations](#repair-on-table-destinations-experimental).
+  [Repair on table destinations](#repair-on-table-destinations).
 
 ## A repair of an `append_deduped` stream
 
@@ -438,7 +441,7 @@ nothing is read or written.
 | `write_mode: append` | Allowed, with every `--dedup` value; the default is `skip_existing` with a primary key and `replace` without. |
 | `write_mode: append_deduped` | Allowed on the destinations that repair `append`, with a primary key and no `--dedup`: each window is merged by the stream's own rule, see [A repair of an `append_deduped` stream](#a-repair-of-an-append_deduped-stream). Without a primary key: `RNL-REPAIR-DEDUP-REQUIRES-KEY`. With any `--dedup` value: `RNL-REPAIR-DEDUP-NOT-APPLICABLE`. |
 | `write_mode: overwrite` or `overwrite_deduped` | Refused: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`. The folder holds one complete view, and a repair would add rows to a view that the next run replaces. Run the pipeline instead. |
-| A destination that names no repair in its manifest | Refused at preflight: `RNL-REPAIR-DESTINATION-UNSUPPORTED`, naming the destination type and why. The object stores (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, `azure_blob`) repair through the commit pointer; `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift` repair in their tables, see [Repair on table destinations](#repair-on-table-destinations-experimental). `bigquery`, `databricks`, `clickhouse`, `sheets`, `pubsub`, `kafka` and `devnull` are refused before any read or write. |
+| A destination that names no repair in its manifest | Refused at preflight: `RNL-REPAIR-DESTINATION-UNSUPPORTED`, naming the destination type and why. The object stores (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, `azure_blob`) repair through the commit pointer; `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift` repair in their tables, see [Repair on table destinations](#repair-on-table-destinations). `bigquery`, `databricks`, `clickhouse`, `sheets`, `pubsub`, `kafka` and `devnull` are refused before any read or write. |
 | A table destination whose `write_mode` is not `append` or `append_deduped` | Refused at preflight: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`, naming the destination type. A repair changes rows of a table that a live run only appends to or merges by key. |
 | The pipeline's documents give another output identity than the committed view (a manifest change that changed the columns or the transformations) | Refused: `RNL-REPAIR-IDENTITY-MISMATCH`. A repair writes into the same folder only under the same identity. |
 
@@ -459,14 +462,14 @@ format and the finer format. A repair does not send an upper bound that overlaps
 API accepts one, and what it returns for it, is not in the manifest. Write the cursor in the finest format the stream
 reads, or drop the finer format from `incremental.read_formats`.
 
-## Repair on table destinations (experimental)
+## Repair on table destinations
 
-> **Experimental:** repair on a table destination is new and its behaviour may change before 1.0. It is
-> run end to end, through the `runnel` binary, against a DuckDB file, a PostgreSQL 17 server and a MySQL 8.4 server
-> (`runnel/cli/tests/table_repair.rs`, one disposable local server of each and small data). `mssql` is implemented
-> and was never run. `snowflake` and `redshift` take part too, but they were exercised only against fakes inside
-> this repository, which test the statements they send and the way a window is composed; no repair was run against
-> a Snowflake account or a Redshift cluster, and neither service has checked the SQL. `bigquery`, `databricks` and
+> **Evidence:** `duckdb`, `postgres`, `mysql` and `mssql` run the repair end to end, through the `runnel` binary,
+> against a DuckDB file and disposable PostgreSQL 17, MySQL 8.4 and SQL Server 2022 servers, in
+> `runnel/cli/tests/table_repair.rs`; see [Evidence per destination](#evidence-per-destination). `snowflake` and
+> `redshift` take part too and stay **experimental**: they were exercised only against fakes inside this
+> repository, which test the statements they send and the way a window is composed; no repair was run against a
+> Snowflake account or a Redshift cluster, and neither service has checked the SQL. `bigquery`, `databricks` and
 > `clickhouse` refuse a repair. No other destination has a repair.
 
 `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift` take part in a repair. The commands, flags and JSON are the ones above:
@@ -479,7 +482,7 @@ the live cursor.
 | `duckdb` | Yes, all `--dedup` values | One DuckDB transaction: the window's rows and the pointer row | `runnel_control_objects` in the database file |
 | `postgres` | Yes, all `--dedup` values | One PostgreSQL transaction: the window's rows and the pointer row | `runnel_control_objects` in `target_schema` |
 | `mysql` | Yes, all `--dedup` values | One InnoDB transaction: the window's rows and the pointer row | `runnel_control_objects` in the database |
-| `mssql` (implemented, never run) | Yes, all `--dedup` values | One SQL Server transaction: the window's rows and the pointer row | `runnel_control_objects` in `target_schema` |
+| `mssql` | Yes, all `--dedup` values | One SQL Server transaction: the window's rows and the pointer row | `runnel_control_objects` in `target_schema` |
 | `snowflake` (experimental, in-repository fakes only) | Yes, all `--dedup` values | One Snowflake transaction in one SQL API request: the pointer row, the window's rows and the staging table's emptying | `runnel_control_objects` in `target_schema` |
 | `redshift` (experimental, in-repository fakes only) | Yes, all `--dedup` values | One Data API batch, which the service runs as one transaction: the same | `_runnel_control_objects` in `target_schema` |
 | `bigquery` | No: `RNL-REPAIR-DESTINATION-UNSUPPORTED` | | |
@@ -658,10 +661,56 @@ inbox; remove them yourself after the adoption.
   source leaves out of a window cannot be repaired.
 - The raw folder trails the commit pointer, as for every run.
 
+## Evidence per destination
+
+A destination repairs as stable only with a proof that runs against a real server or an official emulator in the
+Gate, on every pull request. The proof has one test for each of eight cases (and a ninth on the object stores), run through the `runnel` binary
+against a loopback source whose rows the test changes between runs:
+
+1. `replace`: a period with a repeated row and a row the source no longer returns ends with exactly the source's rows
+   for the period, and the rows outside the period are untouched.
+2. `skip_existing` and `when_changed`: the written and skipped counts and the resulting rows.
+3. `append_deduped`: one row per key, the newest cursor wins, a tie goes to the later extraction, and `--dedup` is
+   refused.
+4. Resume: a repair killed after its first committed window is run again, goes on at the next window and never reads a
+   committed window again.
+5. Safety: a source that fails at a window leaves the destination as it was (the period is not emptied), and while a
+   window waits at the source nothing of its period has been removed.
+6. `plan`, `list` and `abandon`, and the live cursor unchanged after the repair.
+7. Telemetry: the window span and the counters of windows and rows reach an OpenTelemetry receiver. On an object
+   store the replace span, the counters `runnel.repair.rows_removed`, `runnel.repair.objects_deleted` and
+   `runnel.repair.replace.kept`, and the events `runnel_repair_replace_settled` and `runnel_repair_replace_kept` are
+   asserted too (see [Repair replace](../operations/observability.md#repair-replace)).
+8. A stream with two partitions: a window with one partition down commits nothing and leaves the rows of both
+   partitions as they were; when the source answers, one window replaces the period of both partitions, once each.
+9. Object stores only: a process killed after the commit that replaced a period and before the delete leaves the
+   superseded objects in the record, out of the view, and the next run of the pipeline deletes them without a
+   duplicate. The test stops the process through a test-only hook, named in one helper of the test file
+   (`crash_before_delete`).
+
+| Destination | Run against | Tests | Gate job | Label |
+| --- | --- | --- | --- | --- |
+| `gcs`, `staging` layout | the floci-gcp 0.14.0 emulator | `runnel/cli/tests/emulator_repair.rs`, `gcs_emulator_repair_proof::cell_1` to `cell_8`, and `gcs_emulator_repair_replace_crash_before_delete` | `repair-emulators` | stable |
+| `gcs`, `flat_parts` layout | the floci-gcp 0.14.0 emulator | the same file, `gcs_emulator_repair_flat_parts_proof`: cells 1, 5, 8 and 9, and the raw parts after a replace | `repair-emulators` | stable |
+| `s3` | the floci 2.6.0 emulator | the same file, `s3_emulator_repair_proof::cell_1` to `cell_8`, and `s3_emulator_repair_replace_crash_before_delete` | `repair-emulators` | stable |
+| `azure_blob` | the floci-az 0.18.0 emulator | the same file, `azure_blob_emulator_repair_proof::cell_1` to `cell_8`, and `azure_blob_emulator_repair_replace_crash_before_delete` | `repair-emulators` | stable |
+| `local` | a directory | the same file, `local_repair_proof::cell_1` to `cell_9` | `gate` | stable |
+| `duckdb` | a DuckDB file | `runnel/cli/tests/table_repair.rs`, `duckdb_repair_proof::cell_1` to `cell_8` | `gate` | stable |
+| `postgres` | a PostgreSQL 17 container | the same file, `postgres_repair_proof::cell_1` to `cell_8` | `postgres` | stable |
+| `mysql` | a MySQL 8.4 container | the same file, `mysql_repair_proof::cell_1` to `cell_8` | `mysql` | stable |
+| `mssql` | a SQL Server 2022 container | the same file, `mssql_repair_proof::cell_1` to `cell_8` | `mssql` | stable |
+| `snowflake` | in-repository fakes only | the unit tests of `adapters/snowflake/src/repair.rs` | `gate` | experimental |
+| `redshift` | in-repository fakes only | the unit tests of `adapters/redshift/src/repair.rs` | `gate` | experimental |
+
+The emulators are third-party implementations: a pass shows that the repair works over each store's protocol against a
+server Runnel did not write, and says nothing about the cloud services. The `flat_parts` layout shares the commit path
+of the `staging` layout, so the cases it does not repeat (2, 3, 4, 6 and 7) are proven on `staging`. The Gate jobs are
+defined in `.github/workflows/gate.yml`.
+
 ## Limits of this release
 
 - One stream per command.
-- Supported destinations: object-store destinations that commit through a commit pointer (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, and `azure_blob`), and, as an experiment, `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift`. Every other destination refuses at preflight with `RNL-REPAIR-DESTINATION-UNSUPPORTED` naming its destination type.
+- Supported destinations: object-store destinations that commit through a commit pointer (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, and `azure_blob`), the table destinations `duckdb`, `postgres`, `mysql` and `mssql`, and, experimental, `snowflake` and `redshift`. Every other destination refuses at preflight with `RNL-REPAIR-DESTINATION-UNSUPPORTED` naming its destination type.
 - `write_mode: append`, and `append_deduped` on the destinations that repair `append` and list it as a write mode, with no `--dedup` (`overwrite` and `overwrite_deduped` are not repaired in this release).
 - Datetime cursors only. The API takes both window bounds, or `--client-side-range` reads each partition to the present.
 - A stream with partitions: the partitions the live run has read, in the order of their keys, through every window; the limits of a window count all of its partitions.
@@ -774,7 +823,7 @@ For `dedup: replace` and `dedup: when_changed`, `repair_run` also requires the M
 | `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | The stream's write mode is not `append` or `append_deduped`. | Run the pipeline. |
 | `RNL-REPAIR-DEDUP-REQUIRED` | A repair of an `append` stream names no `--dedup` value where none can be defaulted. | Use `--dedup replace`, `skip_existing` or `when_changed`; `repair plan` prints the value to use. |
 | `RNL-REPAIR-DEDUP-NOT-APPLICABLE` | Any `--dedup` value on an `append_deduped` stream, whose own rule decides which rows are written. | Leave `--dedup` out. |
-| `RNL-REPAIR-DESTINATION-UNSUPPORTED` | The destination cannot take part in a repair: this release repairs `gcs`, `local`, `s3`, `azure_blob` and, as an experiment, `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift`. The message names the destination type. | Run the pipeline; this destination is not repaired in this release. |
+| `RNL-REPAIR-DESTINATION-UNSUPPORTED` | The destination cannot take part in a repair: this release repairs `gcs`, `local`, `s3`, `azure_blob`, `duckdb`, `postgres`, `mysql` and `mssql`, and, experimental, `snowflake` and `redshift`. The message names the destination type. | Run the pipeline; this destination is not repaired in this release. |
 | `RNL-REPAIR-CURSOR-COLUMN-TYPE` | `--dedup replace` on a table destination whose cursor column is not a date or a timestamp. | Use `--dedup skip_existing` or `--dedup when_changed` on a stream with a primary key, or declare the cursor column as a date or a timestamp. |
 | `RNL-REPAIR-KEY-COLUMN` | `--dedup skip_existing` or `when_changed` on a table destination where a primary key path is not a top-level column of the destination's schema. | Use `--dedup replace`, or declare each key path as a top-level column. |
 | `RNL-REPAIR-COUNT-UNSUPPORTED` | `plan --count source` with `skip_existing` or `when_changed` on a table destination. | Use `--count metadata` or `--count data`, or `--dedup replace`. |

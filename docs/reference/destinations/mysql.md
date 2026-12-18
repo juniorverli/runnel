@@ -13,7 +13,7 @@
 | Formats | none |
 | How a commit becomes visible | Transaction. One InnoDB transaction writes the rows, the cursor state, the run record and the commit pointer. Table creation and added columns are DDL that MySQL commits before the transaction. |
 | Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`, `apply`. See [schema drift](../schema-drift.md). |
-| `runnel repair` | Yes, through one transaction per window. `--dedup` values: `none`, `skip_existing`, `when_changed`. Experimental. See [repair](../repair.md). |
+| `runnel repair` | Yes, through one transaction per window. `--dedup` values: `none`, `skip_existing`, `when_changed`. See [repair](../repair.md#evidence-per-destination). |
 | Quality-check results stored | No. Checks run, and a result is not stored. |
 | Operations | `status`: yes. `state reset`: yes, through the control table. `gc`: no. `repartition`: no. |
 | Required settings | `host`, `database`, `user`, `password_secret` |
@@ -203,13 +203,13 @@ before it reports. If the commit landed meanwhile, the run reports success; it n
 `commit_outcome_unknown`. A test holds the `COMMIT` back until the run has begun to end itself as
 failed, so it does not depend on the server's speed.
 
-## Repair (experimental)
+## Repair
 
 `runnel repair` works on the stream's table of this destination when its `write_mode` is `append`: a window is
 one InnoDB transaction that replaces or adds the window's rows and records the repair's progress in the
-`runnel_control_objects` row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental)
+`runnel_control_objects` row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations)
 for what each `--dedup` does and what a failure leaves behind. The account needs `DELETE` on the stream's table besides
-the privileges above. Repair ran end to end against a disposable local MySQL 8.4 server in this repository's tests (a window, repetition, each `--dedup`, a failure, `repair abandon`, a killed process and a lost connection); it was not run against a managed service.
+the privileges above. Repair ran end to end against a disposable local MySQL 8.4 server in this repository's tests (a window, repetition, each `--dedup`, a failure, `repair abandon`, a killed process and a lost connection); it was not run against a managed service. The Gate runs these cases on every pull request (the `mysql` job; [evidence](../repair.md#evidence-per-destination)).
 
 ## Schema evolution
 
