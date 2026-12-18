@@ -409,7 +409,7 @@ fn block_for(block: &EnrichBlock, table: &str, chain: &[String], model: &str) ->
     block
 }
 
-fn stop_diagnostic(stop: &StopReason) -> Diagnostic {
+fn stop_diagnostic(stop: &StopReason, stage: &str) -> Diagnostic {
     let (code, message): (&'static str, &'static str) = match stop {
         StopReason::TokenLimit(_) => (
             "ENR-TOKEN-LIMIT-REACHED",
@@ -421,7 +421,7 @@ fn stop_diagnostic(stop: &StopReason) -> Diagnostic {
         ),
         StopReason::CallsExhausted(_) => (
             "ENR-BUDGET-EXHAUSTED",
-            "The evaluation would pass limits.max_calls_per_run, so it stopped.",
+            "The evaluation would pass enrich.<stage>.limits.max_calls_per_run, so it stopped.",
         ),
         StopReason::CircuitOpen => (
             "ENR-CIRCUIT-OPEN",
@@ -439,7 +439,13 @@ fn stop_diagnostic(stop: &StopReason) -> Diagnostic {
             "The evaluation stopped before every model answered the whole set.",
         ),
     };
-    let diagnostic = Diagnostic::new(code, "pipeline", "/enrich", message);
+    let diagnostic = Diagnostic::new(
+        code,
+        "pipeline",
+        &crate::limits::stage_pointer(stage),
+        message,
+    )
+    .in_stage(stage);
     match stop {
         StopReason::TokenLimit(reached) => diagnostic.with_detail(format!(
             "{}: {} of {} used, {} needed",
@@ -634,7 +640,7 @@ pub fn execute(args: &EvalArgs, console: &mut dyn Console) -> u8 {
         };
         let outcome = executor.run(&exec_items, &context, &mut |_: &Checkpoint| Ok(()));
         if let Some(stop) = outcome.stop {
-            let diagnostic = stop_diagnostic(&stop);
+            let diagnostic = stop_diagnostic(&stop, &loaded.pipeline_id);
             if json {
                 console.err(&serde_json::to_string(&[diagnostic]).expect("diagnostics serialize"));
             } else {

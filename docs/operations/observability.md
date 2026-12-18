@@ -1336,7 +1336,7 @@ start). `step` is a closed token such as `validate`, `plan`, `estimate`, `backfi
 `status` (the batch call that failed), `batch_job`, `drift_check` or `taxonomy_event`.
 
 What a stop concerns is in fields of the same line, each only when the stop has it: `pointer` is the JSON pointer
-of the pipeline value (`/enrich/limits/max_items_per_run`), `column` a column the pipeline or the input names,
+of the pipeline value (`/enrich/<stage>/limits/max_items_per_run`), `column` a column the pipeline or the input names,
 `count` what was counted and `limit` the limit it passed (`ENR-ITEM-LIMIT`: the rows of the window and the item limit;
 `token_limit`: the tokens used and the total; `calls_exhausted`: `limit` alone, the calls one run may make) and `needed`
 the tokens the refused call would have taken. A pointer or a column that is not 1 to 256 (128 for a column)

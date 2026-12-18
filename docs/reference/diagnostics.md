@@ -141,7 +141,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-BUDGET-EXHAUSTED` | The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
+| `ENR-BUDGET-EXHAUSTED` | The next model call would pass enrich.<stage>.limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
 
 ## circuit
 
@@ -703,7 +703,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-ITEM-LIMIT` | The captured input window has more rows than limits.max_items_per_run permits. | Use a smaller input window or raise the limit for the instance. |
+| `ENR-ITEM-LIMIT` | The captured input window has more rows than enrich.<stage>.limits.max_items_per_run permits. | Use a smaller input window or raise the limit for the instance. |
 
 ## kafka
 

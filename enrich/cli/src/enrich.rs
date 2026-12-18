@@ -160,17 +160,22 @@ impl SharedLimit {
     }
 }
 
-/// Reports one refusal of the stage by its registered code, and fails the stage. `path` is the JSON
-/// pointer of the value the refusal is about and goes on the log line as `pointer`; `message` says
-/// it for a reader of the source and can hold a count, so the line leaves it out, and the code names
-/// the remedy in the diagnostics reference.
-pub fn refuse(code: &'static str, path: &str, _message: &str) -> ExecutionError {
-    stop_about(Stop::REFUSED, code, &Concern::default().pointer(path))
+/// Reports one refusal of the stage `stage` by its registered code, and fails the stage. `path` is
+/// the JSON pointer of the value the refusal is about, in the rebuilt block (`/enrich/model`) or in
+/// the stage already; the log line carries it as `pointer` in the stage (`/enrich/<stage>/model`).
+/// `message` says it for a reader of the source and can hold a count, so the line leaves it out, and
+/// the code names the remedy in the diagnostics reference.
+pub fn refuse(stage: &str, code: &'static str, path: &str, _message: &str) -> ExecutionError {
+    stop_about(
+        Stop::REFUSED,
+        code,
+        &Concern::default().pointer(&crate::validate::at_stage(stage, path)),
+    )
 }
 
 /// [`refuse`] for the refusal of a row: its pointer and the column it names.
-pub fn refuse_row(error: &crate::plans::RowError) -> ExecutionError {
-    let mut concern = Concern::default().pointer(&error.path);
+pub fn refuse_row(stage: &str, error: &crate::plans::RowError) -> ExecutionError {
+    let mut concern = Concern::default().pointer(&crate::validate::at_stage(stage, &error.path));
     if let Some(column) = &error.column {
         concern = concern.column(column);
     }
@@ -284,6 +289,7 @@ impl EnrichProducer {
         match (output, self.tables.get(table), self.targets.get(table)) {
             (Some(output), Some(plan), Some(target)) => Ok((output, plan, target)),
             _ => Err(refuse(
+                &self.pipeline,
                 "ENR-OUTPUT-INVALID",
                 &format!("/enrich/outputs/{table}"),
                 "The table is not an output of the enrich block.",
@@ -316,7 +322,10 @@ impl EnrichProducer {
                 Stop::REFUSED,
                 "ENR-ITEM-LIMIT",
                 &Concern::default()
-                    .pointer("/enrich/limits/max_items_per_run")
+                    .pointer(&format!(
+                        "{}/limits/max_items_per_run",
+                        crate::limits::stage_pointer(&self.pipeline)
+                    ))
                     .counts(count, limit),
             ));
         }
@@ -331,7 +340,7 @@ impl EnrichProducer {
             &self.skip_base,
             chrono::Utc::now(),
         )
-        .map_err(|error| refuse_row(&error))?;
+        .map_err(|error| refuse_row(&self.pipeline, &error))?;
         let chunks = || {
             batches
                 .iter()
@@ -343,7 +352,7 @@ impl EnrichProducer {
                 .map(|batch| {
                     filter
                         .read(batches_to_rows(&[batch])?)
-                        .map_err(|error| refuse_row(&error))
+                        .map_err(|error| refuse_row(&self.pipeline, &error))
                 })
         };
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -501,10 +510,11 @@ impl EnrichProducer {
                     counts.add(operation, &outcome.rows);
                 }
                 let rows = output_rows(target, &items, &outcome.rows);
-                batches.extend(to_batches(target, &table, &rows)?);
+                batches.extend(to_batches(&self.pipeline, target, &table, &rows)?);
             }
             if visited && all_retryable {
                 return Err(refuse(
+                    &self.pipeline,
                     "ENR-CIRCUIT-OPEN",
                     &format!("/enrich/outputs/{table}"),
                     "Every row of the window failed on a retryable error, so the run committed nothing. The paid results are cached.",
@@ -851,12 +861,14 @@ fn output_rows(
 /// The rows as Arrow batches typed by the table's declared schema. A row that does not fit it (a
 /// required column that holds nothing) refuses the stage.
 fn to_batches(
+    stage: &str,
     target: &SchemaRef,
     table: &str,
     rows: &[Value],
 ) -> Result<Vec<RecordBatch>, ExecutionError> {
     let invalid = |reason: String| {
         refuse(
+            stage,
             "ENR-OUTPUT-INVALID",
             &format!("/output/stream_schemas/{table}"),
             &format!("The enriched rows do not fit the declared table schema: {reason}"),

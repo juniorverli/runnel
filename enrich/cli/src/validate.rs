@@ -155,7 +155,6 @@ pub(crate) fn check_block(
 ) -> Result<(Valid, Option<BTreeSet<String>>), Failure> {
     read_block(pipeline, stage)
         .map(|(mut valid, input)| {
-            remember_stage(&valid.loaded.pipeline_id);
             valid.warnings = std::mem::take(&mut valid.warnings)
                 .into_iter()
                 .map(in_stage)
@@ -165,27 +164,9 @@ pub(crate) fn check_block(
         .map_err(|Failure(found)| Failure(found.into_iter().map(in_stage).collect()))
 }
 
-/// The id of the stage this process loaded last: a command runs one stage, and a stop it reports
-/// later, from another thread, names that stage's pointer.
-static STAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-
-fn remember_stage(id: &str) {
-    *STAGE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id.to_owned());
-}
-
-/// `pointer` of the rebuilt block (`/enrich/model`) at the stage the process loaded
-/// (`/enrich/<stage>/model`). A pointer that is not in the block, or is in a stage already, is
-/// returned as it is.
-pub(crate) fn at_stage(pointer: &str) -> String {
-    let stage = STAGE
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    let Some(stage) = stage else {
-        return pointer.to_owned();
-    };
+/// `pointer` of the rebuilt block (`/enrich/model`) at the stage `stage` (`/enrich/<stage>/model`). A
+/// pointer that is not in the block, or is in a stage already, is returned as it is.
+pub(crate) fn at_stage(stage: &str, pointer: &str) -> String {
     if pointer == "/enrich"
         || (pointer.starts_with("/enrich/")
             && runnel_enrich::diagnostics::stage_of_path(pointer).is_none())

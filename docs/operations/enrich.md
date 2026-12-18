@@ -89,7 +89,7 @@ greatest `order_by` wins; `_runnel_enrich_enriched_at` by default). The origin c
   `_runnel_enrich_status` `failed` or `partial` and the error in `_runnel_enrich_errors_json`.
 - Every column Runnel Enrich adds to a row starts with `_runnel_enrich_`. An operation name starts with a lower-case letter, so no
   operation can take the name of a row column.
-- The run fails with exit code 3, commits nothing and leaves the cursor where it was when `limits.max_calls_per_run`
+- The run fails with exit code 3, commits nothing and leaves the cursor where it was when `enrich.<stage>.limits.max_calls_per_run`
   would be passed (`ENR-BUDGET-EXHAUSTED`), when 20 calls in a row fail (`ENR-CIRCUIT-OPEN`), when every row of the
   window failed on a retryable error, when the model refuses the credentials (`ENR-MODEL-AUTH-FAILED`), or when the
   installation's token ledger cannot be read or written (`ENR-TOKEN-LEDGER-UNREACHABLE`). Every paid result is already
@@ -103,13 +103,13 @@ greatest `order_by` wins; `_runnel_enrich_enriched_at` by default). The origin c
 
 ## Run size
 
-`limits.max_items_per_run` caps the captured rows of the stage's input stream before guards, cache checks, or provider calls. The
+`enrich.<stage>.limits.max_items_per_run` caps the captured rows of the stage's input stream before guards, cache checks, or provider calls. The
 default is one row per 64 KiB of instance memory (4,096 rows for a 256 MiB instance), rounded down. The
 runtime takes the instance limit from `RUNNEL_INSTANCE_MEMORY_BYTES` or Linux cgroups and assumes 256 MiB
 when it has neither. The limit counts each input row once, even when it feeds multiple output tables.
 An oversized window fails with `ENR-ITEM-LIMIT` (exit code 3) before advancing the cursor. Use a smaller
 origin window or set the cap explicitly for the instance. `runnel-enrich plan` shows the effective cap and whether
-the window would exceed it. This cap is independent of `limits.max_calls_per_run`.
+the window would exceed it. This cap is independent of `enrich.<stage>.limits.max_calls_per_run`.
 
 Online runs decode and enrich up to 128 input rows at a time per table. The executor carries its rate
 limits, budgets and breaker across batches, and releases the working rows after converting each batch
@@ -186,7 +186,7 @@ caps also count billed usage as soon as a job is collected, even while the windo
 A submission checks the stage total against that spend, the estimated cost of jobs in flight, and the new job's
 estimate, and then the installation total against the ledger. A limit stops the submission with the `limit`
 object of [Token limits](#token-limits). The cost of a job is added to the ledger when its results are collected.
-Each job uses one model and can submit at most `limits.max_calls_per_run` generation requests when that cap is set.
+Each job uses one model and can submit at most `enrich.<stage>.limits.max_calls_per_run` generation requests when that cap is set.
 
 **State.** Everything lives in the destination's control area, under
 `[<prefix>/]_runnel/control/enrich/<pipeline>/batch/`, so a restart, or another process, keeps the cadence:
@@ -240,7 +240,7 @@ applied to a model it may not have been written for. For example:
 `gemini-2.5-flash, online USD 0.3 text in, 1 audio in, 2.5 out per million tokens; batch no price declared`.
 
 Online request and token rate buckets are local to each output-table execution in the Runnel Enrich process.
-Separate invocations have independent buckets. `limits.max_calls_per_run` counts generation attempts
+Separate invocations have independent buckets. `enrich.<stage>.limits.max_calls_per_run` counts generation attempts
 across all tables, including retries. Cache hits and token-counting requests use no generation slots.
 
 A Gemini 3 model takes a thinking level. `thinking_budget: 0` sends `thinkingLevel: MINIMAL`, and a budget above
@@ -550,8 +550,8 @@ reservation against what the call cost. A limit therefore stops the run before t
 | Per installation | `RUNNEL_TOKEN_LIMIT`, `RUNNEL_TOKEN_LIMIT_PERIOD`, `RUNNEL_TOKEN_LEDGER` | Everything every Pipeline of the installation spends. Optional. |
 
 The per-run caps (`max_tokens_per_run`) and every USD cap are gone, because one run is not a bound and a price list is
-not a unit of account: the old keys are refused with a message that says where each one went. `limits.max_calls_per_run`
-and `limits.max_items_per_run` stay, as `limits`, and stop the run as before.
+not a unit of account: the old keys are refused with a message that says where each one went. `enrich.<stage>.limits.max_calls_per_run`
+and `enrich.<stage>.limits.max_items_per_run` stay, as `limits`, and stop the run as before.
 
 **What a stop does.** When the stage or the installation total would be passed, the window publishes nothing, the input
 cursor stays, results already paid for stay in the cache and are not paid again, and the run ends with exit code 0,

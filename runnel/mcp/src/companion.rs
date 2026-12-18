@@ -114,18 +114,20 @@ pub(crate) fn check_enrich(pipeline: &Value, argument: &str) -> Result<(), Refus
     // Every Runnel Enrich stage of the document is checked, whichever one the call runs: a document that
     // holds one stage this server would not run is not run here at all.
     for stage in runnel_core::transform::stages(pipeline, runnel_core::transform::Tool::Enrich) {
-        check_enrich_block(stage.value, argument)?;
+        check_enrich_block(stage.id, stage.value, argument)?;
     }
     Ok(())
 }
 
-/// [`check_enrich`] for one stage of the map.
-fn check_enrich_block(block: &Value, argument: &str) -> Result<(), Refusal> {
+/// [`check_enrich`] for the stage `id` of the map.
+fn check_enrich_block(id: &str, block: &Value, argument: &str) -> Result<(), Refusal> {
     if block.get("audio").is_some() {
         return Err(Refusal::new(
             AUDIO_REFUSED,
             argument,
-            "The `enrich` block has an `audio` block. This server runs no pipeline with one: Runnel Enrich would read the audio files that the rows name, from places the Pipeline document does not name.",
+            format!(
+                "The stage `enrich.{id}` has an `audio` block. This server runs no pipeline with one: Runnel Enrich would read the audio files that the rows name, from places the Pipeline document does not name."
+            ),
         ));
     }
     let model = block.get("model");
@@ -135,7 +137,9 @@ fn check_enrich_block(block: &Value, argument: &str) -> Result<(), Refusal> {
     {
         return Err(endpoint_refused(
             argument,
-            "`enrich.model.allow_custom_endpoint` is set. This server sends model requests only to Google's Vertex origin.",
+            &format!(
+                "`enrich.{id}.model.allow_custom_endpoint` is set. This server sends model requests only to Google's Vertex origin."
+            ),
         ));
     }
     match model.and_then(|model| model.get("endpoint")) {
@@ -143,7 +147,9 @@ fn check_enrich_block(block: &Value, argument: &str) -> Result<(), Refusal> {
         Some(Value::String(text)) if is_vertex_origin(text) => Ok(()),
         Some(_) => Err(endpoint_refused(
             argument,
-            "`enrich.model.endpoint` is not Google's Vertex origin, such as https://us-central1-aiplatform.googleapis.com. This server sends model requests to no other origin, not even a loopback one.",
+            &format!(
+                "`enrich.{id}.model.endpoint` is not Google's Vertex origin, such as https://us-central1-aiplatform.googleapis.com. This server sends model requests to no other origin, not even a loopback one."
+            ),
         )),
     }
 }
@@ -203,7 +209,11 @@ mod tests {
     /// A pipeline with a token total and the given model.
     fn capped(model: Value) -> Value {
         json!({
-            "enrich": {"budget": {"max_tokens": 1_000_000}, "model": model}
+            "enrich": {"a-enrich": {
+                "input": {"stream": "items"},
+                "budget": {"max_tokens": 1_000_000},
+                "model": model
+            }}
         })
     }
 
@@ -212,8 +222,8 @@ mod tests {
         // The token limits are Runnel Enrich's: a block with no total is refused by `runnel-enrich validate`, not here.
         for pipeline in [
             json!({}),
-            json!({"enrich": {"budget": {"max_calls_per_run": 5}}}),
-            json!({"enrich": {"budget": {"max_tokens": 3, "period": "day"}}}),
+            json!({"enrich": {"a-enrich": {"budget": {"max_calls_per_run": 5}}}}),
+            json!({"enrich": {"a-enrich": {"budget": {"max_tokens": 3, "period": "day"}}}}),
         ] {
             assert_eq!(check_enrich(&pipeline, "/a"), Ok(()), "{pipeline}");
         }
@@ -258,13 +268,13 @@ mod tests {
     fn a_pipeline_with_an_audio_block_is_refused_before_its_endpoint_is_judged() {
         for audio in [json!({"path": "uri"}), json!({})] {
             let pipeline = json!({
-                "enrich": {"budget": {"max_tokens": 1000000}, "audio": audio}
+                "enrich": {"a-enrich": {"budget": {"max_tokens": 1000000}, "audio": audio}}
             });
             let refusal = check_enrich(&pipeline, "/a").unwrap_err();
             assert_eq!(refusal.code, AUDIO_REFUSED, "{audio}");
             assert_eq!(refusal.path, "/a");
         }
-        let without = json!({"enrich": {"budget": {"max_tokens": 1000000}}});
+        let without = json!({"enrich": {"a-enrich": {"budget": {"max_tokens": 1000000}}}});
         assert_eq!(check_enrich(&without, "/a"), Ok(()));
     }
 
