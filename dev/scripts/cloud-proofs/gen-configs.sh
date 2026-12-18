@@ -53,6 +53,8 @@ write_derived() {
     local dir="$1" id="$2" origin="$3" prefix="$4" write_mode="$5"
     cloud_proof_require_pipeline_id "$id"
     cloud_proof_require_pipeline_id "$origin"
+    local origin_prefix
+    origin_prefix="$(cloud_proof_data_prefix_of "$origin")"
     mkdir -p -- "$dir/manifests/pokemon-view" "$dir/pipelines/$id"
     cat >"$dir/manifests/pokemon-view/manifest.yaml" <<EOF
 api_version: runnel/v1
@@ -60,6 +62,7 @@ kind: runnel-view
 origin:
   pipeline_id: $origin
   bucket: $CLOUD_PROOF_BUCKET
+  prefix: ${origin_prefix%/}
   format: parquet
 streams:
   - name: pokemon
