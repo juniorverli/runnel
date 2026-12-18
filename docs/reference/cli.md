@@ -207,6 +207,14 @@ answered `304 Not Modified` is named in the result: `--json` adds `not_modified`
 names, and the text output prints `Not modified at the source: <stream>` after the result. Only a
 succeeded run reports it, and a run that read nothing else is idle (`idle: true`).
 
+A run that has used `limits.soft_stop` of its deadline (0.8 unless the Pipeline sets it, from 0.1 to 1;
+1 turns it off) opens no new request window of a stream that reads datetime windows. It keeps the
+windows it read in full, ends that stream at the end of the last of them and succeeds with
+`windows_remaining: true` (exit code 0), instead of failing at its deadline with nothing committed.
+`--max-runs` on `runnel run` then runs again from there. A stream always reads at least one window, and
+the window being read when the soft stop is passed is read to its end. See
+[delivery guarantees](delivery-guarantees.md#exit-codes-and-windows_remaining).
+
 `--idempotency-key <key>` names a run: a run started again with the same key returns the outcome of
 the first instead of running twice. The key has 1 to 128 ASCII letters, digits, `.`, `_`, `:` or `-`.
 

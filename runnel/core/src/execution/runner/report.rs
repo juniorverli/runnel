@@ -123,6 +123,11 @@ pub struct ExecutionReport {
     /// A checkpointed stream read the windows its run could hold and left the rest for the
     /// next run, which continues from this run's cursor.
     pub windows_remaining: bool,
+    /// The streams that stopped opening request windows at the run's soft stop
+    /// (`limits.soft_stop`), by source index, with the windows each left for the next run. Not
+    /// part of the report's serialized form: `windows_remaining` says the same to a reader.
+    #[serde(skip)]
+    pub(crate) soft_stops: BTreeMap<usize, usize>,
     /// What a repair run did. Absent for every other run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repair: Option<RepairRunReport>,

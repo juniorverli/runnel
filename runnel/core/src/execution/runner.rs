@@ -39,6 +39,7 @@ pub(in crate::execution) mod repair_dedup;
 mod report;
 mod reset;
 mod shared_lease;
+mod soft_stop;
 mod state;
 mod stream;
 mod streaming;
@@ -400,6 +401,13 @@ impl ExecutionPlan {
                             }
                             for (stream, beyond) in output.report.cursor_beyond_by_stream {
                                 report.record_cursor_beyond(stream, beyond);
+                            }
+                            // The worker's sink is its buffer: a stream that stopped at its soft
+                            // stop tells the run's own sink here.
+                            for (stream, windows_left) in output.report.soft_stops {
+                                report.soft_stops.insert(stream, windows_left);
+                                report.windows_remaining = true;
+                                http_sink.windows_remaining(stream);
                             }
                             for (index, state) in output.cursor_candidates {
                                 cursor_candidates.insert(index, state);
@@ -1154,6 +1162,9 @@ impl ExecutionPlan {
             super::conditional_get::note_not_modified(&report.not_modified);
             report.memory = usage.memory().metrics();
             sink.source_schema_observations(&report.source_schema_observations);
+            for (index, windows_left) in &report.soft_stops {
+                sink.soft_stopped(*index, *windows_left);
+            }
             for (index, evictions) in &report.partition_evictions_by_stream {
                 sink.partition_states_evicted(*index, evictions.total());
                 sink.partition_state_evictions(*index, *evictions);

@@ -145,9 +145,14 @@ pub use execute_commit::{CommittedExecution, CommittedExecutionError};
 pub use execute_publish::DestinationRunContext;
 pub use lease::DestinationRunControl;
 pub use limits::{BufferedRows, retained_value_bytes};
+pub use limits::{
+    DEFAULT_SOFT_STOP, Limits, Mode, PIPELINE_LIMIT_FIELDS, PipelineLimits, SOFT_STOP_FIELD,
+    SOFT_STOP_RANGE,
+};
 pub(crate) use limits::{KEY_SET, OBJECT_MAP, VALUE_BYTES, allocated_bytes, number_text_bytes};
-pub use limits::{Limits, Mode, PIPELINE_LIMIT_FIELDS, PipelineLimits};
-pub(crate) use limits::{validate_pipeline_limits, validate_pipeline_resources};
+pub(crate) use limits::{
+    pipeline_soft_stop, validate_pipeline_limits, validate_pipeline_resources,
+};
 pub use memory::{
     AdmissionRefusal, DEFAULT_BATCH_BYTES, DEFAULT_BATCH_RECORDS, DEFAULT_BODY_PREFETCH_BYTES,
     DEFAULT_MEMORY_BYTES, DEFAULT_PARENT_CACHE_BYTES, DEFAULT_RECORD_BYTES, InvalidResources,

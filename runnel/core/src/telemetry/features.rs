@@ -21,6 +21,7 @@ pub struct FeatureMetrics {
     commit_conflicts: Counter<u64>,
     partition_states_evicted: Counter<u64>,
     cursor_beyond_ceiling: Counter<u64>,
+    soft_stops: Counter<u64>,
     secret_fetches: Counter<u64>,
     destination_retries: Counter<u64>,
     destination_swallowed: Counter<u64>,
@@ -56,6 +57,13 @@ impl FeatureMetrics {
                 .with_unit("{record}")
                 .with_description(
                     "Records dated after a datetime cursor's ceiling, by what the stream did with them",
+                )
+                .build(),
+            soft_stops: meter
+                .u64_counter("runnel.run.soft_stop")
+                .with_unit("{stream}")
+                .with_description(
+                    "Streams that stopped opening request windows at the run's soft stop and left the rest for the next run",
                 )
                 .build(),
             secret_fetches: meter
@@ -249,6 +257,16 @@ pub fn cursor_beyond_ceiling(pipeline_id: &str, action: &str, records: usize) {
                 KeyValue::new("action", action),
             ],
         );
+    });
+}
+
+/// Count one stream that stopped opening request windows because its run used the share of the
+/// deadline `limits.soft_stop` names. `pipeline_id` is the pipeline's own identifier; no stream
+/// name or window bound is a label.
+pub fn soft_stop(pipeline_id: &str) {
+    observe(|m, _| {
+        m.soft_stops
+            .add(1, &[KeyValue::new("pipeline_id", pipeline_id.to_owned())]);
     });
 }
 

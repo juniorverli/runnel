@@ -201,7 +201,8 @@ yet: its routes answer through the same code, but the project's own telemetry is
 **Relayed events.** The service forwards these events of a child: `runnel_run_lifecycle`,
 `runnel_run_terminal`, `runnel_serve_backoff_skipped`, `runnel_insecure_transport`,
 `runnel_run_progress`, `runnel_partition_retries`, `runnel_quality_checks`,
-`runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_iceberg_full_listing`,
+`runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_run_soft_stop`,
+`runnel_iceberg_full_listing`,
 `runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
 `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
@@ -451,6 +452,7 @@ Meter `runnel`.
 | `runnel.start_failures` | counter | `{failure}` | `class` (`validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment`, `other`) |
 | `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
 | `runnel.cursor.beyond_ceiling.records` | counter | `{record}` | `pipeline_id`, `action` (`clamp`, `drop`, `fail`) |
+| `runnel.run.soft_stop` | counter | `{stream}` | `pipeline_id` (one per stream that stopped opening request windows at the run's soft stop; see [Soft stop](#soft-stop)) |
 | `runnel.secret.fetches` | counter | `{fetch}` | `class` (`ok`, `denied`, `not_found`, `deadline`, `unavailable`, `invalid`) |
 
 Streaming batch samples are recorded when the session confirms the commit. Window duration
@@ -659,6 +661,27 @@ the ceiling existed. Only a datetime cursor has a ceiling.
 **What to do.** If the dates are real, set `incremental.end` to the real end of the data or choose
 `clamp`. If the source puts sentinel or wrong dates in the cursor field, `drop` discards them, and
 `fail` stops the run so the source is fixed first.
+### Soft stop
+
+A run that has used the share of its deadline `limits.soft_stop` names (0.8 by default) opens no new
+request window of a stream that reads datetime windows. The run keeps the windows it read in full, ends the
+stream at the end of the last of them and succeeds with `windows_remaining: true`; the next run
+continues from there. One event and one counter say that it happened, once per stream that stopped.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_run_soft_stop` | INFO | `run_id`, `pipeline_id`, `stream` (the stream's name, when known), `stream_index`, `stream_sha256`, `elapsed_seconds`, `windows_left`, `windows_remaining` (always `true`) |
+
+- `windows_left` counts the windows the stream had queued and did not open, at least: a stream that also
+  holds back windows beyond `limits.max_partitions` leaves those too. The counter
+  `runnel.run.soft_stop` adds one per stream, under `pipeline_id`.
+- It is not a failure. The run's terminal event is `succeeded` and `windows_remaining` is in its record.
+  A pipeline that soft stops on every run does not catch up in one run per interval: raise
+  `limits.deadline_seconds`, widen `incremental.step` so a window carries more, or run with
+  `--max-runs` so one process chains the runs.
+- To read to the deadline as before, set `limits.soft_stop` to `1`.
+
+No cursor value, window bound or record is in the event or on a label.
 
 ### Commit failure classes
 

@@ -74,7 +74,7 @@ RNL-PIPELINE-DESTINATION-REQUIRED	pipeline	runnel-core	The command writes to or 
 RNL-PIPELINE-FIELD-INVALID	pipeline	runnel-core	Configured schema properties must be an object within the property and byte limits.	
 RNL-PIPELINE-ID-INVALID	pipeline	runnel-core	Pipeline requires a valid id.	
 RNL-PIPELINE-ID-REQUIRED	pipeline	runnel-core	Source execution requires a stable pipeline identity.	
-RNL-PIPELINE-LIMITS-INVALID	pipeline	runnel-core	A pipeline's limits block has a field Runnel does not know, or a value outside its allowed range.	Set only the limits fields the message names, each as a whole number within its range.
+RNL-PIPELINE-LIMITS-INVALID	pipeline	runnel-core	A pipeline's limits block has a field Runnel does not know, or a value outside its allowed range.	Set only the limits fields the message names, each as a whole number within its range (soft_stop as a fraction from 0.1 to 1).
 RNL-PIPELINE-RAW-NAME-DUPLICATE	pipeline	runnel-core	Two selected streams of the pipeline would publish to the same raw folder.	Give one of the streams its own raw_name.
 RNL-PIPELINE-RAW-NAME-INVALID	pipeline	runnel-core	A stream's raw_name is not one path segment of letters, digits, dots, underscores or hyphens starting with a letter or a digit.	Set raw_name to a name such as conversations, or remove it to use the stream's name.
 RNL-PIPELINE-STREAM-POLICY-AMBIGUOUS	pipeline	runnel-core	A stream with a write_mode or date_partitioning of its own needs a name unique across source namespaces.	

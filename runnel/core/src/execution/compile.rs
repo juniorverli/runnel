@@ -1144,6 +1144,7 @@ pub(super) fn compile_with_declarations(
         insecure_http_hosts,
         interval: None,
         run_deadline_seconds: super::Limits::run_default().elapsed.as_secs(),
+        soft_stop: super::DEFAULT_SOFT_STOP,
         maintenance: None,
         file_landing: super::FileLanding::default(),
         partition_retry: Default::default(),

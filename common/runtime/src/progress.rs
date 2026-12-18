@@ -416,6 +416,27 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         self.report(stream_index);
     }
 
+    fn soft_stopped(&mut self, stream_index: usize, windows_left: usize) {
+        self.inner.soft_stopped(stream_index, windows_left);
+        #[cfg(feature = "otel")]
+        runnel_core::telemetry::soft_stop(&self.pipeline_id);
+        let mut event = serde_json::json!({
+            "severity": "INFO",
+            "message": "runnel_run_soft_stop",
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stream_index": stream_index,
+            "stream_sha256": self.stream_sha256.get(&stream_index),
+            "elapsed_seconds": self.started.elapsed().as_secs(),
+            "windows_left": windows_left,
+            "windows_remaining": true,
+        });
+        if let Some((stream, _, _)) = self.stream_context.get(&stream_index) {
+            event["stream"] = serde_json::json!(stream);
+        }
+        (self.emit)(event);
+    }
+
     fn source_schema_observations(
         &mut self,
         observations: &std::collections::BTreeMap<

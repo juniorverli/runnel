@@ -385,7 +385,36 @@ impl PipelineLimits {
 use crate::{Diagnostic, diagnostic};
 use serde_json::Value;
 
-/// A pipeline's `limits` block: known fields only, each a whole number in its range.
+/// The field of a pipeline's `limits` block that names the share of the run's deadline after
+/// which the run opens no new request window (`soft_stop`). It is a fraction, not a whole number,
+/// so it is not one of [`PIPELINE_LIMIT_FIELDS`].
+pub const SOFT_STOP_FIELD: &str = "soft_stop";
+
+/// The share of the deadline a pipeline that leaves `limits.soft_stop` out gets: 0.8.
+pub const DEFAULT_SOFT_STOP: f64 = 0.8;
+
+/// The inclusive range `limits.soft_stop` may take. 1 turns the soft stop off: the run opens
+/// windows until its deadline, as it did before the field existed.
+pub const SOFT_STOP_RANGE: (f64, f64) = (0.1, 1.0);
+
+fn valid_soft_stop(fraction: f64) -> bool {
+    fraction.is_finite() && (SOFT_STOP_RANGE.0..=SOFT_STOP_RANGE.1).contains(&fraction)
+}
+
+/// The share of the deadline after which a run of this pipeline opens no new window: its
+/// `limits.soft_stop`, or [`DEFAULT_SOFT_STOP`] when it sets none (a value validation refused is
+/// ignored here).
+pub(crate) fn pipeline_soft_stop(pipeline: &Value) -> f64 {
+    pipeline
+        .get("limits")
+        .and_then(|limits| limits.get(SOFT_STOP_FIELD))
+        .and_then(Value::as_f64)
+        .filter(|fraction| valid_soft_stop(*fraction))
+        .unwrap_or(DEFAULT_SOFT_STOP)
+}
+
+/// A pipeline's `limits` block: known fields only, each a whole number in its range, and
+/// `soft_stop` a fraction in its own.
 pub(crate) fn validate_pipeline_limits(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
     let Some(limits) = pipeline.get("limits") else {
         return;
@@ -395,7 +424,7 @@ pub(crate) fn validate_pipeline_limits(pipeline: &Value, errors: &mut Vec<Diagno
             "RNL-PIPELINE-LIMITS-INVALID",
             "pipeline",
             path,
-            "limits may set max_requests and max_pages (1 to 10000), max_records (1 to 1000000), max_response_bytes (up to 32 MiB), max_total_bytes (up to 16 GiB), max_partitions (1 to 10000), max_retries (0 to 1000), max_retry_delay_seconds (0 to 3600) and deadline_seconds (20 to 86400), each a whole number.",
+            "limits may set max_requests and max_pages (1 to 10000), max_records (1 to 1000000), max_response_bytes (up to 32 MiB), max_total_bytes (up to 16 GiB), max_partitions (1 to 10000), max_retries (0 to 1000), max_retry_delay_seconds (0 to 3600) and deadline_seconds (20 to 86400), each a whole number, and soft_stop (0.1 to 1), the share of the deadline after which a run opens no new window.",
         )
     };
     let Some(fields) = limits.as_object() else {
@@ -403,6 +432,15 @@ pub(crate) fn validate_pipeline_limits(pipeline: &Value, errors: &mut Vec<Diagno
         return;
     };
     for (name, value) in fields {
+        if name == SOFT_STOP_FIELD {
+            if !value.as_f64().is_some_and(valid_soft_stop) {
+                errors.push(invalid(format!(
+                    "/limits/{}",
+                    crate::mapping::json_pointer_escape(name)
+                )));
+            }
+            continue;
+        }
         let in_range = PIPELINE_LIMIT_FIELDS
             .iter()
             .find(|(field, _, _)| field == name)

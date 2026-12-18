@@ -206,6 +206,10 @@ impl RecordSink for QualitySink<'_> {
         self.inner.windows_remaining(stream_index);
     }
 
+    fn soft_stopped(&mut self, stream_index: usize, windows_left: usize) {
+        self.inner.soft_stopped(stream_index, windows_left);
+    }
+
     fn source_schema_observations(
         &mut self,
         observations: &BTreeMap<usize, super::SourceSchemaObservation>,

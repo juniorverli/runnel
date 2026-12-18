@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 19] = [
+const RUN_SCOPED_EVENTS: [&str; 20] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
@@ -14,6 +14,7 @@ const RUN_SCOPED_EVENTS: [&str; 19] = [
     "runnel_quality_checks",
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
+    "runnel_run_soft_stop",
     "runnel_run_resources",
     "runnel_iceberg_full_listing",
     "runnel_iceberg_publication_pending",

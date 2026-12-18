@@ -64,3 +64,57 @@ fn each_pipeline_limit_lands_in_its_own_field() {
         }
     );
 }
+
+#[test]
+fn the_soft_stop_is_eighty_percent_unless_the_pipeline_sets_it_in_range() {
+    assert_eq!(pipeline_soft_stop(&json!({})), DEFAULT_SOFT_STOP);
+    assert_eq!(
+        pipeline_soft_stop(&json!({"limits": {}})),
+        DEFAULT_SOFT_STOP
+    );
+    assert_eq!(
+        pipeline_soft_stop(&json!({"limits": {"soft_stop": 0.5}})),
+        0.5
+    );
+    assert_eq!(
+        pipeline_soft_stop(&json!({"limits": {"soft_stop": 1}})),
+        1.0
+    );
+    for refused in [
+        json!(0.05),
+        json!(1.5),
+        json!("0.5"),
+        json!(null),
+        json!(-1),
+    ] {
+        assert_eq!(
+            pipeline_soft_stop(&json!({"limits": {"soft_stop": refused}})),
+            DEFAULT_SOFT_STOP,
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn the_soft_stop_is_a_known_limit_that_takes_a_fraction_and_nothing_else() {
+    let validate = |value: serde_json::Value| {
+        let mut diagnostics = Vec::new();
+        validate_pipeline_limits(&json!({"limits": {"soft_stop": value}}), &mut diagnostics);
+        diagnostics
+    };
+    for accepted in [json!(0.1), json!(0.8), json!(1), json!(1.0)] {
+        assert!(validate(accepted.clone()).is_empty(), "{accepted}");
+    }
+    for refused in [
+        json!(0),
+        json!(0.09),
+        json!(1.01),
+        json!("0.8"),
+        json!(true),
+    ] {
+        let diagnostics = validate(refused.clone());
+        assert_eq!(diagnostics.len(), 1, "{refused}");
+        assert_eq!(diagnostics[0].code, "RNL-PIPELINE-LIMITS-INVALID");
+        assert_eq!(diagnostics[0].path, "/limits/soft_stop");
+    }
+}

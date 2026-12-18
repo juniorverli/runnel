@@ -821,3 +821,33 @@ fn an_enrich_stop_keeps_what_it_concerns_in_its_closed_shapes() {
         assert!(other.get(key).is_none(), "{key}: {other}");
     }
 }
+
+#[test]
+fn the_soft_stop_event_is_forwarded_with_its_count_and_drops_anything_else() {
+    let event = forwarded(&json!({
+        "severity": "INFO",
+        "message": "runnel_run_soft_stop",
+        "run_id": "r1",
+        "pipeline_id": "orders",
+        "stream": "orders",
+        "stream_index": 0,
+        "elapsed_seconds": 481,
+        "windows_left": 21,
+        "windows_remaining": true,
+        "cursor": "canary-cursor"
+    }))
+    .unwrap();
+    assert_eq!(event["pipeline_id"], "orders");
+    assert_eq!(event["stream"], "orders");
+    assert_eq!(event["elapsed_seconds"], 481);
+    assert_eq!(event["windows_left"], 21);
+    assert_eq!(event["windows_remaining"], true);
+    assert!(event.get("cursor").is_none());
+    let text = forwarded(&json!({
+        "message": "runnel_run_soft_stop",
+        "run_id": "r1",
+        "windows_left": "canary-text"
+    }))
+    .unwrap();
+    assert!(text.get("windows_left").is_none(), "{text}");
+}

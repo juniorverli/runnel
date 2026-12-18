@@ -929,7 +929,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-PIPELINE-ID-INVALID` | Pipeline requires a valid id. |  |
 | `RNL-PIPELINE-ID-REQUIRED` | Source execution requires a stable pipeline identity. |  |
 | `RNL-PIPELINE-INTERACTIVE-REFUSED` | pipeline create was asked to ask (--interactive) but stdin is not a terminal. | Run it on a terminal, or give every value with --source-value, --source-secret, --destination-value and --destination-secret and pass --yes. |
-| `RNL-PIPELINE-LIMITS-INVALID` | A pipeline's limits block has a field Runnel does not know, or a value outside its allowed range. | Set only the limits fields the message names, each as a whole number within its range. |
+| `RNL-PIPELINE-LIMITS-INVALID` | A pipeline's limits block has a field Runnel does not know, or a value outside its allowed range. | Set only the limits fields the message names, each as a whole number within its range (soft_stop as a fraction from 0.1 to 1). |
 | `RNL-PIPELINE-RAW-NAME-DUPLICATE` | Two selected streams of the pipeline would publish to the same raw folder. | Give one of the streams its own raw_name. |
 | `RNL-PIPELINE-RAW-NAME-INVALID` | A stream's raw_name is not one path segment of letters, digits, dots, underscores or hyphens starting with a letter or a digit. | Set raw_name to a name such as conversations, or remove it to use the stream's name. |
 | `RNL-PIPELINE-STREAM-INVALID` | A --stream names no stream of the manifest, an unsupported sync mode, a stream of several namespaces without its namespace, or the same stream twice. | Run `runnel source describe <id>` for the streams and their sync modes, and name each stream once. |

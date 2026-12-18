@@ -1119,8 +1119,14 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             repair: None,
             projection,
         };
-        let mut parallel = self.parallel_windows(&window);
+        let parallel = self.parallel_windows(&window);
+        // The end of the last window read in full: where the stream ends when the run's soft stop
+        // (`limits.soft_stop`) calls for it before the windows left.
+        let mut completed_end: Option<Value> = None;
         while let Some((mut interval, split_depth)) = intervals.pop_front() {
+            if self.soft_stop_before(&window, completed_end.as_ref(), intervals.len() + 1)? {
+                return Ok(false);
+            }
             if checkpointed {
                 if self.read_window_group(
                     &window,
@@ -1132,6 +1138,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     return Ok(true);
                 }
                 self.checkpoint_interval(index, stream, partition, &interval)?;
+                completed_end = interval.get("end_time").cloned();
             } else {
                 let records_before = self.report.records;
                 match self.read_window(
@@ -1155,13 +1162,21 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     {
                         return Err(ExecutionError::RequestWindowSplitAfterDelivery);
                     }
-                    WindowRead::Read { .. } => (),
+                    WindowRead::Read { split, .. } => {
+                        if !split {
+                            completed_end = interval.get("end_time").cloned();
+                        }
+                    }
                 }
             }
             // The first window ran here (its authentication is now cached); the rest of a
             // backfill's windows can be read by a pool.
-            if parallel && intervals.len() > 1 {
-                parallel = self.read_windows_in_parallel(&window, &mut intervals)?;
+            if parallel
+                && intervals.len() > 1
+                && !self.read_windows_in_parallel(&window, &mut intervals, completed_end.take())?
+            {
+                // The pool stopped at the soft stop: the stream ended at the last window it read.
+                return Ok(false);
             }
         }
         // The windows this run could hold are read; the rest are for the next run, which

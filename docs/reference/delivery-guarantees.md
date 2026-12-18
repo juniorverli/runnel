@@ -111,6 +111,21 @@ progress and that more windows remain to read. It does not mean that the
 pipeline has caught up. Run the pipeline again to continue. Test
 `hitting_a_run_limit_keeps_only_complete_parent_windows`.
 
+A run also ends this way at its soft stop. `limits.soft_stop` is the share of the run's deadline
+(`limits.deadline_seconds`) after which a stream that reads datetime request windows opens no new
+one: 0.8 unless the Pipeline sets another value from 0.1 to 1, and 1 turns it off. The run keeps the
+windows it read in full and ends the stream at the end of the last of them, so the cursor it commits
+never passes a window it did not read. The window being read is never cut short, and a stream reads at
+least one window, so a run that stops always moves its cursor forward and the next run does not repeat
+it. It applies to every destination, whether the windows are committed one by one (a stream with
+`commit_granularity: window`) or with the run. In the second case a run that reached its deadline in
+the middle of a backfill used to fail and commit nothing, and the next run started from the same
+cursor with the same budget; now it commits the windows it read. Streams without datetime windows
+(full refresh, partitions, sync tokens) are not affected and still fail at the deadline. `runnel run --max-runs`
+chains the runs. Event `runnel_run_soft_stop`, counter `runnel.run.soft_stop`; see
+[observability](../operations/observability.md#soft-stop). Test
+`a_run_at_its_soft_stop_ends_the_stream_after_the_last_window_it_read_in_full`.
+
 ## A commit whose outcome is unknown
 
 The pointer write can be applied while its response is lost, and the read that
