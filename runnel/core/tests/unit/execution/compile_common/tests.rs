@@ -74,7 +74,12 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
     ("NoPaging", &[] as &[&str]),
     (
         "PageNumberPaging",
-        &["page_size", "start_from_page", "inject_on_first_request"] as &[&str],
+        &[
+            "page_size",
+            "start_from_page",
+            "inject_on_first_request",
+            "stop_condition",
+        ] as &[&str],
     ),
     (
         "PageSizeReduction",

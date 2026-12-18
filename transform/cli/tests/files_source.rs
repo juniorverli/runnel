@@ -1326,6 +1326,13 @@ fn declaring_or_changing_columns_on_a_stream_with_a_cursor_never_stops_the_strea
         "2026-11-03T00:00:00Z",
         orders(&[(3, "cy", 30)]),
     );
+    // The source now reads `amount` as a number; the derived table keeps its declared integer,
+    // so its query says so.
+    std::fs::write(
+        world.dir.join("transform/orders_clean.sql"),
+        "SELECT order_id, customer, CAST(amount AS BIGINT) AS amount FROM orders",
+    )
+    .unwrap();
     let (code, result, stderr) = transform_run(&world, "run-5");
     succeeded(code, &result, &stderr);
     assert_eq!(order_rows(&world).len(), 3);
