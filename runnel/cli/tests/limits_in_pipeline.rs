@@ -126,3 +126,225 @@ fn memory_limit_bytes_flag_remains_accepted_on_run_and_serve() {
         );
     }
 }
+
+#[test]
+fn pipeline_memory_limit_bytes_is_refused_naming_cli_flag() {
+    let ws = Workspace::new("conn-mem-refused");
+    ws.write(
+        "../manifests/src/manifest.yaml",
+        r#"api_version: runnel/v1
+kind: manifest
+id: items-api
+version: 0.1.0
+base_url: https://example.invalid/
+check: {stream_names: [items]}
+streams:
+  - name: items
+    path: items
+    records_path: [items]
+"#,
+    );
+    let conn = ws.write(
+        "pipeline.yaml",
+        r#"api_version: runnel/v1
+kind: pipeline
+id: test-conn
+source:
+  manifest: src
+destination:
+  manifest: local
+  config:
+    path: out
+    format: parquet
+streams:
+  - name: items
+resources:
+  memory_limit_bytes: 134217728
+"#,
+    );
+    let output = runnel(&["validate", "--pipeline", conn.to_str().unwrap()]);
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(2), "{combined}");
+    assert!(
+        combined.contains("RNL-PIPELINE-LIMITS-INVALID"),
+        "{combined}"
+    );
+    assert!(
+        combined.contains("/resources/memory_limit_bytes"),
+        "{combined}"
+    );
+    assert!(
+        combined.contains("--memory-limit-bytes"),
+        "diagnostic must name --memory-limit-bytes:\n{combined}"
+    );
+}
+
+#[cfg(all(feature = "http", feature = "localfs"))]
+fn start_paginated_server(pages: usize) -> (String, thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock server");
+    let addr = listener.local_addr().unwrap();
+    let host_port = format!("127.0.0.1:{}", addr.port());
+    let handle = thread::spawn(move || {
+        for page in 1..=pages {
+            let Ok((mut stream, _)) = listener.accept() else {
+                break;
+            };
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let next = if page < pages {
+                format!(",\"next\":\"http://{}/items?page={}\"", addr, page + 1)
+            } else {
+                String::new()
+            };
+            let body = format!(
+                "{{\"items\":[{{\"id\":{}}}, {{\"id\":{}}}]{}}}",
+                page * 2 - 1,
+                page * 2,
+                next
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        }
+    });
+    (host_port, handle)
+}
+
+#[cfg(all(feature = "http", feature = "localfs"))]
+fn write_mock_pipeline(ws: &Workspace, host_port: &str, extra_yaml: &str) -> PathBuf {
+    ws.write(
+        "../manifests/src/manifest.yaml",
+        &format!(
+            r#"api_version: runnel/v1
+kind: manifest
+id: items-api
+version: 0.1.0
+base_url: http://{host_port}/
+check: {{stream_names: [items]}}
+streams:
+  - name: items
+    path: items
+    records_path: [items]
+    pagination: {{type: next_url, next_url_path: [next]}}
+"#
+        ),
+    );
+    ws.write(
+        "pipeline.yaml",
+        &format!(
+            r#"api_version: runnel/v1
+kind: pipeline
+id: test-conn
+source:
+  manifest: src
+  network:
+    allow_hosts: [127.0.0.1]
+    insecure_http_hosts: ["{host_port}"]
+destination:
+  manifest: local
+  config:
+    path: out
+    format: parquet
+streams:
+  - name: items
+    sync_mode: full_refresh
+output:
+  write_mode: append
+  schema:
+    type: object
+    properties:
+      id: {{type: integer}}
+{extra_yaml}"#
+        ),
+    )
+}
+
+#[cfg(all(feature = "http", feature = "localfs"))]
+#[test]
+fn run_uses_pipeline_limits_and_resources() {
+    // 1. Pipeline `limits.max_requests: 1` stops a 2-page source with budget failure.
+    let (host_port, _server) = start_paginated_server(2);
+    let ws = Workspace::new("run-uses-limits");
+    let conn = write_mock_pipeline(
+        &ws,
+        &host_port,
+        "limits:\n  max_requests: 1\n  max_retries: 0\n",
+    );
+    let output = runnel(&["run", "--pipeline", conn.to_str().unwrap(), "--json"]);
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(3), "{combined}");
+    assert!(
+        combined.contains("budget") || combined.contains("RNL-RUN-BUDGET"),
+        "{combined}"
+    );
+
+    // 2. Pipeline `resources` values reach `runnel run` unchanged.
+    let (host_port2, server2) = start_paginated_server(1);
+    let ws2 = Workspace::new("run-uses-resources");
+    let conn2 = write_mock_pipeline(
+        &ws2,
+        &host_port2,
+        "resources:\n  batch_records: 321\n  batch_bytes: 262144\n  record_bytes: 1048576\n  parent_cache_bytes: 33554432\n",
+    );
+    let output2 = runnel(&[
+        "--log-level",
+        "debug",
+        "run",
+        "--pipeline",
+        conn2.to_str().unwrap(),
+        "--memory-limit-bytes",
+        "134217728",
+        "--json",
+    ]);
+    let _ = server2.join();
+    let stderr2 = String::from_utf8_lossy(&output2.stderr);
+    assert_eq!(
+        output2.status.code(),
+        Some(0),
+        "stdout:\n{}\nstderr:\n{stderr2}",
+        String::from_utf8_lossy(&output2.stdout)
+    );
+    let resources_line = stderr2
+        .lines()
+        .find(|line| line.contains("runnel_run_resources"))
+        .unwrap_or_else(|| panic!("missing runnel_run_resources event in stderr:\n{stderr2}"));
+    let event: serde_json::Value = serde_json::from_str(resources_line).unwrap();
+    assert_eq!(event["run_memory_bytes"], 134_217_728);
+    assert_eq!(event["batch_bytes"], 262_144);
+    assert_eq!(event["record_bytes"], 1_048_576);
+    assert_eq!(event["parent_cache_bytes"], 33_554_432);
+}
+
+#[cfg(all(feature = "http", feature = "localfs"))]
+#[test]
+fn read_pipeline_uses_pipeline_limits() {
+    let (host_port, _server) = start_paginated_server(2);
+    let ws = Workspace::new("read-uses-limits");
+    let conn = write_mock_pipeline(
+        &ws,
+        &host_port,
+        "limits:\n  max_requests: 1\n  max_retries: 0\n",
+    );
+    let output = runnel(&["read", "--pipeline", conn.to_str().unwrap()]);
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        !output.status.success(),
+        "expected read to fail on pipeline limits.max_requests: 1:\n{combined}"
+    );
+    assert!(combined.contains("RNL-RUN-BUDGET"), "{combined}");
+}

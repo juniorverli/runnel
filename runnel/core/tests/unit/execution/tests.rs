@@ -14105,3 +14105,134 @@ fn r10_record_limit_splits_without_using_the_repeated_token() {
     assert!(http.requests[2].url.contains("start=2026-09-26"));
     assert!(!http.requests[2].url.contains("cursor="));
 }
+
+fn resumed_state_documents(partitioned: bool) -> (Value, Value) {
+    let (mut source, mut pipeline) = documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    pipeline["config"] = json!({"country_ids":["a","b"]});
+    source["streams"][0]["incremental_sync"] = json!({
+        "type":"DatetimeBasedCursor",
+        "cursor_field":"updated_at",
+        "datetime_format":"%Y-%m-%d",
+        "cursor_datetime_formats":["%Y-%m-%d"],
+        "start_datetime":{"type":"MinMaxDatetime", "datetime":"2020-01-01"},
+        "end_datetime":"{{ today_utc() }}",
+        "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
+        "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
+    });
+    if partitioned {
+        source["streams"][0]["retriever"]["partition_router"] = json!({
+            "type":"ListPartitionRouter",
+            "values":"{{ config.country_ids }}",
+            "cursor_field":"country",
+            "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
+        });
+    }
+    (source, pipeline)
+}
+
+fn resumed_plan(source: &Value, pipeline: &Value) -> ExecutionPlan {
+    let mut plan = compile(source, pipeline).unwrap();
+    plan.set_cursor_identity(crate::commit::CursorIdentity {
+        manifest_version: "0.1.0".into(),
+        manifest_sha256: "a".repeat(64),
+        cursor_definition_sha256: "b".repeat(64),
+    });
+    plan
+}
+
+fn partition_key_of(country: &str) -> String {
+    super::cursor::partition_state_key(&serde_json::Map::from_iter([(
+        "country".into(),
+        json!(country),
+    )]))
+    .unwrap()
+}
+
+fn run_from_state(
+    plan: &ExecutionPlan,
+    http: &mut Http,
+    state: BTreeMap<usize, Value>,
+) -> ExecutionOutcome {
+    plan.execute_with_cursor_state(
+        http,
+        &mut Secrets::default(),
+        &mut Time::default(),
+        &mut Sink::default(),
+        &Limits::default(),
+        Mode::Extract,
+        &BTreeMap::new(),
+        state,
+        true,
+        None,
+        None,
+    )
+    .unwrap()
+}
+
+#[test]
+fn partition_cursors_resume_and_advance_independently() {
+    let (source, pipeline) = resumed_state_documents(true);
+    let plan = resumed_plan(&source, &pipeline);
+    let (key_a, key_b) = (partition_key_of("a"), partition_key_of("b"));
+    let state = BTreeMap::from([(
+        0,
+        json!({key_a.clone(): "2026-09-20", key_b.clone(): "2026-09-21"}),
+    )]);
+    let mut http = Http::new(vec![
+        (200, json!({"items":[{"id":1,"updated_at":"2026-09-22"}]})),
+        (200, json!({"items":[{"id":2,"updated_at":"2026-09-23"}]})),
+    ]);
+    let outcome = run_from_state(&plan, &mut http, state);
+
+    assert!(http.requests[0].url.contains("country=a"));
+    assert!(http.requests[0].url.contains("start=2026-09-20"));
+    assert!(http.requests[1].url.contains("country=b"));
+    assert!(http.requests[1].url.contains("start=2026-09-21"));
+    let next = outcome.next_cursor_states[&0].as_object().unwrap();
+    assert_eq!(next[&key_a], json!("2026-09-22"));
+    assert_eq!(next[&key_b], json!("2026-09-23"));
+    let checkpoints = plan.selected_cursor_checkpoints(&outcome).unwrap();
+    assert_eq!(
+        checkpoints[&0].schema_version,
+        crate::commit::PARTITIONED_CURSOR_STATE_SCHEMA_VERSION
+    );
+    assert_eq!(checkpoints[&0].value, outcome.next_cursor_states[&0]);
+}
+
+#[test]
+fn a_scalar_cursor_resumes_the_next_run() {
+    let (source, pipeline) = resumed_state_documents(false);
+    let plan = resumed_plan(&source, &pipeline);
+    let mut http = Http::new(vec![(
+        200,
+        json!({"items":[{"id":1,"updated_at":"2026-09-22"}]}),
+    )]);
+    let outcome = run_from_state(&plan, &mut http, BTreeMap::from([(0, json!("2026-09-20"))]));
+    assert!(
+        http.requests[0].url.contains("start=2026-09-20"),
+        "{}",
+        http.requests[0].url
+    );
+    assert_eq!(outcome.next_cursor_states[&0], json!("2026-09-22"));
+}
+
+#[test]
+fn a_partition_missing_from_the_state_starts_at_the_configured_start() {
+    let (source, pipeline) = resumed_state_documents(true);
+    let plan = resumed_plan(&source, &pipeline);
+    let state = BTreeMap::from([(0, json!({partition_key_of("a"): "2026-09-20"}))]);
+    let mut http = Http::new(vec![
+        (200, json!({"items":[{"id":1,"updated_at":"2026-09-22"}]})),
+        (200, json!({"items":[{"id":2,"updated_at":"2026-09-23"}]})),
+    ]);
+    run_from_state(&plan, &mut http, state);
+    assert!(http.requests[0].url.contains("country=a"));
+    assert!(http.requests[0].url.contains("start=2026-09-20"));
+    assert!(http.requests[1].url.contains("country=b"));
+    assert!(
+        http.requests[1].url.contains("start=2020-01-01"),
+        "a new partition must start at the configured start: {}",
+        http.requests[1].url
+    );
+}

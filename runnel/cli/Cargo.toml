@@ -215,6 +215,11 @@ path = "tests/destination_manifests.rs"
 name = "duckdb_pokeapi"
 path = "tests/duckdb_pokeapi.rs"
 
+# standalone: it asserts a time limit (the refusal returns in under five seconds)
+[[test]]
+name = "egress_refusal"
+path = "tests/egress_refusal.rs"
+
 # standalone: dev/scripts/test-{gcs,s3,azure}-emulator.sh run it with `--test emulator_repair`, and it reads environment variables
 [[test]]
 name = "emulator_repair"
@@ -259,6 +264,11 @@ path = "tests/operator_control_stores.rs"
 [[test]]
 name = "parent_child_retry"
 path = "tests/parent_child_retry.rs"
+
+# standalone: it registers adapters and secret syntaxes in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
+[[test]]
+name = "parent_inventory_batches"
+path = "tests/parent_inventory_batches.rs"
 
 # standalone: it registers adapters and secret syntaxes in the process-wide registries, and includes tests/unit/tests.rs, which names the crate root (`crate::register_destinations`)
 [[test]]
@@ -309,6 +319,11 @@ path = "tests/runnel_view_replay.rs"
 [[test]]
 name = "serve_every_destination"
 path = "tests/serve_every_destination.rs"
+
+# standalone: it reads an environment variable, builds the companion binary with cargo and asserts a time limit
+[[test]]
+name = "serve_transform"
+path = "tests/serve_transform.rs"
 
 # standalone: it asserts a time limit (the run ends in under thirty seconds)
 [[test]]

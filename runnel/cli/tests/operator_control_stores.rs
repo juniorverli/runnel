@@ -1,7 +1,8 @@
 //! End-to-end tests of `runnel status` on every destination type through its destination
 //! contract (`open_control`). Each test seeds a real run through the core commit protocol
 //! (`claim_run_with_manifest_inputs` + `finish_failed_run`), verifying `pending` while the lease
-//! is held and terminal state after completion via `runnel status --pipeline`.
+//! is held and terminal state after completion via `runnel status --pipeline`. `runnel state
+//! reset` is refused while a run holds the lease and clears a seeded cursor once the run is over.
 // The tests are one for each destination; a build with none of these features has nothing to run.
 #![cfg(all(
     feature = "http",
@@ -29,8 +30,10 @@ use std::time::Duration;
 
 use chrono::Utc;
 use runnel_core::commit::{
-    CommitControlPort, LeasePolicy, ManifestInputs, TerminalStatus, claim_run_with_manifest_inputs,
-    finish_failed_run,
+    CURSOR_STATE_SCHEMA_VERSION, CasResult, CommitControlPort, CursorCheckpoint, CursorIdentity,
+    CursorStateKind, LeasePolicy, ManifestInputs, SourceSyncMode, TerminalStatus,
+    claim_run_with_manifest_inputs, decode_pointer, finish_failed_run, pointer_path,
+    stream_key_of_label,
 };
 use serde_json::Value;
 
@@ -409,7 +412,7 @@ fn status_reads_a_bigquery_destination_through_pipeline() {
     );
 }
 
-#[cfg(feature = "localfs")]
+#[allow(dead_code)]
 fn write_incremental_pipeline(
     workspace: &Workspace,
     destination_yaml: &str,
@@ -453,7 +456,7 @@ streams:
     )
 }
 
-#[cfg(feature = "localfs")]
+#[allow(dead_code)]
 fn runnel_state_reset(pipeline: &Path, stream_key: &str, envs: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_runnel"));
     cmd.args([
@@ -519,4 +522,405 @@ fn status_reads_a_databricks_destination_through_pipeline() {
             ("RUNNEL_GCS_LOOPBACK_ENDPOINT", &fake.endpoint()),
         ],
     );
+}
+
+/// Give the stream `items` the committed cursor checkpoint that a finished incremental run leaves.
+/// The pointer is read back from the store, so the store's own lease and namespace stay as they are.
+#[allow(dead_code)]
+fn seed_cursor(store: &mut impl CommitControlPort) {
+    let timeout = Duration::from_secs(10);
+    let path = pointer_path(PIPELINE_ID);
+    let object = store
+        .read(&path, timeout)
+        .expect("read the pointer")
+        .expect("the pointer exists");
+    let mut pointer = decode_pointer(&object.bytes).expect("decode the pointer");
+    pointer.cursor_states.insert(
+        stream_key_of_label("items"),
+        CursorCheckpoint {
+            schema_version: CURSOR_STATE_SCHEMA_VERSION,
+            kind: CursorStateKind::Datetime,
+            identity: CursorIdentity {
+                manifest_version: "0.1.0".into(),
+                manifest_sha256: "b".repeat(64),
+                cursor_definition_sha256: "c".repeat(64),
+            },
+            sync_mode: SourceSyncMode::Incremental,
+            value: serde_json::json!("2026-09-27T12:30:00Z"),
+            boundary_records: Default::default(),
+            http_validators: None,
+        },
+    );
+    let bytes = serde_json::to_vec(&pointer).expect("encode the pointer");
+    match store
+        .compare_and_swap(&path, Some(object.generation), bytes, timeout)
+        .expect("write the pointer")
+    {
+        CasResult::Written { .. } => {}
+        CasResult::Conflict => panic!("the pointer changed while the cursor was seeded"),
+    }
+}
+
+/// While a run holds the lease `runnel state reset` is refused with `pipeline_active`; once the run
+/// is over it succeeds and clears the cursor that `seed_cursor` wrote.
+#[allow(dead_code)]
+fn assert_reset_obeys_lease(
+    store: &mut impl CommitControlPort,
+    destination_type: &str,
+    bucket: &str,
+    pipeline: &Path,
+    envs: &[(&str, &str)],
+) {
+    let fence = claim_lease(store, destination_type, bucket);
+    seed_cursor(store);
+    let reset_held = runnel_state_reset(pipeline, "items", envs);
+    let reset_held_err = String::from_utf8_lossy(&reset_held.stderr);
+    assert_eq!(reset_held.status.code(), Some(2), "{reset_held_err}");
+    assert!(
+        reset_held_err.contains("pipeline_active"),
+        "reset while leased must fail with pipeline_active: {reset_held_err}"
+    );
+    finish_run(store, fence);
+    let reset_ok = runnel_state_reset(pipeline, "items", envs);
+    let reset_out = format!(
+        "{}{}",
+        String::from_utf8_lossy(&reset_ok.stdout),
+        String::from_utf8_lossy(&reset_ok.stderr)
+    );
+    assert_eq!(reset_ok.status.code(), Some(0), "reset: {reset_out}");
+    assert!(
+        reset_out.contains("Cleared cursor checkpoint: yes."),
+        "{reset_out}"
+    );
+}
+
+#[cfg(feature = "localfs")]
+#[test]
+fn state_reset_works_on_local_directory_and_obeys_lease() {
+    let workspace = Workspace::new("state-local");
+    let dir = workspace.path().join("store");
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        &format!(
+            "destination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\n",
+            dir.display()
+        ),
+        "output:\n  write_mode: append\n",
+    );
+    // The store creates the directory when it does not exist yet.
+    let mut store = runnel_local::LocalObjectStore::new(dir.clone()).unwrap();
+    assert_reset_obeys_lease(&mut store, "local", dir.to_str().unwrap(), &pipeline, &[]);
+}
+
+#[cfg(feature = "duckdb")]
+#[test]
+fn state_reset_works_on_duckdb_and_obeys_lease() {
+    let workspace = Workspace::new("state-duckdb");
+    let db = workspace.path().join("control.duckdb");
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        &format!(
+            "destination:\n  manifest: duckdb\n  config:\n    path: {}\n",
+            db.display()
+        ),
+        "output:\n  write_mode: append\n",
+    );
+    // DuckDB holds an exclusive file lock per open writer, so drop the handle before each CLI call.
+    let fence = {
+        let mut store = runnel_duckdb::DuckDbControlStore::open(&db).unwrap();
+        let fence = claim_lease(&mut store, "duckdb", "");
+        seed_cursor(&mut store);
+        fence
+    };
+    let reset_held = runnel_state_reset(&pipeline, "items", &[]);
+    assert_eq!(reset_held.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&reset_held.stderr).contains("pipeline_active"),
+        "{}",
+        String::from_utf8_lossy(&reset_held.stderr)
+    );
+    {
+        let mut store = runnel_duckdb::DuckDbControlStore::open(&db).unwrap();
+        finish_run(&mut store, fence);
+    }
+    let reset_ok = runnel_state_reset(&pipeline, "items", &[]);
+    assert_eq!(
+        reset_ok.status.code(),
+        Some(0),
+        "{}{}",
+        String::from_utf8_lossy(&reset_ok.stdout),
+        String::from_utf8_lossy(&reset_ok.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&reset_ok.stdout).contains("Cleared cursor checkpoint: yes."),
+        "{}",
+        String::from_utf8_lossy(&reset_ok.stdout)
+    );
+}
+
+#[cfg(feature = "s3")]
+#[test]
+fn state_reset_works_on_s3_and_obeys_lease() {
+    let workspace = Workspace::new("state-s3");
+    let fake = object_doubles::FakeS3::start();
+    let bucket = "s3-state-bucket";
+    let mut store = runnel_s3::ObjectStore::new(
+        bucket.to_owned(),
+        runnel_s3::S3StorageClient::loopback(fake.endpoint()).unwrap(),
+    )
+    .in_prefix("pokeapi/");
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        &format!(
+            "destination:\n  manifest: s3\n  config:\n    bucket: {bucket}\n    region: us-east-1\n    endpoint: {}\n    allow_insecure_loopback: true\n    format: parquet\n",
+            fake.endpoint()
+        ),
+        "output:\n  prefix: pokeapi/\n  write_mode: append\n",
+    );
+    assert_reset_obeys_lease(
+        &mut store,
+        "s3",
+        bucket,
+        &pipeline,
+        &[
+            ("AWS_ACCESS_KEY_ID", "test"),
+            ("AWS_SECRET_ACCESS_KEY", "test"),
+        ],
+    );
+}
+
+#[cfg(feature = "azure")]
+#[test]
+fn state_reset_works_on_azure_blob_and_obeys_lease() {
+    let workspace = Workspace::new("state-azure");
+    let fake = object_doubles::FakeAzureBlob::start();
+    let account = "devacct";
+    let container = "az-state-container";
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        &format!(
+            "destination:\n  manifest: azure_blob\n  config:\n    account: {account}\n    container: {container}\n    endpoint: {}\n    allow_insecure_loopback: true\n    auth: shared_key\n    format: parquet\n  secrets:\n    secret: env:{AZURE_KEY_ENV}\n",
+            fake.endpoint()
+        ),
+        "output:\n  prefix: pokeapi/\n  write_mode: append\n",
+    );
+    register_all();
+    let loaded =
+        runnel_core::load_pipeline(&pipeline, runnel_core::LoadScope::Selected, None).unwrap();
+    struct FixedSecret(&'static str);
+    impl runnel_core::execution::SecretPort for FixedSecret {
+        fn access(
+            &mut self,
+            _: &str,
+            _: Duration,
+        ) -> Result<runnel_core::execution::SecretValue, runnel_core::execution::ExecutionError>
+        {
+            Ok(runnel_core::execution::SecretValue {
+                value: self.0.to_owned(),
+                version: "1".to_owned(),
+            })
+        }
+    }
+    let mut fixed = FixedSecret(AZURE_KEY_VALUE);
+    let mut store =
+        runnel_core::destinations::open_control(runnel_core::destinations::ControlRequest {
+            loaded: &loaded,
+            secrets: &mut fixed,
+            configured_bucket: None,
+            access: runnel_core::destinations::ControlAccess::ReadWrite,
+        })
+        .unwrap()
+        .unwrap();
+    assert_reset_obeys_lease(
+        &mut store,
+        "azure_blob",
+        container,
+        &pipeline,
+        &[(AZURE_KEY_ENV, AZURE_KEY_VALUE)],
+    );
+}
+
+#[cfg(feature = "gcs")]
+#[test]
+fn state_reset_works_on_gcs_and_obeys_lease() {
+    let workspace = Workspace::new("state-gcs");
+    let fake = fake_gcs::FakeGcs::start();
+    let bucket = "gcs-state-bucket";
+    let mut store = runnel_gcs::GcsObjectStore::new(
+        bucket.to_owned(),
+        runnel_gcs_client::GoogleStorageClient::loopback(&fake.endpoint()).unwrap(),
+    )
+    .in_prefix("pokeapi/");
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        &format!(
+            "destination:\n  manifest: gcs\n  config:\n    bucket: {bucket}\n    format: parquet\n"
+        ),
+        "output:\n  prefix: pokeapi/\n  write_mode: append\n",
+    );
+    assert_reset_obeys_lease(
+        &mut store,
+        "gcs",
+        bucket,
+        &pipeline,
+        &[("RUNNEL_GCS_LOOPBACK_ENDPOINT", &fake.endpoint())],
+    );
+}
+
+#[cfg(all(feature = "bigquery", feature = "gcs"))]
+#[test]
+fn state_reset_works_on_bigquery_and_obeys_lease() {
+    let workspace = Workspace::new("state-bigquery");
+    let fake = fake_gcs::FakeGcs::start();
+    let control_bucket = "bq-state-control";
+    let mut store = runnel_gcs::GcsObjectStore::new(
+        control_bucket.to_owned(),
+        runnel_gcs_client::GoogleStorageClient::loopback(&fake.endpoint()).unwrap(),
+    );
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        "destination:\n  manifest: bigquery\n  config:\n    project_id: demo-project\n    dataset_id: analytics\n    location: US\n",
+        "output:\n  table_prefix: runnel\n  write_mode: append\n",
+    );
+    assert_reset_obeys_lease(
+        &mut store,
+        "bigquery",
+        "",
+        &pipeline,
+        &[
+            ("RUNNEL_CONTROL_BUCKET", control_bucket),
+            ("RUNNEL_GCS_LOOPBACK_ENDPOINT", &fake.endpoint()),
+        ],
+    );
+}
+
+#[cfg(all(feature = "databricks", feature = "gcs"))]
+#[test]
+fn state_reset_works_on_databricks_and_obeys_lease() {
+    let workspace = Workspace::new("state-databricks");
+    let fake = fake_gcs::FakeGcs::start();
+    let control_bucket = "dbx-state-control";
+    let mut store = runnel_gcs::GcsObjectStore::new(
+        control_bucket.to_owned(),
+        runnel_gcs_client::GoogleStorageClient::loopback(&fake.endpoint()).unwrap(),
+    );
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        "destination:\n  manifest: databricks\n  config:\n    host: https://dbc-1234.cloud.databricks.com\n    warehouse_id: abcdef0123456789\n    catalog: main\n    target_schema: analytics\n    staging_bucket: dbx-staging-bucket\n    staging_prefix: stage\n  secrets:\n    pat_secret: env:DBX_TOKEN\n",
+        "output:\n  table_prefix: runnel\n  write_mode: append\n",
+    );
+    assert_reset_obeys_lease(
+        &mut store,
+        "databricks",
+        "",
+        &pipeline,
+        &[
+            ("RUNNEL_CONTROL_BUCKET", control_bucket),
+            ("RUNNEL_GCS_LOOPBACK_ENDPOINT", &fake.endpoint()),
+        ],
+    );
+}
+
+/// `runnel status` shows the run `pending` while it holds the lease and `failed` after it, and
+/// `runnel state reset` follows the lease the same way, against a live SQL destination.
+#[allow(dead_code)]
+fn assert_status_and_reset_follow_the_lease(
+    store: &mut impl CommitControlPort,
+    destination_type: &str,
+    pipeline: &Path,
+    envs: &[(&str, &str)],
+) {
+    let fence = claim_lease(store, destination_type, "");
+    seed_cursor(store);
+    let (pending_out, pending_val) = runnel_status(pipeline, envs);
+    assert_eq!(pending_out.status.code(), Some(0), "{pending_val}");
+    assert_eq!(pending_val["state"], "pending");
+    let reset_held = runnel_state_reset(pipeline, "items", envs);
+    assert_eq!(reset_held.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&reset_held.stderr).contains("pipeline_active"));
+    finish_run(store, fence);
+    let (done_out, done_val) = runnel_status(pipeline, envs);
+    assert_eq!(done_out.status.code(), Some(0), "{done_val}");
+    assert_eq!(done_val["state"], "failed");
+    let reset_ok = runnel_state_reset(pipeline, "items", envs);
+    assert_eq!(reset_ok.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&reset_ok.stdout).contains("Cleared cursor checkpoint: yes."));
+}
+
+/// The control store of a live SQL destination, created when it does not exist yet.
+#[allow(dead_code)]
+fn open_live_control(pipeline: &Path) -> runnel_core::destinations::ControlHandle {
+    register_all();
+    let loaded =
+        runnel_core::load_pipeline(pipeline, runnel_core::LoadScope::Selected, None).unwrap();
+    let mut env_secrets = runnel_runtime::composition::LazySecrets::default();
+    runnel_core::destinations::open_control(runnel_core::destinations::ControlRequest {
+        loaded: &loaded,
+        secrets: &mut env_secrets,
+        configured_bucket: None,
+        access: runnel_core::destinations::ControlAccess::CreateOrWrite,
+    })
+    .unwrap()
+    .unwrap()
+}
+
+#[cfg(feature = "postgres-destination")]
+#[test]
+#[ignore = "needs a disposable PostgreSQL container (RUNNEL_TEST_PG_PORT and RUNNEL_TEST_PG_PASSWORD)"]
+fn status_and_state_work_on_postgres_and_obey_lease() {
+    let port = std::env::var("RUNNEL_TEST_PG_PORT").expect("RUNNEL_TEST_PG_PORT");
+    let password = std::env::var("RUNNEL_TEST_PG_PASSWORD").expect("RUNNEL_TEST_PG_PASSWORD");
+    let workspace = Workspace::new("live-postgres");
+    let schema = format!("ops_pg_{}", std::process::id());
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        &format!(
+            "destination:\n  manifest: postgres\n  config:\n    host: 127.0.0.1\n    port: {port}\n    database: postgres\n    username: postgres\n    ssl_mode: disable\n    target_schema: {schema}\n  secrets:\n    password_secret: env:RUNNEL_TEST_PG_PASSWORD\n"
+        ),
+        "output:\n  table_prefix: runnel\n  write_mode: append\n",
+    );
+    let envs = [("RUNNEL_TEST_PG_PASSWORD", password.as_str())];
+    let mut store = open_live_control(&pipeline);
+    assert_status_and_reset_follow_the_lease(&mut store, "postgres", &pipeline, &envs);
+}
+
+#[cfg(feature = "mysql")]
+#[test]
+#[ignore = "needs a disposable MySQL container (RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD)"]
+fn status_and_state_work_on_mysql_and_obey_lease() {
+    let port = std::env::var("RUNNEL_TEST_MYSQL_PORT").expect("RUNNEL_TEST_MYSQL_PORT");
+    let password = std::env::var("RUNNEL_TEST_MYSQL_PASSWORD").expect("RUNNEL_TEST_MYSQL_PASSWORD");
+    let database =
+        std::env::var("RUNNEL_TEST_MYSQL_DATABASE").unwrap_or_else(|_| "runnel_test".into());
+    let workspace = Workspace::new("live-mysql");
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        &format!(
+            "destination:\n  manifest: mysql\n  config:\n    host: 127.0.0.1\n    port: {port}\n    database: {database}\n    user: root\n    allow_plain_loopback: true\n  secrets:\n    password_secret: env:RUNNEL_TEST_MYSQL_PASSWORD\n"
+        ),
+        "output:\n  table_prefix: runnel\n  write_mode: append\n",
+    );
+    let envs = [("RUNNEL_TEST_MYSQL_PASSWORD", password.as_str())];
+    let mut store = open_live_control(&pipeline);
+    assert_status_and_reset_follow_the_lease(&mut store, "mysql", &pipeline, &envs);
+}
+
+#[cfg(feature = "mssql")]
+#[test]
+#[ignore = "needs a disposable SQL Server container (RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD)"]
+fn status_and_state_work_on_mssql_and_obey_lease() {
+    let port = std::env::var("RUNNEL_TEST_MSSQL_PORT").expect("RUNNEL_TEST_MSSQL_PORT");
+    let password = std::env::var("RUNNEL_TEST_MSSQL_PASSWORD").expect("RUNNEL_TEST_MSSQL_PASSWORD");
+    let workspace = Workspace::new("live-mssql");
+    let schema = format!("ops_mssql_{}", std::process::id());
+    let pipeline = write_incremental_pipeline(
+        &workspace,
+        &format!(
+            "destination:\n  manifest: mssql\n  config:\n    host: 127.0.0.1\n    port: {port}\n    database: master\n    username: sa\n    ssl_mode: disable\n    target_schema: {schema}\n  secrets:\n    password_secret: env:RUNNEL_TEST_MSSQL_PASSWORD\n"
+        ),
+        "output:\n  table_prefix: runnel\n  write_mode: append\n",
+    );
+    let envs = [("RUNNEL_TEST_MSSQL_PASSWORD", password.as_str())];
+    let mut store = open_live_control(&pipeline);
+    assert_status_and_reset_follow_the_lease(&mut store, "mssql", &pipeline, &envs);
 }

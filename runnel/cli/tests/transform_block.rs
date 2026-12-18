@@ -194,6 +194,25 @@ mod not_in_runnel {
         assert_refused(&output, "run");
     }
 
+    /// A command that never runs the pipeline does not read the block, so it neither refuses it
+    /// nor reads its SQL files: `state reset` reaches its own confirmation check.
+    #[test]
+    fn a_command_that_never_runs_the_pipeline_does_not_refuse_the_block() {
+        let project = project("state");
+        let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
+            .args(["state", "reset", "--stream-key", "surveys", "--pipeline"])
+            .arg(&project)
+            .output()
+            .expect("run the Runnel CLI");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        assert!(
+            stderr.contains("RNL-STATE-RESET-CONFIRMATION-REQUIRED"),
+            "{stderr}"
+        );
+        assert!(!stderr.contains(NOT_IN_RUNNEL), "{stderr}");
+    }
+
     #[test]
     fn serve_refuses_a_valid_block_before_it_listens() {
         let project = project("serve");
