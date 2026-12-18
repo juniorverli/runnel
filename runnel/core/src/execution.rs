@@ -125,6 +125,7 @@ mod streaming_read;
 mod streaming_webhook;
 pub use stream_outputs::{named_stream_dir, stream_dir};
 mod transform;
+mod window_progress;
 
 #[cfg(test)]
 #[path = "../tests/unit/execution/tests.rs"]

@@ -248,6 +248,7 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_stream_definition_changed`,
 `runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_run_soft_stop`,
 `runnel_run_no_progress`,
+`runnel_child_window_partial`,
 `runnel_iceberg_full_listing`,
 `runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
@@ -519,6 +520,7 @@ Meter `runnel`.
 | `runnel.cursor.beyond_ceiling.records` | counter | `{record}` | `pipeline_id`, `action` (`clamp`, `drop`, `fail`) |
 | `runnel.run.soft_stop` | counter | `{stream}` | `pipeline_id` (one per stream that stopped opening request windows at the run's soft stop; see [Soft stop](#soft-stop)) |
 | `runnel.run.no_progress` | counter | `{stream}` | `pipeline_id`, `reason` (`stepped_window`, `parent_window`) (one per stream of a succeeded run that advanced no cursor and wrote no record though it could have; see [A run that moved nothing](#a-run-that-moved-nothing)) |
+| `runnel.child.window.partial` | counter | `{window}` | `pipeline_id` (one per parent window a child stream committed only in part; see [Partial parent windows](#partial-parent-windows)) |
 | `runnel.responses.ignored` | counter | `{response}` | `pipeline_id`, `status_class` (`1xx`, `2xx`, `3xx`, `4xx`, `5xx`, `other`), `position` (`first_page`, `later_page`) |
 | `runnel.secret.fetches` | counter | `{fetch}` | `class` (`ok`, `denied`, `not_found`, `deadline`, `unavailable`, `invalid`) |
 
@@ -808,6 +810,30 @@ when a stream could have moved, in one event and one counter. The run still exit
   that store nothing. Only the object-store destinations store it so far; a destination that keeps a record of its own (a table, a topic or a sheet) does not.
 
 No cursor value, window bound or record is in the event or on a label.
+
+### Partial parent windows
+
+A child stream read once per record of an incremental parent reads one parent window after the
+other and commits each when all its partitions are read. A run that must stop before the window
+closes (it used the share of its deadline `limits.soft_stop` names, or its deadline, requests, pages
+or records are spent) stops between two partitions and commits the ones it read in full: the child's
+cursor keeps the parent's cursor where it was and records how far the window got. The next run reads
+the rest of the window and never reads a committed partition again. The run succeeds with
+`windows_remaining: true`. A child that stops between two windows is a soft stop (event
+`runnel_run_soft_stop`).
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_child_window_partial` | WARNING | `run_id`, `pipeline_id`, `stream` (the stream's name, when known), `stream_index`, `stream_sha256`, `elapsed_seconds`, `partitions_committed` (the window's partitions done, this run's and earlier runs'), `partitions_remaining`, `windows_remaining` (always `true`) |
+
+- The counter `runnel.child.window.partial` adds one per window committed in part, under `pipeline_id`.
+- A window too long for one run is read to its end over several runs, each committing what it read.
+  If every run commits only a few partitions, raise `limits.deadline_seconds` or `partitions.concurrency`,
+  or narrow the parent's `incremental.step`.
+- A limit crossed inside one partition is a failure, not a partial window: the run ends as before and
+  the partition is read again.
+
+No cursor value, window bound or partition key is in the event or on a label.
 
 ### Ignored responses
 

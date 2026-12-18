@@ -22,6 +22,7 @@ fn a_full_shared_allowance_rejects_a_queue_chunk_before_send() {
         memory: Some(&budget),
         head: &head,
         position: 0,
+        files: None,
     };
     assert_eq!(sink.enqueue(0, &[json!(1)]), Err(ExecutionError::Budget));
     assert!(!sent.load(Ordering::Acquire));
@@ -99,6 +100,7 @@ fn chunk_boundaries_include_escaped_bytes_separators_and_brackets() {
         memory: Some(&budget),
         head: &head,
         position: 0,
+        files: None,
     };
     sink.enqueue(7, &[json!(1), json!("\n"), json!(true)])
         .unwrap();

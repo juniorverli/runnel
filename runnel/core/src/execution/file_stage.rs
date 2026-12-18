@@ -170,6 +170,10 @@ impl StreamFiles {
 pub(crate) struct FileLanding {
     raw_path: String,
     streams: BTreeMap<usize, StreamFiles>,
+    /// How many workers land a stream's files at once: the partitions its run reads at once
+    /// (`partitions.concurrency`), each landing the files of its own pages. A stream that is not
+    /// in the map has one.
+    pools: BTreeMap<usize, usize>,
 }
 
 impl FileLanding {
@@ -177,7 +181,23 @@ impl FileLanding {
         Self {
             raw_path: raw_path.to_owned(),
             streams,
+            pools: BTreeMap::new(),
         }
+    }
+
+    /// The source indices of the streams that land files.
+    pub(crate) fn indices(&self) -> Vec<usize> {
+        self.streams.keys().copied().collect()
+    }
+
+    /// Set how many workers land each stream's files at once.
+    pub(crate) fn set_pools(&mut self, pools: BTreeMap<usize, usize>) {
+        self.pools = pools;
+    }
+
+    /// Whether a stream that lands files has more than one worker landing them.
+    pub(crate) fn is_pooled(&self) -> bool {
+        self.pools.values().any(|pool| *pool > 1)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -193,11 +213,16 @@ impl FileLanding {
     }
 
     /// The memory the run reserves before its first download: the most any one stream holds,
-    /// because streams run one after another.
+    /// because streams run one after another. A stream whose partitions are read at once holds
+    /// the downloads of every worker together: workers x `files.concurrency` x
+    /// (`upload_chunk_bytes` + the read buffers).
     pub(crate) fn reserve_bytes(&self) -> usize {
         self.streams
-            .values()
-            .map(StreamFiles::reserve_bytes)
+            .iter()
+            .map(|(index, stream)| {
+                let workers = self.pools.get(index).copied().unwrap_or(1).max(1);
+                stream.reserve_bytes().saturating_mul(workers)
+            })
             .max()
             .unwrap_or(0)
     }
@@ -927,7 +952,7 @@ fn run_jobs(
     let cancels = (0..workers)
         .map(|_| match control.cancellation {
             None => Some(None),
-            Some(port) => port.fork_for_worker().map(Some),
+            Some(port) => port.fork_scoped().map(Some),
         })
         .collect::<Option<Vec<_>>>();
     let next = AtomicUsize::new(0);

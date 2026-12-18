@@ -290,8 +290,9 @@ A run that has used `limits.soft_stop` of its deadline (0.8 unless the Pipeline 
 windows it read in full, ends that stream at the end of the last of them and succeeds with
 `windows_remaining: true` (exit code 0), instead of failing at its deadline with nothing committed.
 `--max-runs` on `runnel run` then runs again from there. A stream always reads at least one window, and
-the window being read when the soft stop is passed is read to its end. See
-[delivery guarantees](delivery-guarantees.md#exit-codes-and-windows_remaining).
+the window being read when the soft stop is passed is read to its end. A child stream of an incremental
+parent stops between two partitions of a parent window, commits the ones it read and reads the rest on the
+next run. See [delivery guarantees](delivery-guarantees.md#exit-codes-and-windows_remaining).
 
 With `--max-runs` above 1 and `--json`, one object is printed for the whole chain: the result of the
 last run, with `runs` (how many ran) and `run_ids` (the id of each, in order). A chain that fails

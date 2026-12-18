@@ -535,6 +535,19 @@ pub trait RecordSink {
     /// the default.
     fn soft_stopped(&mut self, _stream_index: usize, _windows_left: usize) {}
 
+    /// A child stream stopped before the parent window it was reading closed (its soft stop, its
+    /// deadline, a `max_*` limit) and committed the partitions of the window it had read in full:
+    /// `committed` partitions of the window are done, this run's and earlier runs', and
+    /// `remaining` are left for the next run, which reads only those. Called when the partial
+    /// checkpoint is published. A sink that does not report keeps the default.
+    fn window_committed_partially(
+        &mut self,
+        _stream_index: usize,
+        _committed: usize,
+        _remaining: usize,
+    ) {
+    }
+
     /// Cumulative observations for this extraction. Replaces the previous snapshot;
     /// called before checkpoints and once after successful extraction.
     fn source_schema_observations(
@@ -1149,6 +1162,15 @@ pub trait CancellationPort {
     /// single-thread fixtures may keep the default and remain sequential.
     fn fork_for_worker(&self) -> Option<Box<dyn CancellationPort + Send>> {
         None
+    }
+
+    /// Fork a view of this signal for threads that end before the port does (a scoped pool of
+    /// downloads inside one worker): the fork may borrow from the port. A port whose signal lives
+    /// only for a batch of workers forks here, where it cannot fork for the whole run. The default
+    /// is [`Self::fork_for_worker`].
+    fn fork_scoped(&self) -> Option<Box<dyn CancellationPort + Send + '_>> {
+        self.fork_for_worker()
+            .map(|port| port as Box<dyn CancellationPort + Send + '_>)
     }
 }
 

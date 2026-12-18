@@ -49,6 +49,7 @@ pub(super) use state::Runner;
 mod streamed_page;
 mod sync_token;
 mod window;
+mod window_partial;
 pub(super) use async_cleanup::{AsyncCleanupRequest, run_async_cleanups};
 use helpers::{deep_merge_json, replace_json_path, value_at_path};
 pub use report::{CursorBeyondCeiling, PartitionEvictions};

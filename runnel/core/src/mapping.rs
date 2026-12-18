@@ -19,6 +19,11 @@ pub(crate) use lossless::{lossless_json, lossless_json_entries, write_lossless_j
 /// column holds. Never reaches a destination: [`take_as_sent`] takes it off before the mapping.
 pub(crate) const AS_SENT_FIELD: &str = "__runnel_as_sent";
 
+/// The field a record carries from a worker that landed the files of its page to the run that maps
+/// it: the record's file columns, an object. The run takes it off before the mapping, so it never
+/// reaches a destination, and the raw payload column never holds it.
+pub(crate) const LANDED_FILES_FIELD: &str = "__runnel_landed_files";
+
 /// Take the as-sent text off `record`, if the normalization left one.
 pub(crate) fn take_as_sent(record: &mut Value) -> Option<String> {
     match record.as_object_mut()?.remove(AS_SENT_FIELD)? {
@@ -752,6 +757,7 @@ impl Mapper {
             .filter(move |name| {
                 *name != crate::expression::PARENT_SLICE_TAG
                     && *name != AS_SENT_FIELD
+                    && *name != LANDED_FILES_FIELD
                     && !self.fields.iter().any(|field| field.name == *name)
             })
     }
