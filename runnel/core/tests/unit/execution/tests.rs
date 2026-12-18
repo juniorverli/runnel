@@ -60,6 +60,8 @@ mod request_observer;
 mod request_url;
 #[path = "tests/requester_transport.rs"]
 mod requester_transport;
+#[path = "tests/retry_on_accepted.rs"]
+mod retry_on_accepted;
 #[path = "tests/schema_observations.rs"]
 mod schema_observations;
 #[path = "tests/soft_stop.rs"]

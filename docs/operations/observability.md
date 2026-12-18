@@ -247,6 +247,7 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_schema_validation`, `runnel_schema_undeclared`, `runnel_schema_coerced`,
 `runnel_stream_definition_changed`,
 `runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_run_soft_stop`,
+`runnel_run_no_progress`,
 `runnel_iceberg_full_listing`,
 `runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
@@ -381,7 +382,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 
 | Name | Parent | Interval | Attributes |
 | --- | --- | --- | --- |
-| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed`, `cancelled` or `unknown`. |
+| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present), `runnel.run.progress` (`false`) and `runnel.run.no_progress_streams` (how many streams) on a succeeded run that moved nothing though it could have. Status is Error when the outcome is `failed`, `cancelled` or `unknown`. |
 | `runnel.load` | `runnel.run` | started to loaded | none |
 | `runnel.execute` | `runnel.run` | loaded to finished | none |
 | `runnel.claim`, `runnel.extract`, `runnel.commit` | `runnel.run` | existing object-run claim, source execution, and final commit boundaries | `reason` on `runnel.commit` when it fails: the closed code of the commit error, the same one the terminal event reports (for example `commit_concurrent_modification`, `lease_lost`, `storage_failed`). Status is Error when the claim is refused or lost, when the source execution fails or is cancelled, or when the final commit fails. |
@@ -516,6 +517,7 @@ Meter `runnel`.
 | `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
 | `runnel.cursor.beyond_ceiling.records` | counter | `{record}` | `pipeline_id`, `action` (`clamp`, `drop`, `fail`) |
 | `runnel.run.soft_stop` | counter | `{stream}` | `pipeline_id` (one per stream that stopped opening request windows at the run's soft stop; see [Soft stop](#soft-stop)) |
+| `runnel.run.no_progress` | counter | `{stream}` | `pipeline_id`, `reason` (`stepped_window`, `parent_window`) (one per stream of a succeeded run that advanced no cursor and wrote no record though it could have; see [A run that moved nothing](#a-run-that-moved-nothing)) |
 | `runnel.responses.ignored` | counter | `{response}` | `pipeline_id`, `status_class` (`1xx`, `2xx`, `3xx`, `4xx`, `5xx`, `other`), `position` (`first_page`, `later_page`) |
 | `runnel.secret.fetches` | counter | `{fetch}` | `class` (`ok`, `denied`, `not_found`, `deadline`, `unavailable`, `invalid`) |
 
@@ -773,6 +775,31 @@ continues from there. One event and one counter say that it happened, once per s
   `limits.deadline_seconds`, widen `incremental.step` so a window carries more, or run with
   `--max-runs` so one process chains the runs.
 - To read to the deadline as before, set `limits.soft_stop` to `1`.
+
+### A run that moved nothing
+
+A run ends `succeeded` when its source answered and its destination committed, even when it advanced no cursor
+and wrote no record. For a stream that has caught up that is the normal idle run. For a stream whose window the
+run cannot finish, or whose parent never closes its window, it repeats on every run and used to say nothing.
+A run now says so in its result (`progress: false`, see [Run output](../reference/cli.md#run-output)) and,
+when a stream could have moved, in one event and one counter. The run still exits 0.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_run_no_progress` | WARNING | `run_id`, `pipeline_id`, `stream`, `reason` (`stepped_window` or `parent_window`), `code` (`RNL-RUN-NO-PROGRESS`) |
+
+- One event for each such stream. A stream that is `caught_up` (its stepped cursor is within one step of the
+  run's clock, or it has no step and no stepped parent) writes none: a pipeline that runs every 30 seconds
+  against a quiet source would otherwise warn 2,880 times a day.
+- The counter `runnel.run.no_progress` adds one for each stream, under `pipeline_id` and `reason`. The span
+  `runnel.run` carries `runnel.run.progress=false` and `runnel.run.no_progress_streams`.
+- `stepped_window` means the stream's cursor lags the clock by more than its `incremental.step` and the run
+  moved it nowhere: its window may be larger than the run can finish. Shorten `step` or raise
+  `limits.deadline_seconds`. `parent_window` means a stream reads a parent whose cursor is stepped: do the same
+  for the parent. The estimate of a calendar-month step is 31 days a month, so a monthly cursor within 31 days
+  of the clock counts as caught up.
+- `runnel status` lists, for each stream, the run that last committed it and when that run finished
+  (`streams[].last_progress_at`). A stream whose time stays old while runs succeed moves nothing.
 
 No cursor value, window bound or record is in the event or on a label.
 

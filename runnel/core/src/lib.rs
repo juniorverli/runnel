@@ -57,6 +57,7 @@ mod pycompat;
 pub mod quality;
 pub mod raw_names;
 pub mod recording;
+pub mod run_progress;
 mod runnel_template;
 pub mod schema_drift;
 mod secret_paths;

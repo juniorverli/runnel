@@ -844,6 +844,22 @@ impl ExecutionPlan {
             self.selected_cursor_checkpoints(&outcome)
                 .map_err(CommittedExecutionError::Execution)?
         };
+        // Whether the run moved anything: judged here, where the checkpoint each stream began from
+        // and the one the run observed are both at hand, and noted for `runnel run` to report.
+        if repair_hold.is_none() {
+            let prior: BTreeMap<usize, &crate::commit::CursorCheckpoint> = preflights
+                .iter()
+                .filter_map(|(index, _, _, checkpoint, _, _)| {
+                    checkpoint.as_ref().map(|checkpoint| (*index, checkpoint))
+                })
+                .collect();
+            crate::run_progress::note(self.assess_progress(
+                u64::try_from(outcome.report.records).unwrap_or(u64::MAX),
+                &prior,
+                &observed_checkpoints,
+                clock.now(),
+            ));
+        }
         let mut prepared = Vec::with_capacity(preflights.len());
         for (
             position,

@@ -537,6 +537,7 @@ impl ExecutionPlan {
             .map_err(CommittedExecutionError::Execution)?;
         // A repair never moves the live cursor: its windows are committed in the destination and
         // the final publication carries no checkpoint.
+        let resumed = resume.is_some();
         let cursor_checkpoints = match resume.map(Ok).unwrap_or_else(|| {
             if self.repair.is_some() {
                 Ok(BTreeMap::new())
@@ -556,6 +557,23 @@ impl ExecutionPlan {
                 return Err(CommittedExecutionError::Execution(error));
             }
         };
+        // Whether the run moved anything, noted for `runnel run` to report. A repair commits its
+        // windows itself and moves no live cursor, and a resumed publication read nothing now: neither
+        // has anything to say.
+        if self.repair.is_none() && !resumed {
+            let prior: BTreeMap<usize, &crate::commit::CursorCheckpoint> = preflights
+                .iter()
+                .filter_map(|(index, _, _, checkpoint, _, _)| {
+                    checkpoint.as_ref().map(|checkpoint| (*index, checkpoint))
+                })
+                .collect();
+            crate::run_progress::note(self.assess_progress(
+                u64::try_from(outcome.report.records).unwrap_or(u64::MAX),
+                &prior,
+                &cursor_checkpoints,
+                clock.now(),
+            ));
+        }
         let destination_input = match sink.finish_selected(&cursor_checkpoints) {
             Ok(input) => input,
             Err(error) => {

@@ -122,6 +122,15 @@ pub(super) fn resolve_response<'a>(
                 let category = if action == SourceHttpAction::Fail {
                     rule.failure_type
                         .unwrap_or_else(|| mapped_response(response.status).1)
+                } else if (200..300).contains(&response.status)
+                    && matches!(
+                        action,
+                        SourceHttpAction::Retry | SourceHttpAction::RateLimited
+                    )
+                {
+                    // A 2xx a rule asks to retry (a resource still being prepared) is not a
+                    // system fault: when the attempts run out it fails as a transient error.
+                    SourceHttpFailureCategory::TransientError
                 } else {
                     mapped_response(response.status).1
                 };

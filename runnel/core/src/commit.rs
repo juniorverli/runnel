@@ -183,8 +183,8 @@ pub use history_read::compatibility_error as history_compatibility_error;
 pub use history_read::{HistoryReadContext, HistoryReadDiagnostic, HistoryReadFailure};
 pub use inspection::{
     ActiveRunSummary, CursorSummary, LastCommit, MAX_RECENT_RUNS, OutputSummary,
-    PreviousCursorSummary, RunList, RunSummary, StateView, StreamState, inspect_pipeline_state,
-    list_recent_runs,
+    PreviousCursorSummary, RunList, RunSummary, StateView, StreamProgressAt, StreamState,
+    inspect_pipeline_state, last_progress_by_stream, list_recent_runs,
 };
 pub(crate) use lease::claim_run_from_observed_with_history;
 #[cfg(test)]

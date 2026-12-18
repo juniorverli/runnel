@@ -384,3 +384,40 @@ fn the_run_list_gives_each_run_the_exit_code_of_its_outcome() {
     assert_eq!(value["runs"][0]["exit_code"], 3);
     assert_eq!(value["runs"][0]["state"], "failed");
 }
+
+#[test]
+fn the_run_list_text_shows_when_each_stream_last_made_progress() {
+    let value = serde_json::json!({
+        "pipeline_id": "orders",
+        "more": false,
+        "runs": [],
+        "streams": [
+            {
+                "stream": "items",
+                "last_progress_run_id": "run-2",
+                "last_progress_at": "2026-12-01T10:05:00Z"
+            },
+            {
+                "stream": "quiet",
+                "last_progress_run_id": null,
+                "last_progress_at": null
+            }
+        ]
+    });
+    let lines = run_list_lines(&value);
+    assert!(
+        lines.contains(&"Last progress: items  2026-12-01T10:05:00Z  run run-2".to_owned()),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.contains(&"Last progress: quiet  not known".to_owned()),
+        "{lines:#?}"
+    );
+    // A listing that carries no streams (their read failed) prints none.
+    let bare = serde_json::json!({"pipeline_id": "orders", "more": false, "runs": []});
+    assert!(
+        run_list_lines(&bare)
+            .iter()
+            .all(|line| !line.starts_with("Last progress"))
+    );
+}

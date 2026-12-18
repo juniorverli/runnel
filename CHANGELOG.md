@@ -7,6 +7,14 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A run that moved nothing says so.** A run that ends `succeeded` but advanced the cursor of none of its incremental streams and wrote no record now carries `progress: false` in its `--json` result, with `progress_streams` (one entry for each incremental stream: `stream`, `progress`, `cursor_advanced`, `reason`, `hint`). The `reason` is `caught_up` (nothing new at the source; no warning), `stepped_window` (the stream's `incremental.step` leaves a window the run did not read to its end) or `parent_window` (the stream reads a parent whose stepped window did not close). For the last two the result adds `warning` with the new code `RNL-RUN-NO-PROGRESS` and its hint (shorten `step` or raise the deadline; for a child, do the same for its parent), the run writes the WARNING event `runnel_run_no_progress` for each such stream (relayed by `serve`), adds to the counter `runnel.run.no_progress` (`{stream}`; labels `pipeline_id`, `reason`) and sets `runnel.run.progress=false` and `runnel.run.no_progress_streams` on the `runnel.run` span. The exit code stays 0. A full-refresh stream that read no row from an empty source is named apart, in `empty_streams` (text: `Empty at the source: <stream>`), and is not a run without progress. `runnel status` lists, for each stream, the run that last committed it and when it finished (`streams[].last_progress_run_id`, `last_progress_at`; text: `Last progress:`). The assessment belongs to the run that did the work and is not stored in the run record. Written without a build or a test run.
+
+### Fixed
+
+- **A declared `retry` rule on a 2xx status is classified as a transient error when its attempts run out.** `{action: retry, http_codes: [202]}` was already honoured on a plain stream, a partitioned child, a parent read, a file download and an asynchronous job's polling and download requests; a test now proves each. What differed was the failure when every attempt still answered `202`: it was reported under the category of a good status. It now fails as `transient_error` (with the status and `retry_exhausted`), and the run can continue to the next stream where the other transient errors can. [The manifest reference, section 9,](docs/reference/runnel-manifest.md) documents that a 2xx status may be retried, with an example.
+
 ## [0.1.7] - 2026-12-18
 
 ### Added
