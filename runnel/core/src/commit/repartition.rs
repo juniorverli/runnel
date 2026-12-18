@@ -594,3 +594,11 @@ pub use resumable::run_repartition_resumable;
 #[cfg(test)]
 #[path = "../../tests/unit/commit/repartition/resume_scale_tests.rs"]
 mod resume_scale_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/commit/repartition/lifecycle_tests.rs"]
+mod lifecycle_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/commit/repartition/golden_digests.rs"]
+mod golden_digests;
