@@ -1194,12 +1194,17 @@ mod repair_window_merge {
     }
 
     fn sink(store: &Store) -> ConfiguredRecordSink<Store> {
+        sink_of_attempt(store, "attempt")
+    }
+
+    /// A sink of the attempt `attempt`: every process stages under the names of its own attempt.
+    fn sink_of_attempt(store: &Store, attempt: &str) -> ConfiguredRecordSink<Store> {
         ConfiguredRecordSink::new(
             store.clone(),
             &deduped_destination(),
             "conn".into(),
             "run".into(),
-            "attempt".into(),
+            attempt.into(),
             BatchLimits::run_default(),
         )
         .unwrap()
@@ -1385,9 +1390,10 @@ mod repair_window_merge {
             &[entry(1, 4, "first-window")],
             view(&[entry(9, 1, "untouched")]),
         );
-        // The process is lost here: a new sink resumes with the view the first window committed.
+        // The process is lost here: a new process, with an attempt of its own, resumes with the
+        // view the first window committed. Its window stages beside the first one, not over it.
         drop(before_the_crash);
-        let mut resumed = sink(&store);
+        let mut resumed = sink_of_attempt(&store, "attempt-after-the-crash");
         let (after_second, _) = merge(
             &mut resumed,
             &store,
