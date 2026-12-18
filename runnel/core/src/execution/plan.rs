@@ -294,6 +294,9 @@ pub struct ExecutionPlan {
     pub(super) interval: Option<crate::interval::IntervalConfig>,
     /// Effective run deadline in seconds from `limits.deadline_seconds` or the run default.
     pub(super) run_deadline_seconds: u64,
+    /// The share of the run's deadline after which a stream opens no new request window
+    /// (`limits.soft_stop`; 1 means never).
+    pub(super) soft_stop: f64,
     /// Validated `maintenance` block, when it is present and enabled.
     pub(super) maintenance: Option<crate::maintenance::MaintenanceConfig>,
     /// The streams that land raw files (`files` in the pipeline, `file_uploader` in the manifest).
@@ -465,6 +468,7 @@ impl ExecutionPlan {
             continuation: None,
             interval: None,
             run_deadline_seconds: super::Limits::run_default().elapsed.as_secs(),
+            soft_stop: super::DEFAULT_SOFT_STOP,
             maintenance: None,
             file_landing: super::FileLanding::default(),
             partition_retry: BTreeMap::new(),
@@ -917,6 +921,7 @@ impl ExecutionPlan {
             .ok()
             .flatten();
         self.run_deadline_seconds = crate::interval::run_deadline_seconds(pipeline);
+        self.soft_stop = super::pipeline_soft_stop(pipeline);
         self.maintenance =
             crate::maintenance::parse_maintenance_config(pipeline, self.run_deadline_seconds)
                 .ok()
@@ -936,6 +941,12 @@ impl ExecutionPlan {
     /// Effective run deadline in seconds for this pipeline.
     pub fn run_deadline_seconds(&self) -> u64 {
         self.run_deadline_seconds
+    }
+
+    /// The share of the run's deadline after which a stream opens no new request window
+    /// (`limits.soft_stop`, 0.8 when the pipeline sets none; 1 turns it off).
+    pub fn soft_stop(&self) -> f64 {
+        self.soft_stop
     }
 
     /// Returns `Some((interval_seconds, deadline_seconds))` when the interval is shorter than

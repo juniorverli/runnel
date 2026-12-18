@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A soft stop ends a long run between windows instead of at its deadline.** The new pipeline field `limits.soft_stop` (a fraction from 0.1 to 1, default 0.8; 1 turns it off) is the share of the run's deadline after which a stream that reads datetime request windows (`incremental` with a `step`, unpartitioned) opens no new window. The run keeps the windows it read in full, ends the stream at the end of the last of them (a record dated later does not move the cursor past the windows left), and succeeds with `windows_remaining: true`; `runnel run --max-runs` chains the next run from there. Before, a backfill or a set of streams that did not fit the deadline failed with the budget error, a destination that commits the run once (`commit_granularity: run`) committed nothing, and the next run began from the same cursor with the same budget, so it failed again. A stream always reads at least one window, and the window in progress is never cut short, so a run that stops moves its cursor forward. **The default changes:** a run that used to read to the deadline and succeed now stops at 80 percent of it when windows remain; set `limits.soft_stop: 1` to keep the old behaviour. The event `runnel_run_soft_stop` (`run_id`, `pipeline_id`, `stream`, `stream_index`, `stream_sha256`, `elapsed_seconds`, `windows_left`, `windows_remaining`) and the counter `runnel.run.soft_stop` (`pipeline_id`) report each stream that stopped; `runnel serve` relays the event with its `windows_left` count. `RecordSink` gains the defaulted method `soft_stopped`; `ExecutionPlan` gains `soft_stop()`. The schema, `RNL-PIPELINE-LIMITS-INVALID`, [delivery guarantees](docs/reference/delivery-guarantees.md#exit-codes-and-windows_remaining), [observability](docs/operations/observability.md#soft-stop) and the [CLI reference](docs/reference/cli.md) say the same. Not applied to parent streams, partitioned streams, repair windows, sync tokens or data feeds. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

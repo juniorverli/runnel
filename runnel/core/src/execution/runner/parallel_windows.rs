@@ -97,16 +97,30 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     }
 
     /// Read queued windows in batches with the preflighted handles and take each batch in order.
+    /// `completed_end` is the end of the window read before them. Between two batches the run's
+    /// soft stop can end the stream at the end of the last batch it took, with the windows left
+    /// dropped from the queue: the result is then `false`, otherwise `true`.
     pub(super) fn read_windows_in_parallel(
         &mut self,
         window: &Window<'_>,
         intervals: &mut VecDeque<(Map<String, Value>, usize)>,
+        mut completed_end: Option<Value>,
     ) -> Result<bool> {
         let concurrency = self.plan.concurrency_level;
         while !intervals.is_empty() {
+            if self.soft_stop_before(window, completed_end.as_ref(), intervals.len())? {
+                intervals.clear();
+                return Ok(false);
+            }
             let batch = intervals
                 .drain(..concurrency.min(intervals.len()))
                 .collect::<Vec<_>>();
+            // Every window of the batch is taken in order or the batch fails, so its last
+            // window's end is where the stream stands once the batch is taken.
+            let batch_end = batch
+                .last()
+                .and_then(|(interval, _)| interval.get("end_time"))
+                .cloned();
             let ports = self
                 .window_workers
                 .iter()
@@ -122,6 +136,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     .map(|(position, (item, ports))| (position, item, ports))
                     .collect(),
             )?;
+            completed_end = batch_end;
         }
         Ok(true)
     }

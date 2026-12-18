@@ -50,6 +50,8 @@ mod request_url;
 mod requester_transport;
 #[path = "tests/schema_observations.rs"]
 mod schema_observations;
+#[path = "tests/soft_stop.rs"]
+mod soft_stop;
 #[path = "tests/split_replay.rs"]
 mod split_replay;
 #[path = "tests/streamed_pages.rs"]

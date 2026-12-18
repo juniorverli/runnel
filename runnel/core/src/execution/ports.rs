@@ -471,6 +471,13 @@ pub trait RecordSink {
     /// The stream read the windows its run could hold and leaves the rest for the next run.
     fn windows_remaining(&mut self, _stream_index: usize) {}
 
+    /// The stream stopped opening request windows because the run used its soft share of the
+    /// deadline (`limits.soft_stop`), leaving `windows_left` for the next run (at least, when it
+    /// also holds back windows past its partition limit). Called once per such stream, after
+    /// [`Self::windows_remaining`], when the extraction ends. A sink that does not report keeps
+    /// the default.
+    fn soft_stopped(&mut self, _stream_index: usize, _windows_left: usize) {}
+
     /// Cumulative observations for this extraction. Replaces the previous snapshot;
     /// called before checkpoints and once after successful extraction.
     fn source_schema_observations(

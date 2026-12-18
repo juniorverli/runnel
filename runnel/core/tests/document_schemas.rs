@@ -7,7 +7,9 @@ use runnel_core::documents::{
     DESTINATION_BLOCK_FIELDS, OUTPUT_FIELDS, OUTPUT_TABLE_SCHEMAS_FIELD, PIPELINE_DOCUMENT_FIELDS,
     PIPELINE_OWNED_DESTINATION_FIELDS, SOURCE_BLOCK_FIELDS, STREAM_OUTPUT_FIELDS,
 };
-use runnel_core::execution::PIPELINE_LIMIT_FIELDS;
+use runnel_core::execution::{
+    DEFAULT_SOFT_STOP, PIPELINE_LIMIT_FIELDS, SOFT_STOP_FIELD, SOFT_STOP_RANGE,
+};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -355,9 +357,14 @@ fn schema_fields_match_the_loader_constants() {
         PIPELINE_LIMIT_FIELDS
             .iter()
             .map(|(field, _, _)| *field)
+            .chain([SOFT_STOP_FIELD])
             .collect(),
         "limits fields"
     );
+    let soft_stop = &limits[SOFT_STOP_FIELD];
+    assert_eq!(soft_stop["minimum"].as_f64(), Some(SOFT_STOP_RANGE.0));
+    assert_eq!(soft_stop["maximum"].as_f64(), Some(SOFT_STOP_RANGE.1));
+    assert_eq!(soft_stop["default"].as_f64(), Some(DEFAULT_SOFT_STOP));
     for (field, low, high) in PIPELINE_LIMIT_FIELDS {
         assert_eq!(limits[*field]["minimum"], json!(low), "{field} minimum");
         assert_eq!(limits[*field]["maximum"], json!(high), "{field} maximum");

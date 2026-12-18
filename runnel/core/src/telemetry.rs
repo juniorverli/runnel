@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 mod features;
 pub use features::{
-    FeatureMetrics, partition_states_evicted, secret_fetch, with_feature_metrics,
+    FeatureMetrics, partition_states_evicted, secret_fetch, soft_stop, with_feature_metrics,
     with_feature_pipeline,
 };
 pub(crate) use features::{

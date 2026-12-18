@@ -680,7 +680,7 @@
       }
     },
     "limits": {
-      "description": "Run limits for this pipeline. Each value is a whole number in the range shown; the loader refuses values outside it.",
+      "description": "Run limits for this pipeline. Each value is a whole number in the range shown, except soft_stop, a fraction; the loader refuses values outside it.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -728,6 +728,13 @@
           "type": "integer",
           "minimum": 20,
           "maximum": 86400
+        },
+        "soft_stop": {
+          "description": "The share of the run's deadline after which a stream with datetime request windows opens no new window: the run keeps the windows it read in full, ends the stream at the end of the last of them and reports windows_remaining, so the next run (or the next of a --max-runs chain) continues from there instead of this one failing at its deadline with nothing committed. A stream always reads at least one window. 1 turns it off.",
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1,
+          "default": 0.8
         }
       }
     },
