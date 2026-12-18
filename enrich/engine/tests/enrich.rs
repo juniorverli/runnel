@@ -977,7 +977,7 @@ fn the_primary_key_and_order_by_columns_must_be_declared_properties() {
 fn every_diagnostic_is_registered_and_carries_its_document() {
     let pipeline = edited(|c| {
         c["enrich"]["zzz"] = json!(1);
-        c["transform"] = json!({});
+        c["enrich"]["budget"]["period"] = json!("week");
     });
     let diagnostics = parse(&pipeline).unwrap_err();
     assert!(diagnostics.len() >= 2);

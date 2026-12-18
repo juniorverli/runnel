@@ -20,8 +20,6 @@ use serde_json::{Map, Value, json};
 use super::Target;
 use crate::validate::{Valid, pipeline_value};
 
-/// The default `write_mode` of the stub's table: the greatest `_runnel_enrich_enriched_at` wins a key.
-const WRITE_MODE: &str = "append_deduped";
 const DEFAULT_FORMAT: &str = "parquet";
 
 /// The documents of the stub.
@@ -165,13 +163,24 @@ pub(crate) fn stub(
     }
 
     runnable(&mut schema);
-    let settings = pipeline.get("output").cloned().unwrap_or(Value::Null);
-    let setting = |name: &str, default: &str| {
-        settings
-            .get(name)
-            .cloned()
-            .unwrap_or_else(|| json!(default))
-    };
+    // The stub is a Pipeline document of one stage, named as the stub is: it reads the view of the
+    // main table, which a stage may carry the id of its own Pipeline for.
+    let mut stage = Map::new();
+    stage.insert("input".to_owned(), json!({"stream": stream}));
+    for key in ["audio", "model", "rate", "budget"] {
+        copy(main, key, &mut stage);
+    }
+    stage.insert(
+        "outputs".to_owned(),
+        json!({
+            table.clone(): {
+                "primary_key": key,
+                "operations": {operation.name.clone(): classification},
+                "schema": schema,
+            }
+        }),
+    );
+    let stage = Value::Object(stage);
     let mut entries = vec![
         ("api_version".to_owned(), YamlNode::text("runnel/v1")),
         ("kind".to_owned(), YamlNode::text("pipeline")),
@@ -186,23 +195,9 @@ pub(crate) fn stub(
         entries.push(("destination".to_owned(), YamlNode::of(destination)));
     }
     entries.push(("streams".to_owned(), YamlNode::of(&streams)));
-    entries.push(("enrich".to_owned(), YamlNode::of(&enrich)));
     entries.push((
-        "output".to_owned(),
-        YamlNode::Map(vec![
-            (
-                "write_mode".to_owned(),
-                YamlNode::of(&setting("write_mode", WRITE_MODE)),
-            ),
-            (
-                "schema".to_owned(),
-                YamlNode::of(settings.get("schema").unwrap_or(&json!({"type": "object"}))),
-            ),
-            (
-                "stream_schemas".to_owned(),
-                YamlNode::Map(vec![(table.clone(), YamlNode::of(&schema))]),
-            ),
-        ]),
+        "enrich".to_owned(),
+        YamlNode::Map(vec![(id.clone(), YamlNode::of(&stage))]),
     ));
     let mut header = format!(
         "# One-shot backfill written by `runnel-enrich taxonomy approve` for {}@{}.\n# It reclassifies the rows of {} with the approved taxonomy and writes them to the table {table},\n# keyed by the input key and the taxonomy version. The main table is not rewritten.\n# Run it once: runnel-enrich run --pipeline {id}.yaml --idempotency-key reclassify-{}-v{}\n",
