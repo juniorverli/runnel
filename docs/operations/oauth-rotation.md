@@ -1,5 +1,7 @@
 # Coordinating rotating OAuth credentials
 
+A native manifest declares the rotation with `rotate` on an `oauth2_refresh_token` auth (`rotate: true` reads the response field `refresh_token`; `rotate: {response_field: <name>}` names another one). It lowers to the `refresh_token_updater` described below, with the config key of the grant's `refresh_token` as the secret it replaces. See [Rotating refresh tokens](../reference/runnel-manifest.md#rotating-refresh-tokens).
+
 Every `refresh_token_updater` exchange uses a GCS generation-guarded claim for the
 Secret Manager secret, across `read`, `discover`, `execute`
 and scheduled runs. Set `RUNNEL_OAUTH_COORDINATION_BUCKET` to one shared bucket for

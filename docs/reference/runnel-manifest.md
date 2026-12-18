@@ -6,7 +6,7 @@ JSON Schema: [`schemas/runnel-manifest.schema.json`](../../schemas/runnel-manife
 
 [Native manifest coverage](native-manifest-coverage.md) lists which capabilities of the engine a native manifest expresses today, which need a raw component, and which it cannot express yet.
 
-The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw authenticator object of the engine's component model in `raw`, which runs when the engine implements that authenticator. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth accepts `password: null`, which changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `max_total_wait_seconds`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
+The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `sigv4` and `hmac` ([signed requests](#signed-requests)), `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw authenticator object of the engine's component model in `raw`, which runs when the engine implements that authenticator. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth accepts `password: null`, which changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `max_total_wait_seconds`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
 
 The `schema` of a stream is the schema the stream is written with. A Pipeline document declares a schema (`output.schema`, or `schema` in an item of `streams`) only when what it writes differs from the manifest, and `runnel validate` refuses a declared column whose type no value of the manifest's schema can have (`RNL-DESTINATION-SCHEMA-INCOMPATIBLE`).
 
@@ -863,6 +863,112 @@ pagination:
   two values; `Link` is parsed as a list and keeps each `rel`.
 - `runnel manifest detect-pagination` suggests a pagination from a sample of the API's responses.
   It is a heuristic: read what it proposes and run a `dry-run` before relying on it.
+
+### Rotating refresh tokens
+
+Some providers answer each refresh with a new refresh token and refuse the old one afterwards (RFC 9700 recommends it). `rotate` on an `oauth2_refresh_token` auth says so: the token response carries the new refresh token, and Runnel stores it in place of the one the grant read. `rotate: true` reads the response field `refresh_token`; `rotate: {response_field: <name>}` names another field; `rotate: false` is the same as no `rotate`. The `refresh_token` must be one `config` reference to a secret, and that key is the one rotated.
+
+Rotation needs a secret backend Runnel can write and a coordination guard; today that is Google Secret Manager with a coordination bucket (see the [rotation guide](../operations/oauth-rotation.md)). The run makes one exchange (it never repeats a refresh whose outcome is unknown), records the new refresh token before it uses the access token, and a run on a backend that cannot write secrets stops before any effect with `RNL-SECRET-WRITER-UNAVAILABLE`. A malformed rotation, or one whose key is not the grant's `refresh_token`, is refused with `RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER`. The guide describes the claim, the new version and the manual recovery.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: rotating-refresh-api
+version: 0.1.0
+base_url: https://api.example.test/v1/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    client_id: {type: string}
+    client_secret: {type: string, secret: true}
+    refresh_token: {type: string, secret: true}
+auth:
+  type: oauth2_refresh_token
+  token_url: https://auth.example.test/oauth/token
+  client_id: "{{ config.client_id }}"
+  client_secret: "{{ config.client_secret }}"
+  refresh_token: "{{ config.refresh_token }}"
+  rotate: true
+streams:
+  - name: items
+    path: items
+    records_path: [data]
+    schema: {type: object, properties: {id: {type: integer}}}
+```
+
+### Signed requests
+
+Two auth types sign each request instead of sending a stored credential. The signature is computed for every attempt, just before the send, from the request as it goes out (its final URL and body), so a retry or a next page is signed again with the clock of that attempt. Neither type can run an asynchronous `job`, and the secret is read from the Pipeline's secret reference at each send: it never reaches a log, an error or the output of `inspect`.
+
+`auth.type: sigv4` signs with AWS Signature Version 4, header form, for APIs behind AWS IAM (API gateways, search domains, internal services). It takes `access_key_id` (a config read; the key ID is not secret), `secret_access_key` (one `config` reference to a secret), `region` (text, or a config read of a plain value), `service` (such as `execute-api`; the object-storage service `s3` is refused), and optionally `session_token` (one `config` reference to a secret, for temporary credentials) and `content_type` (sent and signed when the request sets none). The signer sets `Authorization`, `x-amz-date` and, with a session token, `x-amz-security-token`. It signs the host, the content type and every `x-amz-` header the request carries.
+
+`auth.type: hmac` signs a text you declare with HMAC and sends the result in a header. It takes `secret` (one `config` reference to a secret; its UTF-8 bytes are the key), `signature_header`, `string_to_sign`, and optionally `algorithm` (`sha256` by default, `sha384`, `sha512`), `encoding` (`hex` by default, `base64`) and `timestamp_header` (a header that carries the signing time in Unix seconds, of another name than `signature_header`). `string_to_sign` is literal text and placeholders written `{{ name }}`, and at least one placeholder:
+
+| Placeholder | Value |
+|---|---|
+| `request.method` | `GET` or `POST` |
+| `request.path` | The path of the final URL, as sent |
+| `request.query` | The query of the final URL, as sent, without the `?` (empty when there is none) |
+| `request.path_and_query` | The path, and `?` and the query when there is one |
+| `request.host` | The host in lower case, with the port when it is not the scheme's default |
+| `request.body_sha256` | Lower-case hex SHA-256 of the body (of nothing when there is no body) |
+| `timestamp` | The signing time, Unix seconds |
+
+Any other placeholder, or an unclosed `{{`, is refused with `RNL-AUTH-HMAC-UNSUPPORTED`, as is any other field, algorithm or encoding. A header the request already carries under the name of `signature_header` or `timestamp_header` is replaced. Pagination that writes into the request body is signed after the page is built, so `request.body_sha256` is the digest of the body that is sent.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: signed-api
+version: 0.1.0
+base_url: https://api.example.test/v1/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    signing_secret: {type: string, secret: true}
+auth:
+  type: hmac
+  secret: "{{ config.signing_secret }}"
+  algorithm: sha256
+  encoding: hex
+  signature_header: X-Signature
+  timestamp_header: X-Timestamp
+  string_to_sign: "{{ request.method }}\n{{ request.path_and_query }}\n{{ timestamp }}\n{{ request.body_sha256 }}"
+streams:
+  - name: items
+    path: items
+    records_path: [data]
+    schema: {type: object, properties: {id: {type: integer}}}
+```
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: iam-signed-api
+version: 0.1.0
+base_url: https://abc123.execute-api.eu-west-1.amazonaws.com/prod/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    access_key_id: {type: string}
+    secret_access_key: {type: string, secret: true}
+    session_token: {type: string, secret: true}
+auth:
+  type: sigv4
+  access_key_id: "{{ config.access_key_id }}"
+  secret_access_key: "{{ config.secret_access_key }}"
+  session_token: "{{ config.session_token }}"
+  region: eu-west-1
+  service: execute-api
+streams:
+  - name: items
+    path: items
+    records_path: [data]
+    schema: {type: object, properties: {id: {type: integer}}}
+```
 
 ### Pagination in the request body
 

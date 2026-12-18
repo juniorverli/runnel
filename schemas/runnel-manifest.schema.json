@@ -439,6 +439,8 @@
             "selective",
             "session_token",
             "token_pool",
+            "sigv4",
+            "hmac",
             "custom"
           ]
         },
@@ -456,6 +458,73 @@
           "minimum": 1,
           "maximum": 86400
         },
+        "access_key_id": {
+          "description": "sigv4: the access key ID, a config read.",
+          "type": "string",
+          "minLength": 1
+        },
+        "secret_access_key": {
+          "description": "sigv4: the secret access key, a sole config reference to a secret.",
+          "type": "string",
+          "pattern": "^\\{\\{.*\\}\\}$"
+        },
+        "session_token": {
+          "description": "sigv4: the session token of temporary credentials, a sole config reference to a secret.",
+          "type": "string",
+          "pattern": "^\\{\\{.*\\}\\}$"
+        },
+        "region": {
+          "description": "sigv4: the region the signature is scoped to; a literal or a config read of a plain value.",
+          "type": "string",
+          "minLength": 1
+        },
+        "service": {
+          "description": "sigv4: the service the signature is scoped to, such as execute-api.",
+          "type": "string",
+          "minLength": 1
+        },
+        "content_type": {
+          "description": "sigv4: the Content-Type to send and sign when the request sets none.",
+          "type": "string",
+          "minLength": 1
+        },
+        "secret": {
+          "description": "hmac: the signing key, a sole config reference to a secret.",
+          "type": "string",
+          "pattern": "^\\{\\{.*\\}\\}$"
+        },
+        "encoding": {
+          "description": "hmac: how the signature is written in its header. Default hex.",
+          "enum": ["hex", "base64"]
+        },
+        "signature_header": {
+          "description": "hmac: the header that carries the signature.",
+          "type": "string",
+          "minLength": 1
+        },
+        "timestamp_header": {
+          "description": "hmac: a header that carries the signing time in Unix seconds.",
+          "type": "string",
+          "minLength": 1
+        },
+        "string_to_sign": {
+          "description": "hmac: the text to sign: literal text and the placeholders {{ request.method }}, {{ request.path }}, {{ request.query }}, {{ request.path_and_query }}, {{ request.host }}, {{ request.body_sha256 }} and {{ timestamp }}.",
+          "type": "string",
+          "minLength": 1
+        },
+        "rotate": {
+          "description": "oauth2_refresh_token: the token response carries a new refresh token that replaces the one in use. true reads the response field refresh_token; an object names another field. Needs a secret backend Runnel can write (RNL-SECRET-WRITER-UNAVAILABLE otherwise).",
+          "oneOf": [
+            { "type": "boolean" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "response_field": { "type": "string", "minLength": 1 }
+              }
+            }
+          ]
+        },
         "raw": { "type": "object" },
         "header": { "type": "string" },
         "param": { "type": "string" },
@@ -472,7 +541,11 @@
           "items": { "type": "string" }
         },
         "secret_key": { "type": "string", "pattern": "^\\{\\{.*\\}\\}$" },
-        "algorithm": { "type": "string", "minLength": 1 },
+        "algorithm": {
+          "description": "jwt: the signing algorithm. hmac: sha256 (default), sha384 or sha512.",
+          "type": "string",
+          "minLength": 1
+        },
         "token_duration": { "type": "integer", "minimum": 1 },
         "base64_encode_secret_key": { "type": "boolean" },
         "header_prefix": { "type": "string", "minLength": 1 },

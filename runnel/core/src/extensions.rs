@@ -1,5 +1,5 @@
 //! Runnel's own extension classes: `CustomRecordExtractor` nodes, and the `CustomAuthenticator`
-//! `runnel.ext.sigv4` and `runnel.ext.token_pool`, whose `class_name` names a class Runnel implements (`runnel.ext.<name>`). They run only when an explicit, SHA-bound overlay puts
+//! `runnel.ext.sigv4`, `runnel.ext.hmac` and `runnel.ext.token_pool`, whose `class_name` names a class Runnel implements (`runnel.ext.<name>`). They run only when an explicit, SHA-bound overlay puts
 //! them into a manifest. A published manifest may not name one: `forbid_forged` refuses it before
 //! the overlay step, so after the overlay every such node came from an explicit overlay.
 use crate::diagnostics::{Diagnostic, diagnostic};
@@ -52,6 +52,8 @@ pub(crate) enum Extension {
     DotnetDates,
     /// The SigV4 request signer, a `CustomAuthenticator`.
     Sigv4,
+    /// The generic HMAC request signer, a `CustomAuthenticator`.
+    Hmac,
     /// Several secret credentials for one API, rotated per request, a `CustomAuthenticator`.
     TokenPool,
 }
@@ -69,6 +71,7 @@ impl Extension {
             ("CustomRecordExtractor", "jsonapi_flatten") => Some(Self::JsonApiFlatten),
             ("CustomRecordExtractor", "dotnet_dates") => Some(Self::DotnetDates),
             ("CustomAuthenticator", "sigv4") => Some(Self::Sigv4),
+            ("CustomAuthenticator", "hmac") => Some(Self::Hmac),
             ("CustomAuthenticator", "token_pool") => Some(Self::TokenPool),
             _ => None,
         }
@@ -87,6 +90,14 @@ impl Extension {
                 "region",
                 "service",
                 "content_type",
+            ],
+            Self::Hmac => &[
+                "secret",
+                "algorithm",
+                "encoding",
+                "signature_header",
+                "timestamp_header",
+                "string_to_sign",
             ],
             Self::TokenPool => &["credentials", "header", "prefix", "default_rest_seconds"],
         }

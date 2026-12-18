@@ -3097,3 +3097,167 @@ fn sigv4_run_signs_every_page() {
         assert_clean(url);
     }
 }
+
+// --- Request signing, `runnel.ext.hmac` -------------------
+
+/// The HMAC declaration; each field of `over` replaces the default, and `null` removes it.
+fn hmac_declaration(over: Value) -> Value {
+    let mut node = json!({"type":"CustomAuthenticator","class_name":"runnel.ext.hmac",
+        "secret":"{{ config['hmac_secret'] }}",
+        "signature_header":"X-Signature","timestamp_header":"X-Timestamp",
+        "string_to_sign":"{{ request.method }}\n{{ request.path_and_query }}\n{{ timestamp }}\n{{ request.body_sha256 }}"});
+    for (key, value) in over.as_object().unwrap() {
+        if value.is_null() {
+            node.as_object_mut().unwrap().remove(key);
+        } else {
+            node[key] = value.clone();
+        }
+    }
+    node
+}
+
+const HMAC_SECRETS: &[&str] = &["hmac_secret"];
+
+#[test]
+fn hmac_fail_closed_positions() {
+    let config = json!({});
+    // Accepted on a stream's main requester.
+    let declaration = hmac_declaration(json!({}));
+    let (source, pipeline) = documents(requester(&declaration), HMAC_SECRETS, config.clone());
+    assert!(compile(&source, &pipeline).is_ok());
+    assert!(validate(&requester(&declaration), &pipeline).is_empty());
+
+    // Refused declarations: each fails compilation, and validation names its code.
+    let refused: [(Value, &str); 5] = [
+        (
+            hmac_declaration(json!({"secret":"LITERAL-KEY"})),
+            "RNL-SECRET-REFERENCE-REQUIRED",
+        ),
+        (
+            hmac_declaration(json!({"string_to_sign":"{{ request.cookie }}"})),
+            "RNL-AUTH-HMAC-UNSUPPORTED",
+        ),
+        (
+            hmac_declaration(json!({"algorithm":"md5"})),
+            "RNL-AUTH-HMAC-UNSUPPORTED",
+        ),
+        (
+            hmac_declaration(json!({"unknown_field":"x"})),
+            "RNL-AUTH-HMAC-UNSUPPORTED",
+        ),
+        (
+            hmac_declaration(json!({"signature_header":"X Sig"})),
+            "RNL-AUTH-HEADER-UNSAFE",
+        ),
+    ];
+    for (node, code) in refused {
+        let (source, pipeline) = documents(requester(&node), HMAC_SECRETS, config.clone());
+        assert!(compile(&source, &pipeline).is_err(), "{node}");
+        assert_eq!(validate(&requester(&node), &pipeline), vec![code], "{node}");
+    }
+
+    // A secret that is only a plain config value is not a credential reference.
+    let plain = json!({"hmac_secret":"plain"});
+    let (source, pipeline) = documents(requester(&declaration), &[], plain);
+    assert!(matches!(
+        compile(&source, &pipeline),
+        Err(ExecutionError::Secret)
+    ));
+
+    // An async job's requesters are sent with their token, never signed: refused at compile.
+    let (mut source, mut pipeline) = async_documents();
+    pipeline["config"] = config;
+    pipeline["secrets"] = json!({"hmac_secret": "projects/test/secrets/hmac_secret/versions/1"});
+    source["streams"][0]["retriever"]["creation_requester"]["authenticator"] = declaration.clone();
+    assert!(matches!(
+        compile(&source, &pipeline),
+        Err(ExecutionError::Unsupported)
+    ));
+
+    // A manifest may not name the extension itself.
+    let forged = documents(requester(&declaration), HMAC_SECRETS, json!({})).0;
+    let diagnostic = crate::extensions::forbid_forged(&forged).unwrap_err();
+    assert_eq!(diagnostic.code, "RNL-EXTENSION-FORBIDDEN");
+}
+
+/// The signature of one request, computed here from the specification of HMAC and of the text
+/// the declaration above signs (not with the signer).
+fn reference_hmac(secret: &str, method: &str, url: &str, timestamp: &str, body: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let url = url::Url::parse(url).unwrap();
+    let target = match url.query() {
+        Some(query) => format!("{}?{query}", url.path()),
+        None => url.path().to_owned(),
+    };
+    let text = format!(
+        "{method}\n{target}\n{timestamp}\n{}",
+        hex::encode(Sha256::digest(body))
+    );
+    hex::encode(crate::hmac_sha2::hmac(
+        crate::hmac_sha2::Hash::Sha256,
+        secret.as_bytes(),
+        text.as_bytes(),
+    ))
+}
+
+#[test]
+fn hmac_run_signs_every_attempt_and_every_page() {
+    let (source, pipeline) = documents(
+        requester(&hmac_declaration(json!({}))),
+        HMAC_SECRETS,
+        json!({}),
+    );
+    let plan = compile(&paged(source), &pipeline).unwrap();
+    let clock = TestClock::default();
+    let mut http = Signing {
+        // The first attempt fails and is retried: the retry is signed again.
+        replies: [
+            (503, json!({"error":"busy"})),
+            page(1),
+            page(2),
+            (200, json!({"items":[]})),
+        ]
+        .into_iter()
+        .map(|(status, body)| (status, serde_json::to_vec(&body).unwrap()))
+        .collect(),
+        sent: Vec::new(),
+    };
+    plan.execute(
+        &mut http,
+        &mut Secrets::default(),
+        &mut clock.clone(),
+        &mut Sink::default(),
+        &Limits::default(),
+        Mode::Extract,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(http.sent.len(), 4);
+    for (url, method, headers, body) in &http.sent {
+        assert_clean(url);
+        let timestamp = &headers["x-timestamp"];
+        assert!(timestamp.parse::<i64>().unwrap() >= BASE);
+        assert_eq!(
+            headers["x-signature"],
+            reference_hmac("CANARY-hmac_secret", method, url, timestamp, body)
+        );
+        assert_clean(&format!("{headers:?}"));
+    }
+    // The pages differ in their URL, so their signatures differ.
+    assert_ne!(http.sent[1].2["x-signature"], http.sent[2].2["x-signature"]);
+    // A failed run's error text carries no secret either.
+    let mut failing = Signing::default();
+    let error = plan
+        .execute(
+            &mut failing,
+            &mut Secrets::default(),
+            &mut clock.clone(),
+            &mut Sink::default(),
+            &Limits::default(),
+            Mode::Extract,
+            &BTreeMap::new(),
+        )
+        .err()
+        .unwrap();
+    assert_clean(&format!("{error:?} {error}"));
+}

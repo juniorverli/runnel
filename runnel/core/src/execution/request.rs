@@ -791,6 +791,7 @@ impl Stream {
                 // Signed just before the send, by `Runner::authorize`; a pool's credential is
                 // set just before the send, by `Runner::acquire_pooled_call`.
                 | Authenticator::Sigv4(_)
+                | Authenticator::Hmac(_)
                 | Authenticator::TokenPool(_) => {}
             }
         }

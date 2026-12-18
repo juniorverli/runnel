@@ -364,6 +364,12 @@ fn audit_value(
                         _ => {}
                     }
                 }
+                // The text an HMAC signer signs names request placeholders, not config: its own
+                // check reads it.
+                if kind == Some("CustomAuthenticator") && key == "string_to_sign" {
+                    child.as_str().ok_or_else(reject)?;
+                    continue;
+                }
                 if matches!(kind, Some("CheckStream" | "CheckDynamicStream"))
                     && key == "config_overrides"
                 {

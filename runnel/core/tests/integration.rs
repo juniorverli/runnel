@@ -57,6 +57,8 @@ mod multi_resource_run;
 mod native_config_normalization;
 #[path = "native_dynamic_streams.rs"]
 mod native_dynamic_streams;
+#[path = "native_request_signing.rs"]
+mod native_request_signing;
 #[path = "native_token_pool.rs"]
 mod native_token_pool;
 #[path = "object_stream_overrides.rs"]
