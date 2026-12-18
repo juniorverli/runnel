@@ -121,9 +121,13 @@ kubectl create job runnel-sync-second --from=cronjob/runnel-sync
 kubectl wait --for=condition=failed job/runnel-sync-second --timeout=120s
 exit_code=$(kubectl get pods -l job-name=runnel-sync-second -o jsonpath='{.items[0].status.containerStatuses[0].state.terminated.exitCode}')
 [[ $exit_code == 75 ]] || fail "the second Job's container exited $exit_code, expected 75 (pipeline_active)"
-kubectl logs job/runnel-sync-second | grep -q pipeline_active || fail "the second Job's output does not name pipeline_active"
+# Read the whole log first: `grep -q` exits at the first match, and under pipefail the writer's SIGPIPE
+# would fail the check when the log is longer than the pipe buffer.
+second_log=$(kubectl logs job/runnel-sync-second)
+grep -q pipeline_active <<<"$second_log" || fail "the second Job's output does not name pipeline_active"
 kubectl wait --for=condition=complete job/runnel-sync-first --timeout=180s
-kubectl logs job/runnel-sync-first | grep -q '"run_id"' || fail "the first Job's output holds no run_id"
+first_log=$(kubectl logs job/runnel-sync-first)
+grep -q '"run_id"' <<<"$first_log" || fail "the first Job's output holds no run_id"
 echo 'CronJob: one successful run, one refused concurrent run'
 
 echo '== the short-interval Deployment example'
