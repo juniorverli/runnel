@@ -328,12 +328,17 @@ impl Workdir {
                         }
                         if usage == Use::Companion {
                             let manifest_base = checked.parent().unwrap_or(&self.root);
-                            self.files(
-                                &manifest_doc,
-                                manifest_base,
-                                argument,
-                                source_type == "files",
-                            )?;
+                            // Only a `files` or a `view` manifest names files a companion reads.
+                            // The `path` of an `api` stream is a URL path of the API, which a
+                            // Pipeline that holds stages never reads from here.
+                            if COMPANION_SOURCES.contains(&source_type) {
+                                self.files(
+                                    &manifest_doc,
+                                    manifest_base,
+                                    argument,
+                                    source_type == "files",
+                                )?;
+                            }
                             if let Some(origin) =
                                 manifest_doc.pointer("/origin/path").and_then(Value::as_str)
                             {
@@ -842,6 +847,22 @@ mod tests {
             FILES,
             "  manifest: local\n  config:\n    path: ../../outside/data\n",
         );
+        assert_eq!(
+            code(workdir.pipeline(&path, "/c", Use::Companion)),
+            PATH_OUTSIDE
+        );
+    }
+
+    #[test]
+    fn a_stage_on_an_api_source_is_accepted_for_a_companion() {
+        let (dir, workdir) = sandbox("companion-api-stage");
+        let api = "kind: manifest\nstreams:\n  - name: items\n    path: /items\n";
+        let stage = "transform:\n  s:\n    inputs: [{stream: items}]\n    outputs:\n      t:\n        sql: t.sql\n";
+        let path = bundle(&dir, stage, "", api, LOCAL);
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Companion), Ok(()));
+        // The same URL path is no refusal only because it is no file: the SQL still is one.
+        let outside = stage.replace("t.sql", "../../outside/t.sql");
+        let path = bundle(&dir, &outside, "", api, LOCAL);
         assert_eq!(
             code(workdir.pipeline(&path, "/c", Use::Companion)),
             PATH_OUTSIDE

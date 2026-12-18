@@ -1313,6 +1313,9 @@ const LOCAL_DESTINATION: &str =
 /// The documents of a Runnel Transform pipeline in `work`: `transform-pipeline.yaml` reads a view Source
 /// (the manifest `transform-origin`, of the kind that `source_type` names) over the committed view that `origin` holds (the
 /// `fase1-bearer` pipeline), writes the Destination `destination`, and runs the SQL file `sql`.
+/// A Pipeline on a source of type `api` writes no stage: a Pipeline that holds a stage reads its own
+/// committed view, so no source type is refused for it, and the document is what a companion
+/// refuses before it runs.
 fn write_transform_project(
     work: &Path,
     origin: &Path,
@@ -1320,11 +1323,18 @@ fn write_transform_project(
     source_type: &str,
     destination: &str,
 ) {
+    let stage = if source_type == "api" {
+        String::new()
+    } else {
+        format!(
+            "transform:\n  derived-items:\n    inputs: [{{stream: items}}]\n    outputs:\n      item_count:\n        sql: {sql}\n        primary_key: [items]\n        schema:\n          type: object\n          properties:\n            items: {{type: integer}}\n          required: [items]\n"
+        )
+    };
     write(
         work,
         "pipelines/transform-pipeline.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: transform-origin\n{destination}streams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  derived-items:\n    inputs: [{{stream: items}}]\n    outputs:\n      item_count:\n        sql: {sql}\n        primary_key: [items]\n        schema:\n          type: object\n          properties:\n            items: {{type: integer}}\n          required: [items]\n"
+            "api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: transform-origin\n{destination}streams:\n  - name: items\n    sync_mode: incremental\n{stage}"
         ),
     );
     let origin = if source_type == "view" {
