@@ -159,11 +159,11 @@ fn rejected_selection(
 fn input_selection_diagnostics_are_pinned() {
     let fixture = FixtureDir::new();
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    // A settings file of the form before documents had a `kind` is refused as a wrong-kind document.
+    // A Pipeline document without a `kind` is refused as a wrong-kind document.
     let pipeline = fixture.write(
         "pipeline.yaml",
         &std::fs::read_to_string(
-            repo.join("runnel/core/tests/fixtures/legacy-project/pokeapi/pipeline.yaml"),
+            repo.join("runnel/core/tests/fixtures/kindless-pokeapi/pokeapi/pipeline.yaml"),
         )
         .unwrap(),
     );

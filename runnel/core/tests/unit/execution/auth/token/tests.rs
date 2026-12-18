@@ -1,4 +1,4 @@
-//! JWT, session-token, legacy session-token, selective, and API-key body
+//! JWT, session-token, selective, and API-key body
 //! authentication tests. Every credential and token is a
 //! `CANARY` value that must never reach an error or report.
 use super::super::jwt::pkcs8_rsa;
@@ -1158,300 +1158,6 @@ fn session_validation_and_compilation_share_one_verdict() {
     ]);
 }
 
-// --- Legacy session tokens ---------------------------------------------
-
-fn legacy(fields: Value) -> Value {
-    let mut auth = json!({"type":"LegacySessionTokenAuth","header":"X-Session",
-        "login_url":"session","session_token_response_key":"id","validate_session_url":"user/current"});
-    auth.as_object_mut()
-        .unwrap()
-        .extend(fields.as_object().unwrap().clone());
-    auth
-}
-
-#[test]
-fn legacy_predefined_token_is_validated_once_and_sent() {
-    let auth = legacy(json!({"session_token":"{{ config['session_token'] }}"}));
-    let (source, pipeline) = documents(requester(&auth), &["session_token"], json!({}));
-    let plan = compile(&paged(source), &pipeline).unwrap();
-    let clock = TestClock::default();
-    let mut http = Http::new(
-        &clock,
-        vec![(200, json!({})), page(1), (200, json!({"items":[]}))],
-    );
-    run(&plan, &mut http, &clock, Secrets::default()).unwrap();
-    // The requester's base URL and the path are concatenated.
-    assert_eq!(
-        http.sent[0].url,
-        "https://api.example.invalid/v1/user/current"
-    );
-    assert_eq!(http.sent[0].method, HttpMethod::Get);
-    for i in 0..3 {
-        assert_eq!(http.header(i, "x-session"), Some("CANARY-session_token"));
-    }
-}
-
-#[test]
-fn legacy_login_posts_credentials_when_validation_is_refused() {
-    let both = json!({"session_token":"{{ config['session_token'] }}",
-        "username":"{{ config['username'] }}","password":"{{ config['password'] }}"});
-    let login_only =
-        json!({"username":"{{ config['username'] }}","password":"{{ config['password'] }}"});
-    for (fields, mut replies, login_index) in
-        [(both, vec![(401, json!({}))], 1), (login_only, vec![], 0)]
-    {
-        replies.extend([(200, json!({"id":"CANARY-LEGACY"})), page(1)]);
-        let auth = legacy(fields);
-        let (source, pipeline) = documents(
-            requester(&auth),
-            &["session_token", "username", "password"],
-            json!({}),
-        );
-        let plan = compile(&source, &pipeline).unwrap();
-        let clock = TestClock::default();
-        let mut http = Http::new(&clock, replies);
-        let outcome = run(&plan, &mut http, &clock, Secrets::default()).unwrap();
-        let login = &http.sent[login_index];
-        assert_eq!(login.url, "https://api.example.invalid/v1/session");
-        assert_eq!(login.method, HttpMethod::Post);
-        assert_eq!(
-            login.body,
-            Some(json!({"username":"CANARY-username","password":"CANARY-password"}))
-        );
-        assert_eq!(login.headers.get("x-session"), None);
-        assert_eq!(
-            http.header(login_index + 1, "x-session"),
-            Some("CANARY-LEGACY")
-        );
-        assert_clean(&serde_json::to_string(&outcome.report).unwrap());
-    }
-    // A refused token without credentials, or another failure, is value-free.
-    for (fields, reply) in [
-        (
-            json!({"session_token":"{{ config['session_token'] }}"}),
-            (401, json!({"CANARY":1})),
-        ),
-        (
-            json!({"session_token":"{{ config['session_token'] }}"}),
-            (500, json!({})),
-        ),
-    ] {
-        let auth = legacy(fields);
-        let (source, pipeline) = documents(requester(&auth), &["session_token"], json!({}));
-        let plan = compile(&source, &pipeline).unwrap();
-        let clock = TestClock::default();
-        let mut http = Http::new(
-            &clock,
-            vec![
-                reply.clone(),
-                reply.clone(),
-                reply.clone(),
-                reply.clone(),
-                reply.clone(),
-                reply.clone(),
-                reply,
-            ],
-        );
-        let expected_status = http.replies.front().unwrap().0;
-        let error = run(&plan, &mut http, &clock, Secrets::default())
-            .err()
-            .unwrap();
-        // A 500 is retried until the retry-wait budget stops it (see the OAuth endpoint test); a
-        // 401 is refused at once.
-        let expected_error = if expected_status == 401 {
-            ExecutionError::SessionLoginEndpoint
-        } else {
-            ExecutionError::WaitExceedsBudget
-        };
-        assert_eq!(error.primary_error(), &expected_error);
-        let diagnostic = error.source_http_diagnostic().unwrap();
-        if expected_status == 401 {
-            assert_eq!(
-                diagnostic,
-                &crate::execution::SourceHttpDiagnostic {
-                    status: Some(401),
-                    category: crate::execution::SourceHttpFailureCategory::ConfigError,
-                    action: crate::execution::SourceHttpAction::Fail,
-                    attempts: 1,
-                    retry_exhausted: false,
-                    stop_reason: Some(crate::execution::SourceHttpStopReason::SessionLoginEndpoint),
-                    request_id: None,
-                }
-            );
-            assert_eq!(http.sent.len(), 1);
-        }
-        assert_clean(&error.to_string());
-        assert_clean(&serde_json::to_string(&error).unwrap());
-    }
-}
-
-#[test]
-fn legacy_validation_and_compilation_share_one_verdict() {
-    let all: &[&str] = &["session_token", "username", "password"];
-    let token = || json!({"session_token":"{{ config['session_token'] }}"});
-    let mut collides = requester(&legacy(token()));
-    collides["request_headers"] = json!({"x-session":"1"});
-    let mut stream_base = requester(&legacy(token()));
-    stream_base["url_base"] = json!("https://{{ config['host'] }}/v1/");
-    assert_agreement(vec![
-        (requester(&legacy(token())), all, json!({}), None),
-        (
-            stream_base.clone(),
-            all,
-            json!({"host":"api.example.invalid"}),
-            None,
-        ),
-        (
-            stream_base,
-            all,
-            json!({"host":"api.example.invalid/x"}),
-            Some("RNL-AUTH-SESSION-ENDPOINT-CONFIG-UNSAFE"),
-        ),
-        (
-            requester(&legacy(json!({}))),
-            all,
-            json!({}),
-            Some("RNL-AUTH-LEGACY-SESSION-UNSUPPORTED"),
-        ),
-        (
-            requester(&legacy(json!({"username":"{{ config['username'] }}"}))),
-            all,
-            json!({}),
-            Some("RNL-SECRET-REFERENCE-REQUIRED"),
-        ),
-        (
-            requester(&legacy(json!({"session_token":"CANARY-inline"}))),
-            all,
-            json!({}),
-            Some("RNL-SECRET-REFERENCE-REQUIRED"),
-        ),
-        (
-            requester(&legacy(
-                json!({"session_token":"{{ config['session_token'] }}","header":"Bad Header"}),
-            )),
-            all,
-            json!({}),
-            Some("RNL-AUTH-HEADER-UNSAFE"),
-        ),
-        (
-            requester(&legacy(
-                json!({"session_token":"{{ config['session_token'] }}","login_url":"session?x=1"}),
-            )),
-            all,
-            json!({}),
-            Some("RNL-AUTH-SESSION-ENDPOINT-UNSAFE"),
-        ),
-        (collides, all, json!({}), Some("RNL-AUTH-OPTION-COLLISION")),
-    ]);
-}
-
-#[test]
-fn legacy_username_may_be_a_plain_config_value() {
-    // The user name names the account; only the password is a credential.
-    let auth = legacy(
-        json!({"username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
-    );
-    let (source, pipeline) =
-        documents(requester(&auth), &["password"], json!({"username":"alice"}));
-    let plan = compile(&source, &pipeline).unwrap();
-    let clock = TestClock::default();
-    let mut http = Http::new(&clock, vec![(200, json!({"id":"CANARY-LEGACY"})), page(1)]);
-    run(&plan, &mut http, &clock, Secrets::default()).unwrap();
-    assert_eq!(http.sent[0].url, "https://api.example.invalid/v1/session");
-    assert_eq!(http.sent[0].method, HttpMethod::Post);
-    assert_eq!(
-        http.sent[0].body,
-        Some(json!({"username":"alice","password":"CANARY-password"}))
-    );
-    assert_eq!(http.header(1, "x-session"), Some("CANARY-LEGACY"));
-    let secrets: &[&str] = &["password"];
-    assert_agreement(vec![(
-        requester(&auth),
-        secrets,
-        json!({"username":"alice"}),
-        None,
-    )]);
-}
-
-#[test]
-fn legacy_username_literal_or_composite_or_missing_is_refused() {
-    let with = |username: &str| {
-        requester(&legacy(
-            json!({"username":username,"password":"{{ config['password'] }}"}),
-        ))
-    };
-    let secrets: &[&str] = &["password"];
-    let none: &[&str] = &[];
-    let code = Some("RNL-SECRET-REFERENCE-REQUIRED");
-    assert_agreement(vec![
-        (with("alice"), secrets, json!({"username":"alice"}), code),
-        (
-            with("{{ config['username'] }}x"),
-            secrets,
-            json!({"username":"alice"}),
-            code,
-        ),
-        (
-            with("pre-{{ config['username'] }}"),
-            secrets,
-            json!({"username":"alice"}),
-            code,
-        ),
-        (with("{{ config['username'] }}"), secrets, json!({}), code),
-        // The password and the session token stay secret references: a plain value is refused.
-        (
-            requester(&legacy(json!({
-                "username":"{{ config['username'] }}","password":"{{ config['password'] }}"
-            }))),
-            none,
-            json!({"username":"alice","password":"plain"}),
-            code,
-        ),
-        (
-            requester(&legacy(
-                json!({"session_token":"{{ config['session_token'] }}"}),
-            )),
-            none,
-            json!({"session_token":"plain"}),
-            code,
-        ),
-    ]);
-}
-
-#[test]
-fn legacy_plain_username_login_never_leaks_the_password() {
-    let auth = legacy(
-        json!({"username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
-    );
-    let (source, pipeline) =
-        documents(requester(&auth), &["password"], json!({"username":"alice"}));
-    let plan = compile(&source, &pipeline).unwrap();
-    // The login succeeds: the password travels in the body only.
-    let clock = TestClock::default();
-    let mut http = Http::new(&clock, vec![(200, json!({"id":"CANARY-LEGACY"})), page(1)]);
-    let outcome = run(&plan, &mut http, &clock, Secrets::default()).unwrap();
-    assert_eq!(
-        http.sent[0].body,
-        Some(json!({"username":"alice","password":"CANARY-password"}))
-    );
-    for sent in &http.sent {
-        assert_clean(&sent.url);
-    }
-    assert_clean(&serde_json::to_string(&outcome.report).unwrap());
-    // The login is refused: the error and its report stay value-free.
-    let clock = TestClock::default();
-    let mut http = Http::new(&clock, vec![(401, json!({"CANARY":1}))]);
-    let error = run(&plan, &mut http, &clock, Secrets::default())
-        .err()
-        .unwrap();
-    assert_eq!(error.primary_error(), &ExecutionError::SessionLoginEndpoint);
-    for sent in &http.sent {
-        assert_clean(&sent.url);
-    }
-    assert_clean(&error.to_string());
-    assert_clean(&serde_json::to_string(&error).unwrap());
-}
-
 // --- Selective ---------------------------------------------------------
 
 fn selective(path: Value) -> Value {
@@ -1703,7 +1409,6 @@ fn token_authenticator_structure_is_not_an_inline_secret_but_credentials_are() {
         session(
             json!({"type":"ApiKey","api_token":"Token {{ session_token }}","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X"}}),
         ),
-        legacy(json!({"session_token":"{{ config['session_token'] }}"})),
         without_custom(json!(["auth"])),
         json!({"type":"SelectiveAuth","auth_selection_path":["auth"],"authenticators":{"api_key":body_key(),"token":{"type":"NoAuth"}}}),
     ];
@@ -1730,10 +1435,6 @@ fn token_authenticator_structure_is_not_an_inline_secret_but_credentials_are() {
             "/request_auth/login_request/request_body_json/password",
         ),
         (
-            legacy(json!({"session_token":"CANARY-literal"})),
-            "/request_auth/session_token",
-        ),
-        (
             literal_child,
             "/request_auth/authenticators/token/api_token",
         ),
@@ -1747,82 +1448,6 @@ fn token_authenticator_structure_is_not_an_inline_secret_but_credentials_are() {
 }
 
 // --- Review regressions --------------------------------------------------
-
-#[test]
-fn legacy_urls_stay_on_the_requester_origin() {
-    let token = |login: &str, validate: &str| {
-        legacy(json!({"session_token":"{{ config['session_token'] }}",
-            "login_url":login,"validate_session_url":validate}))
-    };
-    let on = |base: &str, auth: Value| {
-        let mut q = requester(&auth);
-        q["url_base"] = json!(base);
-        q
-    };
-    let all: &[&str] = &["session_token"];
-    let unsafe_url = Some("RNL-AUTH-SESSION-ENDPOINT-UNSAFE");
-    let mut cases = vec![
-        // The plain string join is kept when it meets at a `/`.
-        (
-            on("https://api.example.invalid", token("/session", "/me")),
-            all,
-            json!({}),
-            None,
-        ),
-        (
-            on("https://api.example.invalid/v1/", token("session", "me")),
-            all,
-            json!({}),
-            None,
-        ),
-    ];
-    // Each of these would reach another host, port, or authority.
-    for path in [
-        ".evil.invalid/me",
-        "me",
-        ":8443/me",
-        "//evil.invalid/me",
-        "@evil.invalid/me",
-    ] {
-        cases.push((
-            on("https://api.example.invalid", token("/session", path)),
-            all,
-            json!({}),
-            unsafe_url,
-        ));
-        cases.push((
-            on("https://api.example.invalid", token(path, "/me")),
-            all,
-            json!({}),
-            unsafe_url,
-        ));
-    }
-    for path in [
-        "//evil.invalid/me",
-        "@evil.invalid/me",
-        ":8443/me",
-        "x@evil.invalid",
-    ] {
-        cases.push((
-            on("https://api.example.invalid/v1/", token("session", path)),
-            all,
-            json!({}),
-            unsafe_url,
-        ));
-    }
-    assert_agreement(cases);
-    // The accepted join sends the token to the requester's own origin.
-    let (source, pipeline) = documents(
-        on("https://api.example.invalid", token("/session", "/me")),
-        all,
-        json!({}),
-    );
-    let plan = compile(&source, &pipeline).unwrap();
-    let clock = TestClock::default();
-    let mut http = Http::new(&clock, vec![(200, json!({})), page(1)]);
-    run(&plan, &mut http, &clock, Secrets::default()).unwrap();
-    assert_eq!(http.sent[0].url, "https://api.example.invalid/me");
-}
 
 #[test]
 fn every_auth_injection_path_checks_its_header_name() {
@@ -1846,25 +1471,16 @@ fn every_auth_injection_path_checks_its_header_name() {
             json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","header":name});
         let mut login_option = login.clone();
         login_option["login_request"]["request_auth"] = json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","inject_into":option(name)});
-        let legacy = legacy(json!({"session_token":"{{ config['session_token'] }}","header":name}));
         let static_key = json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","inject_into":option(name)});
         let static_header =
             json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","header":name});
         let secrets: &[&str] = &["signing_key", "session_token", "username", "password"];
         let config = || json!({"tenant":"acme"});
         assert_agreement(
-            [
-                jwt,
-                session,
-                login,
-                login_option,
-                legacy,
-                static_key,
-                static_header,
-            ]
-            .into_iter()
-            .map(|auth| (requester(&auth), secrets, config(), rejected))
-            .collect(),
+            [jwt, session, login, login_option, static_key, static_header]
+                .into_iter()
+                .map(|auth| (requester(&auth), secrets, config(), rejected))
+                .collect(),
         );
     }
 }
@@ -2164,29 +1780,6 @@ fn jwt_signs_with_a_key_that_is_a_leaf_of_an_object_field() {
         Algorithm::HS256,
     );
     assert_clean(&serde_json::to_string(&outcome.report).unwrap());
-}
-
-#[test]
-fn legacy_session_token_reads_a_leaf_of_an_object_field() {
-    let auth = legacy(json!({"session_token":"{{ config['credentials']['session_token'] }}"}));
-    let (source, pipeline) = documents(
-        requester(&auth),
-        &["credentials.session_token"],
-        json!({"credentials":{"kind":"legacy"}}),
-    );
-    let plan = compile(&paged(source), &pipeline).unwrap();
-    let clock = TestClock::default();
-    let mut http = Http::new(
-        &clock,
-        vec![(200, json!({})), page(1), (200, json!({"items":[]}))],
-    );
-    run(&plan, &mut http, &clock, Secrets::default()).unwrap();
-    for i in 0..3 {
-        assert_eq!(
-            http.header(i, "x-session"),
-            Some("CANARY-credentials.session_token")
-        );
-    }
 }
 
 #[test]
@@ -2627,34 +2220,6 @@ fn session_exhaustion_retains_endpoint_context() {
             serde_json::to_string(&error).unwrap()
         ));
     }
-}
-
-#[test]
-fn legacy_fallback_uses_the_login_failure_context() {
-    let auth = legacy(json!({"session_token":"{{ config['session_token'] }}",
-        "username":"{{ config['username'] }}","password":"{{ config['password'] }}"}));
-    let (source, pipeline) = documents(
-        requester(&auth),
-        &["session_token", "username", "password"],
-        json!({}),
-    );
-    let plan = compile(&source, &pipeline).unwrap();
-    let clock = TestClock::default();
-    let mut http = Http::new(
-        &clock,
-        vec![
-            (401, json!({"error":"CANARY-validation"})),
-            (403, json!({"error":"CANARY-login"})),
-        ],
-    );
-    let error = run(&plan, &mut http, &clock, Secrets::default())
-        .err()
-        .unwrap();
-    assert_eq!(error.primary_error(), &ExecutionError::SessionLoginEndpoint);
-    let diagnostic = error.source_http_diagnostic().unwrap();
-    assert_eq!((diagnostic.status, diagnostic.attempts), (Some(403), 1));
-    assert_eq!(http.sent.len(), 2);
-    assert_clean(&error.to_string());
 }
 
 #[test]

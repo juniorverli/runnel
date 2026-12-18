@@ -4,7 +4,7 @@ mod common;
 
 use runnel_core::ValidationFailure;
 use runnel_core::documents::{
-    DESTINATION_BLOCK_FIELDS, OUTPUT_FIELDS, OUTPUT_TABLE_SCHEMAS_FIELD, PIPELINE_DOCUMENT_FIELDS,
+    DESTINATION_BLOCK_FIELDS, OUTPUT_FIELDS, PIPELINE_DOCUMENT_FIELDS,
     PIPELINE_OWNED_DESTINATION_FIELDS, SOURCE_BLOCK_FIELDS, STREAM_OUTPUT_FIELDS,
 };
 use runnel_core::execution::{
@@ -339,12 +339,8 @@ fn schema_fields_match_the_loader_constants() {
     );
     assert_eq!(
         names(&pipeline["properties"]["output"]["properties"]),
-        OUTPUT_FIELDS
-            .iter()
-            .chain(&[OUTPUT_TABLE_SCHEMAS_FIELD])
-            .copied()
-            .collect(),
-        "Pipeline output fields"
+        OUTPUT_FIELDS.iter().copied().collect(),
+        "Pipeline output fields (OUTPUT_TABLE_SCHEMAS_FIELD is the rebuilt companion value's, which no document holds)"
     );
     let stream = names(&pipeline["properties"]["streams"]["items"]["properties"]);
     for field in STREAM_OUTPUT_FIELDS {
@@ -759,13 +755,27 @@ fn pipeline_schema_takes_blocks_and_the_fields_of_each_stream() {
         named["source"]["manifest"] = json!(retired);
         assert!(!validator.is_valid(&named), "{retired}");
     }
-    // The per-stream maps of the earlier shape are refused, except the table schemas of a
-    // transform or an enrich block.
+    // The per-stream maps are no field of a document, with or without stages: the schema of a
+    // stage's output table is in `outputs.<table>.schema` of the stage.
     let mut tables = pipeline.clone();
     tables["output"]["stream_schemas"] = json!({"pokemon_derived": {"type": "object"}});
     assert!(!validator.is_valid(&tables));
-    tables["transform"] =
-        json!({"outputs": {"pokemon_derived": {"sql": "pokemon.sql", "primary_key": ["name"]}}});
+    tables["transform"] = json!({"pokemon-derived": {
+        "inputs": [{"stream": "pokemon"}],
+        "outputs": {"pokemon_derived": {
+            "sql": "pokemon.sql",
+            "primary_key": ["name"],
+            "schema": {"type": "object"}
+        }}
+    }});
+    assert!(
+        !validator.is_valid(&tables),
+        "the schema accepted output.stream_schemas next to a stage"
+    );
+    tables["output"]
+        .as_object_mut()
+        .unwrap()
+        .remove("stream_schemas");
     assert!(
         validator.is_valid(&tables),
         "{:?}",

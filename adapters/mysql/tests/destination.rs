@@ -2285,12 +2285,12 @@ fn conforms_to_output_contract() {
 
 #[test]
 #[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
-fn a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows() {
-    let world = World::new("legacy");
+fn a_table_without_the_contract_columns_is_refused() {
+    let world = World::new("earlier");
     let loaded = world.load("append", &plain_properties(), &["id"], false);
-    // The first run builds the table with its marker; the earlier build's shape is made by
-    // dropping the new columns and giving the payload back its `json` type.
-    run(&loaded, "legacy-run-1", &records(vec![record(1, "old")])).unwrap();
+    // The first run builds the table with its marker; a table that lacks the contract columns is
+    // made by dropping them.
+    run(&loaded, "earlier-run-1", &records(vec![record(1, "old")])).unwrap();
     let table = world.table("runnel_items");
     let mut admin = admin();
     for column in [
@@ -2302,14 +2302,5 @@ fn a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows() {
     ] {
         admin.run(&format!("ALTER TABLE {table} DROP COLUMN `{column}`"));
     }
-    admin.run(&format!(
-        "ALTER TABLE {table} MODIFY `_runnel_data_json` json NULL"
-    ));
-    run(&loaded, "legacy-run-2", &records(vec![record(2, "new")])).unwrap();
-    let rows = world.rows(&format!(
-        "SELECT CAST(id AS CHAR), _runnel_raw_id, CAST(_runnel_metadata_json AS CHAR) FROM {table} ORDER BY id"
-    ));
-    assert_eq!(rows[0][0].as_deref(), Some("1"));
-    assert!(rows[0][1].is_none() && rows[0][2].is_none());
-    assert!(rows[1][1].is_some() && rows[1][2].is_some());
+    assert!(run(&loaded, "earlier-run-2", &records(vec![record(2, "new")])).is_err());
 }

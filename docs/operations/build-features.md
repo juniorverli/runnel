@@ -48,6 +48,7 @@ telemetry hooks to no-ops.
 | `iceberg` | `iceberg-rest` and `biglake`: every Iceberg catalog. The union is what the `iceberg` feature meant before the split, so an existing build line keeps working | Iceberg publication to any catalog |
 | `sheets` | `runnel-sheets`: the read-only Google Sheets source and the `sheets` destination (`type: sheets`; incremental append with a declared `control` location), with the ADC token provider `runnel-gcp-auth` and the cloud secret backend `secrets`; it does **not** add the GCS destination | Projects selecting the Google Sheets source family or the `sheets` destination |
 | `view` | `runnel-view`, the source family that reads another pipeline's committed view, in a GCS bucket (`gcs`) or a local directory (`localfs`), and emits the objects its cursor has not consumed; see [runnel-view source](../reference/sources/view.md) | Projects selecting the `view` source family |
+| `crash-points` | Test builds only: `runnel-core/crash-points`, the named crash points the emulator proofs of `runnel repair` use (`RUNNEL_TEST_ABORT_AT=repair_before_delete`); never part of a shipped build | Nothing: a shipped build reads no such variable |
 | `events` | The Pipeline's `output.events` block: one Pub/Sub event per row a committed GCS run wrote, after the commit (enables `gcs`, `runnel-pubsub` and the core `events` feature); see [destination events](../destination-events.md) | Projects that publish domain events after a run |
 | `otel` | OpenTelemetry instrumentation and context propagation | OpenTelemetry instrumentation |
 | `otel-otlp` (default) | Enables `otel` and adds OTLP/HTTP export for traces, metrics and logs when a base or signal endpoint is configured. See [observability](observability.md). | The exporter |
@@ -106,12 +107,14 @@ The profiles say nothing about the stability of a destination. `runnel destinati
 each destination of a build, and the [destination index](../reference/destinations/README.md) shows it next
 to the evidence. No experimental destination is in the `default` profile; `everything` compiles all of them.
 
-## The transform block
+## Transform stages
 
-The `runnel` binary does not transform and has no feature for it: a Pipeline with a `transform` block is
+The `runnel` binary does not transform and has no feature for it: a Pipeline whose `transform` stage reads a
+`view` or `files` source as it is (so the pipeline extracts nothing) is
 refused with `RNL-TRANSFORM-NOT-IN-RUNNEL` in `validate`, `run` and `serve`, before any request or store access.
-The block belongs to Runnel Transform, a separate tool: `runnel-transform run` applies it (see [Runnel Transform](transform.md)). A block that the
-core refuses for its own reason (an invalid block, or a source other than `view`) is reported with that code
+A Pipeline that extracts keeps its stages beside the extraction, which `runnel run` runs alone.
+The stages belong to Runnel Transform, a separate tool: `runnel-transform run` applies them (see [Runnel Transform](transform.md#stages-in-the-pipeline)). A stage that the
+core refuses for its own reason (an invalid stage) is reported with that code
 first. `dev/scripts/check-transform-tree.sh` proves that no `runnel` build lists `runnel-transform`, `runnel-transform-cli` or `datafusion`.
 
 ## Source concurrency is not a Cargo feature

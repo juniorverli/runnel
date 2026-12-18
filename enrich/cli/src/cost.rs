@@ -1,12 +1,12 @@
 //! The cost line of one operation: the model it will call and the prices that apply to it, with
 //! the online and the batch rate kept apart.
 //!
-//! No price is stored here and none is invented. The only price data is `enrich.model.pricing`,
-//! the block's one price list (USD per million tokens), which the document says applies to every
-//! model of the block. The list belongs to the mode of the block: an online block's list is the
-//! online rate, and a batch block's list is the batch rate (see "Prices and caps" of
+//! No price is stored here and none is invented. The only price data is the stage's `model.pricing`,
+//! the stage's one price list (USD per million tokens), which the document says applies to every
+//! model of the stage. The list belongs to the mode of the stage: an online stage's list is the
+//! online rate, and a batch stage's list is the batch rate (see "Prices and caps" of
 //! `docs/operations/enrich.md`). The rate of the other mode is therefore "no price declared". A
-//! block without a list has no price for its model: the line says `unknown`, and the USD figures of
+//! stage without a list has no price for its model: the line says `unknown`, and the USD figures of
 //! reports stay zero, as `ENR-PRICING-MISSING` already warns.
 //!
 //! An operation that sets its own `model` calls that model, and the block's list is applied to it
@@ -16,8 +16,11 @@
 use runnel_enrich::{EnrichBlock, Mode, Operation, Pricing};
 use serde_json::{Value, json};
 
-/// Where the prices come from, as the document spells it.
-pub const PRICE_SOURCE: &str = "enrich.model.pricing";
+/// Where the prices of the stage `stage` come from, as the document spells it:
+/// `enrich.<stage>.model.pricing`.
+pub fn price_source(stage: &str) -> String {
+    format!("enrich.{stage}.model.pricing")
+}
 
 /// What one operation costs per million tokens, and the model it is asked of.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,6 +32,8 @@ pub struct OperationCost {
     pub mode: Mode,
     /// The block's price list, when it has one.
     pub pricing: Option<Pricing>,
+    /// The id of the stage whose price list it is.
+    pub stage: String,
 }
 
 fn rate(pricing: Pricing) -> Value {
@@ -47,14 +52,15 @@ fn rate_text(pricing: Pricing) -> String {
 }
 
 impl OperationCost {
-    /// The cost line of `operation` in `block`.
-    pub fn of(block: &EnrichBlock, operation: &Operation) -> Self {
+    /// The cost line of `operation` in `block`, the block of the stage `stage`.
+    pub fn of(block: &EnrichBlock, operation: &Operation, stage: &str) -> Self {
         let model = operation.model_name(&block.model);
         Self {
             model: model.to_owned(),
             overridden: model != block.model.name,
             mode: block.mode,
             pricing: block.model.pricing,
+            stage: stage.to_owned(),
         }
     }
 
@@ -74,7 +80,7 @@ impl OperationCost {
             "mode": self.mode.name(),
             "online": self.rate_in(Mode::Online).map(rate),
             "batch": self.rate_in(Mode::Batch).map(rate),
-            "price_source": self.pricing.map(|_| PRICE_SOURCE),
+            "price_source": self.pricing.map(|_| price_source(&self.stage)),
         })
     }
 
@@ -102,7 +108,7 @@ impl OperationCost {
             self.mode_text(other)
         );
         if self.overridden {
-            line.push_str("; the operation's own model, priced by the block's list");
+            line.push_str("; the operation's own model, priced by the stage's list");
         }
         line
     }

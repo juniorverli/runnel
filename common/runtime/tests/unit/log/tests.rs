@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 26] = [
+const RUN_SCOPED_EVENTS: [&str; 25] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
@@ -16,7 +16,6 @@ const RUN_SCOPED_EVENTS: [&str; 26] = [
     "runnel_schema_undeclared",
     "runnel_schema_coerced",
     "runnel_stream_definition_changed",
-    "runnel_state_identity_migrated",
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
     "runnel_run_soft_stop",
@@ -36,7 +35,7 @@ const RUN_SCOPED_EVENTS: [&str; 26] = [
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
 /// and belong to RUN_SCOPED_EVENTS; they need no process-scope exemption here.
-const PROCESS_SCOPED_EVENTS: [(&str, &str); 35] = [
+const PROCESS_SCOPED_EVENTS: [(&str, &str); 36] = [
     (
         "runnel_domain_event",
         "announces something a product did, such as a proposed taxonomy, outside any run's own progress",
@@ -81,6 +80,10 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 35] = [
     (
         "runnel_maintenance_unavailable",
         "describes a service that cannot run maintenance, before any run",
+    ),
+    (
+        "runnel_serve_listening",
+        "describes the serve listener accepting connections, before any run; it names the address and port only",
     ),
     (
         "runnel_serve_started",

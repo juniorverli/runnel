@@ -1,5 +1,6 @@
-//! `runnel repair plan`: resolve a repair's arguments and print them. The only command that fills in
-//! a default; it reads the documents and the commit pointer, writes nothing and claims no lease.
+//! `runnel repair plan`: resolve a repair's arguments and print them. The one command that fills in
+//! the range and the step by default (`run` fills in only a left-out `--dedup`, by the same rule);
+//! it reads the documents and the commit pointer, writes nothing and claims no lease.
 use std::process::ExitCode;
 
 use runnel_core::commit::{
@@ -7,15 +8,16 @@ use runnel_core::commit::{
     read_pointer_snapshot, stream_label,
 };
 use runnel_core::execution::{
-    DEFAULT_REPAIR_STEP, RepairDataCountError, RepairDefaults, RepairDisposition, RepairRefusal,
-    RepairRefusalCode, RepairRequest, RepairSourceCount, SystemClock, count_view_by_data,
+    DEFAULT_REPAIR_STEP, RepairDataCountError, RepairDefaults, RepairDisposition, RepairOptions,
+    RepairRefusal, RepairRefusalCode, RepairRequest, RepairSourceCount, SystemClock,
+    count_view_by_data,
 };
 use runnel_runtime::cancellation::{self, SignalCancellation};
 use runnel_runtime::exit::EXIT_SUCCESS;
 use runnel_runtime::resources::ResourceArgs;
 use runnel_runtime::result::{Console, Process};
 
-use super::report::{CountReport, PlanDisposition, PlanReport};
+use super::report::{CountReport, PartitionsReport, PlanDisposition, PlanReport};
 use super::shared::{
     READ_TIMEOUT, RunArguments, dedup_refusal_detail, open_failed, open_refusal_detail, open_store,
     refuse, rfc, snapshot_pipeline,
@@ -46,7 +48,7 @@ pub(crate) struct PlanArgs {
     /// Instant the range ends before, excluded [default the live cursor].
     #[arg(long)]
     to: Option<String>,
-    /// Which rows of a window are written [default `skip_existing` with a primary key, else `none`].
+    /// Which rows of a window are written [default `skip_existing` with a primary key, else `replace`; an append_deduped stream takes no value, and its own rule decides].
     #[arg(long, value_enum)]
     dedup: Option<DedupArg>,
     /// Length of one window, an ISO 8601 duration [default the manifest's step, else `P1D`].
@@ -55,6 +57,10 @@ pub(crate) struct PlanArgs {
     /// Allow a range that starts before the stream's start date.
     #[arg(long)]
     allow_before_start_date: bool,
+    /// For an API that takes no window start or end: read each partition to the present in one
+    /// window and keep only the rows of the range. The plan cannot bound that read's requests.
+    #[arg(long)]
+    client_side_range: bool,
     /// Where the counts per day come from.
     #[arg(long, value_enum, default_value = "metadata")]
     count: CountArg,
@@ -164,7 +170,13 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         destination_supported: supported,
         now,
     };
-    let resolution = match loaded.plan.resolve_repair(&request, pointer.as_ref()) {
+    let options = RepairOptions {
+        client_side_range: args.client_side_range,
+    };
+    let resolution = match loaded
+        .plan
+        .resolve_repair_with(&request, pointer.as_ref(), options)
+    {
         Ok(resolution) => resolution,
         Err(refusal) => return refused(console, refusal),
     };
@@ -197,7 +209,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
             cursor_field: &defaults.cursor_field,
             from: resolution.from,
             to: resolution.to,
-            key_only: resolution.dedup != RepairDedup::None,
+            key_only: resolution.dedup.compares_keys(),
         }) {
             Ok(Some(table)) => {
                 daily_unavailable = table.daily_unavailable;
@@ -300,12 +312,12 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
                 ("data", counts, None)
             }
             CountArg::Source => {
-                if table_counts && resolution.dedup != RepairDedup::None {
+                if table_counts && resolution.dedup.compares_keys() {
                     return refuse(
                         console,
                         json,
                         "RNL-REPAIR-COUNT-UNSUPPORTED",
-                        "--count source with skip_existing or when_changed would compare the source's keys with the committed view of an object destination; a table destination compares them in the table, inside the repair's transaction. Use --count metadata, or plan with --dedup none",
+                        "--count source with skip_existing or when_changed would compare the source's keys with the committed view of an object destination; a table destination compares them in the table, inside the repair's transaction. Use --count metadata, or plan with --dedup replace",
                     );
                 }
                 // First collect existing view metadata counts, then read the range from the source
@@ -389,15 +401,22 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         counted_through: source_count.as_ref().and_then(|s| s.counted_through),
         source_days: source_count.map(|s| s.days),
     };
-    let windows = loaded
+    let windows = resolution
+        .windows_from(resolution.from)
+        .map_or(0, |windows| windows.len() as u64);
+    let partitions = loaded
         .plan
-        .repair_window_count(
-            &resolution.stream,
-            resolution.from,
-            resolution.to,
-            &resolution.step,
-        )
-        .unwrap_or(0);
+        .repair_partitions(resolution.stream_index)
+        .map(|partitions| PartitionsReport {
+            known: partitions.known,
+            parents: partitions
+                .parents
+                .iter()
+                .map(|parent| stream_label(parent))
+                .collect(),
+            cursor_per_partition: partitions.cursor_per_partition,
+            async_job: partitions.async_job,
+        });
     let repairs: Vec<&RepairEntry> = pointer
         .as_ref()
         .and_then(|pointer| pointer.repairs.as_ref())
@@ -423,6 +442,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         dedup: resolution.dedup,
         step: resolution.step.clone(),
         allow_before_start_date: args.allow_before_start_date,
+        client_side_range: resolution.whole_range,
     };
     let plan = PlanReport {
         pipeline_id: loaded.pipeline_id.clone(),
@@ -437,6 +457,8 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         step: resolution.step.clone(),
         step_basis: basis.step,
         windows,
+        whole_range: resolution.whole_range,
+        partitions,
         dedup: resolution.dedup.as_str(),
         dedup_basis: basis.dedup,
         primary_key: (!defaults.primary_key.is_empty()).then(|| {
@@ -524,8 +546,7 @@ fn resolve_arguments(
     };
     let (dedup, dedup_basis) = match args.dedup {
         Some(dedup) => (dedup.dedup(), "argument"),
-        None if defaults.primary_key.is_empty() => (RepairDedup::None, "no_primary_key"),
-        None => (RepairDedup::SkipExisting, "primary_key"),
+        None => super::shared::default_dedup(defaults.write_mode, defaults.primary_key.is_empty()),
     };
     let (step, step_basis) = match (&args.step, &defaults.manifest_step) {
         (Some(step), _) => (step.clone(), "argument"),

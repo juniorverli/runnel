@@ -194,7 +194,6 @@ const TOKEN_AUTH_STRUCTURE: &[(&str, &str)] = &[
     ("JwtAuth", "token_duration"),
     ("JwtAuth", "base64_encode_secret_key"),
     ("SessionTokenAuth", "session_token_path"),
-    ("LegacySessionTokenAuth", "session_token_response_key"),
 ];
 
 /// `token_rotation` fields that hold names and config paths.
@@ -449,7 +448,7 @@ fn scan_inline_secrets(
 
 /// The reference path a credential field names: the whole value is one config read
 /// (`config['api_key']`, or `config['credentials']['client_secret']` for a leaf of an
-/// object field), else the first key the legacy text scan finds.
+/// object field), else the first key the text scan finds.
 pub(crate) fn config_reference_path(template: &str) -> Option<String> {
     crate::expression::Template::parse(template)
         .ok()
@@ -622,7 +621,6 @@ pub(crate) fn validate_configs(
         ],
         &mut errors,
     );
-    crate::transform::check_pipeline(source, pipeline, &mut errors);
     let registered_destination = destination_kind.and_then(destinations::registered);
     if let Some(registration) = &registered_destination {
         reject_unknown_fields(
@@ -873,7 +871,6 @@ pub(crate) fn stream_cursor_identity(
         manifest_sha256: semantic_sha256(&resolved)?,
         cursor_definition_sha256: bind_source_identity(pipeline, cursor_digest)?,
         cursor_meaning: Some(meaning),
-        accepts: crate::state_identity_legacy::accepted_digest(source, descriptor, pipeline),
     })
 }
 

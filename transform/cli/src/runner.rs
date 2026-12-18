@@ -35,7 +35,7 @@ pub struct Invocation<'a> {
     pub memory_bytes: u64,
 }
 
-/// Runs the pipeline with a `transform` block using production Iceberg and event publication.
+/// Runs the pipeline of a transform stage using production Iceberg and event publication.
 pub fn run_transform_pipeline<C, O, F>(
     invocation: Invocation<'_>,
     control: C,
@@ -62,7 +62,7 @@ where
     )
 }
 
-/// Runs the pipeline with a `transform` block: opens each output's Iceberg catalog, executes
+/// Runs the pipeline of a transform stage: opens each output's Iceberg catalog, executes
 /// the input run (whose finish writes and publishes each output), and retries pending output
 /// publications if the outer run ends idle.
 #[allow(clippy::too_many_arguments)]
@@ -167,7 +167,7 @@ where
     Ok((manifest, reused))
 }
 
-/// Runs the pipeline with a `transform` block on a destination that keeps its rows in tables: the
+/// Runs the pipeline of a transform stage on a destination that keeps its rows in tables: the
 /// input run keeps its records in the destination's control store, and each output table is
 /// written by a run of the destination's runtime, in a table of its own. `output_secrets` builds
 /// the secret backend an output run resolves the destination's credential with.

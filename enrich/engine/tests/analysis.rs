@@ -508,14 +508,18 @@ fn the_estimate_counts_each_unit_cached_or_missing() {
 }
 
 #[test]
-fn the_legacy_schema_example_is_an_analysis_of_31_fields_with_six_groups() {
-    let pipeline = common::yaml_file("pipelines/growth-cause-analysis.yaml");
+fn the_growth_cause_example_is_an_analysis_of_31_fields_with_six_groups() {
+    let pipeline = common::rebuilt_file("pipelines/growth-cause-analysis.yaml");
     let block = parse_enrich(&pipeline["enrich"], &pipeline, None).expect("the example is valid");
     let operation = &block.outputs[0].operations[0];
     let runnel_enrich::OperationKind::Analysis(analysis) = &operation.kind else {
         panic!("the example is not an analysis");
     };
-    assert_eq!(analysis.units.len(), 31, "one unit per legacy property");
+    assert_eq!(
+        analysis.units.len(),
+        31,
+        "one unit per property of the schema"
+    );
     assert_eq!(analysis.groups.len(), 6, "the cross-field rules are groups");
     let summary = analysis
         .units

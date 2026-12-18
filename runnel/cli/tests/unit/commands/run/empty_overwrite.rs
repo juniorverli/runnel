@@ -117,7 +117,6 @@ fn gcs_empty_overwrite_policy_preserves_all_views_and_cursors_for_an_empty_selec
                                     manifest_sha256: "a".repeat(64),
                                     cursor_definition_sha256: "b".repeat(64),
                                     cursor_meaning: None,
-                                    accepts: None,
                                 },
                             ),
                             sync_mode: runnel_core::commit::SourceSyncMode::Incremental,

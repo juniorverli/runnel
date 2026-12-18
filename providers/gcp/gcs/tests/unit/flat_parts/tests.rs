@@ -862,7 +862,7 @@ fn an_interrupted_append_is_verified_without_listing_the_stream() {
 }
 
 fn published_sequence(prefix: &str, name: &str) -> Option<u64> {
-    published_name(prefix, name).map(|name| name.first)
+    published_name(prefix, name).map(|name| name.number)
 }
 
 #[test]
@@ -883,21 +883,10 @@ fn names_parse_back_to_their_sequence_and_refuse_other_shapes() {
         published_sequence(&prefix, "pre/raw/conn/items/part-123456789.parquet"),
         Some(123_456_789)
     );
-    // A compacted file of the earlier form is still a published name, so a replaced list retires it.
-    assert_eq!(
-        published_name(
-            &prefix,
-            "pre/raw/conn/items/dt=2026-11-19/part-00000003-00000040.parquet"
-        ),
-        Some(PublishedName {
-            day: Some("2026-11-19".into()),
-            first: 3,
-            last: 40,
-            extension: "parquet".into()
-        })
-    );
-    // The current compacted name is not one, and neither is a file with another writer's name.
+    // A compacted file is named by the compaction record, not by number, and neither is a file
+    // with another writer's name.
     for other in [
+        "pre/raw/conn/items/dt=2026-11-19/part-00000003-00000040.parquet",
         "pre/raw/conn/items/dt=2026-11-19/compacted-0123456789abcdef0123456789abcdef.parquet",
         "pre/raw/conn/items/dt=2026-11-19/backfill-part-00000001.parquet",
         "pre/raw/conn/items/part-3f9a2c1d-00000002.parquet",
@@ -1644,42 +1633,6 @@ mod compaction_tests {
     }
 
     #[test]
-    fn a_day_of_earlier_and_numbered_parts_compacts_into_one_file() {
-        let mut store = store();
-        legacy_list(
-            &mut store,
-            &["2026-07-13", "2026-07-24", "2026-07-13", "2026-07-24"],
-        );
-        let appended = vec![
-            stage(&mut store, "r2", 0, Some("2026-07-13")),
-            stage(&mut store, "r2", 1, Some("2026-07-25")),
-        ];
-        commit(&mut store, "r2", appended, false);
-        publish(&mut store).unwrap();
-        let done = compact(&mut store, "2026-07-20").unwrap();
-        assert_eq!(
-            done,
-            [DayCompaction {
-                day: "2026-07-13".into(),
-                name: compacted_object("2026-07-13", b"r1-0|r1-2|r2-0"),
-                merged: 3,
-                rows: 3,
-                deleted: 3,
-            }]
-        );
-        // The open-looking July 24 folder and the new July 25 folder are not compacted.
-        assert_eq!(
-            names(&store),
-            [
-                compacted("2026-07-13", b"r1-0|r1-2|r2-0"),
-                "conn/items/dt=2026-07-24/part-00000001.parquet".to_owned(),
-                "conn/items/dt=2026-07-24/part-00000003.parquet".to_owned(),
-                "conn/items/dt=2026-07-25/part-00000000.parquet".to_owned(),
-            ]
-        );
-    }
-
-    #[test]
     fn a_late_part_of_a_compacted_day_takes_a_number_never_used_before() {
         let mut store = store();
         two_parts(&mut store, "r1", "2026-11-18");
@@ -1732,49 +1685,6 @@ mod compaction_tests {
             "pipelines/conn/flat-parts-compaction/items.json"
         );
     }
-}
-
-/// Publishes `objects` of day-keyed parts as the earlier numbering named them: each object at its
-/// position `i` under `part-<i>` in its own day folder, with the record of the earlier numbering
-/// (`schema_version` 1). Returns the objects, in view order.
-fn legacy_list(store: &mut Store, days: &[&str]) -> Vec<ObjectRef> {
-    let objects: Vec<ObjectRef> = days
-        .iter()
-        .enumerate()
-        .map(|(part, day)| stage(store, "r1", part, Some(*day)))
-        .collect();
-    commit(store, "r1", objects.clone(), false);
-    for (position, day) in days.iter().enumerate() {
-        let name = format!("{PREFIX}/raw/{CONN}/items/dt={day}/part-{position:08}.parquet");
-        let bytes = format!("r1-{position}").into_bytes();
-        ObjectPort::put(store, &name, bytes, T).unwrap();
-    }
-    let generation = CommitControlPort::read(store, &pointer_path(CONN), T)
-        .unwrap()
-        .unwrap()
-        .generation;
-    let last = PublishedIdentity::from(objects.last().unwrap());
-    let record = json!({
-        "schema_version": 1,
-        "pipeline_id": CONN,
-        "stream": KEY,
-        "pointer_generation": generation,
-        "run_id": "r1",
-        "base": 0,
-        "count": objects.len(),
-        "verified": objects.len(),
-        "last": last,
-        "retire": false,
-    });
-    CommitControlPort::compare_and_swap(
-        store,
-        &state_path(CONN, "items"),
-        None,
-        serde_json::to_vec(&record).unwrap(),
-        T,
-    )
-    .unwrap();
-    objects
 }
 
 /// A publication cut short: the copy after the `after`-th copy from now fails, as a crash would.
@@ -1986,111 +1896,6 @@ fn a_replaced_list_cut_short_and_appended_to_is_finished_under_the_names_it_bega
     );
 }
 
-#[test]
-fn numbered_parts_and_the_earlier_sequence_coexist_and_a_part_continues_its_own_folder() {
-    let mut store = store();
-    legacy_list(
-        &mut store,
-        &["2026-07-13", "2026-07-24", "2026-07-13", "2026-07-24"],
-    );
-    // The record of the earlier numbering is adopted without moving a name.
-    assert_eq!(publish(&mut store), Ok(FlatPartsOutcome::AlreadyPublished));
-    assert_eq!(names(&store).len(), 4);
-    let appended = vec![
-        stage(&mut store, "r2", 0, Some("2026-07-13")),
-        stage(&mut store, "r2", 1, Some("2026-07-24")),
-        stage(&mut store, "r2", 2, Some("2026-07-25")),
-    ];
-    commit(&mut store, "r2", appended, false);
-    assert_eq!(
-        publish(&mut store),
-        Ok(FlatPartsOutcome::Published {
-            copied: 3,
-            reused: 0,
-            retired: 0
-        })
-    );
-    assert_eq!(
-        names(&store),
-        [
-            "conn/items/dt=2026-07-13/part-00000000.parquet",
-            "conn/items/dt=2026-07-13/part-00000002.parquet",
-            "conn/items/dt=2026-07-13/part-00000003.parquet",
-            "conn/items/dt=2026-07-24/part-00000001.parquet",
-            "conn/items/dt=2026-07-24/part-00000003.parquet",
-            "conn/items/dt=2026-07-24/part-00000004.parquet",
-            "conn/items/dt=2026-07-25/part-00000000.parquet"
-        ]
-    );
-    assert_eq!(
-        raw(&store)
-            .into_iter()
-            .find(|(name, _)| name.ends_with("dt=2026-07-24/part-00000004.parquet"))
-            .unwrap()
-            .1,
-        b"r2-1"
-    );
-    // The earlier names were never renamed.
-    assert_eq!(
-        raw(&store)
-            .into_iter()
-            .find(|(name, _)| name.ends_with("dt=2026-07-13/part-00000002.parquet"))
-            .unwrap()
-            .1,
-        b"r1-2"
-    );
-}
-
-#[test]
-fn a_replaced_list_after_the_earlier_numbering_takes_numbers_above_its_names_and_retires_them() {
-    let mut store = store();
-    legacy_list(
-        &mut store,
-        &["2026-07-13", "2026-07-24", "2026-07-13", "2026-07-24"],
-    );
-    publish(&mut store).unwrap();
-    let replacement = vec![
-        stage(&mut store, "r2", 0, Some("2026-07-13")),
-        stage(&mut store, "r2", 1, Some("2026-07-24")),
-    ];
-    commit(&mut store, "r2", replacement, true);
-    assert_eq!(
-        publish(&mut store),
-        Ok(FlatPartsOutcome::Published {
-            copied: 2,
-            reused: 0,
-            retired: 4
-        })
-    );
-    assert_eq!(
-        names(&store),
-        [
-            "conn/items/dt=2026-07-13/part-00000003.parquet",
-            "conn/items/dt=2026-07-24/part-00000004.parquet"
-        ]
-    );
-}
-
-#[test]
-fn a_stray_name_of_the_earlier_numbering_is_pruned_and_its_current_parts_stay() {
-    let mut store = store();
-    legacy_list(&mut store, &["2026-07-13", "2026-07-24"]);
-    ObjectPort::put(
-        &mut store,
-        &format!("{PREFIX}/raw/{CONN}/items/dt=2026-07-13/part-00000007.parquet"),
-        b"stray".to_vec(),
-        T,
-    )
-    .unwrap();
-    let streams = streams();
-    let mut data = GcsObjectStore::new(BUCKET.to_owned(), store.client().clone());
-    assert_eq!(
-        prune_flat_parts(&mut store, &mut data, target(&streams), &streams[0], T),
-        Ok(1)
-    );
-    assert_eq!(names(&store).len(), 2);
-}
-
 /// A data port whose listings fail as a stream past the listing bound does.
 struct Unlisted<'a> {
     inner: &'a mut Store,
@@ -2133,40 +1938,4 @@ impl PublishedObjectPort for Unlisted<'_> {
     ) -> Result<bool, CommitError> {
         self.inner.delete_published(name, generation, timeout)
     }
-}
-
-#[test]
-fn a_listing_past_its_bound_starts_every_folder_above_the_earlier_sequence() {
-    let mut store = store();
-    legacy_list(
-        &mut store,
-        &["2026-07-13", "2026-07-24", "2026-07-13", "2026-07-24"],
-    );
-    let appended = vec![
-        stage(&mut store, "r2", 0, Some("2026-07-13")),
-        stage(&mut store, "r2", 1, Some("2026-07-25")),
-    ];
-    commit(&mut store, "r2", appended, false);
-    let streams = streams();
-    let mut data = GcsObjectStore::new(BUCKET.to_owned(), store.client().clone());
-    let outcome = publish_flat_parts(
-        &mut store,
-        &mut Unlisted { inner: &mut data },
-        target(&streams),
-        T,
-    )
-    .unwrap();
-    assert_eq!(
-        outcome[0].outcome,
-        Ok(FlatPartsOutcome::Published {
-            copied: 2,
-            reused: 0,
-            retired: 0
-        })
-    );
-    // Every folder without a listed counter starts at the end of the earlier sequence (four).
-    let listed = names(&store);
-    assert!(listed.contains(&"conn/items/dt=2026-07-13/part-00000004.parquet".to_owned()));
-    assert!(listed.contains(&"conn/items/dt=2026-07-25/part-00000004.parquet".to_owned()));
-    assert_eq!(listed.len(), 6);
 }

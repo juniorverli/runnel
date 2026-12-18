@@ -124,8 +124,7 @@ reading the older objects.
 
 A part's number counts inside its folder, so a day's parts are `dt=D/part-00000000.parquet`,
 `part-00000001.parquet` and so on, whatever the other days hold. The publisher decides each number and
-records it before anything is copied. A listing decides a number only once per stream, when an earlier
-record is adopted (see "Earlier names" below).
+records it before anything is copied.
 
 - A new part takes the next number of its folder. A folder the stream has never used starts at 0, and
   two folders written by one commit both start at 0.
@@ -150,15 +149,9 @@ numbers instead of restarting at 0, so a late part of a compacted day takes the 
 reason is safety: a copy an earlier publisher left in flight can name only numbers below the counter, so
 it can never take the name of a current object. The numbers stay unique and readable; they do not restart.
 
-Earlier names: a record written by the earlier numbering (`schema_version` 1, where each part took the
-global sequence `base + position`) is adopted by the first publication after the upgrade, before anything
-is copied. Its names stay where they are, and nothing is renamed. When the list continues, its positions
-keep their sequence names and the new positions take per-folder numbers. Each folder's counter starts one
-above the highest number the folder holds: the larger of the highest name the stream lists in that folder
-and the highest sequence the list's own positions name there. When the list was replaced, the listing
-alone decides. A stream whose listing passes one million names starts every folder above the whole earlier
-sequence instead, so no earlier name is taken. An adopted record is never read for the earlier numbering
-again.
+A record written by the numbering before the per-folder one (`schema_version` 1, or a record that keeps
+`sequenced` or `fresh` positions) is not read: the publication of that stream stays pending
+(`runnel_flat_parts_publication_pending`) until the stream's `flat-parts` record is removed.
 
 Rolling back to the earlier build after this build has published a stream is not supported: the earlier
 build would number new parts from the global sequence, and the names this build wrote may already hold
@@ -452,10 +445,7 @@ Tests, all on in-memory stores:
   pointer untouched, a compaction cut after its write, a late file, an incomplete publication. For the
   per-folder numbering: a new part starts at 0 and the next one in its folder takes 1, two folders of
   one commit both start at 0, a replay of a cut publication (appended or replaced, with a commit after
-  it) names what an uncut one names, a record of the earlier numbering is adopted with its names kept
-  and new parts numbered above them, a replaced earlier list retires its names, a stray earlier name is
-  pruned, a listing past its bound starts every folder above the earlier sequence, and compaction merges
-  earlier and per-folder names of one day into one file.
+  it) names what an uncut one names.
 - `runnel-runtime` `tests/flat_parts_run.rs`: three runs through the real object run path (one
   committed with its publication skipped, one failed at the source, one committed and published).
 - `runnel-formats` `parquet_concat`: rows in order, same codec, deterministic bytes, schema
@@ -466,8 +456,7 @@ Tests, all on in-memory stores:
 
 The live runs below were made before the per-folder numbering. Their names are the earlier global
 sequence (`part-00000001` under a day, for instance). A stream publishes the per-folder numbers
-described under [Numbering within a folder](#numbering-within-a-folder) from this change on, and an
-earlier record is adopted without renaming anything.
+described under [Numbering within a folder](#numbering-within-a-folder).
 
 Live, 2026-11-20, a development project, one shared test bucket, prefix `raw-layout`, the PokeAPI
 example (1,351 records a run) with `write_mode: append`, `date_partitioning` falling back to the

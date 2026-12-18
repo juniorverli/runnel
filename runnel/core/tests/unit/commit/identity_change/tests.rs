@@ -15,7 +15,6 @@ fn identity(digest: &str, meaning: Option<Value>) -> CursorIdentity {
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: digest.into(),
         cursor_meaning: meaning,
-        accepts: None,
     }
 }
 
@@ -52,18 +51,6 @@ fn a_changed_value_format_alone_matches_and_is_told_apart_from_other_changes() {
         identity("two", Some(after)),
         "a format-only difference continues; the run checks the stored value reads"
     );
-}
-
-#[test]
-fn an_accepted_earlier_digest_matches_in_either_direction() {
-    let stored = identity("old", None);
-    let current = CursorIdentity {
-        accepts: Some("old".into()),
-        ..identity("new", Some(meaning("date", "%Y-%m-%d")))
-    };
-    assert_eq!(stored, current);
-    assert_eq!(current, stored);
-    assert_ne!(identity("other", None), current);
 }
 
 #[test]
@@ -193,14 +180,12 @@ fn a_warning_without_a_stored_meaning_says_it_cannot_name_the_part() {
 #[test]
 fn notes_are_taken_once() {
     let _ = take_changed();
-    let _ = take_migrated();
     let before = identity("one", Some(meaning("date", "%Y-%m-%d")));
     let after = CursorIdentity {
         manifest_sha256: "b".repeat(64),
         ..before.clone()
     };
     note_changed("items", &before, &after);
-    note_migrated("items");
     let changed = take_changed();
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0].cursor, "unchanged");
@@ -208,6 +193,4 @@ fn notes_are_taken_once() {
     assert_eq!(changed[0].previous_digest, "a".repeat(12));
     assert_eq!(changed[0].current_digest, "b".repeat(12));
     assert!(take_changed().is_empty());
-    assert_eq!(take_migrated(), ["items"]);
-    assert!(take_migrated().is_empty());
 }

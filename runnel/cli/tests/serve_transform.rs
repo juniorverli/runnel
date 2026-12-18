@@ -1,8 +1,7 @@
 #![cfg(all(unix, feature = "http", feature = "localfs"))]
-//! A serve project that hosts a raw pipeline and its derived pipeline, chained with `after`, as
-//! a user runs it: the real `runnel` and `runnel-transform` binaries, a fake API on loopback and local
-//! destinations, no cloud. The derived pipeline has a `transform` block, so each of its runs is a
-//! `runnel-transform run` child; it runs once after each raw run that committed new rows, never after an idle
+//! A serve project that hosts a raw pipeline and the transform stage written in it, chained with
+//! `after`, as a user runs it: the real `runnel` and `runnel-transform` binaries, a fake API on loopback and local
+//! destinations, no cloud. The stage entry runs `runnel-transform run --stage` as a child; it runs once after each raw run that committed new rows, never after an idle
 //! or a reused one. A failing derived child leaves the raw pipeline healthy, and SIGTERM reaches
 //! the child, which records its run cancelled. A fake `runnel-transform` shows the child's share of the
 //! process memory.
@@ -57,10 +56,6 @@ impl Workspace {
 
     fn raw(&self) -> PathBuf {
         self.0.join("raw-store")
-    }
-
-    fn derived(&self) -> PathBuf {
-        self.0.join("derived-store")
     }
 }
 
@@ -186,7 +181,7 @@ streams:
 
 const ITEM_SCHEMA: &str = "{type: object, properties: {id: {type: integer}, name: {type: string}, updated_at: {type: string}}}";
 
-/// The raw pipeline `raw-items` in its one-document form, in `raw/`.
+/// The raw pipeline `raw-items`, in `raw/`.
 fn raw_pipeline(workspace: &Workspace, api: &Api) {
     workspace.write(
         "../manifests/raw-source/manifest.yaml",
@@ -223,55 +218,30 @@ output:
     );
 }
 
-/// The derived pipeline `derived-items` in its one-document form, in `derived/`: a `runnel-view`
-/// source over `raw-items` and a transform block whose SQL is `sql`.
+/// The transform stage `derived-items`, whose SQL is `sql`, written in the raw pipeline it reads:
+/// a stage belongs in the Pipeline of its origin, so there is no second Pipeline file. It reads
+/// the committed view of `raw-items` and writes `derived-items--items_clean` beside it.
 fn derived_pipeline(workspace: &Workspace, sql: &str) {
-    workspace.write("derived/items_clean.sql", sql);
-    workspace.write(
-        "../manifests/origin/manifest.yaml",
-        &format!(
-            "api_version: runnel/v1\nkind: runnel-view\norigin:\n  pipeline_id: raw-items\n  path: {}\n  format: parquet\nstreams:\n  - name: items\n",
-            workspace.raw().display()
-        ),
-    );
-    workspace.write(
-        "derived/pipeline.yaml",
-        &format!(
-            "api_version: runnel/v1
-kind: pipeline
-id: derived-items
-source:
-  manifest: origin
-destination:
-  manifest: local
-  config:
-    path: {}
-    format: parquet
-streams:
-  - name: items
-    sync_mode: incremental
-transform:
-  outputs:
-    items_clean:
-      sql: items_clean.sql
-      primary_key: [id]
-output:
-  write_mode: append_deduped
-  schema:
-    type: object
-    properties:
-      value: {{type: integer}}
-  stream_schemas:
-    items_clean:
-      type: object
-      properties:
-        id: {{type: integer}}
-        name: {{type: string}}
-        updated_at: {{type: string}}
+    workspace.write("raw/items_clean.sql", sql);
+    let path = workspace.0.join("raw/pipeline.yaml");
+    let mut document = std::fs::read_to_string(&path).unwrap();
+    document.push_str(
+        "transform:
+  derived-items:
+    inputs: [{stream: items}]
+    outputs:
+      items_clean:
+        sql: items_clean.sql
+        primary_key: [id]
+        schema:
+          type: object
+          properties:
+            id: {type: integer}
+            name: {type: string}
+            updated_at: {type: string}
 ",
-            workspace.derived().display()
-        ),
     );
+    std::fs::write(&path, document).unwrap();
 }
 
 /// The serve project of the raw pipeline and the derived one after it.
@@ -279,7 +249,7 @@ fn project(workspace: &Workspace, limits: &str) -> PathBuf {
     workspace.write(
         "serve.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: serve\nlimits: {limits}\npipelines:\n  - pipeline: raw/pipeline.yaml\n  - pipeline: derived/pipeline.yaml\n    after: raw-items\n"
+            "api_version: runnel/v1\nkind: serve\nlimits: {limits}\npipelines:\n  - pipeline: raw/pipeline.yaml\n  - pipeline: raw/pipeline.yaml\n    stage: derived-items\n    after: raw-items\n"
         ),
     )
 }
@@ -622,7 +592,7 @@ fn the_derived_pipeline_runs_after_each_committed_raw_run_and_never_after_an_idl
     );
     // One row per key in derived, the newest version of each.
     let mut rows = view_rows(
-        &workspace.derived(),
+        &workspace.raw(),
         "derived-items--items_clean",
         "items_clean",
     );
@@ -765,8 +735,8 @@ fn sigterm_cancels_the_transform_child_which_holds_one_run_share_of_the_memory()
     let args = std::fs::read_to_string(workspace.0.join("fake/args")).unwrap();
     assert!(
         args.starts_with(&format!(
-            "run --pipeline {} --idempotency-key=after:{} --json",
-            workspace.0.join("derived/pipeline.yaml").display(),
+            "run --pipeline {} --stage derived-items --idempotency-key=after:{} --json",
+            workspace.0.join("raw/pipeline.yaml").display(),
             body["run_id"].as_str().unwrap()
         )),
         "{args}"

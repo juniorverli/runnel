@@ -26,11 +26,7 @@ fn native_contract_matches_resolution_and_rejects_metadata() {
             );
         }
     }
-    for (field, value) in [
-        ("column_profile", "runnel"),
-        ("column_profile", "legacy"),
-        ("record_layout", "legacy_raw"),
-    ] {
+    for (field, value) in [("column_profile", "runnel"), ("record_layout", "direct")] {
         let mut document = base.clone();
         document[field] = serde_json::json!(value);
         assert!(
@@ -48,7 +44,7 @@ fn native_contract_matches_resolution_and_rejects_metadata() {
 }
 
 #[test]
-fn empty_overwrite_default_preserves_the_legacy_commit_identity() {
+fn empty_overwrite_default_matches_an_explicit_false_commit_identity() {
     let mut document = serde_json::json!({
         "type": "duckdb",
         "path": "capability-test.duckdb",
@@ -66,9 +62,9 @@ fn empty_overwrite_default_preserves_the_legacy_commit_identity() {
 }
 
 #[test]
-fn a_repair_needs_the_append_write_mode() {
+fn a_repair_needs_an_append_write_mode() {
     let base = serde_json::json!({"type":"duckdb", "path":"repair-test.duckdb", "schema":{"type":"object"}});
-    for mode in ["overwrite", "append_deduped", "overwrite_deduped"] {
+    for mode in ["overwrite", "overwrite_deduped"] {
         let mut document = base.clone();
         document["write_mode"] = serde_json::json!(mode);
         let config = DestinationConfig::parse(&document).unwrap();
@@ -78,10 +74,12 @@ fn a_repair_needs_the_append_write_mode() {
             "{mode}"
         );
     }
-    let mut document = base;
-    document["write_mode"] = serde_json::json!("append");
-    let config = DestinationConfig::parse(&document).unwrap();
-    assert_eq!(config.repair_write_mode_supported(), Ok(()));
+    for mode in ["append", "append_deduped"] {
+        let mut document = base.clone();
+        document["write_mode"] = serde_json::json!(mode);
+        let config = DestinationConfig::parse(&document).unwrap();
+        assert_eq!(config.repair_write_mode_supported(), Ok(()), "{mode}");
+    }
 }
 
 #[test]
@@ -103,14 +101,14 @@ fn a_repair_checks_the_cursor_and_key_columns_of_the_table() {
     };
     for cursor in ["day", "seen_at"] {
         assert_eq!(
-            crate::apply::repair_columns_supported(&schema, RepairDedup::None, cursor, &[]),
+            crate::apply::repair_columns_supported(&schema, RepairDedup::Replace, cursor, &[]),
             Ok(()),
             "{cursor}"
         );
     }
     for cursor in ["id", "note", "absent"] {
         assert_eq!(
-            crate::apply::repair_columns_supported(&schema, RepairDedup::None, cursor, &[]),
+            crate::apply::repair_columns_supported(&schema, RepairDedup::Replace, cursor, &[]),
             Err("RNL-REPAIR-CURSOR-COLUMN-TYPE"),
             "{cursor}"
         );

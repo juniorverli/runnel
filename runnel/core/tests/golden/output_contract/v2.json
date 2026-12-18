@@ -75,9 +75,7 @@
     "_runnel_cdc_"
   ],
   "retired_columns": [
-    "_runnel_row_ordinal",
-    "payload_json",
-    "_runnel_meta"
+    "_runnel_row_ordinal"
   ],
   "version": 2,
   "version_metadata_key": "runnel.output_contract_version"

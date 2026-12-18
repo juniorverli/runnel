@@ -1,6 +1,6 @@
 # Repair state contract
 
-Status: implemented for `runnel repair` (experimental). The design and its
+Status: implemented for `runnel repair`. The design and its
 reasons are in [the repair design note](../architecture/repair-design-2026-12-05.md); the commands are in
 [Repair a stream's history](repair.md).
 
@@ -24,7 +24,7 @@ A repair keeps its state in two places and nowhere else.
 | The commit pointer, field `repair_id` of each `history` entry | The repair that committed that entry, if any. Archived entries keep it. | The commit of a repair window. |
 | `pipelines/<pipeline_id>/repair-yield.json` | A request from a live run that found a repair holding the lease. | A live run (`runnel run`, a `runnel serve` tick). Read by repair runs. |
 
-On a table destination (`duckdb`, `postgres`, `mysql`, `mssql`; experimental) the commit pointer is a row of the
+On a table destination (`duckdb`, `postgres`, `mysql`, `mssql`) the commit pointer is a row of the
 control table the destination already keeps for its cursor and its lease (`runnel_control_objects`, in the database
 file, the target schema or the database), and a window's rows are committed in the same transaction as the compare-and-swap of that row. Nothing
 else changes in this contract: the fields, the rules and the pointer version are the ones above. A table destination
@@ -73,15 +73,15 @@ every binary that runs, inspects or collects that pipeline must know version 11.
 | `stream` | string | The stream key exactly as the pointer stores it in `cursor_states` and `streams`: the JSON tuple of namespace and name, such as `[null,"items"]`. Commands print and take the label (`items`, or `namespace/items`). |
 | `from` | string | The first instant of the range, RFC 3339 in UTC with `Z`. Included. |
 | `to` | string | The instant the range ends before, RFC 3339 in UTC with `Z`. Excluded. |
-| `dedup` | string | `none`, `skip_existing` or `when_changed`. |
+| `dedup` | string | `replace`, `skip_existing` or `when_changed` for an `append` stream, or `merge` for an `append_deduped` stream (the command line takes no value for it). |
 | `cursor_identity` | object | The stream's cursor identity when the repair was created: `manifest_version`, `manifest_sha256`, `cursor_definition_sha256`, the same object as a cursor checkpoint's `identity`, with the optional `cursor_meaning` the digest was computed from. |
 | `output_identity` | object | The output identity the repair appends under: `schema` and `format`, the same object as a stream view's `identity`. |
-| `live_cursor_at_creation` | string | The value of `cursor_states[<stream>].value` that the first claim read, as stored. It bounds `to` and is kept for audit. |
+| `live_cursor_at_creation` | string | The value of `cursor_states[<stream>].value` that the first claim read, as stored. It bounds `to` and is kept for audit. A cursor kept for each partition is a map of values: the entry then holds the SHA-256 of the map's canonical JSON, 64 lowercase hex digits, so no partition's value is in the entry. |
 | `status` | string | `open` while windows remain, `complete` once every window of the range is committed. |
-| `done_through` | string | RFC 3339 in UTC. Every window that ends at or before this instant is committed. It equals `from` before the first window commits and `to` when the repair is complete. |
+| `done_through` | string | RFC 3339 in UTC. Every window that ends at or before this instant is committed. It equals `from` before the first window commits and `to` when the repair is complete. For a stream with partitions it is the same instant for every partition: a window is read through all of them and committed once. |
 | `windows_committed` | integer | Windows committed so far, in all runs. |
 | `last_step` | string | The `--step` of the latest run, an ISO 8601 duration such as `P1D`. Informational: the step is not part of the identity. |
-| `counts` | object | Totals over all runs: `rows_written`, `rows_skipped_existing`, `rows_skipped_unchanged`, `rows_outside_range`, `existing_rows_without_key`. Each a non-negative integer. |
+| `counts` | object | Totals over all runs: `rows_written`, `rows_skipped_existing`, `rows_skipped_unchanged`, `rows_outside_range`, `existing_rows_without_key`, and `rows_removed` (the rows of a replaced period that the source no longer returned; left out while zero). Each a non-negative integer. |
 | `runs` | integer | The runs this repair has claimed. The next run of the repair is `repair-<id>-<runs + 1>`. |
 | `created_at` | string | RFC 3339, when the first claim wrote the entry. |
 | `updated_at` | string | RFC 3339, the latest write of the entry. |
@@ -199,7 +199,7 @@ defines:
     "stream": { "type": "string", "minLength": 1, "maxLength": 512, "description": "No control character." },
     "from": { "type": "string", "format": "date-time" },
     "to": { "type": "string", "format": "date-time" },
-    "dedup": { "enum": ["none", "skip_existing", "when_changed"] },
+    "dedup": { "enum": ["replace", "skip_existing", "when_changed", "merge"] },
     "cursor_identity": {
       "type": "object",
       "additionalProperties": false,
@@ -232,7 +232,8 @@ defines:
         "rows_skipped_existing": { "type": "integer", "minimum": 0 },
         "rows_skipped_unchanged": { "type": "integer", "minimum": 0 },
         "rows_outside_range": { "type": "integer", "minimum": 0 },
-        "existing_rows_without_key": { "type": "integer", "minimum": 0 }
+        "existing_rows_without_key": { "type": "integer", "minimum": 0 },
+        "rows_removed": { "type": "integer", "minimum": 0 }
       }
     },
     "runs": { "type": "integer", "minimum": 1 },
@@ -296,29 +297,66 @@ No code path may break these rules. Each has a test in the design note's plan.
   are equal, so a repair never starts under a cursor nobody judged; the first claim records it in
   `live_cursor_at_creation`. Nothing else reads it: the windows are cut from `from`, `to`, `--step` and
   `done_through` alone. A stream with no committed cursor has no live position, and its repair is refused
-  (`RNL-REPAIR-NO-LIVE-CURSOR`).
+  (`RNL-REPAIR-NO-LIVE-CURSOR`). For a stream whose cursor is kept for each partition, a run also reads each
+  partition's own value, to read that partition only up to it, and never writes one.
 - **R3. Progress and rows commit together.** A window's objects join the stream's view in the same
   compare-and-swap that moves `done_through` past the window. There is no second write that could be lost
   between them.
-- **R4. A repair only appends.** A repair commit appends objects to the stream's view under the view's
-  identity, which must equal `output_identity`. It never replaces, removes or reorders an object of the view.
+- **R4. A repair only appends, except for a stream that merges by key and a repair that replaces its period.** A
+  repair commit appends objects to the stream's view under the view's identity, which must equal `output_identity`.
+  With `skip_existing` and `when_changed` it never replaces, removes or reorders an object of the view. A stream
+  whose `write_mode` is `append_deduped` is the first exception: a window's commit puts the merged view (the
+  committed rows merged with the window's by the stream's own rule) in place of the view's objects, as a normal run
+  of that stream does, under the same identity. A repair with `dedup: replace` on an object store is the second:
+  a window's commit adds the window's parts and the rewrites of the objects that held rows of other periods, and
+  removes from the view the objects that held rows of the period (R9 to R11). No field of the state changes.
 - **R5. One writer.** Only the holder of the lease writes `repairs`. A repair run holds the lease from its
   claim to its terminal record, like any run.
 - **R6. No overlap.** Two `open` entries of one stream never have overlapping ranges.
 - **R7. Monotonic progress.** `done_through` never goes back, and `complete` is final until the entry is
-  abandoned.
+  abandoned. A stream with partitions has no position of its own for each of them: a window is read through
+  every partition the live run would read for it and committed once, so `done_through` is the one position.
 - **R8. No configuration is changed.** No repair writes a Pipeline, and
   the window bounds never pass through `config`: they are given to the runner directly, so the stream's output
   identity is the live one.
+- **R9. Write, commit, then delete.** A window of a `replace` repair on an object store writes its parts and its
+  rewrites first. One compare-and-swap then adds them to the view, removes the superseded objects from it and moves
+  `done_through`. Only after that swap is published is a superseded object deleted. An object the view still holds
+  is never deleted.
+- **R10. The superseded record.** The objects a swap removes are written to the superseded record before the swap
+  (see below). A swap that never landed leaves objects in the record that the view still holds; the next settle
+  keeps them and drops them from the record.
+- **R11. A window that read no rows removes nothing.** A `replace` window whose source read succeeded with no rows
+  commits as a quiet window does: no object leaves the view.
+
+## The superseded record
+
+`pipelines/<pipeline id>/repair-superseded.json`, in the destination's control location beside the commit pointer,
+names the objects that the swap of a `replace` window removes from a stream's view and that have not been deleted
+yet. It lies outside the pointer because an entry of `repairs` is limited to 2048 bytes, and a window can supersede
+many objects. It exists only between a window's record and its delete; an empty record means nothing is pending.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `schema_version` | integer | `1`. |
+| `pipeline_id` | string | The pipeline. |
+| `repair_id` | string | The repair whose window superseded the objects. |
+| `stream` | string | The stream key as the pointer stores it. |
+| `objects` | array | Each object as the pointer stores an object reference: its path and generation. At most 20,000. |
+
+It is written with a compare-and-swap, and the objects of an earlier record stay in it, so nothing pending is
+forgotten. A run settles it at its start, and `repair abandon` settles it too: an object of the record that the
+stream's view does not hold is deleted at the generation the record names, and an object already gone is dropped.
+A record that cannot be read or does not match the pipeline fails the settle without deleting anything.
 
 ## How each command sees the state
 
 | Command | Reads | Writes |
 | --- | --- | --- |
 | `runnel repair plan` | The pointer (`repairs`, `cursor_states`, the stream's view and its segments). With `--count data`, the cursor column of the view's objects. | Nothing. |
-| `runnel repair run` | The pointer, `repair-yield.json`. | The claim (`active_run`, the entry, `runs`), one compare-and-swap per committed window, the terminal record. |
+| `runnel repair run` | The pointer, `repair-yield.json`, the superseded record, and for `replace` the objects of the view that hold rows of a window's period. | The claim (`active_run`, the entry, `runs`), one compare-and-swap per committed window, the terminal record; for `replace` also the superseded record, and the delete of the objects it names. |
 | `runnel repair list` | The pointer. | Nothing. |
-| `runnel repair abandon` | The pointer. | One compare-and-swap that removes the entry, on a pointer no run holds. It takes no lease: while any run holds the pipeline it is refused (`RNL-REPAIR-RUNNING` for the repair's own run, `pipeline_active` for another). |
+| `runnel repair abandon` | The pointer, and the superseded record. | One compare-and-swap that removes the entry, on a pointer no run holds. Before it: the delete of the objects the superseded record names that the view does not hold, and of the staged parts `repair-<id>-<n>` that no view holds (best effort). It takes no lease: while any run holds the pipeline it is refused (`RNL-REPAIR-RUNNING` for the repair's own run, `pipeline_active` for another). |
 | `runnel status --run-id repair-r7-2` | The run as for any run, with `repair_id`. | Nothing. |
 | `runnel state reset` | Unchanged. It clears the live cursor and may release the view identity; it leaves `repairs` as they are. The next repair run then refuses with `RNL-REPAIR-NO-LIVE-CURSOR` or `RNL-REPAIR-IDENTITY-MISMATCH`, and the operator abandons the repair. | Unchanged. |
 | `runnel run` | It sees `active_run.repair_id` when its claim finds a repair holding the lease. | `repair-yield.json` in that case only. Never `repairs`. |

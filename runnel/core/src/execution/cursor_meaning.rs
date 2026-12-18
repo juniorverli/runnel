@@ -172,9 +172,8 @@ impl ExecutionPlan {
     /// continues from (possibly with the identity of the current cursor), or `None` when the
     /// stream starts again from its configured start. A changed cursor never stops the stream:
     ///
-    /// - the meaning is the same (or a state written in the form of 0.1.5 and earlier, accepted
-    ///   once): the run continues, and an edit of the definition that left the cursor alone is
-    ///   noted, so the run's output says what changed;
+    /// - the meaning is the same: the run continues, and an edit of the definition that left the
+    ///   cursor alone is noted, so the run's output says what changed;
     /// - the meaning changed and the stored value reads under the current cursor: the run
     ///   continues from it and says which part changed;
     /// - the meaning changed and the stored value does not read (or the kind of the cursor
@@ -202,10 +201,6 @@ impl ExecutionPlan {
                 {
                     identity_change::note_changed(stream_key, &stored, current);
                 }
-                return Ok(Some(checkpoint));
-            }
-            if current.accepts.as_deref() == Some(stored.cursor_definition_sha256.as_str()) {
-                identity_change::note_migrated(stream_key);
                 return Ok(Some(checkpoint));
             }
             // The meaning is the same and the digests differ: the label of the source changed.

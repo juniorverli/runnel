@@ -186,24 +186,13 @@ impl ExecutionPlan {
             }
             match self.selected_modes[position] {
                 SyncMode::FullRefresh => {
-                    crate::commit::preflight_with_scope_tuning(
+                    crate::commit::preflight_full_refresh(
                         store,
                         pipeline_id,
+                        stream_key,
                         identity,
-                        self.scope_tuning_predecessors
-                            .get(&index)
-                            .map_or(&[][..], Vec::as_slice),
+                        mode,
                         timeout,
-                        |store, identity| {
-                            crate::commit::preflight_full_refresh(
-                                store,
-                                pipeline_id,
-                                stream_key,
-                                identity,
-                                mode,
-                                timeout,
-                            )
-                        },
                     )?;
                     result.push((
                         index,
@@ -224,24 +213,13 @@ impl ExecutionPlan {
                     let cursor_identity = self
                         .cursor_identity_of(index)
                         .ok_or(crate::commit::CommitError::CursorIdentityMismatch)?;
-                    let preflight = crate::commit::preflight_with_scope_tuning(
+                    let preflight = crate::commit::preflight_incremental(
                         store,
                         pipeline_id,
+                        stream_key,
                         identity,
-                        self.scope_tuning_predecessors
-                            .get(&index)
-                            .map_or(&[][..], Vec::as_slice),
+                        cursor_identity,
                         timeout,
-                        |store, identity| {
-                            crate::commit::preflight_incremental(
-                                store,
-                                pipeline_id,
-                                stream_key,
-                                identity,
-                                cursor_identity,
-                                timeout,
-                            )
-                        },
                     )?;
                     // A changed cursor never stops the stream: the stored checkpoint is continued
                     // from when it reads under the current cursor, and dropped (the stream starts

@@ -153,7 +153,7 @@ impl Sink {
             // extracted last, so its staging table keeps the position of each row.
             let ordinal = plan
                 .repair()
-                .is_some_and(|repair| repair.dedup != runnel_core::commit::RepairDedup::None);
+                .is_some_and(|repair| repair.dedup.compares_keys());
             db.lock().map_err(|_| STORAGE)?.text(
                 &sql::create_with_ordinal(&stage, &columns, keyed, true, ordinal, ""),
                 IO,
@@ -198,7 +198,7 @@ impl Sink {
             window_checkpoints: false,
             require_keys: plan
                 .repair()
-                .is_some_and(|repair| repair.dedup != runnel_core::commit::RepairDedup::None),
+                .is_some_and(|repair| repair.dedup.compares_keys()),
         })
     }
 
@@ -264,7 +264,7 @@ impl Sink {
             stream.stage.clone(),
             stream.descriptor.source_mode,
         );
-        let keys = if window.dedup == RepairDedup::None {
+        let keys = if window.dedup == RepairDedup::Replace {
             Vec::new()
         } else {
             self.repair_key_columns(stream)?
@@ -296,7 +296,18 @@ impl Sink {
             counts.rows_written = 0;
             if staged > 0 {
                 let inserted = match window.dedup {
-                    RepairDedup::None => {
+                    // An `append_deduped` stream's stage carries the key and the rank a live run's
+                    // does: the same statement merges the window, so the row with the greatest
+                    // cursor value stays and a tie goes to the row extracted last. Rows of keys
+                    // the window does not hold stay as they are.
+                    RepairDedup::Replace | RepairDedup::Merge if self.keyed => {
+                        db.text(
+                            &sql::move_rows(&stage, &target, &self.columns, true, true),
+                            REPAIR_STATEMENT,
+                        )?;
+                        staged
+                    }
+                    RepairDedup::Replace | RepairDedup::Merge => {
                         let cursor = cursor.as_deref().ok_or(CommitError::InvalidPreparedOutput)?;
                         let kind = cursor_kind.ok_or(CommitError::InvalidPreparedOutput)?;
                         db.text(
@@ -324,7 +335,7 @@ impl Sink {
                 counts.rows_written = inserted;
                 let kept_out = staged.saturating_sub(inserted);
                 match window.dedup {
-                    RepairDedup::None => {}
+                    RepairDedup::Replace | RepairDedup::Merge => {}
                     RepairDedup::SkipExisting => counts.rows_skipped_existing += kept_out,
                     RepairDedup::WhenChanged => counts.rows_skipped_unchanged += kept_out,
                 }
@@ -489,6 +500,12 @@ impl Sink {
         let existing: BTreeMap<_, _> = existing.into_iter().collect();
         for column in &self.columns {
             match existing.get(&column.name) {
+                // A table without a column of the output contract was not made by this build:
+                // it is refused, never given the column.
+                None if is_contract_column(&column.name) => {
+                    refusal::note("schema_type_conflict");
+                    return Err(CommitError::InvalidPreparedOutput);
+                }
                 None => {
                     db.text(
                         &format!(
@@ -501,9 +518,6 @@ impl Sink {
                     )?;
                 }
                 Some(kind) if kind.as_str() == column.kind.sql().as_ref() => {}
-                // A table an earlier build made holds the payload as `json`. It keeps that type,
-                // and the staged text converts on the way in.
-                Some(kind) if column.name == sql::PAYLOAD && kind.as_str() == "json" => {}
                 // A widening the policy approved: the column takes the wider type, and the rows
                 // already in it are converted by the server. A pair that is not a lossless
                 // widening of the existing column type is a conflict like any other.
@@ -827,4 +841,12 @@ impl DestinationRecordSink for Sink {
     ) -> std::result::Result<Self, ExecutionError> {
         Ok(self)
     }
+}
+
+/// Whether `name` is the payload or a control column of the output contract.
+fn is_contract_column(name: &str) -> bool {
+    name == sql::PAYLOAD
+        || runnel_core::output_contract::CONTROL_COLUMNS
+            .iter()
+            .any(|column| column.name == name)
 }

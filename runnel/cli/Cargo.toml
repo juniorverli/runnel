@@ -26,6 +26,9 @@ aws-secrets = ["runnel-runtime/aws-secrets"]
 cloud-control = ["dep:runnel-gcs", "dep:runnel-gcs-client", "runnel-destinations/cloud-control"]
 # The cloud secret and control backend: both of the above.
 gcp = ["cloud-control", "secrets"]
+# Test builds only: the crash points of `runnel-core` (`runnel-core/crash-points`) that the emulator
+# proofs of `runnel repair` use. Never part of a shipped build.
+crash-points = ["runnel-core/crash-points"]
 # Cloud-free when used with --no-default-features.
 local = ["http", "duckdb", "localfs"]
 # Declarative HTTP API sources.
@@ -222,7 +225,7 @@ path = "tests/duckdb_pokeapi.rs"
 name = "egress_refusal"
 path = "tests/egress_refusal.rs"
 
-# standalone: dev/scripts/test-{gcs,s3,azure}-emulator.sh run it with `--test emulator_repair`, and it reads environment variables
+# standalone: dev/scripts/test-{gcs,s3,azure}-emulator.sh and the `repair-emulators` job of .github/workflows/gate.yml run it with `--test emulator_repair`, and it reads environment variables
 [[test]]
 name = "emulator_repair"
 path = "tests/emulator_repair.rs"
@@ -342,7 +345,7 @@ path = "tests/streaming_source_run.rs"
 name = "streaming_webhook_run"
 path = "tests/streaming_webhook_run.rs"
 
-# standalone: it reads environment variables (service-backed, ignored by default)
+# standalone: the `postgres`, `mysql` and `mssql` jobs of .github/workflows/gate.yml run its server cells with `--test table_repair`, and it reads environment variables (service-backed, ignored by default)
 [[test]]
 name = "table_repair"
 path = "tests/table_repair.rs"

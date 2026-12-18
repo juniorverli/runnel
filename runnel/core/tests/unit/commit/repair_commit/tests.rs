@@ -2,6 +2,7 @@
 //! single swap, the live cursor left alone (R1), the crash cases with exact multiplicities, and
 //! abandon.
 use super::*;
+use crate::commit::ObjectRef;
 use crate::commit::tests::*;
 use crate::commit::{
     CommitControlPort, REPAIR_YIELD_SCHEMA_VERSION, TerminalStatus, YieldRequest,
@@ -86,11 +87,10 @@ impl World {
     fn target(&self) -> RepairClaimTarget<'_> {
         RepairClaimTarget {
             key: &self.key,
-            replaces: None,
             stream: KEY,
             from: self.from,
             to: self.to,
-            dedup: RepairDedup::None,
+            dedup: RepairDedup::Replace,
             cursor_identity: &self.cursor_identity,
             output_identity: &self.output_identity,
             live_cursor: LIVE_CURSOR,
@@ -313,56 +313,6 @@ fn the_next_run_continues_the_entry_at_its_last_boundary() {
 }
 
 #[test]
-fn a_claim_of_a_repair_written_by_0_1_5_continues_its_entry_and_rewrites_the_key() {
-    let mut store = seeded();
-    let world = World::new();
-    let (run, fence, id, _) = claimed(&world, &mut store);
-    commit(
-        &mut store,
-        window(&run, 1, 2),
-        &progress(&id, day(1), 1, 2),
-        fence,
-    )
-    .unwrap();
-    end_run(&mut store, &run, fence);
-    // The entry holds the key 0.1.5 computed; the resolution computes the new one.
-    let old_key = "a".repeat(64);
-    let mut stored = pointer(&store);
-    stored
-        .repairs
-        .as_mut()
-        .unwrap()
-        .entries
-        .get_mut("r1")
-        .unwrap()
-        .key = old_key.clone();
-    store.objects.get_mut(POINTER).unwrap().bytes = serde_json::to_vec(&stored).unwrap();
-    let mut request = world.request();
-    request.target.replaces = Some(&old_key);
-    let RepairClaim::Claimed {
-        repair_id,
-        done_through,
-        created,
-        ..
-    } = claim_repair_run(&mut store, &request).unwrap()
-    else {
-        panic!("claimed")
-    };
-    assert_eq!(
-        (repair_id.as_str(), done_through, created),
-        ("r1", day(1), false)
-    );
-    let continued = pointer(&store).repairs.unwrap();
-    assert_eq!(
-        continued.entries.len(),
-        1,
-        "no second entry for the same repair"
-    );
-    let entry = &continued.entries["r1"];
-    assert_eq!((entry.key.as_str(), entry.runs), (world.key.as_str(), 2));
-}
-
-#[test]
 fn a_complete_repair_is_answered_without_a_claim_or_a_write() {
     let mut store = seeded();
     let world = World::new();
@@ -448,7 +398,7 @@ fn entry_at(world: &World, id: &str, key: &str) -> RepairEntry {
         stream: KEY.into(),
         from: world.from,
         to: world.to,
-        dedup: RepairDedup::None,
+        dedup: RepairDedup::Replace,
         cursor_identity: world.cursor_identity.clone(),
         output_identity: world.output_identity.clone(),
         live_cursor_at_creation: LIVE_CURSOR.into(),
@@ -577,6 +527,18 @@ fn the_last_window_completes_the_entry_in_its_own_swap() {
     assert!(ended.active_run.is_none());
     assert_eq!(entry(&ended, "r1"), done);
     assert_eq!(view_windows(&ended), [3]);
+}
+
+#[test]
+fn the_live_cursor_a_claim_records_is_a_text_as_it_is_and_a_map_as_its_digest() {
+    use serde_json::json;
+    assert_eq!(live_cursor_text(&json!("2026-05-01")), "2026-05-01");
+    let one = live_cursor_text(&json!({"x": "2026-05-01", "y": "2026-04-01"}));
+    let same = live_cursor_text(&json!({"y": "2026-04-01", "x": "2026-05-01"}));
+    let moved = live_cursor_text(&json!({"x": "2026-05-02", "y": "2026-04-01"}));
+    assert_eq!(one.len(), 64);
+    assert_eq!(one, same, "the order of the keys is not the cursor's");
+    assert_ne!(one, moved, "a partition that moved is a cursor that moved");
 }
 
 #[test]
@@ -1312,4 +1274,341 @@ fn the_wait_ends_when_the_request_is_satisfied_at_its_deadline_or_when_cancelled
     assert_eq!(run(&mut store, None), (false, 5));
     // A cancelled chain stops waiting at once.
     assert_eq!(run(&mut store, Some(1)), (false, 1));
+}
+
+use crate::commit::{
+    OrphanParts, SettledSuperseded, SupersededRecord, commit_repair_replacement,
+    repair_superseded_path, settle_superseded, write_superseded,
+};
+
+/// The window of day `n` as a replacement: the view becomes `kept` followed by the window's parts.
+fn replace_commit(
+    store: &mut MemoryStore,
+    prepared: PreparedStream,
+    kept: &[ObjectRef],
+    progress: &RepairProgress,
+    fence: u64,
+) -> Result<Option<u64>, CommitError> {
+    commit_repair_replacement(
+        store,
+        prepared,
+        kept,
+        progress,
+        "repair-owner",
+        fence,
+        &now,
+        &unbounded,
+        TIMEOUT,
+    )
+}
+
+/// A repair whose first window was committed as an append, so the view holds the live part and the
+/// window's part 1. Both exist in the store, as written objects do, and the store collects objects.
+fn repaired_once() -> (MemoryStore, String, u64, String, ObjectRef, ObjectRef) {
+    let mut store = seeded();
+    store.collects = true;
+    let world = World::new();
+    let (run, fence, id, _) = claimed(&world, &mut store);
+    commit(
+        &mut store,
+        window(&run, 1, 2),
+        &progress(&id, day(1), 1, 2),
+        fence,
+    )
+    .unwrap();
+    let view = pointer(&store);
+    let (live, first) = (
+        view.streams[KEY].objects[0].clone(),
+        view.streams[KEY].objects[1].clone(),
+    );
+    for object in [&live, &first] {
+        store.objects.insert(
+            object.path.clone(),
+            VersionedObject {
+                bytes: vec![1],
+                generation: object.generation,
+            },
+        );
+    }
+    (store, run, fence, id, live, first)
+}
+
+#[test]
+fn a_replacement_swaps_the_view_in_one_commit_and_deletes_nothing() {
+    let (mut store, run, fence, id, live, first) = repaired_once();
+    let before = pointer(&store);
+    // Window 2 supersedes part 1 and keeps the live part: the view is the kept part and the new one.
+    // The progress adds one window, so the entry holds two.
+    let generation = replace_commit(
+        &mut store,
+        window(&run, 2, 3),
+        std::slice::from_ref(&live),
+        &progress(&id, day(2), 1, 3),
+        fence,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(store.objects[POINTER].generation, generation);
+    let after = pointer(&store);
+    let paths = after.streams[KEY]
+        .objects
+        .iter()
+        .map(|object| object.path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(paths.len(), 2);
+    assert_eq!(paths[0], live.path);
+    assert!(paths[1].ends_with("part-00002.avro"), "{paths:?}");
+    assert!(!paths.contains(&first.path.as_str()));
+    // R1: the live cursor is what it was; the entry moved with the swap.
+    assert_eq!(cursor_bytes(&after), cursor_bytes(&before));
+    assert_eq!(entry(&after, "r1").windows_committed, 2);
+    // The swap deletes nothing: the superseded part is still in the store.
+    assert!(store.deleted.is_empty());
+    assert!(store.objects.contains_key(&first.path));
+}
+
+#[test]
+fn a_replacement_refuses_a_kept_object_that_is_no_staged_part_of_the_pipeline() {
+    let (mut store, run, fence, id, _, _) = repaired_once();
+    let before = store.objects[POINTER].clone();
+    let stranger = object("elsewhere/part-00000.avro", 9);
+    assert!(
+        replace_commit(
+            &mut store,
+            window(&run, 2, 3),
+            &[stranger],
+            &progress(&id, day(2), 2, 5),
+            fence,
+        )
+        .is_err()
+    );
+    assert_eq!(
+        store.objects[POINTER], before,
+        "a refused swap writes nothing"
+    );
+}
+
+#[test]
+fn the_record_names_what_the_swap_removes_and_the_settle_deletes_only_what_left_the_view() {
+    let (mut store, run, fence, id, live, first) = repaired_once();
+    // The record names part 1, which the swap removes, and the live part, which it keeps.
+    write_superseded(
+        &mut store,
+        "conn",
+        &id,
+        KEY,
+        &[first.clone(), live.clone()],
+        TIMEOUT,
+    )
+    .unwrap();
+    replace_commit(
+        &mut store,
+        window(&run, 2, 3),
+        std::slice::from_ref(&live),
+        &progress(&id, day(2), 2, 5),
+        fence,
+    )
+    .unwrap();
+    let settled = settle_superseded(&mut store, "conn", TIMEOUT).unwrap();
+    assert_eq!(
+        settled,
+        SettledSuperseded {
+            deleted: 1,
+            already_gone: 0,
+            still_in_view: 1
+        }
+    );
+    assert_eq!(store.deleted, std::slice::from_ref(&first.path));
+    assert!(store.objects.contains_key(&live.path));
+    let record: SupersededRecord =
+        serde_json::from_slice(&store.objects[&repair_superseded_path("conn")].bytes).unwrap();
+    assert!(record.objects.is_empty(), "the record is emptied");
+    // A second settle finds nothing to do.
+    assert_eq!(
+        settle_superseded(&mut store, "conn", TIMEOUT).unwrap(),
+        SettledSuperseded::default()
+    );
+}
+
+#[test]
+fn a_swap_that_never_landed_loses_nothing() {
+    let (mut store, _, _, id, live, first) = repaired_once();
+    // The record was written and the process died before the swap: both parts are in the view.
+    write_superseded(
+        &mut store,
+        "conn",
+        &id,
+        KEY,
+        &[first.clone(), live.clone()],
+        TIMEOUT,
+    )
+    .unwrap();
+    let settled = settle_superseded(&mut store, "conn", TIMEOUT).unwrap();
+    assert_eq!((settled.deleted, settled.still_in_view), (0, 2));
+    assert!(store.deleted.is_empty());
+    assert!(store.objects.contains_key(&first.path));
+}
+
+#[test]
+fn a_delete_that_fails_leaves_the_record_for_the_next_settle() {
+    let (mut store, run, fence, id, live, first) = repaired_once();
+    write_superseded(
+        &mut store,
+        "conn",
+        &id,
+        KEY,
+        std::slice::from_ref(&first),
+        TIMEOUT,
+    )
+    .unwrap();
+    replace_commit(
+        &mut store,
+        window(&run, 2, 3),
+        std::slice::from_ref(&live),
+        &progress(&id, day(2), 2, 5),
+        fence,
+    )
+    .unwrap();
+    store.fail_delete_of.insert(first.path.clone());
+    assert_eq!(
+        settle_superseded(&mut store, "conn", TIMEOUT),
+        Err(CommitError::StoreFailure)
+    );
+    let record: SupersededRecord =
+        serde_json::from_slice(&store.objects[&repair_superseded_path("conn")].bytes).unwrap();
+    assert_eq!(
+        record.objects,
+        std::slice::from_ref(&first),
+        "the record keeps it"
+    );
+    assert!(store.objects.contains_key(&first.path));
+    // The store answers again: the next settle deletes it and empties the record.
+    store.fail_delete_of.clear();
+    assert_eq!(
+        settle_superseded(&mut store, "conn", TIMEOUT)
+            .unwrap()
+            .deleted,
+        1
+    );
+    assert!(!store.objects.contains_key(&first.path));
+}
+
+#[test]
+fn a_record_that_a_second_window_adds_to_keeps_what_the_first_left() {
+    let (mut store, _, _, id, live, first) = repaired_once();
+    write_superseded(
+        &mut store,
+        "conn",
+        &id,
+        KEY,
+        std::slice::from_ref(&first),
+        TIMEOUT,
+    )
+    .unwrap();
+    write_superseded(
+        &mut store,
+        "conn",
+        &id,
+        KEY,
+        std::slice::from_ref(&live),
+        TIMEOUT,
+    )
+    .unwrap();
+    let record: SupersededRecord =
+        serde_json::from_slice(&store.objects[&repair_superseded_path("conn")].bytes).unwrap();
+    let paths = record
+        .objects
+        .iter()
+        .map(|object| object.path.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(paths.len(), 2);
+    assert!(paths.contains(&first.path.as_str()) && paths.contains(&live.path.as_str()));
+}
+
+#[test]
+fn abandon_deletes_the_objects_a_crashed_window_superseded() {
+    let (mut store, run, fence, id, live, first) = repaired_once();
+    write_superseded(
+        &mut store,
+        "conn",
+        &id,
+        KEY,
+        std::slice::from_ref(&first),
+        TIMEOUT,
+    )
+    .unwrap();
+    replace_commit(
+        &mut store,
+        window(&run, 2, 3),
+        std::slice::from_ref(&live),
+        &progress(&id, day(2), 2, 5),
+        fence,
+    )
+    .unwrap();
+    // The process died before the delete: its run ended and the repair is open.
+    end_run(&mut store, &run, fence);
+    abandon_repair(&mut store, "conn", &id, TIMEOUT).unwrap();
+    assert_eq!(store.deleted, std::slice::from_ref(&first.path));
+    let record: SupersededRecord =
+        serde_json::from_slice(&store.objects[&repair_superseded_path("conn")].bytes).unwrap();
+    assert!(record.objects.is_empty());
+    // The committed view keeps what the replacement put in it.
+    assert_eq!(pointer(&store).streams[KEY].objects.len(), 2);
+}
+
+/// An unfinished window's part, staged under the repair's run and in no view.
+fn orphan_part(store: &mut MemoryStore, run: &str, n: u32) -> String {
+    let path = format!("staging/conn/{run}/attempt/stream-00000/part-{n:05}.avro");
+    store.objects.insert(
+        path.clone(),
+        VersionedObject {
+            bytes: vec![1],
+            generation: 40 + u64::from(n),
+        },
+    );
+    path
+}
+
+#[test]
+fn abandon_deletes_the_parts_of_windows_that_never_committed_and_no_other() {
+    let (mut store, run, fence, _, live, first) = repaired_once();
+    let orphan = orphan_part(&mut store, &run, 9);
+    // The staged part of another repair's run and a live attempt's: not this repair's.
+    let other = orphan_part(&mut store, "repair-r2-1", 3);
+    let live_orphan = orphan_part(&mut store, "live", 4);
+    end_run(&mut store, &run, fence);
+    let abandoned = abandon_repair_cleaning(&mut store, "conn", "r1", TIMEOUT).unwrap();
+    assert_eq!(
+        abandoned.orphans,
+        OrphanParts {
+            deleted: 1,
+            failed: 0
+        }
+    );
+    assert_eq!(abandoned.superseded, SettledSuperseded::default());
+    assert_eq!(store.deleted, std::slice::from_ref(&orphan));
+    assert!(!store.objects.contains_key(&orphan));
+    // The committed parts, and the parts of other runs, stay.
+    for kept in [&live.path, &first.path, &other, &live_orphan] {
+        assert!(store.objects.contains_key(kept), "{kept}");
+    }
+    assert!(pointer(&store).repairs.unwrap().entries.is_empty());
+}
+
+#[test]
+fn a_cleanup_that_cannot_list_does_not_stop_the_abandon() {
+    let (mut store, run, fence, _, _, _) = repaired_once();
+    let orphan = orphan_part(&mut store, &run, 9);
+    end_run(&mut store, &run, fence);
+    store.fail_listing = true;
+    let abandoned = abandon_repair_cleaning(&mut store, "conn", "r1", TIMEOUT).unwrap();
+    assert_eq!(
+        abandoned.orphans,
+        OrphanParts {
+            deleted: 0,
+            failed: 1
+        }
+    );
+    assert!(store.objects.contains_key(&orphan), "nothing was deleted");
+    assert!(pointer(&store).repairs.unwrap().entries.is_empty());
 }

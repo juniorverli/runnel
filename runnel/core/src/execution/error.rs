@@ -202,7 +202,7 @@ impl FailureKind {
 }
 
 /// Where a run's execution failed, and of what kind. Persisted with the failed terminal outcome
-/// (absent in legacy outcomes), so an operator sees the failing step without the run's logs.
+/// (absent when not recorded), so an operator sees the failing step without the run's logs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionFailure {
@@ -220,7 +220,7 @@ pub struct SourceHttpDiagnostic {
     pub action: SourceHttpAction,
     pub attempts: u32,
     pub retry_exhausted: bool,
-    /// Absent on plain HTTP failures and legacy records. Keeps the local/auth error
+    /// Absent on plain HTTP failures. Keeps the local/auth error
     /// reason alongside the response that preceded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<SourceHttpStopReason>,
@@ -566,6 +566,11 @@ pub enum ExecutionError {
     RepairDedupMemory(String),
     /// The committed rows of a folder could not be read for a repair's deduplication.
     RepairDedupRead,
+    /// The objects a replacing repair's window supersedes do not fit the run's memory budget to
+    /// be rewritten. Carries the stream label.
+    RepairReplaceMemory(String),
+    /// The objects a replacing repair's window supersedes could not be read.
+    RepairReplaceRead,
     /// A `RequestPath` next-page URL left the stream's base URL origin, or
     /// carried userinfo or a fragment.
     NextPageUrlRejected,
@@ -596,7 +601,7 @@ pub enum ExecutionError {
     /// (for example, not an unencrypted PKCS#1 or PKCS#8 PEM private key),
     /// or the signed token is not sendable.
     JwtSigning,
-    /// A session login (or legacy session validation) endpoint could not be
+    /// A session login endpoint could not be
     /// reached or answered with a non-2xx status.
     SessionLoginEndpoint,
     /// The session login response was not JSON, or its session token was not
@@ -742,6 +747,8 @@ impl ExecutionError {
             Self::RepairCursorMissing => "RNL-REPAIR-CURSOR-MISSING",
             Self::RepairDedupMemory(_) => "RNL-REPAIR-DEDUP-MEMORY",
             Self::RepairDedupRead => "RNL-REPAIR-DEDUP-READ",
+            Self::RepairReplaceMemory(_) => "RNL-REPAIR-REPLACE-MEMORY",
+            Self::RepairReplaceRead => "RNL-REPAIR-REPLACE-READ",
             Self::Unsupported => "RNL-EXECUTION-UNSUPPORTED",
             Self::Template => "RNL-EXECUTION-TEMPLATE",
             Self::TemplateUnsupported => "RNL-EXECUTION-TEMPLATE-UNSUPPORTED",
@@ -883,7 +890,17 @@ impl std::fmt::Display for ExecutionError {
             ),
             Self::RepairDedupMemory(folder) => write!(
                 f,
-                "{}: the keys of {folder} do not fit the run's memory budget. Nothing of the window was committed. Raise --memory-limit-bytes, or repair that range with --dedup none on purpose; a repair never switches to none by itself.",
+                "{}: the keys of {folder} do not fit the run's memory budget. Nothing of the window was committed. Raise --memory-limit-bytes, or repair that range with --dedup replace, which keeps no keys in memory.",
+                self.code()
+            ),
+            Self::RepairReplaceMemory(stream) => write!(
+                f,
+                "{}: the objects of {stream} that hold rows of the window do not fit the run's memory budget to be rewritten without them. Nothing of the window was committed and nothing was deleted. Raise --memory-limit-bytes and run the repair again.",
+                self.code()
+            ),
+            Self::RepairReplaceRead => write!(
+                f,
+                "{}: the objects that hold rows of the window could not be read, so the window was not replaced and nothing of it was committed or deleted. Run the repair again.",
                 self.code()
             ),
             Self::RepairDedupRead => write!(

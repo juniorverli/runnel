@@ -7,7 +7,7 @@
         feature = "mssql"
     )
 ))]
-//! End-to-end `runnel repair` (experimental) on the table destinations, through the real `runnel`
+//! End-to-end `runnel repair` on the table destinations, through the real `runnel`
 //! binary and a loopback source whose rows the test changes between runs.
 //!
 //! DuckDB runs against a file, always. PostgreSQL, MySQL and SQL Server run against the disposable
@@ -21,7 +21,7 @@
 //! Every backend runs the same scenario:
 //! 1. A live run seeds six days of two rows each and sets the live cursor.
 //! 2. `repair plan --count metadata` counts the rows per day in the table, with no request.
-//! 3. A repair of the middle day with `--dedup none` replaces that day only: a row the source no
+//! 3. A repair of the middle day with `--dedup replace` replaces that day only: a row the source no
 //!    longer has goes, a changed row changes, a new row arrives, and the other days stay.
 //! 4. The same repair again changes nothing.
 //! 5. A repair whose second window fails at the source keeps the first window; running it again
@@ -41,6 +41,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tiny_http::{Header, Response, Server};
+
+#[cfg(feature = "otel-otlp")]
+#[allow(dead_code)]
+#[path = "../../../dev/test-fixtures/src/otlp.rs"]
+mod otlp;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 
@@ -129,6 +134,13 @@ struct SourceState {
     /// The first request whose start bound is this day waits at the gate.
     pause_on_start: Mutex<Option<(String, Arc<Gate>)>>,
     requests: AtomicUsize,
+    /// The start bound of every request, in the order the source received them.
+    starts: Mutex<Vec<String>>,
+    /// When `true`, the source serves two partitions through the `region` parameter: `a` holds the
+    /// rows of even ids and `b` those of odd ids.
+    partitioned: AtomicBool,
+    /// A request of this partition (`a` or `b`) is answered with a server error.
+    fail_region: Mutex<Option<String>>,
 }
 
 struct MockApi {
@@ -143,14 +155,16 @@ fn serve(request: tiny_http::Request, state: &SourceState) {
     state.requests.fetch_add(1, Ordering::Relaxed);
     let url = request.url().to_owned();
     let query = url.split_once('?').map_or("", |(_, query)| query);
-    let (mut start, mut end) = (String::new(), String::new());
+    let (mut start, mut end, mut region) = (String::new(), String::new(), String::new());
     for pair in query.split('&') {
         match pair.split_once('=') {
             Some(("updated_since", value)) => start = value.to_owned(),
             Some(("updated_until", value)) => end = value.to_owned(),
+            Some(("region", value)) => region = value.to_owned(),
             _ => {}
         }
     }
+    state.starts.lock().unwrap().push(start.clone());
     let pause = {
         let mut guard = state.pause_on_start.lock().unwrap();
         if guard.as_ref().is_some_and(|(day, _)| *day == start) {
@@ -168,20 +182,25 @@ fn serve(request: tiny_http::Request, state: &SourceState) {
         .unwrap()
         .as_ref()
         .is_some_and(|from| start.as_str() >= from.as_str());
-    if failing {
+    let region_down =
+        !region.is_empty() && state.fail_region.lock().unwrap().as_deref() == Some(region.as_str());
+    if failing || region_down {
         let _ = request.respond(Response::from_string("unavailable").with_status_code(500));
         return;
     }
+    let partitioned = state.partitioned.load(Ordering::Relaxed);
     let rows: Vec<Value> = state
         .rows
         .lock()
         .unwrap()
         .iter()
-        .filter(|(_, date, _)| {
-            // The source compares days: a bound with a time of day is read as its day.
-            let day = |bound: &str| bound.get(..10).unwrap_or(bound).to_owned();
-            (start.is_empty() || date.as_str() >= day(&start).as_str())
-                && (end.is_empty() || date.as_str() <= day(&end).as_str())
+        .filter(|(id, date, _)| {
+            (!partitioned || (id % 2 == 0) == (region.as_str() == "a")) && {
+                // The source compares days: a bound with a time of day is read as its day.
+                let day = |bound: &str| bound.get(..10).unwrap_or(bound).to_owned();
+                (start.is_empty() || date.as_str() >= day(&start).as_str())
+                    && (end.is_empty() || date.as_str() <= day(&end).as_str())
+            }
         })
         .map(|(id, date, val)| json!({"id": id, "occurred_at": date, "val": val}))
         .collect();
@@ -200,6 +219,9 @@ impl MockApi {
             fail_from: Mutex::new(None),
             pause_on_start: Mutex::new(None),
             requests: AtomicUsize::new(0),
+            starts: Mutex::new(Vec::new()),
+            partitioned: AtomicBool::new(false),
+            fail_region: Mutex::new(None),
         });
         let shutdown = Arc::new(AtomicBool::new(false));
         let (st, sd) = (Arc::clone(&state), Arc::clone(&shutdown));
@@ -234,6 +256,17 @@ impl MockApi {
 
     fn requests(&self) -> usize {
         self.state.requests.load(Ordering::Relaxed)
+    }
+
+    /// How many requests named `start` as their window start so far.
+    fn requests_starting(&self, start: &str) -> usize {
+        self.state
+            .starts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|seen| seen.as_str() == start)
+            .count()
     }
 }
 
@@ -477,6 +510,22 @@ output:
         .expect("write pipeline");
     }
 
+    /// Gives the stream two partitions, `a` and `b`, read through the `region` parameter.
+    fn use_partitions(&self) {
+        let path = self.dir.join("manifests/events/manifest.yaml");
+        let text = fs::read_to_string(&path).expect("read manifest");
+        assert!(text.contains("    schema:\n"));
+        fs::write(
+            &path,
+            text.replacen(
+                "    schema:\n",
+                "    partitions:\n      values: [a, b]\n      param: region\n      inject_into: request_parameter\n    schema:\n",
+                1,
+            ),
+        )
+        .expect("write manifest");
+    }
+
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
         command
@@ -520,6 +569,25 @@ output:
             "pipelines/table-repair/pipeline.yaml",
             "--json",
         ])
+    }
+
+    /// The arguments of a repair of an `append_deduped` stream, which takes no `--dedup`.
+    fn merge_args<'a>(verb: &'a str, from: &'a str, to: &'a str) -> Vec<&'a str> {
+        vec![
+            "repair",
+            verb,
+            "--pipeline",
+            "pipelines/table-repair/pipeline.yaml",
+            "--stream",
+            "events",
+            "--from",
+            from,
+            "--to",
+            to,
+            "--step",
+            "P1D",
+            "--json",
+        ]
     }
 
     fn repair_args<'a>(verb: &'a str, from: &'a str, to: &'a str, dedup: &'a str) -> Vec<&'a str> {
@@ -614,7 +682,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-03",
         "2026-02-04",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: repair: {repair} {err}");
     assert_eq!(
@@ -654,7 +722,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-03",
         "2026-02-04",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: repeated repair: {again} {err}");
     assert_eq!(db.rows(), rows, "{label}: a repeated repair converges");
@@ -667,7 +735,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_ne!(code, Some(0), "{label}: the second window fails: {failed}");
     let partial = db.rows();
@@ -687,7 +755,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: resumed repair: {resumed} {err}");
     assert_eq!(resumed["repair_status"], "complete", "{label}: {resumed}");
@@ -709,7 +777,7 @@ fn run_scenario(db: &mut dyn Db) {
             "run",
             "2026-02-01",
             "2026-02-02",
-            "none",
+            "replace",
         ))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -793,7 +861,7 @@ fn run_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-05",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: empty window: {empty} {err}");
     assert_eq!(
@@ -821,7 +889,7 @@ fn listed(ws: &Workspace) -> Value {
 fn rerun_after_kill(ws: &Workspace, label: &str, from: &str, to: &str) -> Value {
     let started = Instant::now();
     loop {
-        let (code, out, err) = ws.exec(&Workspace::repair_args("run", from, to, "none"));
+        let (code, out, err) = ws.exec(&Workspace::repair_args("run", from, to, "replace"));
         if code == Some(0) {
             return out;
         }
@@ -838,10 +906,10 @@ fn rerun_after_kill(ws: &Workspace, label: &str, from: &str, to: &str) -> Value 
     }
 }
 
-/// Spawn a repair of `from..to` with `--dedup none`.
+/// Spawn a repair of `from..to` with `--dedup replace`.
 fn spawn_repair(ws: &Workspace, from: &str, to: &str) -> std::process::Child {
     ws.command()
-        .args(Workspace::repair_args("run", from, to, "none"))
+        .args(Workspace::repair_args("run", from, to, "replace"))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -869,7 +937,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_ne!(code, Some(0), "{label}: the second window fails: {failed}");
     let open = listed(&ws);
@@ -904,7 +972,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
     assert_eq!(
         by_day(&after_abandon, 5),
         by_day(&seeded, 5),
-        "{label}: the window that never ran is untouched"
+        "{label}: the window whose source failed is untouched: its period is not emptied"
     );
     assert_eq!(pointer_of(db)["cursor_states"], cursor_before, "{label}");
     *api.state.fail_from.lock().unwrap() = None;
@@ -912,7 +980,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_eq!(
         code,
@@ -957,7 +1025,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-01",
         "2026-02-02",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "{label}: converging re-run: {err}");
     assert_eq!(db.rows(), after_b, "{label}: the re-run converged");
@@ -1032,7 +1100,7 @@ fn run_recovery_scenario(db: &mut dyn Db) {
                 "{label} ({case}): day {other} was not touched"
             );
         }
-        let (code, _, err) = ws.exec(&Workspace::repair_args("run", &from, &to, "none"));
+        let (code, _, err) = ws.exec(&Workspace::repair_args("run", &from, &to, "replace"));
         assert_eq!(code, Some(0), "{label} ({case}): converging re-run: {err}");
         assert_eq!(db.rows(), after, "{label} ({case}): the re-run converged");
         assert_eq!(
@@ -1709,7 +1777,7 @@ fn run_bounds_scenario(db: &mut dyn Db) {
     // February 3, which the range excludes after noon, and keep the old February 4 rows.
     let (from, to) = ("2026-02-03T12:00:00Z", "2026-02-04T12:00:00Z");
     for verb in ["plan", "run"] {
-        let result = ws.exec(&Workspace::repair_args(verb, from, to, "none"));
+        let result = ws.exec(&Workspace::repair_args(verb, from, to, "replace"));
         assert_eq!(result.0, Some(2), "{verb} refuses: {}", printed(&result));
         let text = printed(&result);
         assert!(
@@ -1735,7 +1803,7 @@ fn run_bounds_scenario(db: &mut dyn Db) {
         "run",
         "2026-02-04T00:00:00Z",
         "2026-02-05T00:00:00Z",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(0), "midnight bounds: {done} {err}");
     let rows = db.rows();
@@ -1770,7 +1838,7 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
         "run",
         "2026-02-03",
         "2026-02-04",
-        "none",
+        "replace",
     ));
     assert_eq!(ok.0, Some(0), "an acceptable window: {}", printed(&ok));
     assert_eq!(ok.1["repair_status"], "complete", "{}", printed(&ok));
@@ -1783,7 +1851,7 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
         "run",
         "2026-02-04",
         "2026-02-05",
-        "none",
+        "replace",
     ));
     assert_ne!(failed.0, Some(0), "the check fails: {}", printed(&failed));
     assert!(
@@ -1815,7 +1883,7 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
         "run",
         "2026-02-04",
         "2026-02-05",
-        "none",
+        "replace",
     ));
     assert_eq!(resumed.0, Some(0), "{}", printed(&resumed));
     assert_eq!(by_day(&db.rows(), 4), pairs(&[(41, "v3")]));
@@ -1871,9 +1939,794 @@ fn duckdb_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
         "plan",
         "2026-02-01",
         "2026-02-06",
-        "none",
+        "replace",
     ));
     assert_eq!(code, Some(2), "{refused} {err}");
     assert!(err.contains("RNL-REPAIR-CURSOR-COLUMN-TYPE"), "{err}");
     assert_eq!(api.requests(), requests, "a plan sends no request");
+}
+
+#[cfg(feature = "duckdb")]
+#[test]
+fn duckdb_repair_of_an_append_deduped_stream_merges_each_window_by_the_streams_own_rule() {
+    let mut db = DuckDb::new();
+    let api = MockApi::start(initial_rows());
+    let ws = Workspace::new(&db, &api);
+    edit_pipeline(
+        &ws,
+        "  write_mode: append\n",
+        "  write_mode: append_deduped\n",
+    );
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "live run: {live} {err}");
+    let seeded = db.rows();
+    assert_eq!(seeded, initial_rows(), "the live run's rows");
+    let cursor_before = pointer_of(&mut db)["cursor_states"].clone();
+
+    // The plan takes no row filter for this write mode, and says where its default comes from.
+    let (code, plan, err) = ws.exec(&[
+        "repair",
+        "plan",
+        "--pipeline",
+        "pipelines/table-repair/pipeline.yaml",
+        "--stream",
+        "events",
+        "--from",
+        "2026-02-01",
+        "--to",
+        "2026-02-06",
+        "--count",
+        "metadata",
+        "--json",
+    ]);
+    assert_eq!(code, Some(0), "plan: {plan} {err}");
+    assert_eq!(plan["dedup"]["value"], "merge", "{plan}");
+    assert_eq!(
+        plan["dedup"]["basis"], "write_mode_append_deduped",
+        "{plan}"
+    );
+
+    // A row filter does not apply to this write mode: it is refused and nothing changes.
+    for dedup in ["skip_existing", "when_changed"] {
+        let refused = ws.exec(&Workspace::repair_args(
+            "run",
+            "2026-02-03",
+            "2026-02-04",
+            dedup,
+        ));
+        assert_eq!(refused.0, Some(2), "{dedup}: {}", printed(&refused));
+        assert!(
+            printed(&refused).contains("RNL-REPAIR-DEDUP-NOT-APPLICABLE"),
+            "{dedup}: {}",
+            printed(&refused)
+        );
+        assert_eq!(db.rows(), seeded, "{dedup}: a refusal changes no row");
+    }
+
+    // Day 3 as the source has it now: key 31 changed, key 32 gone, key 33 new. The repair replaces
+    // the changed key (the same cursor, extracted later), adds the new one, and leaves the key the
+    // window does not hold; the other days stay as they were.
+    api.set_day(3, &[(31, "v2"), (33, "v1")]);
+    let repaired = ws.exec(&Workspace::merge_args("run", "2026-02-03", "2026-02-04"));
+    assert_eq!(repaired.0, Some(0), "{}", printed(&repaired));
+    assert_eq!(
+        repaired.1["repair_status"],
+        "complete",
+        "{}",
+        printed(&repaired)
+    );
+    let rows = db.rows();
+    assert_eq!(
+        by_day(&rows, 3),
+        pairs(&[(31, "v2"), (32, "v1"), (33, "v1")]),
+        "day 3"
+    );
+    for n in [1, 2, 4, 5, 6] {
+        assert_eq!(by_day(&rows, n), by_day(&seeded, n), "day {n}");
+    }
+    assert_eq!(
+        pointer_of(&mut db)["cursor_states"],
+        cursor_before,
+        "a repair never moves the live cursor"
+    );
+
+    // The same repair again changes nothing.
+    let again = ws.exec(&Workspace::merge_args("run", "2026-02-03", "2026-02-04"));
+    assert_eq!(again.0, Some(0), "{}", printed(&again));
+    assert_eq!(db.rows(), rows, "a repeated repair converges");
+}
+
+// ---- The proof matrix: one test for each destination and cell ------------------------------------
+
+/// Edits the pipeline's write mode.
+fn set_write_mode(ws: &Workspace, mode: &str) {
+    let path = ws.dir.join("pipelines/table-repair/pipeline.yaml");
+    let text = fs::read_to_string(&path).expect("read pipeline");
+    assert!(text.contains("  write_mode: append\n"));
+    fs::write(
+        path,
+        text.replacen(
+            "  write_mode: append\n",
+            &format!("  write_mode: {mode}\n"),
+            1,
+        ),
+    )
+    .expect("write pipeline");
+}
+
+/// A repair run again until the lease a killed process left behind has run out: a run is refused
+/// as `pipeline_active` (exit 75) until then, which is the fence working as designed.
+fn run_after_a_kill(ws: &Workspace, label: &str, args: &[&str]) -> Value {
+    let started = Instant::now();
+    loop {
+        let (code, out, err) = ws.exec(args);
+        if code == Some(0) {
+            return out;
+        }
+        assert!(
+            code == Some(75)
+                && (out["error_code"] == "pipeline_active" || err.contains("pipeline_active")),
+            "{label}: the run after the kill failed for another reason: {code:?} {out} {err}"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(240),
+            "{label}: the killed repair's lease did not run out: {out} {err}"
+        );
+        thread::sleep(Duration::from_secs(5));
+    }
+}
+
+/// Cell 1. A day with a repeated row and a row the source no longer returns ends with exactly
+/// the rows the source returns for the day; the other days are untouched.
+fn proof_replace(db: &mut dyn Db) {
+    let label = db.label();
+    // The source serves key 31 twice on day 3: the live run writes both copies.
+    let mut served = initial_rows();
+    served.extend(day_rows(3, &[(31, "v1")]));
+    let api = MockApi::start(served);
+    let ws = Workspace::new(db, &api);
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "{label}: live run: {live} {err}");
+    let seeded = db.rows();
+    assert_eq!(
+        by_day(&seeded, 3),
+        pairs(&[(31, "v1"), (31, "v1"), (32, "v1")]),
+        "{label}: the table holds the repeated row"
+    );
+    let cursor_before = pointer_of(db)["cursor_states"].clone();
+
+    // The source now returns key 31 changed and once, no longer returns key 32, and has key 33.
+    api.set_day(3, &[(31, "v2"), (33, "v1")]);
+    let (code, repair, err) = ws.exec(&Workspace::repair_args(
+        "run",
+        "2026-02-03",
+        "2026-02-04",
+        "replace",
+    ));
+    assert_eq!(code, Some(0), "{label}: repair: {repair} {err}");
+    assert_eq!(repair["repair_status"], "complete", "{label}: {repair}");
+    let rows = db.rows();
+    assert_eq!(
+        by_day(&rows, 3),
+        pairs(&[(31, "v2"), (33, "v1")]),
+        "{label}: the day holds the source's rows, once each"
+    );
+    for n in [1, 2, 4, 5, 6] {
+        assert_eq!(
+            by_day(&rows, n),
+            by_day(&seeded, n),
+            "{label}: day {n} was not touched"
+        );
+    }
+    assert_eq!(
+        pointer_of(db)["cursor_states"],
+        cursor_before,
+        "{label}: a repair never moves the live cursor"
+    );
+
+    // The same repair again changes nothing.
+    let (code, again, err) = ws.exec(&Workspace::repair_args(
+        "run",
+        "2026-02-03",
+        "2026-02-04",
+        "replace",
+    ));
+    assert_eq!(code, Some(0), "{label}: repeated repair: {again} {err}");
+    assert_eq!(db.rows(), rows, "{label}: a repeated repair converges");
+}
+
+/// Cell 2. `skip_existing` writes the row the table lacks and skips the others; `when_changed`
+/// writes the row whose content changed and skips the rest.
+fn proof_deduplicate(db: &mut dyn Db) {
+    let label = db.label();
+    let api = MockApi::start(initial_rows());
+    let ws = Workspace::new(db, &api);
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "{label}: live run: {live} {err}");
+    let cursor_before = pointer_of(db)["cursor_states"].clone();
+
+    // Day 2 as the source has it now: key 22 changed, key 23 new.
+    api.set_day(2, &[(21, "v1"), (22, "v9"), (23, "v1")]);
+    let (code, skipped, err) = ws.exec(&Workspace::repair_args(
+        "run",
+        "2026-02-02",
+        "2026-02-03",
+        "skip_existing",
+    ));
+    assert_eq!(code, Some(0), "{label}: skip_existing: {skipped} {err}");
+    assert_eq!(skipped["rows"]["written"], 1, "{label}: {skipped}");
+    assert_eq!(skipped["rows"]["skipped_existing"], 2, "{label}: {skipped}");
+    assert_eq!(
+        by_day(&db.rows(), 2),
+        pairs(&[(21, "v1"), (22, "v1"), (23, "v1")]),
+        "{label}: skip_existing kept 22 and added 23"
+    );
+
+    let (code, changed, err) = ws.exec(&Workspace::repair_args(
+        "run",
+        "2026-02-02",
+        "2026-02-03",
+        "when_changed",
+    ));
+    assert_eq!(code, Some(0), "{label}: when_changed: {changed} {err}");
+    assert_eq!(changed["rows"]["written"], 1, "{label}: {changed}");
+    assert_eq!(
+        changed["rows"]["skipped_unchanged"], 2,
+        "{label}: {changed}"
+    );
+    assert_eq!(
+        by_day(&db.rows(), 2),
+        pairs(&[(21, "v1"), (22, "v9"), (23, "v1")]),
+        "{label}: when_changed replaced 22"
+    );
+    assert_eq!(
+        pointer_of(db)["cursor_states"],
+        cursor_before,
+        "{label}: a repair never moves the live cursor"
+    );
+}
+
+/// Cell 3. An `append_deduped` stream keeps one row per key: the newest cursor wins, and a tie
+/// goes to the later extraction. The repair takes no `--dedup`.
+fn proof_append_deduped(db: &mut dyn Db) {
+    let label = db.label();
+    let api = MockApi::start(initial_rows());
+    let ws = Workspace::new(db, &api);
+    set_write_mode(&ws, "append_deduped");
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "{label}: live run: {live} {err}");
+    let seeded = db.rows();
+    assert_eq!(seeded, initial_rows(), "{label}: the live run's rows");
+    let cursor_before = pointer_of(db)["cursor_states"].clone();
+
+    // The plan takes no row filter and says where its default comes from.
+    let (code, plan, err) = ws.exec(&Workspace::merge_args("plan", "2026-02-03", "2026-02-05"));
+    assert_eq!(code, Some(0), "{label}: plan: {plan} {err}");
+    assert_eq!(
+        plan["dedup"]["basis"], "write_mode_append_deduped",
+        "{label}: {plan}"
+    );
+
+    // A row filter does not apply to this write mode: it is refused and nothing changes.
+    let refused = ws.exec(&Workspace::repair_args(
+        "run",
+        "2026-02-03",
+        "2026-02-05",
+        "replace",
+    ));
+    assert_eq!(refused.0, Some(2), "{label}: {}", printed_result(&refused));
+    assert!(
+        printed_result(&refused).contains("RNL-REPAIR-DEDUP-NOT-APPLICABLE"),
+        "{label}: {}",
+        printed_result(&refused)
+    );
+    assert_eq!(db.rows(), seeded, "{label}: a refusal changes no row");
+
+    // Key 31 returns on day 3 with a new value (the same cursor: the later extraction wins). Key 32
+    // returns on day 4, a newer cursor than its stored day 3 (it wins). Key 41 returns on day 3,
+    // an older cursor than its stored day 4 (the stored row wins).
+    api.set_day(3, &[(31, "v2"), (41, "v1")]);
+    api.set_day(4, &[(32, "v1"), (42, "v1")]);
+    let (code, repaired, err) = ws.exec(&Workspace::merge_args("run", "2026-02-03", "2026-02-05"));
+    assert_eq!(code, Some(0), "{label}: repair: {repaired} {err}");
+    assert_eq!(repaired["repair_status"], "complete", "{label}: {repaired}");
+    let rows = db.rows();
+    let expected: Vec<Row> = seeded
+        .iter()
+        .map(|(id, date, val)| match id {
+            31 => (*id, date.clone(), "v2".to_owned()),
+            32 => (*id, day(4), val.clone()),
+            _ => (*id, date.clone(), val.clone()),
+        })
+        .collect();
+    assert_eq!(rows, expected, "{label}: one row per key, the newest wins");
+    assert_eq!(
+        pointer_of(db)["cursor_states"],
+        cursor_before,
+        "{label}: a repair never moves the live cursor"
+    );
+}
+
+/// The text a refused command printed, whichever stream it used.
+fn printed_result(result: &(Option<i32>, Value, String)) -> String {
+    format!("{} {}", result.1, result.2)
+}
+
+/// Cell 4. A repair killed after its committed windows is run again: it goes on at the next window
+/// and never reads a committed window again.
+fn proof_resume(db: &mut dyn Db) {
+    let label = db.label();
+    let api = MockApi::start(initial_rows());
+    let ws = Workspace::new(db, &api);
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "{label}: live run: {live} {err}");
+    let seeded = db.rows();
+    let cursor_before = pointer_of(db)["cursor_states"].clone();
+    for n in [2, 3, 4] {
+        let base = i64::from(n) * 10;
+        api.set_day(n, &[(base + 1, "v5"), (base + 2, "v5")]);
+    }
+
+    // Three windows, days 2 to 4: the third waits at the source and the process is killed.
+    let args = Workspace::repair_args("run", "2026-02-02", "2026-02-05", "replace");
+    let gate = Gate::new();
+    *api.state.pause_on_start.lock().unwrap() = Some((day(4), Arc::clone(&gate)));
+    let mut child = ws
+        .command()
+        .args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn repair");
+    let reached = gate.wait_entered(|| child.try_wait().expect("poll repair").is_some());
+    assert!(reached, "{label}: the repair reached the third window");
+    child.kill().expect("kill the repair");
+    let _ = child.wait();
+    gate.release();
+    let killed = db.rows();
+    assert_eq!(
+        by_day(&killed, 2),
+        pairs(&[(21, "v5"), (22, "v5")]),
+        "{label}: the first window is committed"
+    );
+    assert_eq!(
+        by_day(&killed, 3),
+        pairs(&[(31, "v5"), (32, "v5")]),
+        "{label}: the second window is committed"
+    );
+    assert_eq!(
+        by_day(&killed, 4),
+        by_day(&seeded, 4),
+        "{label}: the killed window changed nothing"
+    );
+    assert_eq!(pointer_of(db)["cursor_states"], cursor_before, "{label}");
+
+    // The next run continues at the third window: one window this run, three in all.
+    let resumed = run_after_a_kill(&ws, label, &args);
+    assert_eq!(resumed["repair_id"], "r1", "{label}: {resumed}");
+    assert_eq!(resumed["repair_status"], "complete", "{label}: {resumed}");
+    assert_eq!(
+        resumed["windows"]["committed_this_run"], 1,
+        "{label}: {resumed}"
+    );
+    assert_eq!(
+        resumed["windows"]["committed_total"], 3,
+        "{label}: {resumed}"
+    );
+    assert_eq!(
+        api.requests_starting(&day(2)),
+        1,
+        "{label}: day 2 read once"
+    );
+    assert_eq!(
+        api.requests_starting(&day(3)),
+        1,
+        "{label}: day 3 read once"
+    );
+    assert_eq!(
+        api.requests_starting(&day(4)),
+        2,
+        "{label}: the killed window was read again, the committed ones were not"
+    );
+    assert_eq!(
+        by_day(&db.rows(), 4),
+        pairs(&[(41, "v5"), (42, "v5")]),
+        "{label}: the third window was repaired"
+    );
+    assert_eq!(pointer_of(db)["cursor_states"], cursor_before, "{label}");
+}
+
+/// Cell 5. A source that fails at a window leaves the table as it was: the period is not emptied
+/// and the committed window stays; and while a window waits at the source nothing of its day has
+/// been removed yet.
+fn proof_source_failure(db: &mut dyn Db) {
+    let label = db.label();
+    let api = MockApi::start(initial_rows());
+    let ws = Workspace::new(db, &api);
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "{label}: live run: {live} {err}");
+    let seeded = db.rows();
+    let cursor_before = pointer_of(db)["cursor_states"].clone();
+
+    // Day 4 changes, and the request of day 5 fails: day 4 is repaired, day 5 is not emptied.
+    api.set_day(4, &[(41, "v3"), (42, "v3")]);
+    api.set_day(5, &[(51, "v3"), (52, "v3")]);
+    *api.state.fail_from.lock().unwrap() = Some(day(5));
+    let args = Workspace::repair_args("run", "2026-02-04", "2026-02-06", "replace");
+    let (code, failed, _) = ws.exec(&args);
+    assert_ne!(code, Some(0), "{label}: the second window fails: {failed}");
+    let partial = db.rows();
+    assert_eq!(partial.len(), seeded.len(), "{label}: no row was lost");
+    assert!(
+        !by_day(&partial, 5).is_empty(),
+        "{label}: day 5 is not empty"
+    );
+    assert_eq!(
+        by_day(&partial, 5),
+        by_day(&seeded, 5),
+        "{label}: the failed window changed nothing"
+    );
+    assert_eq!(
+        by_day(&partial, 4),
+        pairs(&[(41, "v3"), (42, "v3")]),
+        "{label}: the first window stayed"
+    );
+    assert_eq!(pointer_of(db)["cursor_states"], cursor_before, "{label}");
+
+    // The source is back: the run goes on at day 5 and does not read day 4 again.
+    *api.state.fail_from.lock().unwrap() = None;
+    let (code, resumed, err) = ws.exec(&args);
+    assert_eq!(code, Some(0), "{label}: resumed repair: {resumed} {err}");
+    assert_eq!(resumed["repair_status"], "complete", "{label}: {resumed}");
+    assert_eq!(
+        resumed["windows"]["committed_this_run"], 1,
+        "{label}: {resumed}"
+    );
+    assert_eq!(
+        api.requests_starting(&day(4)),
+        1,
+        "{label}: day 4 read once"
+    );
+    assert_eq!(
+        by_day(&db.rows(), 5),
+        pairs(&[(51, "v3"), (52, "v3")]),
+        "{label}: day 5 was repaired"
+    );
+
+    // While the second window waits at the source, the first is committed and the second's rows
+    // are all still in the table: the rows are staged and written before the old ones go. A file
+    // database cannot be read while the repair holds it.
+    if db.shared_between_processes() {
+        api.set_day(1, &[(11, "v8"), (12, "v8")]);
+        api.set_day(2, &[(21, "v8"), (22, "v8")]);
+        let gate = Gate::new();
+        *api.state.pause_on_start.lock().unwrap() = Some((day(2), Arc::clone(&gate)));
+        let before = db.rows();
+        let mut child = ws
+            .command()
+            .args(Workspace::repair_args(
+                "run",
+                "2026-02-01",
+                "2026-02-03",
+                "replace",
+            ))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn repair");
+        let reached = gate.wait_entered(|| child.try_wait().expect("poll repair").is_some());
+        assert!(reached, "{label}: the repair reached the second window");
+        let held = db.rows();
+        assert_eq!(held.len(), before.len(), "{label}: no row is missing");
+        assert_eq!(
+            by_day(&held, 1),
+            pairs(&[(11, "v8"), (12, "v8")]),
+            "{label}: the first window is committed"
+        );
+        assert_eq!(
+            by_day(&held, 2),
+            by_day(&before, 2),
+            "{label}: the second window's rows are still there"
+        );
+        gate.release();
+        let out = finish(child, "the held repair", CHILD_TIMEOUT);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{label}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            by_day(&db.rows(), 2),
+            pairs(&[(21, "v8"), (22, "v8")]),
+            "{label}: the second window replaced its day"
+        );
+    }
+    assert_eq!(pointer_of(db)["cursor_states"], cursor_before, "{label}");
+}
+
+/// Cell 6. `plan` counts without a request, `list` shows the open repair, `abandon` ends it and
+/// removes no committed row, and the live cursor never moves.
+fn proof_plan_list_abandon(db: &mut dyn Db) {
+    let label = db.label();
+    let api = MockApi::start(initial_rows());
+    let ws = Workspace::new(db, &api);
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "{label}: live run: {live} {err}");
+    let seeded = db.rows();
+    let cursor_before = pointer_of(db)["cursor_states"].clone();
+
+    let requests = api.requests();
+    let mut plan_args = Workspace::repair_args("plan", "2026-02-01", "2026-02-06", "replace");
+    plan_args.insert(plan_args.len() - 1, "--count");
+    plan_args.insert(plan_args.len() - 1, "metadata");
+    let (code, plan, err) = ws.exec(&plan_args);
+    assert_eq!(code, Some(0), "{label}: plan: {plan} {err}");
+    assert_eq!(plan["count"]["basis"], "metadata", "{label}: {plan}");
+    assert_eq!(plan["dedup"]["value"], "replace", "{label}: {plan}");
+    assert_eq!(plan["windows"], 5, "{label}: {plan}");
+    assert_eq!(api.requests(), requests, "{label}: a plan sends no request");
+    assert_eq!(db.rows(), seeded, "{label}: a plan changes no row");
+
+    // A repair that stops after its first window stays open.
+    api.set_day(4, &[(41, "v3"), (42, "v3")]);
+    api.set_day(5, &[(51, "v3"), (52, "v3")]);
+    *api.state.fail_from.lock().unwrap() = Some(day(5));
+    let (code, failed, _) = ws.exec(&Workspace::repair_args(
+        "run",
+        "2026-02-04",
+        "2026-02-06",
+        "replace",
+    ));
+    assert_ne!(code, Some(0), "{label}: the second window fails: {failed}");
+    let open = listed(&ws);
+    let entries = open["repairs"].as_array().expect("repairs");
+    assert_eq!(entries.len(), 1, "{label}: one open repair: {open}");
+    assert_eq!(entries[0]["status"], "open", "{label}: {open}");
+    let id = entries[0]["id"].as_str().expect("repair id").to_owned();
+
+    let (code, abandoned, err) = ws.exec(&[
+        "repair",
+        "abandon",
+        "--pipeline",
+        "pipelines/table-repair/pipeline.yaml",
+        &id,
+        "--json",
+    ]);
+    assert_eq!(code, Some(0), "{label}: abandon: {abandoned} {err}");
+    assert_eq!(abandoned["previous_status"], "open", "{label}: {abandoned}");
+    let after = listed(&ws);
+    assert!(
+        after["active_repair_id"].is_null()
+            && after["repairs"]
+                .as_array()
+                .is_none_or(|items| items.iter().all(|item| item["status"] != "open")),
+        "{label}: nothing stays open: {after}"
+    );
+    let rows = db.rows();
+    assert_eq!(
+        by_day(&rows, 4),
+        pairs(&[(41, "v3"), (42, "v3")]),
+        "{label}: abandon removed no committed row"
+    );
+    assert_eq!(
+        by_day(&rows, 5),
+        by_day(&seeded, 5),
+        "{label}: the window that never ran is untouched"
+    );
+    assert_eq!(pointer_of(db)["cursor_states"], cursor_before, "{label}");
+}
+
+/// Cell 7. A repair exports its spans and counters: the window span and the counters of windows
+/// and rows.
+#[cfg(feature = "otel-otlp")]
+fn proof_telemetry(db: &mut dyn Db) {
+    let label = db.label();
+    let api = MockApi::start(initial_rows());
+    let ws = Workspace::new(db, &api);
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "{label}: live run: {live} {err}");
+    api.set_day(3, &[(31, "v2"), (33, "v1")]);
+    let receiver = otlp::Receiver::start();
+    let mut command = ws.command();
+    command
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint())
+        .args(Workspace::repair_args(
+            "run",
+            "2026-02-03",
+            "2026-02-04",
+            "replace",
+        ));
+    let output = otlp::run(&mut command, b"");
+    assert!(
+        output.status.success(),
+        "{label}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let spans = receiver.span_names("runnel");
+    assert!(
+        spans.iter().any(|seen| seen == "runnel.repair.window"),
+        "{label}: runnel.repair.window in {spans:?}"
+    );
+    let metrics = receiver.metric_names("runnel");
+    for name in ["runnel.repair.windows", "runnel.repair.rows"] {
+        assert!(
+            metrics.iter().any(|seen| seen == name),
+            "{label}: {name} in {metrics:?}"
+        );
+        assert!(
+            receiver.metric_total("runnel", name, None) >= 1,
+            "{label}: {name} counted nothing"
+        );
+    }
+    // The replace counters and events (`rows_removed`, `objects_deleted`, `replace.*`) belong to the
+    // object stores, which delete objects after a commit; a table replaces inside one transaction.
+    for name in [
+        "runnel.repair.rows_removed",
+        "runnel.repair.objects_deleted",
+        "runnel.repair.replace.kept",
+        "runnel.repair.replace.failures",
+    ] {
+        assert!(
+            !metrics.iter().any(|seen| seen == name),
+            "{label}: {name} is an object-store counter: {metrics:?}"
+        );
+    }
+}
+
+/// The seven cells of one destination as tests.
+/// Cell 8. A stream with two partitions is replaced as one period: when the source fails for one
+/// partition the window commits nothing and the rows of both stay as they were; when it answers,
+/// the rows of both partitions replace the day's together, in one transaction, and no partition's
+/// cursor moves.
+fn proof_partitioned_replace(db: &mut dyn Db) {
+    let label = db.label();
+    // Key 31 (partition `b`) is served twice on day 3: the live run writes both copies.
+    let mut served = initial_rows();
+    served.extend(day_rows(3, &[(31, "v1")]));
+    let api = MockApi::start(served);
+    api.state.partitioned.store(true, Ordering::Relaxed);
+    let ws = Workspace::new(db, &api);
+    ws.use_partitions();
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "{label}: live run: {live} {err}");
+    let seeded = db.rows();
+    assert_eq!(
+        by_day(&seeded, 3),
+        pairs(&[(31, "v1"), (31, "v1"), (32, "v1")]),
+        "{label}: the table holds the repeated row"
+    );
+    let cursor_before = pointer_of(db)["cursor_states"].clone();
+
+    // The source now returns key 31 changed and once, no longer returns key 32 (partition `a`) and
+    // has key 34 (partition `a`). Partition `b` is down: nothing changes in either partition.
+    api.set_day(3, &[(31, "v2"), (34, "v1")]);
+    *api.state.fail_region.lock().unwrap() = Some("b".to_owned());
+    let args = Workspace::repair_args("run", "2026-02-03", "2026-02-04", "replace");
+    let (code, failed, err) = ws.exec(&args);
+    assert_ne!(code, Some(0), "{label}: a partition failed: {failed} {err}");
+    assert_eq!(
+        db.rows(),
+        seeded,
+        "{label}: a window with one partition down changes no row of either"
+    );
+    assert_eq!(
+        pointer_of(db)["cursor_states"],
+        cursor_before,
+        "{label}: the live cursors are unchanged"
+    );
+
+    // Partition `b` is back: the day holds the rows of both partitions, once each.
+    *api.state.fail_region.lock().unwrap() = None;
+    let (code, repair, err) = ws.exec(&args);
+    assert_eq!(code, Some(0), "{label}: repair: {repair} {err}");
+    assert_eq!(repair["repair_status"], "complete", "{label}: {repair}");
+    let rows = db.rows();
+    assert_eq!(
+        by_day(&rows, 3),
+        pairs(&[(31, "v2"), (34, "v1")]),
+        "{label}: the day holds the rows of both partitions, once each"
+    );
+    for n in [1, 2, 4, 5, 6] {
+        assert_eq!(
+            by_day(&rows, n),
+            by_day(&seeded, n),
+            "{label}: day {n} was not touched"
+        );
+    }
+    assert_eq!(
+        pointer_of(db)["cursor_states"],
+        cursor_before,
+        "{label}: a repair never moves a live cursor"
+    );
+}
+
+macro_rules! table_proof_cells {
+    ($(#[$meta:meta])* server: $new:expr) => {
+        $(#[$meta])*
+        #[test]
+        fn cell_1_replace_leaves_exactly_the_sources_rows_of_the_day() {
+            proof_replace(&mut $new);
+        }
+
+        $(#[$meta])*
+        #[test]
+        fn cell_2_skip_existing_and_when_changed_count_written_and_skipped_rows() {
+            proof_deduplicate(&mut $new);
+        }
+
+        $(#[$meta])*
+        #[test]
+        fn cell_3_append_deduped_keeps_one_row_per_key_and_takes_no_dedup() {
+            proof_append_deduped(&mut $new);
+        }
+
+        $(#[$meta])*
+        #[test]
+        fn cell_4_a_run_after_a_kill_goes_on_at_the_next_window() {
+            proof_resume(&mut $new);
+        }
+
+        $(#[$meta])*
+        #[test]
+        fn cell_5_a_source_failure_leaves_the_destination_as_it_was() {
+            proof_source_failure(&mut $new);
+        }
+
+        $(#[$meta])*
+        #[test]
+        fn cell_6_plan_list_abandon_and_the_live_cursor() {
+            proof_plan_list_abandon(&mut $new);
+        }
+
+        $(#[$meta])*
+        #[test]
+        fn cell_8_a_partitioned_stream_is_replaced_as_one_period() {
+            proof_partitioned_replace(&mut $new);
+        }
+
+        $(#[$meta])*
+        #[cfg(feature = "otel-otlp")]
+        #[test]
+        fn cell_7_the_repair_exports_its_spans_and_counters() {
+            proof_telemetry(&mut $new);
+        }
+    };
+}
+
+#[cfg(feature = "duckdb")]
+mod duckdb_repair_proof {
+    use super::*;
+
+    table_proof_cells!(server: DuckDb::new());
+}
+
+#[cfg(feature = "postgres-destination")]
+mod postgres_repair_proof {
+    use super::*;
+
+    table_proof_cells!(
+        #[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+        server: postgres_server::Postgres::new()
+    );
+}
+
+#[cfg(feature = "mysql")]
+mod mysql_repair_proof {
+    use super::*;
+
+    table_proof_cells!(
+        #[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+        server: mysql_server::Mysql::new()
+    );
+}
+
+#[cfg(feature = "mssql")]
+mod mssql_repair_proof {
+    use super::*;
+
+    table_proof_cells!(
+        #[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
+        server: mssql_server::Mssql::new()
+    );
 }

@@ -14,6 +14,11 @@ pub struct FeatureMetrics {
     streaming_reconnects: Counter<u64>,
     repair_windows: Counter<u64>,
     repair_rows: Counter<u64>,
+    repair_rows_removed: Counter<u64>,
+    repair_objects_deleted: Counter<u64>,
+    repair_replace_failures: Counter<u64>,
+    repair_replace_kept: Counter<u64>,
+    repair_partitions: Counter<u64>,
     quality: Counter<u64>,
     drift: Counter<u64>,
     definition_changes: Counter<u64>,
@@ -46,6 +51,41 @@ impl FeatureMetrics {
             streaming_reconnects: counter("runnel.streaming.reconnects", "{reconnect}"),
             repair_windows: counter("runnel.repair.windows", "{window}"),
             repair_rows: counter("runnel.repair.rows", "{row}"),
+            repair_rows_removed: meter
+                .u64_counter("runnel.repair.rows_removed")
+                .with_unit("{row}")
+                .with_description(
+                    "Rows of the period that a replacing repair's commit removed from the destination's view",
+                )
+                .build(),
+            repair_objects_deleted: meter
+                .u64_counter("runnel.repair.objects_deleted")
+                .with_unit("{object}")
+                .with_description(
+                    "Objects deleted after the commit of a replacing repair removed them from the view",
+                )
+                .build(),
+            repair_replace_failures: meter
+                .u64_counter("runnel.repair.replace.failures")
+                .with_unit("{failure}")
+                .with_description(
+                    "Failed steps of a replacing repair's window, by step: read, rewrite, record, commit or delete",
+                )
+                .build(),
+            repair_replace_kept: meter
+                .u64_counter("runnel.repair.replace.kept")
+                .with_unit("{window}")
+                .with_description(
+                    "Windows of a replacing repair whose source read returned no rows, so their period was kept",
+                )
+                .build(),
+            repair_partitions: meter
+                .u64_counter("runnel.repair.partitions")
+                .with_unit("{partition}")
+                .with_description(
+                    "Partitions a repair run passed, by what it did with each: read in every window it took, stopped before the windows that were left, or skipped (it has no live cursor, or its cursor lies before the range)",
+                )
+                .build(),
             quality: counter("runnel.quality.checks", "{check}"),
             drift: counter("runnel.schema.drift", "{change}"),
             definition_changes: meter
@@ -173,6 +213,55 @@ pub(crate) fn repair_commit(windows: u64, rows: u64) {
     observe(|m, run| {
         m.repair_windows.add(windows, run);
         m.repair_rows.add(rows, run);
+    });
+}
+
+/// Rows of the period a replacing repair's commit removed from the view.
+pub(crate) fn repair_rows_removed(rows: u64) {
+    observe(|m, run| m.repair_rows_removed.add(rows, run));
+}
+
+/// Objects deleted after the commit that replaced them.
+pub(crate) fn repair_objects_deleted(objects: u64) {
+    observe(|m, run| m.repair_objects_deleted.add(objects, run));
+}
+
+/// One failed step of a replacing repair's window: `read`, `rewrite`, `record`, `commit` or
+/// `delete`. A word outside the closed set counts nothing.
+pub(crate) fn repair_replace_failure(step: &str) {
+    let step = match step {
+        "read" => "read",
+        "rewrite" => "rewrite",
+        "record" => "record",
+        "commit" => "commit",
+        "delete" => "delete",
+        _ => return,
+    };
+    observe(|m, run| {
+        m.repair_replace_failures
+            .add(1, &labelled(run, [KeyValue::new("step", step)]));
+    });
+}
+
+/// A window of a replacing repair whose source read succeeded with no rows: its period was kept.
+pub(crate) fn repair_replace_kept() {
+    observe(|m, run| m.repair_replace_kept.add(1, run));
+}
+
+/// Counts one partition a repair run passed. `outcome` is one of the closed names `read`,
+/// `stopped`, `no_live_cursor`, `before_range`; any other value counts nothing. No
+/// partition key or value of the source is a label.
+pub(crate) fn repair_partition(outcome: &str) {
+    let outcome = match outcome {
+        "read" => "read",
+        "stopped" => "stopped",
+        "no_live_cursor" => "no_live_cursor",
+        "before_range" => "before_range",
+        _ => return,
+    };
+    observe(|m, run| {
+        m.repair_partitions
+            .add(1, &labelled(run, [KeyValue::new("outcome", outcome)]))
     });
 }
 

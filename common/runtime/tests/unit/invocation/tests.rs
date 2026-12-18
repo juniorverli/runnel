@@ -29,7 +29,8 @@ fn a_chain_runs_again_only_after_a_success_that_left_windows_and_while_runs_are_
         "finished_at": "2026-01-01T00:00:00Z", "configuration": {
             "schema_version": 1, "source_sha256": "", "source_semantic_sha256": "",
             "pipeline_sha256": "", "pipeline_semantic_sha256": "", "destination_sha256": "",
-            "destination_semantic_sha256": "", "destination_bucket": "b",
+            "destination_semantic_sha256": "", "destination_type": "memory-objects",
+            "destination_bucket": "b",
             "selected_streams": 1, "selected_stream_names": ["s"]},
         "counts": {"records": 0, "output_objects": 0}, "outputs": [],
         "cursor_boundaries": {}, "safe_error_code": null

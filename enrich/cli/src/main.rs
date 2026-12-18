@@ -1,5 +1,5 @@
 //! The `runnel-enrich` binary: the enrichment tool. `runnel-enrich run` enriches what Runnel committed, `runnel-enrich plan`
-//! estimates a run, and `runnel-enrich validate` checks a pipeline's `enrich` block offline.
+//! estimates a run, and `runnel-enrich validate` checks a pipeline's `enrich` stage offline.
 
 use runnel_runtime::exit::EXIT_NOT_STARTED;
 use std::process::ExitCode;
@@ -52,7 +52,7 @@ enum Command {
     /// installation ledger's holds for batch jobs and running runs, and the tokens used in
     /// the period at each level. No model is called and nothing is written or released.
     Status(StatusArgs),
-    /// Check a pipeline's enrich block, its taxonomy and prompt files and its output table
+    /// Check a pipeline's enrich stage, its taxonomy and prompt files and its output table
     /// schemas without network, store or lease: exit code 0 when valid, 2 when not.
     Validate(ValidateArgs),
     /// Print what a pipeline's enrich stage reads, calls and writes, offline: the input stream,

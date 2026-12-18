@@ -13,8 +13,8 @@ fn safe_partition_hashes_retain_their_historical_bytes_and_decimal_equivalence()
         r#"{"id":"9007199254740995"}"#,
     ] {
         let partition = serde_json::from_str::<Value>(text).unwrap();
-        let legacy = serde_json_canonicalizer::to_vec(&partition).unwrap();
-        let expected = hex::encode(sha2::Sha256::digest(legacy));
+        let canonical = serde_json_canonicalizer::to_vec(&partition).unwrap();
+        let expected = hex::encode(sha2::Sha256::digest(canonical));
         assert_eq!(
             super::super::cursor::partition_state_key(partition.as_object().unwrap()).unwrap(),
             expected
@@ -61,11 +61,11 @@ fn a_rounded_incremental_partition_is_refused_before_child_access_or_candidate_p
     for dependency in [false, true] {
         for existing_state in [false, true] {
             let plan = partitioned_child_plan_for(dependency, "incremental");
-            let legacy_key = hex::encode(sha2::Sha256::digest(
+            let canonical_key = hex::encode(sha2::Sha256::digest(
                 serde_json_canonicalizer::to_vec(&json!({"parent_id":ROUNDED_ID})).unwrap(),
             ));
             let previous = if existing_state {
-                BTreeMap::from([(plan.selected[0], json!({legacy_key:"2026-09-27"}))])
+                BTreeMap::from([(plan.selected[0], json!({canonical_key:"2026-09-27"}))])
             } else {
                 BTreeMap::new()
             };

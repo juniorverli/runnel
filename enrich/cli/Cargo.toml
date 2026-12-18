@@ -6,7 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 autotests = false
 publish = false
-description = "The runnel-enrich binary: `runnel-enrich validate` checks a pipeline's enrich block, its taxonomy and prompt files and its output table schemas offline."
+description = "The runnel-enrich binary: `runnel-enrich validate` checks a pipeline's enrich stage, its taxonomy and prompt files and its output table schemas offline."
 
 [lib]
 name = "runnel_enrich_cli"

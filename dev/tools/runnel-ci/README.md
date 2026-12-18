@@ -16,7 +16,7 @@ dev/scripts/runnel-ci.sh postman target/postman-conformance /path/to/expected-ev
 
 `test-fixtures` builds `runnel-ci-fixture` solely for isolated fake-command subprocess tests. It is never a provider emulator or release binary. The tests clear ambient environment, prepend only test-owned fake provider commands, and use temporary local files. No test invokes GCP. The TLS fixture test calls only loopback.
 
-The migration and release boundary are recorded in [tooling policy](../../../docs/operations/tooling-policy.md). Legacy Python sources and one-time differential drivers are retained only under ignored target evidence; CI does not need Python.
+The migration and release boundary are recorded in [tooling policy](../../../docs/operations/tooling-policy.md). The earlier Python sources and one-time differential drivers are retained only under ignored target evidence; CI does not need Python.
 
 
 Host/hosted orchestration is explicit: `dev/scripts/ci-environment.sh` guards container entrypoints before any daemon calls; `dev/scripts/test-postgres-local.sh --external` requires an acknowledged disposable loopback port and never provisions a server/container. The same exact test/count logic is used for ephemeral hosted PostgreSQL. Rust fake-command regressions exercise both branches without calling a real Docker binary. See the [CI gate map](../../../docs/operations/ci-and-release-smoke.md#host-safe-and-hosted-only-gates).

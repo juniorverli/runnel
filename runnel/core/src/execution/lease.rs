@@ -531,6 +531,57 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn commit_repair_replacement(
+        &mut self,
+        stream: &str,
+        identity: &crate::mapping::OutputIdentity,
+        objects: Vec<crate::commit::ObjectRef>,
+        kept: &[crate::commit::ObjectRef],
+        progress: &crate::commit::RepairProgress,
+        observation: Option<super::SourceSchemaObservation>,
+        clock: &dyn Fn() -> DateTime<Utc>,
+        work_left: &dyn Fn() -> Option<Duration>,
+    ) -> Result<Option<u64>> {
+        let prepared = crate::commit::PreparedStream {
+            source_schema_observation: observation,
+            pipeline_id: self.pipeline_id.to_owned(),
+            run_id: self.run_id.to_owned(),
+            attempt_id: self.attempt_id.to_owned(),
+            stream: stream.to_owned(),
+            identity: identity.clone(),
+            mode: crate::commit::WriteMode::Append,
+            source_mode: crate::commit::SourceSyncMode::Incremental,
+            cursor_checkpoint: None,
+            expected_pointer_generation: None,
+            objects,
+            evolves_from: None,
+            windows_remaining: false,
+            partition_states_evicted: 0,
+            dedup_delta: false,
+            kept_objects: Vec::new(),
+        };
+        let (owner, fence, timeout) = (self.owner, self.fence, self.policy.renewal_timeout);
+        let cross_renewal_point = std::mem::replace(&mut self.cross_renewal_point, true);
+        let committed = crate::commit::commit_repair_replacement(
+            self, prepared, kept, progress, owner, fence, clock, work_left, timeout,
+        );
+        self.cross_renewal_point = cross_renewal_point;
+        let generation = committed.map_err(|error| match error {
+            crate::commit::CommitError::LeaseExpired | crate::commit::CommitError::FencedOwner => {
+                ExecutionError::Lease
+            }
+            crate::commit::CommitError::Cancelled => ExecutionError::Cancelled,
+            crate::commit::CommitError::OutcomeUnknown => ExecutionError::CheckpointOutcomeUnknown,
+            _ => ExecutionError::CheckpointCommit,
+        })?;
+        if let Some(generation) = generation {
+            self.generation = generation;
+            self.checkpoints_published = true;
+        }
+        Ok(generation)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn commit_repair_window(
         &mut self,
         stream: &str,
@@ -548,7 +599,12 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
             attempt_id: self.attempt_id.to_owned(),
             stream: stream.to_owned(),
             identity: identity.clone(),
-            mode: crate::commit::WriteMode::Append,
+            // The objects of an `append_deduped` stream's window are the merged view.
+            mode: if self.repair.as_ref().is_some_and(|hold| hold.merges_view) {
+                crate::commit::WriteMode::AppendDeduped
+            } else {
+                crate::commit::WriteMode::Append
+            },
             source_mode: crate::commit::SourceSyncMode::Incremental,
             // A repair never moves the live cursor.
             cursor_checkpoint: None,

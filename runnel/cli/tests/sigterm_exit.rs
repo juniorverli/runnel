@@ -8,8 +8,8 @@
 //! run stops at the next checkpoint, which is after the answer. Written without being run: if the
 //! run finishes instead of stopping, the assertion on the exit code names what the process did.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
@@ -127,7 +127,7 @@ streams:
         "sigterm-key".to_owned(),
         "--json".to_owned(),
     ];
-    legacy_args::expand_in(&args, dir)
+    document_args::expand_in(&args, dir)
 }
 
 fn collect_within(mut child: Child, limit: Duration) -> Output {

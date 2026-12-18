@@ -435,6 +435,16 @@ pub(super) fn run_server_with_stop_time(
     listener
         .set_nonblocking(true)
         .map_err(|_| "runnel serve could not configure its listener")?;
+    // The socket is bound, so a client that connects now is queued until the loop below accepts it.
+    // `--port 0` lets the system choose; this event is where the chosen port is read.
+    if let Ok(address) = listener.local_addr() {
+        log::emit(&serde_json::json!({
+            "severity": "NOTICE",
+            "message": "runnel_serve_listening",
+            "address": address.ip().to_string(),
+            "port": address.port(),
+        }));
+    }
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

@@ -17,7 +17,7 @@ streams:
       - {name: _runnel_file_bytes, type: integer}
       - {name: _runnel_file_status, type: string}
   - name: listed_memos
-    path: gs://example-raw-bucket/raw/legacy/listed_survey_memos/
+    path: gs://example-raw-bucket/raw/lists/listed_survey_memos/
     primary_key: [memo_id]
     columns:
       - {name: memo_id, type: string, nullable: false}

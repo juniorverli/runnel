@@ -403,6 +403,32 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         self.inner.repair_commits_in_destination()
     }
 
+    fn repair_merges_window(&self) -> bool {
+        self.inner.repair_merges_window()
+    }
+
+    fn merge_repair_window(
+        &mut self,
+        stream_index: usize,
+        input: runnel_core::dedup::DeduplicationInput,
+        progress: &mut dyn DeduplicationProgress,
+    ) -> Result<Vec<runnel_core::commit::ObjectRef>, ExecutionError> {
+        let merged = self
+            .inner
+            .merge_repair_window(stream_index, input, progress)?;
+        self.streams.entry(stream_index).or_default().checkpoints += 1;
+        self.report(stream_index);
+        Ok(merged)
+    }
+
+    fn repair_rewrite_rows(
+        &mut self,
+        stream_index: usize,
+        rows: &[serde_json::Value],
+    ) -> Result<Vec<runnel_core::commit::ObjectRef>, ExecutionError> {
+        self.inner.repair_rewrite_rows(stream_index, rows)
+    }
+
     fn commit_repair_window(
         &mut self,
         stream_index: usize,

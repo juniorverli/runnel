@@ -1,11 +1,11 @@
-//! Keep legacy identity bytes, but refuse numerical changes before hashing.
+//! Keep persisted identity bytes, but refuse numerical changes before hashing.
 use super::{ExecutionError, Result};
 use serde_json::{Number, Value};
 
 /// RFC 8785 identities are already persisted. Preserve their exact bytes when
 /// canonicalization preserves every numerical value; never alias a rounded or
 /// underflowed number to another partition/job. This does not migrate old data.
-pub(super) fn legacy_identity_bytes(value: &Value) -> Result<Vec<u8>> {
+pub(super) fn exact_identity_bytes(value: &Value) -> Result<Vec<u8>> {
     let bytes =
         serde_json_canonicalizer::to_vec(value).map_err(|_| ExecutionError::Configuration)?;
     let canonical = serde_json::from_slice(&bytes).map_err(|_| ExecutionError::Configuration)?;

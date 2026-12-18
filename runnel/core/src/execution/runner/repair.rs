@@ -9,6 +9,7 @@
 use super::super as execution;
 use super::Runner;
 use super::parent_rows::ParentRows;
+use super::partitions::PartitionProduct;
 use super::read_window::Window;
 use chrono::{DateTime, Utc};
 use execution::{
@@ -16,6 +17,8 @@ use execution::{
     RepairResolution, RepairStop, Result, Stream,
 };
 use serde_json::{Map, Value};
+
+mod replace;
 
 /// What the records of one window of a repair are judged against.
 #[derive(Clone, Copy)]
@@ -48,6 +51,35 @@ struct Carried {
     counts: crate::commit::RepairCounts,
 }
 
+/// The partitions a repair reads in every window, each with the instant its reads end.
+pub(super) enum RepairTargets<'a> {
+    /// A stream without partitions: the one empty partition, read through the range.
+    One(&'a Map<String, Value>, DateTime<Utc>),
+    /// A stream with partitions: the ordinals of `product` in the order of their keys, each with
+    /// the instant its reads end (its live cursor, one granularity on, or the range's end).
+    Many(&'a PartitionProduct, Vec<(usize, DateTime<Utc>)>),
+}
+
+impl RepairTargets<'_> {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::One(..) => 1,
+            Self::Many(_, order) => order.len(),
+        }
+    }
+
+    /// The `n`th partition and where its reads end.
+    pub(super) fn get(&self, n: usize) -> (Map<String, Value>, DateTime<Utc>) {
+        match self {
+            Self::One(partition, limit) => ((*partition).clone(), *limit),
+            Self::Many(product, order) => {
+                let (ordinal, limit) = order[n];
+                (product.partition(ordinal), limit)
+            }
+        }
+    }
+}
+
 impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
     /// The repair this run performs on stream `index`, when it is that stream's.
     pub(super) fn repair_of(&self, index: usize) -> Option<&RepairResolution> {
@@ -60,13 +92,18 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     /// Read every window of the repair of stream `index` that its entry has not committed, one commit
     /// per window that wrote a row and one for the quiet windows after the last of them.
     ///
+    /// A window is read through every partition the live run would read for it (each up to its own
+    /// live cursor, one granularity on) and committed once, so that a window's rows of all partitions
+    /// and the repair's progress are one swap, and a replacement of the window's period deletes it
+    /// once, after every partition of it is staged. A partition that appears between two runs is read
+    /// in every later window.
+    ///
     /// Returns `true` when the sink stopped the read, which a repair never asks for.
     pub(super) fn read_repair_windows(
         &mut self,
         stream: &Stream,
         index: usize,
-        partition: &Map<String, Value>,
-        state: &Map<String, Value>,
+        targets: &RepairTargets<'_>,
         projection: Option<&super::parent_rows::ParentProjection>,
         collected: &mut ParentRows,
     ) -> Result<bool> {
@@ -76,21 +113,41 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .ok_or(ExecutionError::Configuration)?;
         let resolution = &resolution;
         if self.repair_source_count.is_some() {
-            return self.count_repair_windows(
-                stream, index, resolution, partition, state, projection, collected,
-            );
+            // Counting reads each partition through the range, without a lease or a write.
+            for n in 0..targets.len() {
+                let (partition, limit) = targets.get(n);
+                let state = self.state_for_partition(index, stream, &partition)?;
+                self.count_repair_windows(
+                    stream,
+                    index,
+                    resolution,
+                    (resolution.from, limit),
+                    (&partition, &state),
+                    projection,
+                    collected,
+                )?;
+            }
+            return Ok(false);
         }
-        // A repair commits through the run's control store, one object set per window.
-        if !matches!(self.mode, Mode::Extract) || !self.sink.wants_checkpoints() {
-            return Err(ExecutionError::Configuration);
-        }
-        let mut position = self
+        let begin = self
             .lease_supervisor
             .as_deref()
             .and_then(|supervisor| supervisor.repair_hold())
             .map(|hold| hold.done_through)
             .ok_or(ExecutionError::Configuration)?;
+        // A repair commits through the run's control store, one object set per window. An
+        // `append_deduped` stream's sink holds each window and merges it into the view instead.
+        if !matches!(self.mode, Mode::Extract)
+            || !(self.sink.wants_checkpoints() || self.sink.repair_merges_window())
+        {
+            return Err(ExecutionError::Configuration);
+        }
+        let mut position = begin;
         self.report.repair.get_or_insert_with(Default::default);
+        // What a window of an earlier run superseded and did not get to delete is deleted first.
+        if self.replaces_period(index) {
+            self.settle_repair_superseded(false);
+        }
         let mut carried = Carried::default();
         let mut stopped = None;
         let mut windows_read = 0u32;
@@ -126,37 +183,56 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             windows_read += 1;
             #[cfg(feature = "otel")]
             let mut phase = crate::telemetry::RepairWindow::start();
-            let interval = Map::from_iter([
-                ("start_time".to_owned(), Value::from(window.request_start)),
-                ("end_time".to_owned(), Value::from(window.request_end)),
-            ]);
-            let read_window = Window {
-                stream,
-                index,
-                partition,
-                state,
-                parent: false,
-                auxiliary: false,
-                schema_sample: false,
-                client_window: None,
-                repair: Some(RepairFilter {
-                    resolution,
-                    begin: window.begin,
-                    end: window.end,
-                }),
-                projection,
-            };
-            // OUTPUT CONTRACT (repair rows): the rows this window reads are one commit unit. When a
-            // destination writes the output contract, they take `_runnel_loaded_at` here, one
-            // value for the whole window, and `_runnel_metadata_json` with `origin_type = "repair"`
-            // beside the repair's `run_id`. Today the record context comes once per run from
-            // `Lease::record_context` (`lease.rs`), which is the live run's unit; a repair window needs
-            // its own value from this point.
+            // OUTPUT CONTRACT (repair rows): the rows this window reads, of every partition, are one
+            // commit unit. When a destination writes the output contract, they take
+            // `_runnel_loaded_at` here, one value for the whole window, and `_runnel_metadata_json`
+            // with `origin_type = "repair"` beside the repair's `run_id`. Today the record context
+            // comes once per run from `Lease::record_context` (`lease.rs`), which is the live run's
+            // unit; a repair window needs its own value from this point.
             let before = self.report.records;
             let outside_before = self.outside_range_rows();
-            // A split after a delivered page is refused (`reject_replay`), as the live read does.
-            if self.read_window_group(&read_window, interval, 0, collected, true)? {
-                return Err(ExecutionError::Configuration);
+            for n in 0..targets.len() {
+                let (partition, limit) = targets.get(n);
+                // A partition whose reads end before this window has nothing in it.
+                let Some(part) = resolution
+                    .window_before(window.begin, limit)
+                    .map_err(|_| ExecutionError::Configuration)?
+                else {
+                    continue;
+                };
+                self.before_effect()?;
+                #[cfg(feature = "otel")]
+                let mut partition_phase = matches!(targets, RepairTargets::Many(..))
+                    .then(crate::telemetry::RepairPartition::start);
+                let state = self.state_for_partition(index, stream, &partition)?;
+                let interval = Map::from_iter([
+                    ("start_time".to_owned(), Value::from(part.request_start)),
+                    ("end_time".to_owned(), Value::from(part.request_end)),
+                ]);
+                let read_window = Window {
+                    stream,
+                    index,
+                    partition: &partition,
+                    state: &state,
+                    parent: false,
+                    auxiliary: false,
+                    schema_sample: false,
+                    client_window: None,
+                    repair: Some(RepairFilter {
+                        resolution,
+                        begin: part.begin,
+                        end: part.end,
+                    }),
+                    projection,
+                };
+                // A split after a delivered page is refused (`reject_replay`), as the live read does.
+                if self.read_window_group(&read_window, interval, 0, collected, true)? {
+                    return Err(ExecutionError::Configuration);
+                }
+                #[cfg(feature = "otel")]
+                if let Some(phase) = partition_phase.as_mut() {
+                    phase.complete();
+                }
             }
             let written = (self.report.records - before) as u64;
             carried.windows += 1;
@@ -188,14 +264,38 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 phase.complete();
                 continue;
             }
-            let objects = self
-                .sink
-                .take_checkpoint_objects(index)
-                .map_err(|_| ExecutionError::Sink)?
-                .ok_or(ExecutionError::Configuration)?;
+            let objects = if self.sink.repair_merges_window() {
+                // The window's rows are in the sink. They replace the view as the merge of the view
+                // and themselves, one row per key; a window that read none leaves the view as it is.
+                if written > 0 {
+                    self.merge_repair_window(index)?
+                } else {
+                    Vec::new()
+                }
+            } else {
+                self.sink
+                    .take_checkpoint_objects(index)
+                    .map_err(|_| ExecutionError::Sink)?
+                    .ok_or(ExecutionError::Configuration)?
+            };
             if !objects.is_empty() {
-                self.commit_repair_progress(index, objects, position, &mut carried)?;
+                if self.replaces_period(index) {
+                    // The window's parts replace the period's rows: written, committed with the
+                    // removal of the superseded objects, and only then are those deleted.
+                    self.replace_repair_window(
+                        index,
+                        objects,
+                        (window.begin, window.end),
+                        position,
+                        &mut carried,
+                    )?;
+                } else {
+                    self.commit_repair_progress(index, objects, position, &mut carried)?;
+                }
                 committed_through = Some(position);
+            } else if self.replaces_period(index) {
+                // The read succeeded and returned no rows: the period is kept, never emptied.
+                self.keep_empty_period();
             }
             // What the window committed is in the view now: the next window reads its folders again.
             if let Some(state) = self.repair_dedup.as_mut() {
@@ -228,7 +328,104 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 report.stopped = Some(stop);
             }
         }
+        // Each partition this run passed through: read in every window it took, or stopped with
+        // the windows that were left.
+        #[cfg(feature = "otel")]
+        if matches!(targets, RepairTargets::Many(..)) {
+            for _ in 0..targets.len() {
+                crate::telemetry::repair_partition(if stopped.is_some() {
+                    "stopped"
+                } else {
+                    "read"
+                });
+            }
+        }
         Ok(false)
+    }
+
+    /// Merge the window just read into the stream's committed view, by the stream's own dedup rule,
+    /// and return the objects of the merged view, which the window's commit puts in place of the
+    /// view's. The rule is a live `append_deduped` run's, applied to the view as committed now: the
+    /// version with the greatest cursor value wins, and on a tie the one extracted last. The view is
+    /// read under the repair's lease, so no other writer moves it before the commit.
+    fn merge_repair_window(&mut self, index: usize) -> Result<Vec<crate::commit::ObjectRef>> {
+        crate::sources::failure::set_step("repair_merge");
+        #[cfg(feature = "otel")]
+        let span = crate::telemetry::Phase::start("runnel.repair.merge");
+        let merged = self.merge_repair_window_inner(index);
+        #[cfg(feature = "otel")]
+        span.finish(merged.is_err());
+        merged
+    }
+
+    fn merge_repair_window_inner(&mut self, index: usize) -> Result<Vec<crate::commit::ObjectRef>> {
+        self.before_effect()?;
+        let left = self.work_remaining()?;
+        let plan = self.plan;
+        let position = plan.selected.iter().position(|item| *item == index);
+        let (Some(stream_key), Some(destination)) = (
+            position.and_then(|position| plan.selected_stream_keys.get(position)),
+            plan.destination(),
+        ) else {
+            return Err(ExecutionError::Configuration);
+        };
+        let (primary_keys, cursors) =
+            crate::dedup::deduplication_keys(&plan.selected_stream_descriptors(), |stream| {
+                (destination.schema_of(stream), plan.mapper_of(stream))
+            })?;
+        let max_bytes = self.limits.total_bytes.min(crate::dedup::MAX_DEDUP_BYTES);
+        let metrics = self.sink.destination_buffer_metrics();
+        let read_cap = match metrics.limit_bytes {
+            0 => max_bytes,
+            limit => max_bytes.min(limit.saturating_sub(metrics.buffered_bytes)),
+        };
+        let max_records = self.limits.records;
+        let now = self.clock.now();
+        let clock = &*self.clock;
+        let cancellation = self.cancellation;
+        let sink = &mut *self.sink;
+        let supervisor = self
+            .lease_supervisor
+            .as_deref_mut()
+            .ok_or(ExecutionError::Configuration)?;
+        let pipeline_id = supervisor
+            .pipeline_id()
+            .ok_or(ExecutionError::Configuration)?
+            .to_owned();
+        let mut outcome: Option<Result<Vec<crate::commit::ObjectRef>>> = None;
+        let mut keys = Some((primary_keys, cursors));
+        supervisor.with_checkpoint_control(now, left, &mut |store, timeout| {
+            let Some((primary_keys, cursors)) = keys.take() else {
+                return;
+            };
+            let elapsed = || clock.elapsed();
+            let mut progress = MergeProgress {
+                elapsed: &elapsed,
+                cancellation,
+                ends_at: clock.elapsed().saturating_add(timeout),
+            };
+            outcome = Some(
+                read_merge_view(store, timeout, &pipeline_id, stream_key, read_cap).and_then(
+                    |committed| {
+                        sink.merge_repair_window(
+                            index,
+                            crate::dedup::DeduplicationInput {
+                                committed_objects: std::collections::BTreeMap::from([(
+                                    index, committed,
+                                )]),
+                                primary_keys,
+                                cursors,
+                                max_records,
+                                max_bytes,
+                            },
+                            &mut progress,
+                        )
+                    },
+                ),
+            );
+        });
+        // A budget that left no time for the merge is the lease's end, not an empty merge.
+        outcome.ok_or(ExecutionError::Lease)?
     }
 
     /// Read every window of `[resolution.from, resolution.to)` without claiming a lease or writing
@@ -239,15 +436,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         stream: &Stream,
         index: usize,
         resolution: &RepairResolution,
-        partition: &Map<String, Value>,
-        state: &Map<String, Value>,
+        (begin, limit): (DateTime<Utc>, DateTime<Utc>),
+        (partition, state): (&Map<String, Value>, &Map<String, Value>),
         projection: Option<&super::parent_rows::ParentProjection>,
         collected: &mut ParentRows,
     ) -> Result<bool> {
-        let mut position = resolution.from;
+        let mut position = begin;
         let mut partial = false;
         while let Some(window) = resolution
-            .window_from(position)
+            .window_before(position, limit)
             .map_err(|_| ExecutionError::Configuration)?
         {
             self.before_effect()?;
@@ -278,7 +475,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             match self.read_window_group(&read_window, interval, 0, collected, true) {
                 Ok(false) => {
                     position = window.end;
-                    if let Some(count) = self.repair_source_count.as_mut() {
+                    if let Some(count) = self.repair_source_count.as_mut()
+                        && !resolution.partitioned
+                    {
                         count.counted_through = Some(position);
                     }
                 }
@@ -291,8 +490,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         if let Some(count) = self.repair_source_count.as_mut() {
-            count.partial = partial;
-            if !partial {
+            count.partial |= partial;
+            // A stream with partitions is counted through the range once its last partition is.
+            if !partial && !resolution.partitioned {
                 count.counted_through = Some(resolution.to);
             }
         }
@@ -363,10 +563,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         else {
             return Err(ExecutionError::Configuration);
         };
-        let dedup = self
-            .repair_of(index)
-            .map(|repair| repair.dedup)
-            .ok_or(ExecutionError::Configuration)?;
+        // A table sink knows no merge value: an `append_deduped` window is merged by its own
+        // statement, and the rule it takes for its rows is the replacing one.
+        let dedup = match self.repair_of(index).map(|repair| repair.dedup) {
+            Some(crate::commit::RepairDedup::Merge) => crate::commit::RepairDedup::Replace,
+            Some(dedup) => dedup,
+            None => return Err(ExecutionError::Configuration),
+        };
         self.settle_undeclared(index)?;
         self.publish_schema_observations();
         let expected = self
@@ -407,6 +610,19 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         &mut self,
         index: usize,
         objects: Vec<crate::commit::ObjectRef>,
+        done_through: DateTime<Utc>,
+        carried: &mut Carried,
+    ) -> Result<()> {
+        self.commit_repair_objects(index, objects, None, done_through, carried)
+    }
+
+    /// [`commit_repair_progress`](Self::commit_repair_progress), or with `kept` the commit of a
+    /// replacement: the stream's view becomes `kept` followed by `objects`.
+    fn commit_repair_objects(
+        &mut self,
+        index: usize,
+        objects: Vec<crate::commit::ObjectRef>,
+        kept: Option<&[crate::commit::ObjectRef]>,
         done_through: DateTime<Utc>,
         carried: &mut Carried,
     ) -> Result<()> {
@@ -451,15 +667,28 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .checked_sub(clock.elapsed().saturating_sub(start))
                 .filter(|left| !left.is_zero())
         };
-        let committed = supervisor.commit_repair_window(
-            key,
-            &identity,
-            objects,
-            &progress,
-            self.report.source_schema_observations.get(&index).copied(),
-            &|| clock.now(),
-            &work_left,
-        );
+        let observation = self.report.source_schema_observations.get(&index).copied();
+        let committed = match kept {
+            Some(kept) => supervisor.commit_repair_replacement(
+                key,
+                &identity,
+                objects,
+                kept,
+                &progress,
+                observation,
+                &|| clock.now(),
+                &work_left,
+            ),
+            None => supervisor.commit_repair_window(
+                key,
+                &identity,
+                objects,
+                &progress,
+                observation,
+                &|| clock.now(),
+                &work_left,
+            ),
+        };
         let generation = match committed {
             Err(ExecutionError::Cancelled)
                 if !cancellation.is_some_and(CancellationPort::is_cancelled) =>
@@ -505,4 +734,82 @@ impl execution::ExecutionPlan {
                 )
             })
     }
+}
+
+/// The run's lease, deadline and cancellation, as a merge of one window checks them: before it
+/// reads or writes an object, and when it bounds a write.
+struct MergeProgress<'a> {
+    elapsed: &'a dyn Fn() -> std::time::Duration,
+    cancellation: Option<&'a dyn CancellationPort>,
+    /// The run's elapsed time at which the budget the merge was given ends.
+    ends_at: std::time::Duration,
+}
+
+impl MergeProgress<'_> {
+    fn left(&self) -> std::time::Duration {
+        self.ends_at.saturating_sub((self.elapsed)())
+    }
+}
+
+impl execution::DeduplicationProgress for MergeProgress<'_> {
+    fn checkpoint(&mut self) -> Result<()> {
+        if self
+            .cancellation
+            .is_some_and(CancellationPort::is_cancelled)
+        {
+            return Err(ExecutionError::Cancelled);
+        }
+        if self.left().is_zero() {
+            return Err(ExecutionError::Deadline);
+        }
+        Ok(())
+    }
+
+    fn bound_write_timeout(
+        &mut self,
+        requested: std::time::Duration,
+    ) -> Result<std::time::Duration> {
+        self.checkpoint()?;
+        Ok(requested.min(self.left()))
+    }
+}
+
+/// The objects of the stream's committed view, read whole and in view order, as a live
+/// `append_deduped` run reads them: at most `max_bytes` of them, or the read is refused before any
+/// object is read. A stream with no view yet reads nothing.
+fn read_merge_view(
+    store: &mut dyn crate::commit::CommitControlPort,
+    timeout: std::time::Duration,
+    pipeline_id: &str,
+    stream: &str,
+    max_bytes: usize,
+) -> Result<Vec<Vec<u8>>> {
+    let pointer = crate::commit::read_pointer_snapshot(store, pipeline_id, timeout)
+        .map_err(|_| ExecutionError::Sink)?;
+    let Some(view) = pointer
+        .as_ref()
+        .and_then(|pointer| pointer.streams.get(stream))
+    else {
+        return Ok(Vec::new());
+    };
+    let objects = crate::commit::view_objects(store, pipeline_id, stream, view, timeout)
+        .map_err(|_| ExecutionError::Sink)?;
+    // A view that cannot fit is refused before any of its objects is read.
+    objects
+        .iter()
+        .try_fold(0_usize, |total, object| {
+            total.checked_add(usize::try_from(object.bytes).ok()?)
+        })
+        .filter(|total| *total <= max_bytes)
+        .ok_or(ExecutionError::DedupBufferExceeded)?;
+    let mut read = 0_usize;
+    let mut committed = Vec::with_capacity(objects.len());
+    for object in &objects {
+        let bytes = store
+            .read_output(object, max_bytes.saturating_sub(read), timeout)
+            .map_err(|_| ExecutionError::Sink)?;
+        read = read.saturating_add(bytes.len());
+        committed.push(bytes);
+    }
+    Ok(committed)
 }

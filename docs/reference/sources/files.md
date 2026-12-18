@@ -16,7 +16,7 @@
 The `files` source family reads Parquet objects that any writer put under an object-storage prefix: a
 Spark or DuckDB export, a vendor drop, another tool's output. No Runnel commit has to exist, and the
 rows need no Runnel control column. Only `runnel-transform run` reads it, for a pipeline with a `transform`
-block; see [Runnel Transform](../../operations/transform.md). The crate is `sources/files`.
+stage; see [Runnel Transform](../../operations/transform.md). The crate is `sources/files`.
 
 ## The files document
 
@@ -45,7 +45,7 @@ streams:
   refused with `RNL-FILES-FORMAT-UNSUPPORTED`.
 - `streams` lists 1 to 256 streams, each an object with:
   - `name`: the stream, and the relation its SQL reads. 1 to 512 characters, no duplicate
-    (`RNL-FILES-STREAM-DUPLICATE`). A transform block also requires a lower-case identifier.
+    (`RNL-FILES-STREAM-DUPLICATE`). A transform stage also requires a lower-case identifier.
   - `path`: the prefix of the stream's objects, `<scheme>://<bucket>/<prefix>/`. This build reads
     `gs://` and local `file:///` directories (`RNL-FILES-SCHEME-UNSUPPORTED` otherwise). The prefix is empty (the whole bucket) or ends
     with `/`, so `exports/orders/` never reaches `exports/orders_old/`, and has no empty, `.` or `..`

@@ -7,11 +7,12 @@
 use std::process::ExitCode;
 
 use runnel_core::commit::{
-    RepairStatus, RunFailure, read_pointer_snapshot, stream_label, wait_for_yield_satisfied,
+    RepairDedup, RepairStatus, RunFailure, read_pointer_snapshot, stream_label,
+    wait_for_yield_satisfied,
 };
 use runnel_core::destinations::RunInvocation;
 use runnel_core::execution::{
-    CancellationPort, RepairDisposition, RepairRequest, RepairResolution, RepairStop,
+    CancellationPort, RepairDisposition, RepairOptions, RepairRequest, RepairResolution, RepairStop,
 };
 use runnel_runtime::cancellation::{self, SignalCancellation};
 use runnel_runtime::exit::{EXIT_SUCCESS, failed_exit_code, run_failure_exit_code};
@@ -44,15 +45,19 @@ pub(crate) struct RunArgs {
     /// Instant the range ends before, excluded.
     #[arg(long)]
     to: String,
-    /// Which rows of a window are written.
+    /// Which rows of a window are written [default `skip_existing` with a primary key, else `replace`; an append_deduped stream takes no value, and its own rule decides]
     #[arg(long, value_enum)]
-    dedup: DedupArg,
+    dedup: Option<DedupArg>,
     /// Length of one window, an ISO 8601 duration; it may change between runs of one repair.
     #[arg(long)]
     step: String,
     /// Allow a range that starts before the stream's start date.
     #[arg(long)]
     allow_before_start_date: bool,
+    /// For an API that takes no window start or end: read each partition to the present in one
+    /// window and keep only the rows of the range.
+    #[arg(long)]
+    client_side_range: bool,
     /// Run again, up to this many runs in all (1 to 1000), while each run succeeds and windows
     /// remain. Each run has its own deadline and limits.
     #[arg(long, default_value_t = 1)]
@@ -140,6 +145,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
         dedup: resolution.dedup,
         step: resolution.step.clone(),
         allow_before_start_date: args.allow_before_start_date,
+        client_side_range: args.client_side_range,
     };
     super::super::panic_hook::set_pipeline(&loaded.pipeline_id);
     let mut runs = 0u32;
@@ -158,18 +164,42 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
             },
             None => None,
         };
+        let now = runnel_core::execution::Clock::now(&clock);
+        // A flag that is left out takes the value `plan` would print: the stream's own rule for an
+        // `append_deduped` stream, else by its primary key.
+        let dedup = args.dedup.map_or_else(
+            || {
+                loaded
+                    .plan
+                    .repair_defaults(&args.stream, now, pointer.as_ref())
+                    .map_or(RepairDedup::Merge, |defaults| {
+                        super::shared::default_dedup(
+                            defaults.write_mode,
+                            defaults.primary_key.is_empty(),
+                        )
+                        .0
+                    })
+            },
+            DedupArg::dedup,
+        );
         let request = RepairRequest {
             pipeline_id: &loaded.pipeline_id,
             stream: &args.stream,
             from: &args.from,
             to: &args.to,
             step: &args.step,
-            dedup: args.dedup.dedup(),
+            dedup,
             allow_before_start_date: args.allow_before_start_date,
             destination_supported: supported,
-            now: runnel_core::execution::Clock::now(&clock),
+            now,
         };
-        let resolution = match loaded.plan.resolve_repair(&request, pointer.as_ref()) {
+        let options = RepairOptions {
+            client_side_range: args.client_side_range,
+        };
+        let resolution = match loaded
+            .plan
+            .resolve_repair_with(&request, pointer.as_ref(), options)
+        {
             Ok(resolution) => resolution,
             Err(refusal) => {
                 return refuse(console, json, refusal.code.code(), &refusal.detail);
@@ -201,9 +231,7 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
             pointer
                 .as_ref()
                 .and_then(|pointer| pointer.repairs.as_ref())
-                .and_then(|repairs| {
-                    repairs.entry_by_key_or(&resolution.key, resolution.replaces.as_deref())
-                })
+                .and_then(|repairs| repairs.entry_by_key(&resolution.key))
                 .cloned()
         };
         let before = entry_of(&pointer);
@@ -329,15 +357,11 @@ fn execute(mut args: RunArgs, console: &mut dyn Console, cancelled: &dyn Cancell
             if entry.status == RepairStatus::Complete {
                 0
             } else {
-                loaded
-                    .plan
-                    .repair_window_count(
-                        &resolution.stream,
-                        entry.done_through,
-                        entry.to,
-                        &resolution.step,
-                    )
-                    .unwrap_or(0)
+                // For a stream with partitions this is what each partition still has to read; the
+                // entry stays open until the last partition is done.
+                resolution
+                    .windows_from(entry.done_through)
+                    .map_or(0, |windows| windows.len() as u64)
             }
         });
         let ended_well = matches!(&result, Ok((manifest, _)) if manifest.status == runnel_core::commit::TerminalStatus::Succeeded);

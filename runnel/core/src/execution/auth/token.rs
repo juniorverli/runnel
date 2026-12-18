@@ -118,79 +118,6 @@ pub(in crate::execution) fn origin_only_https(value: &str) -> bool {
         && !value.chars().any(char::is_control)
 }
 
-/// A config value that supplies a session API's whole address (a config key such as `instance_api_url`):
-/// `https`, a bare host (letters, digits, dots and hyphens) with an optional port, and an optional
-/// path of plain segments. No userinfo, query or fragment, and no `/ ? # @ \` or `%` inside the
-/// host. The egress policy still refuses a non-public host when a request is sent.
-pub(in crate::execution) fn session_host_url(value: &str) -> bool {
-    let Some(rest) = value
-        .strip_prefix("https://")
-        .or_else(|| value.strip_prefix("http://"))
-    else {
-        return false;
-    };
-    let (authority, path) = match rest.find('/') {
-        Some(slash) => rest.split_at(slash),
-        None => (rest, ""),
-    };
-    // A bracketed IPv6 literal keeps its colons; any other host ends at the first colon.
-    let (host, port, bracketed) = if let Some(inner) = authority.strip_prefix('[') {
-        match inner.split_once(']') {
-            Some((literal, "")) => (literal, None, true),
-            Some((literal, tail)) => match tail.strip_prefix(':') {
-                Some(port) => (literal, Some(port), true),
-                None => return false,
-            },
-            None => return false,
-        }
-    } else {
-        match authority.split_once(':') {
-            Some((host, port)) => (host, Some(port), false),
-            None => (authority, None, false),
-        }
-    };
-    let host_ok = if bracketed {
-        host.parse::<std::net::Ipv6Addr>().is_ok()
-    } else {
-        !host.is_empty()
-            && host.len() <= 253
-            && host.split('.').all(|label| {
-                !label.is_empty()
-                    && label.len() <= 63
-                    && !label.starts_with('-')
-                    && !label.ends_with('-')
-                    && label
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            })
-    };
-    let port_ok = port.is_none_or(|port| {
-        !port.is_empty()
-            && port.len() <= 5
-            && port.bytes().all(|byte| byte.is_ascii_digit())
-            && port
-                .parse::<u32>()
-                .is_ok_and(|port| (1..=65_535).contains(&port))
-    });
-    // After the first slash: plain segments, with at most one empty segment at the very end
-    // (a trailing slash). `//` and dot segments are not plain.
-    let segments: Vec<&str> = path
-        .strip_prefix('/')
-        .map_or_else(Vec::new, |tail| tail.split('/').collect());
-    let path_ok = path.is_empty()
-        || (path.starts_with('/')
-            && segments.iter().enumerate().all(|(index, segment)| {
-                (segment.is_empty() && index + 1 == segments.len() && index > 0)
-                    || (segments.len() == 1 && segment.is_empty())
-                    || (!matches!(*segment, "" | "." | "..")
-                        && segment.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric()
-                                || matches!(byte, b'-' | b'.' | b'_' | b'~')
-                        }))
-            }));
-    host_ok && port_ok && path_ok
-}
-
 /// Why an auth endpoint template fails: the endpoint itself, or a config
 /// value substituted into it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -557,7 +484,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     }
 }
 
-/// JWT, session, legacy session, selective, and API-key body tests: they
+/// JWT, session, selective, and API-key body tests: they
 /// exercise the shared token machinery through each authenticator.
 #[cfg(test)]
 #[path = "../../../tests/unit/execution/auth/token/tests.rs"]

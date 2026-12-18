@@ -115,7 +115,6 @@ fn execute_staged_query_retries_cas_conflict_then_recovers_lost_response_and_cle
                 manifest_sha256: "c".repeat(64),
                 cursor_definition_sha256: "d".repeat(64),
                 cursor_meaning: None,
-                accepts: None,
             },
             sync_mode: SourceSyncMode::Incremental,
             kind: runnel_core::commit::CursorStateKind::Datetime,
@@ -604,7 +603,6 @@ fn configured_bigquery_adapter_publishes_all_five_mode_pairs_offline() {
                             manifest_sha256: "c".repeat(64),
                             cursor_definition_sha256: "d".repeat(64),
                             cursor_meaning: None,
-                            accepts: None,
                         },
                         sync_mode: SourceSyncMode::Incremental,
                         kind: runnel_core::commit::CursorStateKind::Datetime,
@@ -877,7 +875,6 @@ fn configured_bigquery_target_creation_failure_keeps_cursor_and_table_pointer_un
                         manifest_sha256: "c".repeat(64),
                         cursor_definition_sha256: "d".repeat(64),
                         cursor_meaning: None,
-                        accepts: None,
                     },
                     sync_mode: SourceSyncMode::Incremental,
                     kind: runnel_core::commit::CursorStateKind::Datetime,
@@ -1073,7 +1070,6 @@ fn configured_bigquery_query_submission_and_completion_failures_keep_authority_u
                         manifest_sha256: "c".repeat(64),
                         cursor_definition_sha256: "d".repeat(64),
                         cursor_meaning: None,
-                        accepts: None,
                     },
                     sync_mode: SourceSyncMode::Incremental,
                     kind: runnel_core::commit::CursorStateKind::Datetime,
@@ -1215,7 +1211,6 @@ fn configured_bigquery_query_submission_and_completion_failures_keep_authority_u
                                 manifest_sha256: "c".repeat(64),
                                 cursor_definition_sha256: "d".repeat(64),
                                 cursor_meaning: None,
-                                accepts: None,
                             },
                             sync_mode: SourceSyncMode::Incremental,
                             kind: runnel_core::commit::CursorStateKind::Datetime,
@@ -1393,7 +1388,6 @@ fn configured_bigquery_stage_failure_never_publishes_cursor_or_table_reference()
                         manifest_sha256: "c".repeat(64),
                         cursor_definition_sha256: "d".repeat(64),
                         cursor_meaning: None,
-                        accepts: None,
                     },
                     sync_mode: SourceSyncMode::Incremental,
                     kind: runnel_core::commit::CursorStateKind::Datetime,
@@ -1473,7 +1467,6 @@ fn ownership_test_stream(stream_key: &str) -> BigQueryStreamInput {
                 manifest_sha256: "c".repeat(64),
                 cursor_definition_sha256: "d".repeat(64),
                 cursor_meaning: None,
-                accepts: None,
             },
             sync_mode: SourceSyncMode::Incremental,
             kind: runnel_core::commit::CursorStateKind::Datetime,
@@ -1714,13 +1707,13 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
     let mut store = GcsObjectStore::new("example-bucket".into(), FakeStorage::default());
     // Commit a view that points at a table using the old naming scheme.
     let (generation, fence) = claim_bigquery_test_run(&mut store, "run-legacy", now);
-    let legacy = BigQueryTableRef {
+    let previous = BigQueryTableRef {
         project: "demo-project".into(),
         dataset: "analytics".into(),
         table: "runnel_legacyname".into(),
     };
     let (schema, format) = config.output_identity().unwrap();
-    let mut legacy_client = BigQueryRestClient::new(
+    let mut previous_client = BigQueryRestClient::new(
         FakeBigQueryHttp {
             responses: VecDeque::from([
                 ok(br#"{"jobReference":{"jobId":"runnel_job_legacy"}}"#.to_vec()),
@@ -1731,7 +1724,7 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
         },
         FakeBigQueryAuth,
     );
-    legacy_client
+    previous_client
         .execute_staged_query_and_commit(
             &mut store,
             BigQueryQueryExecution {
@@ -1755,7 +1748,7 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
                 BigQueryStreamCommit {
                     source_schema_observation: None,
                     identity: OutputIdentity { schema, format },
-                    target: legacy.clone(),
+                    target: previous.clone(),
                     mode: WriteMode::Append,
                     source_mode: SourceSyncMode::FullRefresh,
                     records: 1,
@@ -1808,7 +1801,7 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
             .bytes,
     )
     .unwrap();
-    assert_eq!(pointer.external_streams[stream_key].target, legacy);
+    assert_eq!(pointer.external_streams[stream_key].target, previous);
     assert!(
         !store
             .client()
@@ -1954,7 +1947,6 @@ fn bigquery_submission_persists_intent_first_and_retries_same_intent() {
                 manifest_sha256: "a".repeat(64),
                 cursor_definition_sha256: "b".repeat(64),
                 cursor_meaning: None,
-                accepts: None,
             },
             sync_mode: SourceSyncMode::Incremental,
             kind: runnel_core::commit::CursorStateKind::Datetime,

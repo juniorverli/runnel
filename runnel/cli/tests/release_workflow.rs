@@ -216,7 +216,14 @@ fn the_gate_check_reads_the_commit_checks_with_a_read_only_token() {
     assert_eq!(permissions["checks"].as_str(), Some("read"));
     let script = require_gate_script();
     assert!(script.contains("commits/$GITHUB_SHA/check-runs"));
-    for check in ["gate", "feature-matrix", "postgres", "mysql"] {
+    for check in [
+        "gate",
+        "feature-matrix",
+        "postgres",
+        "mysql",
+        "mssql",
+        "repair-emulators",
+    ] {
         assert!(script.contains(check), "the script does not name {check}");
     }
 }
@@ -707,6 +714,8 @@ feature-group (profiles)\tcompleted\tsuccess
 feature-matrix\tcompleted\tsuccess
 postgres\tcompleted\tsuccess
 mysql\tcompleted\tsuccess
+mssql\tcompleted\tsuccess
+repair-emulators\tcompleted\tsuccess
 gcs-emulator\tcompleted\tfailure
 ";
 

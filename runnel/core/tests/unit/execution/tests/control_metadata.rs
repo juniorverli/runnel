@@ -338,7 +338,6 @@ fn full_refresh_append_then_incremental_then_full_refresh_allocates_snapshot_gen
             manifest_sha256: "a".repeat(64),
             cursor_definition_sha256: "b".repeat(64),
             cursor_meaning: None,
-            accepts: None,
         });
         let rows = Rc::new(std::cell::RefCell::new(Vec::new()));
         let time = Rc::new(Cell::new(started));
@@ -517,7 +516,6 @@ fn an_empty_overlap_failure_keeps_the_durable_checkpoint_then_a_later_window_adv
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     });
     let policy = crate::commit::LeasePolicy::new(
         Duration::from_secs(60),
@@ -690,7 +688,6 @@ fn runner_retry_resumes_published_checkpoint_ordinal_without_colliding_or_rewrit
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     });
     let policy = crate::commit::LeasePolicy::new(
         Duration::from_secs(60),

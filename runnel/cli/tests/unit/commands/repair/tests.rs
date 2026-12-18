@@ -20,9 +20,10 @@ fn arguments() -> RunArguments {
         stream: "items".into(),
         from: day(1),
         to: day(31),
-        dedup: RepairDedup::None,
+        dedup: RepairDedup::Replace,
         step: "P10D".into(),
         allow_before_start_date: false,
+        client_side_range: false,
     }
 }
 
@@ -39,13 +40,12 @@ fn entry(
         stream: serde_json::to_string(&(None::<&str>, "items")).unwrap(),
         from: day(1),
         to: day(31),
-        dedup: RepairDedup::None,
+        dedup: RepairDedup::Replace,
         cursor_identity: CursorIdentity {
             manifest_version: "1".into(),
             manifest_sha256: "a".repeat(64),
             cursor_definition_sha256: "b".repeat(64),
             cursor_meaning: None,
-            accepts: None,
         },
         output_identity: OutputIdentity {
             schema: "s".into(),
@@ -79,7 +79,7 @@ fn outcome<'a>(
         stream: "items".into(),
         from: day(1),
         to: day(31),
-        dedup: "none",
+        dedup: "replace",
         step: "P10D".into(),
         known_repair_id: before.map(|entry| entry.id.clone()),
         run_id: Some("repair-r1-2".into()),
@@ -125,7 +125,7 @@ fn the_command_repeats_the_arguments_exactly() {
     let mut arguments = arguments();
     assert_eq!(
         arguments.command(),
-        "runnel repair run --pipeline 'pipelines/example items/pipeline.yaml' --stream items \\\n    --from 2026-01-01T00:00:00Z --to 2026-01-31T00:00:00Z --dedup none --step P10D"
+        "runnel repair run --pipeline 'pipelines/example items/pipeline.yaml' --stream items \\\n    --from 2026-01-01T00:00:00Z --to 2026-01-31T00:00:00Z --dedup replace --step P10D"
     );
     arguments.allow_before_start_date = true;
     assert!(
@@ -140,7 +140,7 @@ fn the_command_repeats_the_arguments_exactly() {
             "stream": "items",
             "from": "2026-01-01T00:00:00Z",
             "to": "2026-01-31T00:00:00Z",
-            "dedup": "none",
+            "dedup": "replace",
             "step": "P10D",
             "allow_before_start_date": true,
         })
@@ -203,6 +203,7 @@ fn the_run_json_has_the_fields_of_the_reference_and_no_other() {
             "skipped_unchanged": 0,
             "outside_range": 0,
             "existing_without_key": 0,
+            "removed": 0,
         })
     );
     assert_eq!(value["checkpoint_outputs"], json!([]));
@@ -376,7 +377,9 @@ fn plan_with<'a>(
         step: "P10D".into(),
         step_basis: "manifest",
         windows: 3,
-        dedup: "none",
+        whole_range: false,
+        partitions: None,
+        dedup: "replace",
         dedup_basis: "no_primary_key",
         primary_key: None,
         count,
@@ -429,7 +432,7 @@ fn the_plan_json_has_the_resolved_fields_and_run_arguments_that_run_unchanged() 
     assert_eq!(value["step"], json!({"value": "P10D", "basis": "manifest"}));
     assert_eq!(
         value["dedup"],
-        json!({"value": "none", "basis": "no_primary_key", "primary_key": null})
+        json!({"value": "replace", "basis": "no_primary_key", "primary_key": null})
     );
     assert_eq!(value["windows"], 3);
     assert_eq!(value["repair_id"], Value::Null);
@@ -437,7 +440,7 @@ fn the_plan_json_has_the_resolved_fields_and_run_arguments_that_run_unchanged() 
         value["overlapping_repairs"],
         json!([{"id": "r1", "status": "open", "from": "2026-01-01T00:00:00Z", "to": "2026-01-31T00:00:00Z"}])
     );
-    assert_eq!(value["warnings"][0]["code"], "rows_written_again");
+    assert_eq!(value["warnings"][0]["code"], "period_replaced");
     assert_eq!(value["run_arguments"], arguments.value());
 }
 
@@ -527,7 +530,7 @@ fn a_date_partitioned_plan_counts_each_day_and_lists_the_gaps_as_ranges() {
         .iter()
         .map(|warning| warning["code"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(codes, ["rows_written_again"]);
+    assert_eq!(codes, ["period_replaced"]);
     let text = report.lines().join("\n");
     assert!(text.contains("Counts: 4 objects, 310 rows committed in the range"));
     assert!(text.contains("  Gap: 2026-01-02T00:00:00Z to 2026-01-04T00:00:00Z (2 days)."));
@@ -600,7 +603,7 @@ fn a_destination_that_declares_no_repair_is_refused_with_its_own_reason() {
             "{supported}"
         );
         for dedup in [
-            RepairDedup::None,
+            RepairDedup::Replace,
             RepairDedup::SkipExisting,
             RepairDedup::WhenChanged,
         ] {
@@ -633,5 +636,8 @@ fn a_destination_that_declares_no_repair_is_refused_with_its_own_reason() {
         assert!(detail.contains("docs/reference/repair.md"), "{detail}");
     }
     let mode = repair_refusal_detail("RNL-REPAIR-WRITE-MODE-UNSUPPORTED", "postgres");
-    assert!(mode.contains("write_mode must be append"), "{mode}");
+    assert!(
+        mode.contains("write_mode must be append or append_deduped"),
+        "{mode}"
+    );
 }

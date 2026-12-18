@@ -42,7 +42,7 @@ fn the_definition_equals_the_golden_file_of_its_version() {
 
 #[test]
 fn every_version_up_to_the_current_has_a_golden_file_naming_its_number() {
-    for version in 1..=CONTRACT_VERSION {
+    for version in 2..=CONTRACT_VERSION {
         let text = std::fs::read_to_string(golden_path(version))
             .unwrap_or_else(|_| panic!("contract version {version} has no golden file"));
         let golden: Value = serde_json::from_str(&text).unwrap();

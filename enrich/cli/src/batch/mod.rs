@@ -1,4 +1,4 @@
-//! Batch mode (`enrich.mode: batch`): the model is asked in Vertex batch prediction jobs, which cost
+//! Batch mode (`mode: batch`): the model is asked in Vertex batch prediction jobs, which cost
 //! less and answer later.
 //!
 //! The result cache keeps the contract the same as online mode: a window commits only when every

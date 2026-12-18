@@ -27,8 +27,8 @@ fn sync_state_validates_opaque_strings_empty_markers_and_size() {
 }
 
 #[test]
-fn checkpoint_boundary_counts_are_bounded_and_preserve_legacy_encoding() {
-    let legacy = json!({
+fn checkpoint_boundary_counts_are_bounded_and_preserve_the_plain_encoding() {
+    let plain = json!({
         "schema_version": CURSOR_STATE_SCHEMA_VERSION,
         "kind": "datetime",
         "identity": {
@@ -39,9 +39,9 @@ fn checkpoint_boundary_counts_are_bounded_and_preserve_legacy_encoding() {
         "sync_mode": "incremental",
         "value": "2026-09-01"
     });
-    let mut checkpoint: CursorCheckpoint = serde_json::from_value(legacy.clone()).unwrap();
+    let mut checkpoint: CursorCheckpoint = serde_json::from_value(plain.clone()).unwrap();
     assert!(checkpoint.boundary_records.is_empty());
-    assert_eq!(serde_json::to_value(&checkpoint).unwrap(), legacy);
+    assert_eq!(serde_json::to_value(&checkpoint).unwrap(), plain);
     assert!(validate_checkpoint(&checkpoint).is_ok());
 
     checkpoint.boundary_records.insert("c".repeat(64), 2);
@@ -234,15 +234,8 @@ fn a_changed_cursor_keeps_the_one_it_replaced_and_an_ordinary_run_keeps_the_slot
 }
 
 #[test]
-fn a_definition_the_new_one_accepts_is_not_a_change_and_a_kind_change_is() {
+fn a_kind_change_keeps_the_replaced_checkpoint_in_the_slot() {
     let first = datetime_under(&"1".repeat(64), "2026-01-01");
-    let mut accepting = datetime_under(&"2".repeat(64), "2026-02-01");
-    accepting.identity.accepts = Some("1".repeat(64));
-    assert_eq!(
-        carry_previous_cursor(Some(&first), accepting).previous,
-        None
-    );
-
     let mut other_kind = datetime_under(&"1".repeat(64), "2026-02-01");
     other_kind.kind = CursorStateKind::SyncToken;
     other_kind.value = json!({"state_type": "sync_token", "token": "t"});

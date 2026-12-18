@@ -198,7 +198,9 @@ impl ExecutionPlan {
         }
         // A repair reads one stream into a sink that commits through the control store, or not at
         // all: refused before the lease is claimed or any request is sent.
-        if self.repair.is_some() && !self.repair_scope_holds(sink.wants_checkpoints()) {
+        if self.repair.is_some()
+            && !self.repair_scope_holds(sink.wants_checkpoints() || sink.repair_merges_window())
+        {
             return Err(CommittedExecutionError::Execution(
                 ExecutionError::Configuration,
             ));
@@ -506,13 +508,15 @@ impl ExecutionPlan {
                 buffer_metrics,
                 incremental: BTreeMap::new(),
             })
-        } else if self.destination_write_modes.iter().any(|mode| {
-            matches!(
-                mode,
-                crate::commit::WriteMode::AppendDeduped
-                    | crate::commit::WriteMode::OverwriteDeduped
-            )
-        }) {
+        } else if repair_hold.is_none()
+            && self.destination_write_modes.iter().any(|mode| {
+                matches!(
+                    mode,
+                    crate::commit::WriteMode::AppendDeduped
+                        | crate::commit::WriteMode::OverwriteDeduped
+                )
+            })
+        {
             let deduplicated_streams = self
                 .selected_stream_descriptors()
                 .into_iter()
@@ -918,7 +922,9 @@ impl ExecutionPlan {
                     .cloned()
                     .ok_or(ExecutionError::Configuration)
                     .map_err(CommittedExecutionError::Execution)?,
-                mode: if *appends_delta {
+                // A repair's windows were committed one by one, each with its merged view; its
+                // closing commit adds nothing and so is an append.
+                mode: if *appends_delta || repair_hold.is_some() {
                     crate::commit::WriteMode::Append
                 } else {
                     self.destination_write_modes[position]

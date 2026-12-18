@@ -123,7 +123,7 @@ pub(crate) fn readable_object_for(name: &str, format: crate::format::Format) -> 
     !last.is_empty() && !last.starts_with(['_', '.']) && format.matches_file_name(last)
 }
 
-/// Whether the object `name` is a readable Parquet file (legacy helper kept for tests).
+/// Whether the object `name` is a readable Parquet file (shorthand for tests).
 #[cfg(test)]
 pub(crate) fn readable_object(name: &str) -> bool {
     readable_object_for(name, crate::format::Format::Parquet)

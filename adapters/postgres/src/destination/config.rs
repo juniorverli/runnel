@@ -271,18 +271,21 @@ impl DestinationConfig {
             ))
     }
 
-    /// Whether a repair can write into this destination: it replaces or adds rows of a table that
-    /// a live run only appends to, so the write mode must be `append`. The refusal is a registered
-    /// code.
+    /// Whether a repair can write into this destination: it replaces or adds rows of a table, so
+    /// the write mode must be `append`, or `append_deduped`, where each window is merged by the
+    /// stream's key and cursor as a live run merges its rows. The refusal is a registered code.
     pub(crate) fn repair_write_mode_supported(&self) -> Result<(), &'static str> {
-        if destinations::parse_write_mode(&self.write_mode) == Some(WriteMode::Append) {
+        if matches!(
+            destinations::parse_write_mode(&self.write_mode),
+            Some(WriteMode::Append | WriteMode::AppendDeduped)
+        ) {
             Ok(())
         } else {
             Err("RNL-REPAIR-WRITE-MODE-UNSUPPORTED")
         }
     }
 
-    /// Whether the table's columns can carry a repair of `dedup`: `none` replaces rows by the
+    /// Whether the table's columns can carry a repair of `dedup`: `replace` replaces rows by the
     /// cursor column, which must hold a date or a timestamp, and the other modes compare the
     /// primary key, whose paths must each be a declared column that is not `jsonb`. The refusal is
     /// a registered code.
@@ -292,7 +295,14 @@ impl DestinationConfig {
         cursor_field: &str,
         primary_key: &[Vec<String>],
     ) -> Result<(), &'static str> {
-        if dedup == runnel_core::commit::RepairDedup::None {
+        // An `append_deduped` stream merges each window by its key and its cursor, so what its
+        // repair needs of the table is what `skip_existing` needs: the key as plain columns.
+        let dedup = if self.deduplicates() {
+            runnel_core::commit::RepairDedup::SkipExisting
+        } else {
+            dedup
+        };
+        if dedup == runnel_core::commit::RepairDedup::Replace {
             let columns = self.columns().map_err(|_| "destination_invalid")?;
             return match columns.iter().find(|column| column.name == cursor_field) {
                 Some(column)

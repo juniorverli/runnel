@@ -375,7 +375,8 @@ mod run_path {
         }})
     }
 
-    fn block(primary_keys: bool) -> Value {
+    /// The outputs of the stage, without their schemas: [`write_derived`] adds them.
+    fn stage_outputs(primary_keys: bool) -> Value {
         let key = |columns: &[&str]| {
             if primary_keys {
                 json!(columns)
@@ -389,7 +390,7 @@ mod run_path {
             abilities["primary_key"] = key(&["pokemon_id", "ability_name"]);
             primary_type["primary_key"] = key(&["pokemon_id"]);
         }
-        json!({"outputs": {"pokemon_abilities": abilities, "pokemon_primary_type": primary_type}})
+        json!({"pokemon_abilities": abilities, "pokemon_primary_type": primary_type})
     }
 
     /// One test's world: its own pipeline IDs, its own origin bucket, its own store.
@@ -475,14 +476,24 @@ mod run_path {
         }
     }
 
-    /// Writes the derived project: a `runnel-view` source, the pipeline with `block`, and the
-    /// destination that declares the two output tables.
-    fn write_derived(world: &World, block: &Value, primary_type_schema: &Value) {
+    /// Writes the derived project: a `runnel-view` source, the pipeline with one stage over
+    /// `outputs`, and the destination that declares the two output tables.
+    fn write_derived(world: &World, outputs: &Value, primary_type_schema: &Value) {
         let derived = json!({
             "api_version": "runnel/v1", "kind": "runnel-view",
             "origin": {"pipeline_id": world.origin_id(), "bucket": format!("bucket-{}", world.name), "format": "parquet"},
             "streams": [{"name": "pokemon"}]
         });
+        let mut outputs = outputs.clone();
+        for (table, schema) in [
+            ("pokemon_abilities", abilities_schema()),
+            ("pokemon_primary_type", primary_type_schema.clone()),
+        ] {
+            // An output the test left out has no schema to give.
+            if let Some(output) = outputs.get_mut(table) {
+                output["schema"] = schema;
+            }
+        }
         let pipeline = json!({
             "api_version": "runnel/v1",
             "kind": "pipeline",
@@ -490,16 +501,11 @@ mod run_path {
             "source": {"manifest": "origin-view"},
             "destination": derived_destination(),
             "streams": [{"name": "pokemon", "sync_mode": "incremental"}],
-            "transform": block,
-            "output": {
-                "prefix": "derived",
-                "write_mode": "append_deduped",
-                "schema": origin_schema(),
-                "stream_schemas": {
-                    "pokemon_abilities": abilities_schema(),
-                    "pokemon_primary_type": primary_type_schema,
-                },
-            },
+            "transform": {(world.derived_id()): {
+                "inputs": [{"stream": "pokemon"}],
+                "outputs": outputs,
+                "output": {"prefix": "derived"},
+            }},
         });
         write_files(
             &world.dir,
@@ -804,7 +810,7 @@ mod run_path {
     fn a_valid_block_writes_every_output_table() {
         let world = world("success");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(&world).expect("the block validates");
         let seen = invocations();
 
@@ -842,14 +848,14 @@ mod run_path {
     fn a_block_in_yaml_documents_is_found_and_run() {
         let world = world("yaml-documents");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         write_files(
             &world.dir,
             &[(
                 "pipeline.yaml",
                 format!(
-                    "api_version: runnel/v1\nkind: pipeline\nid: {}\nsource:\n  manifest: origin-view\ndestination:\n  manifest: {DESTINATION_TYPE}\n  config:\n    bucket: memory\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: incremental\ntransform:\n  outputs:\n    pokemon_abilities:\n      sql: transform/pokemon_abilities.sql\n      primary_key: [pokemon_id, ability_name]\n    pokemon_primary_type:\n      sql: transform/pokemon_primary_type.sql\n      primary_key: [pokemon_id]\noutput:\n  prefix: derived\n  write_mode: append_deduped\n  schema: {{type: object, properties: {{id: {{type: integer}}, name: {{type: string}}}}, required: [id]}}\n  stream_schemas:\n    pokemon_abilities: {{type: object, properties: {{pokemon_id: {{type: integer}}, pokemon_name: {{type: string}}, ability_name: {{type: string}}, is_hidden: {{type: boolean}}, source_raw_id: {{type: string}}}}}}\n    pokemon_primary_type: {{type: object, properties: {{pokemon_id: {{type: integer}}, primary_type: {{type: string}}, source_raw_id: {{type: string}}}}}}\n",
-                    world.derived_id()
+                    "api_version: runnel/v1\nkind: pipeline\nid: {id}\nsource:\n  manifest: origin-view\ndestination:\n  manifest: {DESTINATION_TYPE}\n  config:\n    bucket: memory\n    format: parquet\nstreams:\n  - name: pokemon\n    sync_mode: incremental\ntransform:\n  {id}:\n    inputs: [{{stream: pokemon}}]\n    output: {{prefix: derived}}\n    outputs:\n      pokemon_abilities:\n        sql: transform/pokemon_abilities.sql\n        primary_key: [pokemon_id, ability_name]\n        schema: {{type: object, properties: {{pokemon_id: {{type: integer}}, pokemon_name: {{type: string}}, ability_name: {{type: string}}, is_hidden: {{type: boolean}}, source_raw_id: {{type: string}}}}}}\n      pokemon_primary_type:\n        sql: transform/pokemon_primary_type.sql\n        primary_key: [pokemon_id]\n        schema: {{type: object, properties: {{pokemon_id: {{type: integer}}, primary_type: {{type: string}}, source_raw_id: {{type: string}}}}}}\n",
+                    id = world.derived_id()
                 ),
             )],
         );
@@ -987,17 +993,16 @@ mod run_path {
                 {"name": "pokemon", "sync_mode": "incremental"},
                 {"name": "kind", "sync_mode": "incremental"}
             ],
-            "transform": {"outputs": {"pokemon_kinds": {
-                "sql": "transform/pokemon_kinds.sql", "primary_key": ["pokemon_id"]
-            }}},
-            "output": {
-                "prefix": "derived",
-                "write_mode": "append_deduped",
-                "schema": origin_schema(),
-                "stream_schemas": {"pokemon_kinds": {"type": "object", "properties": {
-                    "pokemon_id": {"type": "integer"}, "kind_name": {"type": "string"}
-                }}},
-            },
+            "transform": {(world.derived_id()): {
+                "inputs": [{"stream": "pokemon"}, {"stream": "kind"}],
+                "output": {"prefix": "derived"},
+                "outputs": {"pokemon_kinds": {
+                    "sql": "transform/pokemon_kinds.sql", "primary_key": ["pokemon_id"],
+                    "schema": {"type": "object", "properties": {
+                        "pokemon_id": {"type": "integer"}, "kind_name": {"type": "string"}
+                    }},
+                }},
+            }},
         });
         write_files(
             &world.dir,
@@ -1108,7 +1113,7 @@ mod run_path {
             "origin-1",
             vec![pokemon(1, SECRET, &[("overgrow", false)], &["grass"])],
         );
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         write_files(
             &world.dir,
             &[(
@@ -1150,7 +1155,7 @@ mod run_path {
     fn a_sql_error_leaves_the_destination_untouched() {
         let world = world("sql-error");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         write_files(
             &world.dir,
             &[(
@@ -1189,7 +1194,7 @@ mod run_path {
             "pokemon_id": {"type": "integer"}, "primary_type": {"type": "integer"},
             "source_raw_id": {"type": "string"}
         }});
-        write_derived(&world, &block(true), &mismatched);
+        write_derived(&world, &stage_outputs(true), &mismatched);
         let loaded = load_derived(&world).expect("the block validates");
         let seen = invocations();
 
@@ -1239,7 +1244,7 @@ mod run_path {
     #[test]
     fn a_retry_over_a_larger_window_adds_no_duplicate_rows() {
         let world = world("grown-retry");
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(&world).expect("the block validates");
         let (seen, faults) = (invocations(), no_faults());
 
@@ -1264,7 +1269,7 @@ mod run_path {
     #[test]
     fn without_deduplication_the_same_retry_duplicates_rows() {
         let world = world("grown-retry-mutant");
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(&world).expect("the block validates");
         let (seen, faults) = (invocations(), no_faults());
         let mutant = || {
@@ -1308,7 +1313,7 @@ mod run_path {
     #[test]
     fn an_output_without_a_primary_key_is_refused_before_any_run() {
         let world = world("no-key");
-        write_derived(&world, &block(false), &primary_type_schema());
+        write_derived(&world, &stage_outputs(false), &primary_type_schema());
         let codes = load_derived(&world).err().expect("the block is refused");
         assert_eq!(
             codes,
@@ -1341,7 +1346,7 @@ mod run_path {
         runnel_iceberg::register();
 
         let many = world("iceberg-many");
-        write_derived(&many, &block(true), &primary_type_schema());
+        write_derived(&many, &stage_outputs(true), &primary_type_schema());
         use_iceberg_destination(&many);
         let loaded = load_derived(&many).expect("the pipeline loads");
         let plan = plan_of(&loaded)
@@ -1378,7 +1383,7 @@ FROM pokemon"#;
     fn a_null_primary_key_in_the_second_output_is_refused_before_the_first_commits() {
         let world = world("null-key");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         write_files(
             &world.dir,
             &[(
@@ -1424,7 +1429,7 @@ FROM pokemon"#;
     fn an_output_over_the_record_limit_is_refused_before_the_first_commit() {
         let world = world("row-limit");
         publish_origin(&world, "origin-1", vec![bulbasaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         // One Pokemon gives four rows here, and the run may write three.
         let select = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_data_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id FROM pokemon"#;
         let four = format!("{select} UNION ALL {select} UNION ALL {select} UNION ALL {select}");
@@ -1516,7 +1521,7 @@ FROM pokemon"#;
         world: &World,
         seen: &Invocations,
     ) -> (Stage<Memory>, runnel_core::ValidatedConfiguration) {
-        write_derived(world, &block(true), &primary_type_schema());
+        write_derived(world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(world).expect("the block validates");
         let stage = stage_of(world, &loaded, seen, &no_faults());
         (stage, loaded)
@@ -1912,7 +1917,7 @@ FROM pokemon"#;
     fn a_run_whose_outputs_cannot_reach_storage_commits_inside_its_lease() {
         let world = world("publication-lease");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(&world).expect("the block validates");
         let spent = Spent::default();
         let stage = publishing_stage(
@@ -2126,7 +2131,7 @@ FROM pokemon"#;
     fn two_outputs(name: &str) -> (World, runnel_core::ValidatedConfiguration) {
         let world = world(name);
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(&world).expect("the block validates");
         (world, loaded)
     }
@@ -2228,7 +2233,7 @@ FROM pokemon"#;
     fn an_edited_output_sql_is_not_skipped_as_already_committed() {
         let world = world("edited-sql");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(&world).expect("the block validates");
         let (seen, faults) = (invocations(), no_faults());
 
@@ -2285,7 +2290,7 @@ FROM pokemon"#;
     fn an_output_pipeline_id_that_a_plain_pipeline_already_uses_is_refused() {
         let world = world("id-in-use");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         // A plain pipeline already named like the first output's, `<derived>--pokemon_abilities`.
         let mut store = world.store.clone();
         store
@@ -2309,7 +2314,7 @@ FROM pokemon"#;
     fn an_output_pipeline_id_another_transform_owns_is_refused() {
         let world = world("id-owned");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let mut store = world.store.clone();
         store
             .create_immutable(
@@ -2332,7 +2337,7 @@ FROM pokemon"#;
     fn a_run_marks_its_output_pipeline_ids_and_runs_again_over_them() {
         let world = world("id-marked");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(&world).expect("the block validates");
         let seen = invocations();
 
@@ -2365,7 +2370,7 @@ FROM pokemon"#;
             "pokemon_id": {"type": "integer"}, "primary_type": {"type": "string"},
             "source_raw_id": {"type": "string"}, "ratio": {"type": "number"}
         }});
-        write_derived(&world, &block(true), &with_ratio);
+        write_derived(&world, &stage_outputs(true), &with_ratio);
         let nan = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_data_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id, CAST('NaN' AS DOUBLE) AS ratio FROM pokemon"#;
         write_files(
             &world.dir,
@@ -2387,7 +2392,7 @@ FROM pokemon"#;
     fn origin_rows_over_the_memory_budget_are_spooled_and_the_run_commits() {
         let world = world("memory");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(&world).expect("the block validates");
         let seen = invocations();
         // A budget no origin batch fits. The run keeps its rows in spool files, so the budget
@@ -2444,7 +2449,7 @@ FROM pokemon"#;
     #[test]
     fn a_sql_symlink_that_leaves_the_pipeline_directory_is_refused() {
         let world = world("symlink");
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         // The SQL file is a link to a file outside the project; another is a link inside it.
         let outside =
             std::env::temp_dir().join(format!("runnel-outside-{}.sql", uuid::Uuid::new_v4()));
@@ -2475,7 +2480,7 @@ FROM pokemon"#;
     fn the_origin_cursor_advances_only_after_every_output_committed() {
         let world = world("cursor");
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         let loaded = load_derived(&world).expect("the block validates");
         let (seen, faults) = (invocations(), no_faults());
 
@@ -2562,14 +2567,14 @@ FROM pokemon"#;
         });
     }
 
-    /// Adds `field` to the destination block of the derived Pipeline (or to `output` when the
-    /// Pipeline owns the field).
+    /// Adds `field` to the destination block of the derived Pipeline (or to the `output` of its
+    /// stage when the Pipeline owns the field).
     fn add_to_destination(world: &World, field: &str, value: Value) {
         if runnel_core::documents::PIPELINE_OWNED_DESTINATION_FIELDS.contains(&field) {
             let path = world.dir.join("pipeline.json");
             let mut pipeline: Value =
                 serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            pipeline["output"][field] = value;
+            pipeline["transform"][world.derived_id()]["output"][field] = value;
             std::fs::write(&path, json_text(&pipeline)).unwrap();
         } else if field.ends_with("_secret") {
             edit_destination(world, |destination| destination["secrets"][field] = value);
@@ -2617,7 +2622,7 @@ FROM pokemon"#;
     fn transform_world(name: &str) -> World {
         let world = world(name);
         publish_origin(&world, "origin-1", vec![bulbasaur(), ivysaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         use_gcs_destination(&world);
         world
     }
@@ -2842,7 +2847,7 @@ FROM pokemon"#;
         let failure = json_of(&console.stdout);
         assert_eq!(failure["code"], "configuration_invalid");
         let diagnostic = &failure["diagnostics"][0];
-        assert_eq!(diagnostic["code"], "RNL-TRANSFORM-BLOCK-REQUIRED");
+        assert_eq!(diagnostic["code"], "RNL-TRANSFORM-STAGE-REQUIRED");
         assert_eq!(diagnostic["path"], "/transform");
         assert!(
             diagnostic["message"]
@@ -2857,7 +2862,7 @@ FROM pokemon"#;
     fn transform_run_refuses_a_destination_without_an_object_store_before_any_effect() {
         let world = world("transform-not-gcs");
         publish_origin(&world, "origin-1", vec![bulbasaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
 
         let (code, console) = transform_run(&world, &transform_args(&world, Some("key"), false));
 
@@ -2920,8 +2925,8 @@ FROM pokemon"#;
         ] {
             let world = world(name);
             publish_origin(&world, "origin-1", vec![bulbasaur()]);
-            let mut single = block(true);
-            single["outputs"]
+            let mut single = stage_outputs(true);
+            single
                 .as_object_mut()
                 .unwrap()
                 .remove("pokemon_primary_type");
@@ -3329,8 +3334,8 @@ FROM pokemon"#;
         pub fn single_abilities_world(name: &str) -> World {
             let world = world(name);
             publish_origin(&world, "origin-1", vec![bulbasaur()]);
-            let mut single = block(true);
-            single["outputs"]
+            let mut single = stage_outputs(true);
+            single
                 .as_object_mut()
                 .unwrap()
                 .remove("pokemon_primary_type");
@@ -3616,7 +3621,7 @@ FROM pokemon"#;
         use publication_harness::*;
         let world = world("iceberg-many-publication");
         publish_origin(&world, "origin-1", vec![bulbasaur()]);
-        write_derived(&world, &block(true), &primary_type_schema());
+        write_derived(&world, &stage_outputs(true), &primary_type_schema());
         use_gcs_destination(&world);
         add_iceberg_to_destination(&world);
         let order = Arc::new(Mutex::new(Vec::new()));

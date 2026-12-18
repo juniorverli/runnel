@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use runnel_core::commit::{
-    CommitError, abandon_repair, read_pointer_snapshot, safe_commit_error, stream_label,
+    CommitError, abandon_repair_cleaning, read_pointer_snapshot, safe_commit_error, stream_label,
 };
 use runnel_runtime::exit::{EXIT_FAILURE, EXIT_RUN_FAILED, EXIT_SUCCESS};
 use runnel_runtime::result::{Console, Process};
@@ -66,8 +66,8 @@ fn execute(mut args: AbandonArgs, console: &mut dyn Console) -> u8 {
         .flatten()
         .and_then(|pointer| pointer.repairs)
         .and_then(|repairs| repairs.entries.get(&args.id).cloned());
-    match abandon_repair(&mut store, &loaded.pipeline_id, &args.id, READ_TIMEOUT) {
-        Ok(_) => {
+    match abandon_repair_cleaning(&mut store, &loaded.pipeline_id, &args.id, READ_TIMEOUT) {
+        Ok(abandoned) => {
             let Some(entry) = entry else {
                 // The swap landed, so the entry existed; the report has only the ID.
                 console.out(&format!("Abandoned repair {}.", args.id));
@@ -84,6 +84,9 @@ fn execute(mut args: AbandonArgs, console: &mut dyn Console) -> u8 {
                         "done_through": rfc(entry.done_through),
                         "windows_committed": entry.windows_committed,
                         "rows_written": entry.counts.rows_written,
+                        "superseded_deleted": abandoned.superseded.deleted,
+                        "orphan_parts_deleted": abandoned.orphans.deleted,
+                        "cleanup_failed": abandoned.orphans.failed,
                         "run_id": null,
                     })
                     .to_string(),
@@ -96,6 +99,13 @@ fn execute(mut args: AbandonArgs, console: &mut dyn Console) -> u8 {
                     entry.windows_committed,
                     entry.counts.rows_written
                 ));
+                let deleted = abandoned.superseded.deleted + abandoned.orphans.deleted;
+                if deleted > 0 || abandoned.orphans.failed > 0 {
+                    console.out(&format!(
+                        "Deleted {} superseded objects and {} staged parts of windows that never committed; {} could not be cleaned up.",
+                        abandoned.superseded.deleted, abandoned.orphans.deleted, abandoned.orphans.failed
+                    ));
+                }
             }
             EXIT_SUCCESS
         }

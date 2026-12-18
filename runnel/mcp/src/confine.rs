@@ -67,14 +67,12 @@ const FILE_KEYS: [&str; 4] = ["path", "file", "prompt", "sql"];
 /// Runnel Enrich operation, a list of paths that Runnel Enrich joins to the pipeline's directory and reads.
 const FILE_LIST_KEY: &str = "instructions";
 
-/// Whether `document` writes a `runnel-transform` or `enrich` key as a map of stages.
+/// Whether `document` writes a `runnel-transform` or `enrich` key with a stage.
 fn holds_stages(document: &Value) -> bool {
-    use runnel_core::transform::{Form, Tool, stages};
-    Tool::ALL.into_iter().any(|tool| {
-        stages(document, tool)
-            .iter()
-            .any(|entry| entry.form == Form::Mapped)
-    })
+    use runnel_core::transform::{Tool, stages};
+    Tool::ALL
+        .into_iter()
+        .any(|tool| !stages(document, tool).is_empty())
 }
 
 /// Every string under one of [`FILE_KEYS`], and every string of a [`FILE_LIST_KEY`] list, anywhere
@@ -330,12 +328,17 @@ impl Workdir {
                         }
                         if usage == Use::Companion {
                             let manifest_base = checked.parent().unwrap_or(&self.root);
-                            self.files(
-                                &manifest_doc,
-                                manifest_base,
-                                argument,
-                                source_type == "files",
-                            )?;
+                            // Only a `files` or a `view` manifest names files a companion reads.
+                            // The `path` of an `api` stream is a URL path of the API, which a
+                            // Pipeline that holds stages never reads from here.
+                            if COMPANION_SOURCES.contains(&source_type) {
+                                self.files(
+                                    &manifest_doc,
+                                    manifest_base,
+                                    argument,
+                                    source_type == "files",
+                                )?;
+                            }
                             if let Some(origin) =
                                 manifest_doc.pointer("/origin/path").and_then(Value::as_str)
                             {
@@ -646,10 +649,10 @@ mod tests {
         );
     }
 
-    /// The end of a Pipeline document whose `enrich` block names `skip` as the file of its skip
+    /// The end of a Pipeline document whose `enrich` stage names `skip` as the file of its skip
     /// list.
     fn enrich_skip(skip: &str) -> String {
-        format!("enrich:\n  skip:\n    path: {skip}\n")
+        format!("enrich:\n  memos:\n    input: {{stream: memo}}\n    skip:\n      path: {skip}\n")
     }
 
     #[test]
@@ -679,7 +682,7 @@ mod tests {
     /// files.
     fn enrich_instructions(files: &str) -> String {
         format!(
-            "enrich:\n  outputs:\n    memo:\n      operations:\n        summary:\n          instructions: [\"{files}\"]\n"
+            "enrich:\n  memos:\n    input: {{stream: memo}}\n    outputs:\n      memo:\n        operations:\n          summary:\n            instructions: [\"{files}\"]\n"
         )
     }
 
@@ -712,8 +715,8 @@ mod tests {
         let origin = dir.join("outside/origin");
         std::fs::create_dir_all(&origin).unwrap();
         let outside_view = view(&origin);
-        let prompt = "enrich:\n  outputs:\n    t:\n      operations:\n        a:\n          prompt: ../../outside/prompt.md\n";
-        let sql = "transform:\n  outputs:\n    t:\n      sql: /etc/passwd.sql\n";
+        let prompt = "enrich:\n  s:\n    input: {stream: t}\n    outputs:\n      t:\n        operations:\n          a:\n            prompt: ../../outside/prompt.md\n";
+        let sql = "transform:\n  s:\n    inputs: [{stream: t}]\n    outputs:\n      t:\n        sql: /etc/passwd.sql\n";
         for (rest, manifest) in [(prompt, FILES), (sql, FILES), ("", outside_view.as_str())] {
             let path = bundle(&dir, rest, "", manifest, LOCAL);
             assert_eq!(
@@ -797,7 +800,7 @@ mod tests {
     #[test]
     fn cloud_uris_are_refused_in_local_companion_file_fields() {
         let (dir, workdir) = sandbox("local-file-uri");
-        let rest = "enrich:\n  operations:\n    summary:\n      instructions: [gs://example/instructions.md]\n";
+        let rest = "enrich:\n  s:\n    input: {stream: t}\n    outputs:\n      t:\n        operations:\n          summary:\n            instructions: [gs://example/instructions.md]\n";
         let path = bundle(&dir, rest, "", FILES, LOCAL);
         assert_eq!(
             code(workdir.pipeline(&path, "/c", Use::Companion)),
@@ -844,6 +847,22 @@ mod tests {
             FILES,
             "  manifest: local\n  config:\n    path: ../../outside/data\n",
         );
+        assert_eq!(
+            code(workdir.pipeline(&path, "/c", Use::Companion)),
+            PATH_OUTSIDE
+        );
+    }
+
+    #[test]
+    fn a_stage_on_an_api_source_is_accepted_for_a_companion() {
+        let (dir, workdir) = sandbox("companion-api-stage");
+        let api = "kind: manifest\nstreams:\n  - name: items\n    path: /items\n";
+        let stage = "transform:\n  s:\n    inputs: [{stream: items}]\n    outputs:\n      t:\n        sql: t.sql\n";
+        let path = bundle(&dir, stage, "", api, LOCAL);
+        assert_eq!(workdir.pipeline(&path, "/c", Use::Companion), Ok(()));
+        // The same URL path is no refusal only because it is no file: the SQL still is one.
+        let outside = stage.replace("t.sql", "../../outside/t.sql");
+        let path = bundle(&dir, &outside, "", api, LOCAL);
         assert_eq!(
             code(workdir.pipeline(&path, "/c", Use::Companion)),
             PATH_OUTSIDE

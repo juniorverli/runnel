@@ -3,12 +3,13 @@
 #
 # Why a separate DAG: `runnel run` reads from the committed cursor to now, so an Airflow data
 # interval, `catchup` or `dags backfill` does not select data. A range is a repair
-# (docs/reference/repair.md), which is EXPERIMENTAL: it supports the object-store destinations that
-# commit through a pointer and, through one transaction per window, DuckDB, PostgreSQL, MySQL, SQL
-# Server, Snowflake and Redshift with write mode `append`. It refuses full-refresh streams, id or
-# sync-token cursors, child streams, `append_deduped` and overwrite, BigQuery, Databricks and
-# ClickHouse, and a `to` ahead of the live cursor (RNL-REPAIR-TO-AHEAD-OF-CURSOR) or a `from` before
-# the stream's start date (RNL-REPAIR-BEFORE-START-DATE).
+# (docs/reference/repair.md), which is experimental on Snowflake and Redshift only: it supports
+# the object-store destinations that commit through a pointer and, through one transaction per
+# window, DuckDB, PostgreSQL, MySQL, SQL Server, Snowflake and Redshift with write mode `append`.
+# It refuses full-refresh streams, id or sync-token cursors, child streams, `append_deduped` and
+# overwrite, BigQuery, Databricks and ClickHouse, and a `to` ahead of the live cursor
+# (RNL-REPAIR-TO-AHEAD-OF-CURSOR) or a `from` before the stream's start date
+# (RNL-REPAIR-BEFORE-START-DATE).
 #
 # Keys and retries: a repair has no idempotency key. The same `--pipeline`, `--stream`, `--from`,
 # `--to` and `--dedup` name the same repair, so running the same command again CONTINUES it from the
@@ -49,7 +50,7 @@ with DAG(
         "stream": Param("items", type="string"),
         "from_instant": Param("2025-10-01T00:00:00Z", type="string"),
         "to_instant": Param("2026-01-01T00:00:00Z", type="string"),
-        "dedup": Param("skip_existing", enum=["none", "skip_existing", "when_changed"]),
+        "dedup": Param("skip_existing", enum=["replace", "skip_existing", "when_changed"]),
         "step": Param("P1D", type="string"),
     },
     default_args={

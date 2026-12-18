@@ -112,7 +112,7 @@ fn same_named_intermediates_keep_distinct_grandparents_during_execution() {
 }
 
 #[test]
-fn incremental_dependency_resumes_the_legacy_parent_alias_with_its_own_datetime_format() {
+fn incremental_dependency_resumes_the_numbered_parent_alias_with_its_own_datetime_format() {
     let mut parent = stream("parent");
     parent["cursor_sync"] = json!({
         "type":"DatetimeCursor", "cursor_field":"updated", "datetime_format":"%Y-%m-%d",
@@ -148,9 +148,9 @@ fn incremental_dependency_resumes_the_legacy_parent_alias_with_its_own_datetime_
     ]);
     pipeline["streams"] = json!([{"name":"dependent","sync_mode":"incremental"}]);
     let plan = compile(&source, &pipeline).unwrap();
-    let legacy_alias = serde_json::to_string(&(None::<&str>, "parent__parent_2")).unwrap();
-    assert!(plan.available_stream_keys.contains(&legacy_alias));
-    let parent_key = super::super::cursor::parent_state_key(&legacy_alias);
+    let numbered_alias = serde_json::to_string(&(None::<&str>, "parent__parent_2")).unwrap();
+    assert!(plan.available_stream_keys.contains(&numbered_alias));
+    let parent_key = super::super::cursor::parent_state_key(&numbered_alias);
     let state = Value::Object(serde_json::Map::from_iter([(
         parent_key.clone(),
         json!("2024-03-01"),
@@ -285,7 +285,7 @@ fn over_bound_reuse_keeps_incremental_parent_floors_and_full_parent_cache_separa
         child
     };
     let mut streams = vec![stream("parent")];
-    // The legacy expansion creates a renamed copy for every repeated parent and exceeds 64.
+    // The numbered expansion creates a renamed copy for every repeated parent and exceeds 64.
     streams.extend((0..65).map(|i| child(&format!("filler_{i}"), false)));
     let before = streams.len();
     streams.push(child("before", false));

@@ -149,7 +149,7 @@ pub fn run(
         sink = sink.with_repair(
             settings,
             &loaded.pipeline_id,
-            repair.dedup != commit::RepairDedup::None,
+            repair.dedup.compares_keys(),
             &streams,
         );
     }

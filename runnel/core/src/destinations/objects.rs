@@ -33,7 +33,7 @@ pub const OBJECT_DESTINATION_FIELDS: &[&str] = &[
     crate::raw_names::RAW_PATH_FIELD,
 ];
 
-/// Neutral object configuration. The legacy `bucket` spelling is an opaque data
+/// Neutral object configuration. The `bucket` field is an opaque data
 /// namespace here; its provider adapter validates it before effects and when reading state.
 #[derive(Clone)]
 pub struct ObjectDestinationPlan {

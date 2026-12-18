@@ -38,7 +38,7 @@ pub(crate) struct Open<'a> {
 pub(crate) fn repair_refusal_detail(code: &str, destination_type: &str) -> String {
     if code == "RNL-REPAIR-WRITE-MODE-UNSUPPORTED" {
         return format!(
-            "a repair of the destination type {destination_type} writes into a table a live run appends to, so the destination's write_mode must be append"
+            "a repair of the destination type {destination_type} writes into a table a live run appends to, so the destination's write_mode must be append or append_deduped"
         );
     }
     let reason = match destination_type {

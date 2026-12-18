@@ -116,12 +116,12 @@ else
     cloud_proof_check "a digest mismatch stops the download" 0
 fi
 
-# 6. Scope: only the approved data and control prefixes are in scope.
+# 6. Scope: only the approved data prefix is in scope; control records lie under it.
 in_scope() {
     if cloud_proof_in_scope "$1"; then echo 0; else echo 1; fi
 }
 cloud_proof_check "data object in scope" "$(in_scope "e2e-view/derived/x.parquet")"
-cloud_proof_check "own control pointer in scope" "$(in_scope "pipelines/runnel-e2e-derived/commit-pointer.json")"
+cloud_proof_check "own control pointer in scope" "$(in_scope "$(cloud_proof_pointer_name_of runnel-e2e-derived)")"
 cloud_proof_check "another proof's data prefix out of scope" "$([[ "$(in_scope "e2e-iceberg/pointer/x.parquet")" -eq 1 ]] && echo 0 || echo 1)"
 cloud_proof_check "the example pipeline's control prefix out of scope" "$([[ "$(in_scope "pipelines/pokeapi-example/commit-pointer.json")" -eq 1 ]] && echo 0 || echo 1)"
 # The Iceberg proof's pipeline matches the approved name pattern, so the scope check passes it. It is
@@ -147,9 +147,9 @@ else
     cloud_proof_check "an approved pipeline id is accepted" 1
 fi
 
-# 8. Cleanup prefixes: the control prefix and the data prefix of each named pipeline.
+# 8. Cleanup prefixes: the one prefix of each named pipeline (data and control records).
 prefixes="$(cloud_proof_prefixes_for runnel-e2e-derived-rss | tr '\n' ' ')"
-cloud_proof_check "cleanup prefixes of one pipeline" "$([[ "$prefixes" == "pipelines/runnel-e2e-derived-rss/ e2e-view/derived-rss/ " ]] && echo 0 || echo 1)" "prefixes=$prefixes"
+cloud_proof_check "cleanup prefixes of one pipeline" "$([[ "$prefixes" == "e2e-view/derived-rss/ " ]] && echo 0 || echo 1)" "prefixes=$prefixes"
 
 # 9. Envelopes: a body of exact size, and a push envelope that decodes to its message.
 body="$(python3 -I "$CLOUD_PROOF_SCRIPT_DIR/helpers/envelope.py" --oversize 65537 | wc -c | tr -d ' ')"
@@ -174,7 +174,7 @@ cloud_proof_check "generated pipeline ids were found" "$([[ "$(wc -l <"$TMP/gene
 cloud_proof_check "generated pipeline ids are all in the own list" "$([[ "$not_own" -eq 0 ]] && echo 0 || echo 1)" "not-own=$not_own"
 bad_buckets="$(grep -rh -E '^bucket:|bucket: ' "$CLOUD_PROOF_WORK/configs" | { grep -v "bucket: $CLOUD_PROOF_BUCKET" || true; } | wc -l | tr -d ' ')"
 cloud_proof_check "generated configs all name the approved bucket" "$([[ "$bad_buckets" -eq 0 ]] && echo 0 || echo 1)" "bad=$bad_buckets"
-bad_prefixes="$(grep -rh '^prefix: ' "$CLOUD_PROOF_WORK/configs" | { grep -v 'prefix: e2e-view/' || true; } | wc -l | tr -d ' ')"
+bad_prefixes="$(grep -rh '^ *prefix: ' "$CLOUD_PROOF_WORK/configs" | { grep -v 'prefix: e2e-view/' || true; } | wc -l | tr -d ' ')"
 cloud_proof_check "generated data prefixes are under the approved prefix" "$([[ "$bad_prefixes" -eq 0 ]] && echo 0 || echo 1)" "bad=$bad_prefixes"
 
 # 11. Rate limits: a 429 named in an HTTP line counts; a 429 inside an unrelated count does not.

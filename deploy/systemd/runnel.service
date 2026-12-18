@@ -37,7 +37,9 @@ TimeoutStopSec=15s
 #   RUNNEL_INSTANCE_MEMORY_BYTES=536870912          # optional; mirrors MemoryMax (cgroup v2 is also read)
 EnvironmentFile=/etc/runnel/runnel.env
 MemoryMax=512M
-ExecStart=/usr/local/bin/runnel run --pipeline /etc/runnel/pipeline.yaml --json
+# The bundle is /etc/runnel: the Pipeline at pipelines/example-pipeline/pipeline.yaml and its source
+# manifest at manifests/<source id>/manifest.yaml, as `source.manifest` names it.
+ExecStart=/usr/local/bin/runnel run --pipeline /etc/runnel/pipelines/example-pipeline/pipeline.yaml --json
 
 [Install]
 WantedBy=multi-user.target

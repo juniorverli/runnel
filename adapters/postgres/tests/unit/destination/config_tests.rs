@@ -189,15 +189,6 @@ fn only_one_top_level_segment_that_is_not_json_can_be_a_key() {
     assert_eq!(config.key_column(&["missing".to_owned()]), None);
 }
 
-#[test]
-fn an_earlier_contract_layout_has_another_format_identity() {
-    let config = DestinationConfig::parse(&document()).unwrap();
-    assert_ne!(
-        config.output_identity().unwrap().format,
-        runnel_core::digest::sha256_hex("postgres-typed-row-v1")
-    );
-}
-
 fn repair_document(write_mode: &str) -> Value {
     json!({
         "type": "postgres",
@@ -217,8 +208,8 @@ fn repair_document(write_mode: &str) -> Value {
 }
 
 #[test]
-fn a_repair_needs_the_append_write_mode() {
-    for mode in ["overwrite", "append_deduped", "overwrite_deduped"] {
+fn a_repair_needs_an_append_write_mode() {
+    for mode in ["overwrite", "overwrite_deduped"] {
         let config = DestinationConfig::parse(&repair_document(mode)).unwrap();
         assert_eq!(
             config.repair_write_mode_supported(),
@@ -226,8 +217,10 @@ fn a_repair_needs_the_append_write_mode() {
             "{mode}"
         );
     }
-    let config = DestinationConfig::parse(&repair_document("append")).unwrap();
-    assert_eq!(config.repair_write_mode_supported(), Ok(()));
+    for mode in ["append", "append_deduped"] {
+        let config = DestinationConfig::parse(&repair_document(mode)).unwrap();
+        assert_eq!(config.repair_write_mode_supported(), Ok(()), "{mode}");
+    }
 }
 
 #[test]
@@ -236,14 +229,14 @@ fn a_repair_without_deduplication_replaces_rows_by_a_date_or_timestamp_cursor() 
     let config = DestinationConfig::parse(&repair_document("append")).unwrap();
     for cursor in ["day", "seen_at"] {
         assert_eq!(
-            config.repair_columns_supported(RepairDedup::None, cursor, &[]),
+            config.repair_columns_supported(RepairDedup::Replace, cursor, &[]),
             Ok(()),
             "{cursor}"
         );
     }
     for cursor in ["id", "note", "detail", "absent"] {
         assert_eq!(
-            config.repair_columns_supported(RepairDedup::None, cursor, &[]),
+            config.repair_columns_supported(RepairDedup::Replace, cursor, &[]),
             Err("RNL-REPAIR-CURSOR-COLUMN-TYPE"),
             "{cursor}"
         );

@@ -13,6 +13,7 @@ fn cost(mode: Mode, pricing: Option<Pricing>, overridden: bool) -> OperationCost
         overridden,
         mode,
         pricing,
+        stage: "surveys".to_owned(),
     }
 }
 
@@ -31,7 +32,7 @@ fn an_online_block_prices_the_online_rate_and_declares_no_batch_rate() {
                 "output_per_million": 2.5,
             },
             "batch": null,
-            "price_source": "enrich.model.pricing",
+            "price_source": "enrich.surveys.model.pricing",
         })
     );
     assert_eq!(
@@ -71,6 +72,6 @@ fn an_operation_with_its_own_model_is_marked() {
     assert_eq!(cost.to_json()["model_overridden"], true);
     assert!(
         cost.line()
-            .ends_with("; the operation's own model, priced by the block's list")
+            .ends_with("; the operation's own model, priced by the stage's list")
     );
 }

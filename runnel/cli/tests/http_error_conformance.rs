@@ -4,8 +4,8 @@
 //! Expectations for how a source handles HTTP errors, exercised through the real
 //! CLI and HTTPS adapter. See docs/compatibility/http-error-conformance.md.
 use serde_json::{Value, json};
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -461,7 +461,7 @@ impl Fixture {
         command_args.extend(extra_args);
         let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
         command
-            .args(legacy_args::expand(&command_args))
+            .args(document_args::expand(&command_args))
             .env("RUNNEL_TEST_CA_CERT", self.dir.join("ca.pem"));
         bounded_output(&mut command)
     }
@@ -505,7 +505,7 @@ impl Fixture {
         }
         bounded_output(
             Command::new(env!("CARGO_BIN_EXE_runnel"))
-                .args(legacy_args::expand(&[
+                .args(document_args::expand(&[
                     "run".to_owned(),
                     "--source".to_owned(),
                     self.dir.join("source.json").to_string_lossy().into_owned(),

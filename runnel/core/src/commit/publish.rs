@@ -184,7 +184,7 @@ pub fn commit_selected_streams_or_release_idle(
 }
 
 /// Publish with an optional run-wide retained-format-buffer peak. Absent metadata
-/// keeps legacy prepared bytes unchanged; it is never copied into each stream.
+/// keeps prepared bytes unchanged; it is never copied into each stream.
 #[allow(clippy::too_many_arguments)]
 pub fn commit_selected_streams_supervised_with_buffer_peak(
     store: &mut impl CommitControlPort,
@@ -809,15 +809,57 @@ impl CommitPointer {
 
     /// The view append of one repair window: the rows join the stream's view and the history, and
     /// the live cursor stays as it is (R1). The entry's progress is applied by the caller in the
-    /// same transition.
+    /// same transition. For an `append_deduped` stream the prepared objects are the merge of the
+    /// view and the window, and they replace the view, as an `append_deduped` run's do.
     pub(super) fn prepare_repair_window(
         &self,
         prepared: PreparedStream,
     ) -> Result<Self, CommitError> {
-        if !self.repair_run_active() || prepared.mode != WriteMode::Append {
+        if !self.repair_run_active()
+            || !matches!(prepared.mode, WriteMode::Append | WriteMode::AppendDeduped)
+            || !prepared.kept_objects.is_empty()
+        {
             return Err(CommitError::InvalidPreparedOutput);
         }
         self.prepare_incremental_inner(prepared, None, true)
+    }
+
+    /// The view swap of one repair window that replaces a period (`--dedup replace`): the view
+    /// becomes `kept` (the objects of the committed view the window leaves as they are, by
+    /// reference and in view order) followed by the window's own objects. The objects the swap
+    /// leaves out are the ones the period superseded; the caller deletes them after the swap lands.
+    /// The history records the window's objects, as every window's. The live cursor stays (R1).
+    pub(super) fn prepare_repair_replacement(
+        &self,
+        mut prepared: PreparedStream,
+        kept: &[ObjectRef],
+    ) -> Result<Self, CommitError> {
+        if !self.repair_run_active()
+            || prepared.mode != WriteMode::Append
+            || !prepared.kept_objects.is_empty()
+        {
+            return Err(CommitError::InvalidPreparedOutput);
+        }
+        for object in kept {
+            super::view::validate_visible_ref(object, &prepared.pipeline_id)
+                .map_err(|_| CommitError::InvalidPreparedOutput)?;
+        }
+        let stream = prepared.stream.clone();
+        // The view is replaced by the window's objects, then the kept ones are put in front.
+        prepared.mode = WriteMode::AppendDeduped;
+        let mut next = self.prepare_incremental_inner(prepared, None, true)?;
+        let view = next
+            .streams
+            .get_mut(&stream)
+            .ok_or(CommitError::InvalidPreparedOutput)?;
+        let mut objects = kept.to_vec();
+        objects.append(&mut view.objects);
+        view.objects = objects;
+        view.segments = Vec::new();
+        if archive::bounded_pointer_len(&next)? > MAX_POINTER_BYTES {
+            return Err(CommitError::PointerTooLarge);
+        }
+        Ok(next)
     }
 
     fn prepare_incremental_inner(

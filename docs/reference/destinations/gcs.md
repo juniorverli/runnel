@@ -15,7 +15,7 @@ Writes committed objects to a Cloud Storage bucket and records the commit in a p
 | Formats | `parquet`, `avro`, `csv`, `orc` |
 | How a commit becomes visible | Pointer. One conditional write of the commit pointer makes the verified objects and the cursor visible together. |
 | Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`, `apply`. See [schema drift](../schema-drift.md). |
-| `runnel repair` | Yes, through the commit pointer. `--dedup` values: `none`, `skip_existing`, `when_changed`. Experimental. See [repair](../repair.md). |
+| `runnel repair` | Yes, through the commit pointer. `--dedup` values: `none`, `skip_existing`, `when_changed`. See [repair](../repair.md#evidence-per-destination). |
 | Quality-check results stored | Yes. Results are stored with the commit. |
 | Operations | `status`: yes. `state reset`: yes. `gc` (`runnel-ops gc`): yes. `repartition` (`runnel-ops repartition`): yes, Avro or Parquet, one stream in the same namespace. |
 | Required settings | `bucket`, `format` |

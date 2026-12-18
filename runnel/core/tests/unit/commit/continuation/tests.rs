@@ -732,23 +732,26 @@ fn a_published_generation_keeps_nothing_alive() {
 
 #[test]
 fn pointers_without_entries_keep_their_versions_and_an_entry_needs_the_newer_one() {
-    let mut legacy = serde_json::to_value(CommitPointer::empty()).unwrap();
-    assert!(legacy.get("continuations").is_none(), "absent when empty");
-    let decoded = decode_pointer(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let mut pointer_json = serde_json::to_value(CommitPointer::empty()).unwrap();
+    assert!(
+        pointer_json.get("continuations").is_none(),
+        "absent when empty"
+    );
+    let decoded = decode_pointer(&serde_json::to_vec(&pointer_json).unwrap()).unwrap();
     assert_eq!(decoded.schema_version, POINTER_SCHEMA_VERSION);
     assert!(decoded.continuations.is_empty());
 
     // An entry at a version an older binary would accept is refused: it would be dropped.
-    legacy["continuations"] = serde_json::json!({
+    pointer_json["continuations"] = serde_json::json!({
         "items": {"key": "a".repeat(64), "generation_id": "run.attempt",
                   "attempts": [{"run_id": "run", "attempt_id": "attempt"}]}
     });
     assert_eq!(
-        decode_pointer(&serde_json::to_vec(&legacy).unwrap()).err(),
+        decode_pointer(&serde_json::to_vec(&pointer_json).unwrap()).err(),
         Some(CommitError::InvalidPointer)
     );
-    legacy["schema_version"] = POINTER_SCHEMA_VERSION_CONTINUATIONS.into();
-    assert!(decode_pointer(&serde_json::to_vec(&legacy).unwrap()).is_ok());
+    pointer_json["schema_version"] = POINTER_SCHEMA_VERSION_CONTINUATIONS.into();
+    assert!(decode_pointer(&serde_json::to_vec(&pointer_json).unwrap()).is_ok());
 }
 
 #[test]

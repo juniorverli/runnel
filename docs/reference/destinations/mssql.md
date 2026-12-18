@@ -13,7 +13,7 @@
 | Formats | none |
 | How a commit becomes visible | Transaction. One transaction commits the rows, the cursor state, the run record and the fenced pointer. Table creation and added columns run inside it. |
 | Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `refuse`; widening: `refuse`. See [schema drift](../schema-drift.md). |
-| `runnel repair` | Yes, through one transaction per window. `--dedup` values: `none`, `skip_existing`, `when_changed`. Experimental. See [repair](../repair.md). |
+| `runnel repair` | Yes, through one transaction per window. `--dedup` values: `none`, `skip_existing`, `when_changed`. See [repair](../repair.md#evidence-per-destination). |
 | Quality-check results stored | No. Checks run, and a result is not stored. |
 | Operations | `status`: yes. `state reset`: yes, through the control table. `gc`: no. `repartition`: no. |
 | Required settings | `host`, `database` |
@@ -79,8 +79,7 @@ columns of the [output contract](../output-contract.md) (`_runnel_raw_id`, `_run
 no other column: the deduplicating modes match on the typed key columns. A primary-key path must
 be one declared top-level scalar field (a nested path or a JSON-typed field is refused with
 `RNL-PRIMARY-KEY-SCHEMA-MISMATCH`). Text keys match exactly, by binary collation and length, so
-`A`, `a` and `a ` are three keys. A table an earlier release made has a `_runnel_key` column; the
-next run drops it. Nested values use `nvarchar(max)` with an
+`A`, `a` and `a ` are three keys. Nested values use `nvarchar(max)` with an
 `ISJSON` check. Integers use `bigint`, decimals use `decimal(38,9)` by
 default, date-times use `datetimeoffset(6)`, local date-times use
 `datetime2(6)`, dates use `date`, booleans use `bit`, and base64 binary
@@ -135,13 +134,13 @@ A reader at the default `READ COMMITTED` level blocks until the run commits, bec
 holds an exclusive table lock. A reader at `READ UNCOMMITTED`, or one that uses `NOLOCK`, can see
 uncommitted rows; no test covers that case.
 
-## Repair (experimental)
+## Repair
 
 `runnel repair` works on the stream's table of this destination when its `write_mode` is `append`: a window is
 one SQL Server transaction that replaces or adds the window's rows and records the repair's progress in the
-`runnel_control_objects` row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental)
+`runnel_control_objects` row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations)
 for what each `--dedup` does and what a failure leaves behind. The account needs `DELETE` on the stream's table besides
-the privileges above. This path is implemented and has a test in this repository, but that test was never run.
+the privileges above. Repair ran end to end against a disposable SQL Server 2022 container (a window, repetition, each `--dedup`, a resume after a kill, a failure at the source, `repair abandon`); it was not run against a managed service. The Gate runs these cases on every pull request (the `mssql` job; [evidence](../repair.md#evidence-per-destination)).
 
 ## Schema drift
 

@@ -108,7 +108,7 @@ destination_tests=(
   a_table_the_destination_did_not_create_is_never_written_or_dropped
   a_run_reports_its_table_and_record_count_in_the_manifest
   conforms_to_output_contract
-  a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows
+  a_table_without_the_contract_columns_is_refused
 )
 for test in "${destination_tests[@]}"; do
   cargo test --locked -p runnel-mysql --test destination "$test" -- --ignored --exact --nocapture | tee "$test_log"

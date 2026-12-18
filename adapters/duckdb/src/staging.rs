@@ -48,21 +48,6 @@ fn is_zero_evictions(value: &usize) -> bool {
     *value == 0
 }
 
-/// Staging written by an earlier release holds rows without the contract's raw id. It only ever
-/// caches an extraction that was not yet published, so it is dropped and the run extracts again.
-fn migrate_in(connection: &Connection, durable: &str) -> Result<(), String> {
-    let stale = crate::apply::has_column(connection, "runnel_staging_rows", "run_id")?
-        && !crate::apply::has_column(connection, "runnel_staging_rows", "raw_id")?;
-    if stale {
-        connection
-            .execute_batch(&format!(
-                "DROP TABLE {durable}.runnel_staging_rows; DROP TABLE {durable}.runnel_staging_manifest;"
-            ))
-            .map_err(|_| "database_schema_failed".to_owned())?;
-    }
-    Ok(())
-}
-
 fn create_sql(durable: &str) -> String {
     format!(
         "CREATE TABLE IF NOT EXISTS {durable}.runnel_staging_manifest (run_id VARCHAR NOT NULL, manifest VARCHAR NOT NULL); CREATE TABLE IF NOT EXISTS {durable}.runnel_staging_rows (run_id VARCHAR NOT NULL, stream_index INTEGER NOT NULL, row_ordinal BIGINT NOT NULL, data VARCHAR NOT NULL, raw_id VARCHAR NOT NULL);"
@@ -245,7 +230,6 @@ pub(crate) fn delete_in(
 
 /// Create the staging tables when absent, inside a publishing transaction.
 pub(crate) fn ensure_in(connection: &Connection, durable: &str) -> Result<(), String> {
-    migrate_in(connection, durable)?;
     connection
         .execute_batch(&create_sql(durable))
         .map_err(|_| "database_schema_failed".to_owned())

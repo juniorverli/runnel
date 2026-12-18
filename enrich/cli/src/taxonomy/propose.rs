@@ -45,13 +45,13 @@ pub struct ProposeArgs {
     /// The version of the draft. Default: the approved file's version plus one, or 1.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..))]
     pub version: Option<u32>,
-    /// How many texts to sample. Default: `propose.sample_size` of the block, else 300.
+    /// How many texts to sample. Default: `propose.sample_size` of the stage, else 300.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100_000))]
     pub sample_size: Option<u32>,
-    /// The seed of the sample. Default: `propose.seed` of the block, else 0.
+    /// The seed of the sample. Default: `propose.seed` of the stage, else 0.
     #[arg(long)]
     pub seed: Option<u64>,
-    /// The most labels of the draft. Default: `propose.max_labels` of the block, else 20.
+    /// The most labels of the draft. Default: `propose.max_labels` of the stage, else 20.
     #[arg(long, value_parser = clap::value_parser!(u32).range(2..=128))]
     pub max_labels: Option<u32>,
     /// The most input tokens of one model call: the sample is split into chunks that fit.
@@ -104,7 +104,7 @@ fn write_failed(detail: impl Into<String>) -> Diagnostic {
     .with_detail(detail)
 }
 
-/// The settings of the sample: the flags over the block's `propose`, over the defaults.
+/// The settings of the sample: the flags over the stage's `propose`, over the defaults.
 fn settings(args: &ProposeArgs, target: &Target<'_>) -> (u32, u32, u64) {
     let block = target.classification.propose;
     (
@@ -309,7 +309,7 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
     };
     let meter = Arc::new(runnel_enrich::Meter::new(
         block.budget.as_ref(),
-        "/enrich",
+        &crate::limits::stage_pointer(&loaded.pipeline_id),
         prior_tokens,
         global,
     ));

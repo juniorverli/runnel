@@ -522,17 +522,6 @@ fn the_stream_must_be_one_of_the_pipelines() {
 }
 
 #[test]
-fn transform_may_not_appear_with_enrich() {
-    let pipeline = edited(|c| {
-        c["transform"] = json!({"outputs": {"t": {"sql": "t.sql", "primary_key": ["a"]}}});
-    });
-    assert_eq!(
-        refused(&pipeline),
-        [("ENR-TRANSFORM-BLOCK-PRESENT", "/transform".to_owned())]
-    );
-}
-
-#[test]
 fn bad_values_are_refused_at_their_pointer() {
     for (pointer, value, code) in [
         (
@@ -763,12 +752,12 @@ fn a_removed_cap_is_refused_and_names_where_it_went() {
         (
             "max_calls_per_run",
             json!(5),
-            "enrich.limits.max_calls_per_run",
+            "enrich.<stage>.limits.max_calls_per_run",
         ),
         (
             "max_items_per_run",
             json!(5),
-            "enrich.limits.max_items_per_run",
+            "enrich.<stage>.limits.max_items_per_run",
         ),
     ] {
         let pipeline = edited(|c| c["enrich"]["budget"][key] = value.clone());
@@ -988,7 +977,7 @@ fn the_primary_key_and_order_by_columns_must_be_declared_properties() {
 fn every_diagnostic_is_registered_and_carries_its_document() {
     let pipeline = edited(|c| {
         c["enrich"]["zzz"] = json!(1);
-        c["transform"] = json!({});
+        c["enrich"]["budget"]["period"] = json!("week");
     });
     let diagnostics = parse(&pipeline).unwrap_err();
     assert!(diagnostics.len() >= 2);
@@ -1068,15 +1057,15 @@ fn the_model_endpoint_does_not_change_an_operation_digest() {
 }
 
 #[test]
-fn legacy_exclusion_list_configuration_is_accepted() {
+fn a_skip_list_given_by_path_is_accepted() {
     let pipeline = edited(|c| {
         c["enrich"]["skip"] = json!({
-            "path": "legacy.csv",
+            "path": "analyzed.csv",
             "input_key": "memo_id",
             "list_key": "memo_id"
         });
     });
-    parse(&pipeline).expect("a legacy exclusion list is supported");
+    parse(&pipeline).expect("a skip list read from a file is supported");
 }
 
 #[test]
@@ -1141,6 +1130,42 @@ fn a_list_excludes_the_single_file_columns_and_goes_with_a_pick() {
                 .iter()
                 .any(|(code, path)| *code == "ENR-FIELD-INVALID" && path.as_str() == at),
             "{edit}: {refusals:?}"
+        );
+    }
+}
+
+#[test]
+fn a_message_that_names_a_key_names_the_stage_once_the_stage_is_known() {
+    let found = runnel_enrich::Diagnostic::new(
+        "ENR-PRICING-MISSING",
+        "pipeline",
+        "/enrich/tickets-enrich/model/pricing",
+        "Set enrich.<stage>.model.pricing.",
+    )
+    .with_detail("key `enrich.<stage>.model.pricing`");
+    assert_eq!(
+        runnel_enrich::diagnostics::stage_of_path(&found.path),
+        Some("tickets-enrich")
+    );
+    let named = found.in_stage("tickets-enrich");
+    assert_eq!(named.message, "Set enrich.tickets-enrich.model.pricing.");
+    assert_eq!(
+        named.detail.as_deref(),
+        Some("key `enrich.tickets-enrich.model.pricing`")
+    );
+    let hint = serde_json::to_value(&named).unwrap()["hint"].clone();
+    assert!(
+        hint.as_str()
+            .unwrap()
+            .contains("enrich.tickets-enrich.model.pricing"),
+        "{hint}"
+    );
+    // A pointer into the block, or outside the document's stages, is in no stage.
+    for path in ["/enrich/model/pricing", "/enrich", "/output/stream_schemas"] {
+        assert_eq!(
+            runnel_enrich::diagnostics::stage_of_path(path),
+            None,
+            "{path}"
         );
     }
 }

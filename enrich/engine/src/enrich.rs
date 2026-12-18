@@ -66,13 +66,6 @@ pub fn parse(
     input_columns: Option<&BTreeSet<String>>,
 ) -> Result<EnrichBlock, Vec<Diagnostic>> {
     let mut reader = Reader::new("pipeline");
-    if pipeline.get("transform").is_some() {
-        reader.push(
-            "ENR-TRANSFORM-BLOCK-PRESENT",
-            "/transform",
-            "A pipeline holds a transform block or an enrich block, not both: run the transform on the pipeline that reads this one's output.",
-        );
-    }
     let Some(map) = reader.object(block, "/enrich") else {
         return Err(reader.errors);
     };
@@ -375,7 +368,7 @@ fn check_reads_allowed(reader: &mut Reader, outputs: &[OutputSpec], allow: &[Str
                         segment(&output.table),
                         segment(&operation.name)
                     ),
-                    "An operation reads an input column that enrich.allow_input does not list.",
+                    "An operation reads an input column that enrich.<stage>.allow_input does not list.",
                     format!("`input.{column}`"),
                 );
             }
@@ -391,7 +384,7 @@ fn read_batch(reader: &mut Reader, value: Option<&Value>, mode: Mode) -> Option<
             reader.push(
                 "ENR-BATCH-REQUIRES-BATCH-MODE",
                 at,
-                "A batch block sets the cadence of batch mode: set `mode: batch`, or remove the block.",
+                "`enrich.<stage>.batch` sets the cadence of batch mode: set `enrich.<stage>.mode` to `batch`, or remove `enrich.<stage>.batch`.",
             );
         }
         return None;
@@ -598,7 +591,7 @@ fn read_audio_list(
     }
 }
 
-/// The longest `enrich.model.endpoint`, in bytes.
+/// The longest `model.endpoint`, in bytes.
 const MAX_ENDPOINT_BYTES: usize = 256;
 
 fn read_model(reader: &mut Reader, value: Option<&Value>) -> Option<ModelConfig> {
@@ -775,7 +768,7 @@ const REMOVED_CAPS: [(&str, &str); 5] = [
     ),
     (
         "max_calls_per_run",
-        "Moved: set enrich.limits.max_calls_per_run.",
+        "Moved: set enrich.<stage>.limits.max_calls_per_run.",
     ),
 ];
 
@@ -797,7 +790,7 @@ fn read_budget(reader: &mut Reader, value: Option<&Value>) -> Option<BudgetConfi
         reader.push(
             "ENR-UNKNOWN-KEY",
             &format!("{at}/max_items_per_run"),
-            "Moved: set enrich.limits.max_items_per_run.",
+            "Moved: set enrich.<stage>.limits.max_items_per_run.",
         );
     }
     let removed: Vec<&str> = REMOVED_CAPS

@@ -769,41 +769,6 @@ fn append_deduped_upserts_only_the_keys_of_the_run() {
 }
 
 #[test]
-fn a_table_written_before_the_contract_is_refused_and_left_as_it_was() {
-    for table in ["runnel_items", "RUNNEL_ITEMS"] {
-        let mut control = DuckDbControlStore::in_memory().unwrap();
-        // The layout of the earlier release: one JSON document per row and a position.
-        control
-            .connection()
-            .lock()
-            .unwrap()
-            .execute_batch(&format!(
-                "CREATE TABLE {table} (data JSON NOT NULL, row_ordinal BIGINT NOT NULL DEFAULT 0); INSERT INTO {table} VALUES ('{{\"id\":1,\"name\":\"old\",\"version\":1}}', 0);"
-            ))
-            .unwrap();
-        let error = try_publish_deduped(
-            &mut control,
-            "append_deduped",
-            SourceSyncMode::Incremental,
-            "run-one",
-            &[serde_json::json!({"id":1,"name":"new","version":2})],
-        )
-        .unwrap_err();
-        assert_eq!(error, "table_layout_outdated");
-        let connection = control.connection();
-        let connection = connection.lock().unwrap();
-        let (rows, columns): (i64, i64) = connection
-            .query_row(
-                &format!("SELECT (SELECT COUNT(*) FROM {table}), (SELECT COUNT(*) FROM duckdb_columns() WHERE lower(table_name) = 'runnel_items')"),
-                [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .unwrap();
-        assert_eq!((rows, columns), (1, 2));
-    }
-}
-
-#[test]
 fn overwrite_deduped_drops_missing_keys_and_keeps_unchanged_rows() {
     let mut control = DuckDbControlStore::in_memory().unwrap();
     let row = |id: i64, name: &str| serde_json::json!({"id":id,"name":name});
@@ -1254,7 +1219,6 @@ fn all_supported_mode_pairs_publish_rows_cursors_and_terminal_receipts() {
                         manifest_sha256: "a".repeat(64),
                         cursor_definition_sha256: "b".repeat(64),
                         cursor_meaning: None,
-                        accepts: None,
                     },
                     sync_mode: SourceSyncMode::Incremental,
                     value: serde_json::json!("2024-01-02T00:00:00Z"),
@@ -1421,7 +1385,6 @@ fn invalid_cursor_rolls_back_output_checkpoint_and_terminal_receipt() {
                 manifest_sha256: "a".repeat(64),
                 cursor_definition_sha256: "b".repeat(64),
                 cursor_meaning: None,
-                accepts: None,
             },
             sync_mode: SourceSyncMode::Incremental,
             value: serde_json::json!("2024-01-02T00:00:00Z"),
@@ -1575,7 +1538,6 @@ fn checkpoint_schema_snapshots_survive_failure_and_expiry_without_double_countin
                     manifest_sha256: "a".repeat(64),
                     cursor_definition_sha256: "b".repeat(64),
                     cursor_meaning: None,
-                    accepts: None,
                 },
                 sync_mode: SourceSyncMode::Incremental,
                 value: serde_json::json!(format!("2026-01-0{position}")),

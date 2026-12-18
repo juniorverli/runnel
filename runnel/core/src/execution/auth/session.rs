@@ -10,18 +10,12 @@
 //! It logs in again only once `expiration_duration` (ISO 8601; one hour when
 //! absent, at most 24 hours) is within the shared refresh margin.
 //!
-//! `LegacySessionTokenAuth` uses its pre-defined `session_token`
-//! after one GET of `validate_session_url` succeeds, or, when there is none
-//! or it answers 401, POSTs `{"username", "password"}` as JSON to
-//! `login_url`; both paths join the requester's base URL by plain
-//! concatenation. The token is sent in `header`.
-//!
 //! Every login request goes through the run's `HttpPort` inside its budgets;
 //! tokens live only in memory, and failures are value-free
 //! `Session*` errors.
 use super::token::{
     DEFAULT_LIFETIME_SECS, EndpointIssue, MAX_LIFETIME_SECS, MAX_TOKEN_BYTES, Token, endpoint,
-    endpoint_whole_url, refresh_at, render_safe, session_host_url, usable,
+    endpoint_whole_url, refresh_at, render_safe, usable,
 };
 use super::{AuthIssue, credential};
 use crate::execution::request::{
@@ -60,16 +54,6 @@ const LOGIN_FIELDS: &[&str] = &[
     "connect_timeout_in_seconds",
     "read_timeout_in_seconds",
     "use_tcp_keepalive",
-];
-/// The `LegacySessionTokenAuth` fields of the `runnel/v1` manifest schema.
-pub(crate) const LEGACY_FIELDS: &[&str] = &[
-    "header",
-    "login_url",
-    "session_token",
-    "session_token_response_key",
-    "username",
-    "password",
-    "validate_session_url",
 ];
 const JSON: &str = "application/json";
 const FORM: &str = "application/x-www-form-urlencoded";
@@ -185,22 +169,6 @@ impl Session {
 
     pub(in crate::execution) fn preflight(&self, context: &Context<'_>) -> Result<()> {
         self.login.request(context).map(drop)
-    }
-}
-
-pub(in crate::execution) struct Legacy {
-    /// Lower-cased.
-    pub(in crate::execution) header: String,
-    login_url: String,
-    validate_url: String,
-    token_key: String,
-    session_token: Option<String>,
-    credentials: Option<(String, String)>,
-}
-
-impl Legacy {
-    pub(super) fn cache_endpoints(&self) -> (&str, &str) {
-        (&self.login_url, &self.validate_url)
     }
 }
 
@@ -707,119 +675,6 @@ pub(in crate::execution) fn check(
     })
 }
 
-/// A legacy session URL: a plain string join of the base and the path, kept
-/// on the base's scheme, host, and port. Both templates render from
-/// non-secret, URL-component-safe config. The join must meet at a `/` (the
-/// base ends with one or the path starts with one), and the path may not
-/// start with `//` or contain `@ : ? # \`, whitespace, or control
-/// characters, so it can never reach another authority.
-fn legacy_url(
-    base: &str,
-    path: &str,
-    config: &Map<String, Value>,
-    is_secret: &dyn Fn(&str) -> bool,
-) -> std::result::Result<String, AuthIssue> {
-    // A base that is one config read holds the whole API address: its host is vetted
-    // as a bare host, which the per-character rule of `render_safe` cannot express for a URL.
-    let whole_address = Template::parse(base)
-        .ok()
-        .and_then(|template| template.sole_config_read().map(str::to_owned))
-        .filter(|key| !is_secret(key))
-        .and_then(|key| crate::secret_paths::lookup(config, &key))
-        .and_then(|value| scalar(value).ok());
-    let base = match whole_address {
-        Some(address) if session_host_url(&address) => address,
-        Some(_) => return Err(AuthIssue::LoginHost),
-        None => render_safe(Some(base), config, is_secret).map_err(endpoint_issue)?,
-    };
-    let path = render_safe(Some(path), config, is_secret).map_err(endpoint_issue)?;
-    let origin = safe_url(&base).map_err(|_| AuthIssue::LoginEndpoint)?;
-    if base.contains('?')
-        || path.is_empty()
-        || !(base.ends_with('/') || path.starts_with('/'))
-        || path.starts_with("//")
-        || path.chars().any(|c| {
-            matches!(c, '@' | ':' | '?' | '#' | '\\') || c.is_whitespace() || c.is_control()
-        })
-    {
-        return Err(AuthIssue::LoginEndpoint);
-    }
-    let joined = safe_url(&format!("{base}{path}")).map_err(|_| AuthIssue::LoginEndpoint)?;
-    if joined.origin() != origin.origin() || joined.query().is_some() {
-        return Err(AuthIssue::LoginEndpoint);
-    }
-    Ok(joined.into())
-}
-
-/// The shared `LegacySessionTokenAuth` check. `base` is the
-/// requester's `url` or `url_base` template, which is prefixed to
-/// `login_url` and `validate_session_url`.
-pub(in crate::execution) fn check_legacy(
-    a: &Value,
-    base: Option<&str>,
-    config: &Map<String, Value>,
-    is_secret: &dyn Fn(&str) -> bool,
-) -> std::result::Result<Legacy, AuthIssue> {
-    let unsupported = AuthIssue::LegacyUnsupported;
-    let object = a.as_object().ok_or(unsupported)?;
-    if object
-        .keys()
-        .any(|k| k != "type" && !LEGACY_FIELDS.contains(&k.as_str()))
-    {
-        return Err(unsupported);
-    }
-    let name = |field: &str| {
-        a.get(field)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty() && !s.contains(['{', '}']))
-            .ok_or(unsupported)
-    };
-    let header = name("header")?.to_ascii_lowercase();
-    let header = super::auth_header(&header)?;
-    let token_key = name("session_token_response_key")?.to_owned();
-    let filled = |field: &str| {
-        a.get(field)
-            .is_some_and(|v| v.as_str().is_none_or(|s| !s.is_empty()))
-    };
-    let session_token = filled("session_token")
-        .then(|| credential(a, "session_token", is_secret))
-        .transpose()?;
-    // The user name follows the Basic login: a plain config value the pipeline sets is enough,
-    // the password stays a secret reference.
-    let credentials = (filled("username") || filled("password"))
-        .then(|| {
-            Ok::<_, AuthIssue>((
-                credential(a, "username", is_secret)
-                    .or_else(|_| plain_user_name(a, "username", config))?,
-                credential(a, "password", is_secret)?,
-            ))
-        })
-        .transpose()?;
-    if session_token.is_none() && credentials.is_none() {
-        return Err(unsupported);
-    }
-    let url = |field: &str| {
-        let path = a
-            .get(field)
-            .and_then(Value::as_str)
-            .ok_or(AuthIssue::LoginEndpoint)?;
-        legacy_url(
-            base.ok_or(AuthIssue::LoginEndpoint)?,
-            path,
-            config,
-            is_secret,
-        )
-    };
-    Ok(Legacy {
-        header,
-        login_url: url("login_url")?,
-        validate_url: url("validate_session_url")?,
-        token_key,
-        session_token,
-        credentials,
-    })
-}
-
 impl Login {
     fn request(&self, context: &Context<'_>) -> Result<HttpRequest> {
         let secret = |key: &str| {
@@ -958,89 +813,5 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let value = token_value(at_path(&json, &session.path))
             .map_err(|error| error.with_http_diagnostic(diagnostic))?;
         Ok(self.token_for(value, session.lifetime))
-    }
-
-    /// Use the pre-defined token once validation accepts it; otherwise log
-    /// in with the username and password.
-    pub(in crate::execution) fn legacy_token(&mut self, legacy: &Legacy) -> Result<Token> {
-        let secret = |runner: &Self, key: &str| {
-            scalar(crate::secret_paths::lookup(&runner.config, key).ok_or(ExecutionError::Secret)?)
-        };
-        let mut validation_failure = None;
-        if let Some(key) = &legacy.session_token {
-            let token = secret(self, key)?;
-            if !token.is_empty() {
-                if !usable(&token) {
-                    return Err(ExecutionError::Secret);
-                }
-                let request = HttpRequest {
-                    transport: Default::default(),
-                    url: safe_url(&legacy.validate_url)?.into(),
-                    method: HttpMethod::Get,
-                    headers: BTreeMap::from([(legacy.header.clone(), token.clone())]),
-                    body: None,
-                    json_rpc_id: None,
-                };
-                let (response, attempts) =
-                    self.auth_send(&request, ExecutionError::SessionLoginEndpoint)?;
-                let diagnostic = super::token::response_diagnostic(response.status, attempts)
-                    .with_request_id(&response.headers);
-                match response.status {
-                    200..=299 => return Ok(self.token_for(token, DEFAULT_LIFETIME_SECS)),
-                    401 => validation_failure = Some(diagnostic),
-                    _ => {
-                        return Err(
-                            ExecutionError::SessionLoginEndpoint.with_http_diagnostic(diagnostic)
-                        );
-                    }
-                }
-            }
-        }
-        let validation_context = |error: ExecutionError| match &validation_failure {
-            Some(diagnostic) if error.source_http_diagnostic().is_none() => {
-                error.with_http_diagnostic(diagnostic.clone())
-            }
-            _ => error,
-        };
-        let Some((username, password)) = &legacy.credentials else {
-            return Err(validation_context(ExecutionError::SessionLoginEndpoint));
-        };
-        let (username, password) = (secret(self, username)?, secret(self, password)?);
-        if username.is_empty() || password.is_empty() {
-            return Err(validation_context(ExecutionError::SessionLoginEndpoint));
-        }
-        let body = serde_json::to_vec(&serde_json::json!({
-            "username": username,
-            "password": password,
-        }))
-        .map_err(|_| ExecutionError::Configuration)?;
-        if body.len() > MAX_TOKEN_BYTES {
-            return Err(validation_context(ExecutionError::Budget));
-        }
-        let request = HttpRequest {
-            transport: Default::default(),
-            url: safe_url(&legacy.login_url)?.into(),
-            method: HttpMethod::Post,
-            headers: BTreeMap::from([("content-type".into(), JSON.into())]),
-            body: Some(body),
-            json_rpc_id: None,
-        };
-        let (response, attempts) = self
-            .auth_send(&request, ExecutionError::SessionLoginEndpoint)
-            .map_err(validation_context)?;
-        let diagnostic = super::token::response_diagnostic(response.status, attempts)
-            .with_request_id(&response.headers);
-        if !(200..300).contains(&response.status) {
-            return Err(ExecutionError::SessionLoginEndpoint.with_http_diagnostic(diagnostic));
-        }
-        let json = crate::parse_strict_json(&response.body)
-            .ok()
-            .filter(Value::is_object)
-            .ok_or_else(|| {
-                ExecutionError::SessionTokenMalformed.with_http_diagnostic(diagnostic.clone())
-            })?;
-        let value = token_value(json.get(&legacy.token_key))
-            .map_err(|error| error.with_http_diagnostic(diagnostic))?;
-        Ok(self.token_for(value, DEFAULT_LIFETIME_SECS))
     }
 }

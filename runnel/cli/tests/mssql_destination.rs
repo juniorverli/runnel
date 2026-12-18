@@ -6,8 +6,8 @@
 //! `RUNNEL_TEST_MSSQL_PASSWORD`, the disposable server the SQL Server destination tests use (account
 //! `sa`; the local script generates the password for the run).
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 
 use std::{
     io::{Read, Write},
@@ -220,7 +220,7 @@ fn run(workspace: &Workspace, source_port: u16, mssql_port: u16, database: &str)
             "type: mssql\nhost: 127.0.0.1\nport: {mssql_port}\ndatabase: {database}\nusername: sa\npassword_secret: env:RUNNEL_TEST_MSSQL_PASSWORD\nssl_mode: disable\ntable_prefix: runnel\nwrite_mode: overwrite\nschema: {{type: object, properties: {{id: {{type: integer}}, name: {{type: string}}, joined: {{type: string, format: date-time}}, score: {{type: [number, \"null\"]}}}}, required: [id, name]}}\n"
         ),
     );
-    let args = legacy_args::expand(&[
+    let args = document_args::expand(&[
         "run".to_owned(),
         "--json".to_owned(),
         "--source".to_owned(),

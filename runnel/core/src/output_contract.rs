@@ -32,8 +32,7 @@ pub const VERSION_METADATA_KEY: &str = "runnel.output_contract_version";
 /// The prefix of every column the writer adds, with no exception. The validation refuses only a
 /// schema column named like the payload column or like a control column (see
 /// `MetadataNames::all`); any other name with the prefix, such as a `_runnel_scope_*` window label,
-/// is an ordinary column. A source field named `payload_json` or `_runnel_meta` (the names of
-/// contract version 1) is an ordinary field now and keeps its name.
+/// is an ordinary column.
 pub const COLUMN_PREFIX: &str = "_runnel_";
 
 /// The prefix reserved for the fields of change capture. A schema column that takes it is
@@ -54,14 +53,6 @@ pub const CDC_DELETED_AT_COLUMN: &str = "_runnel_cdc_deleted_at";
 /// The column that holds the record as the source sent it: its lossless JSON text. It is the
 /// Runnel column that keeps the fields a schema does not declare.
 pub const PAYLOAD_COLUMN: &str = "_runnel_data_json";
-
-/// The name of the payload column in contract version 1. Nothing writes it. Files written under
-/// version 1 keep it, so a reader of a folder that holds old and new files reads both names.
-pub const RETIRED_PAYLOAD_COLUMN: &str = "payload_json";
-
-/// The name of the metadata column in contract version 1. Nothing writes it; see
-/// [`RETIRED_PAYLOAD_COLUMN`].
-pub const RETIRED_META_COLUMN: &str = "_runnel_meta";
 
 /// The control column that identifies a row. See [`ControlValues::derive`].
 pub const RAW_ID_COLUMN: &str = "_runnel_raw_id";
@@ -292,7 +283,7 @@ pub fn definition() -> Value {
         "origin_types": [ORIGIN_RUN, ORIGIN_REPAIR],
         "file_landing_columns": FILE_LANDING_COLUMNS,
         "reserved_columns": [FILES_COLUMN],
-        "retired_columns": [RETIRED_ORDINAL_COLUMN, RETIRED_PAYLOAD_COLUMN, RETIRED_META_COLUMN],
+        "retired_columns": [RETIRED_ORDINAL_COLUMN],
         "identity": {
             "policy": IDENTITY_POLICY_VERSION,
             "namespace": IDENTITY_NAMESPACE.to_string(),

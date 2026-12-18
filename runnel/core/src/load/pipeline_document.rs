@@ -356,7 +356,8 @@ fn first_stage(pipeline: &Value) -> Option<(crate::transform::Tool, String)> {
     crate::transform::Tool::ALL.into_iter().find_map(|tool| {
         crate::transform::stages(pipeline, tool)
             .into_iter()
-            .find_map(|entry| Some((tool, entry.id?.to_owned())))
+            .next()
+            .map(|entry| (tool, entry.id.to_owned()))
     })
 }
 
@@ -433,11 +434,11 @@ fn read_pipeline(
         }
         None => {
             let mut extraction = pipeline;
-            crate::transform::strip_mapped(&mut extraction);
+            crate::transform::strip_stages(&mut extraction);
             let merged = read(extraction)?;
             // A `view` or `files` source extracts nothing: its Pipeline is the companion of its
             // stages. It is read as its first stage, so that what is checked is something a tool
-            // runs, and `runnel run` refuses it as it refuses the old block.
+            // runs, and `runnel run` refuses it.
             match first_stage(&written).filter(|_| reads_in_place(&merged.source_type)) {
                 Some((tool, id)) => read(
                     crate::transform::in_place(&written, tool, &id).map_err(ValidationFailure)?,
@@ -604,9 +605,8 @@ pub fn load_pipeline_with_family(
 /// Load the Pipeline a companion reads: the stage `wanted` (the only stage of the tool when none
 /// is named) of the Pipeline document at `path`.
 ///
-/// A Pipeline that holds the old single block is the companion itself, and loads as
-/// [`load_pipeline`] loads it. A Pipeline that holds a map of stages loads as the extraction
-/// loads, and the stage is rebuilt from it: the stage's id replaces the Pipeline's, and the
+/// A Pipeline that holds no stage of the tool loads as [`load_pipeline`] loads it. Otherwise it
+/// loads as the extraction loads, and the stage is rebuilt from it: the stage's id replaces the Pipeline's, and the
 /// Pipeline a stage reads is its own committed view (a `view` source over the id, the store and the
 /// prefix of the Pipeline), or the source itself when that is a `view` or `files` source. The
 /// loaded configuration is equal to the one the separate companion Pipeline gave, so the state a
@@ -632,21 +632,15 @@ pub fn load_stage(
         )])
     };
     // A Pipeline without a block is loaded as it is: the caller reports that it has no stage.
-    if entries.is_empty()
-        || entries
-            .first()
-            .is_some_and(|entry| entry.form == crate::transform::Form::Legacy)
-    {
+    if entries.is_empty() {
         let loaded = load_pipeline(path, LoadScope::All, None)?;
         return match wanted {
-            Some(wanted) if entries.is_empty() || wanted != loaded.pipeline_id => {
-                Err(not_found("RNL-STAGE-NOT-FOUND"))
-            }
-            _ => Ok(loaded),
+            Some(_) => Err(not_found("RNL-STAGE-NOT-FOUND")),
+            None => Ok(loaded),
         };
     }
     let entry = crate::transform::select(&raw, tool, wanted).map_err(not_found)?;
-    let id = entry.id.unwrap_or_default().to_owned();
+    let id = entry.id.to_owned();
     crate::transform::note_stage(tool, Some(&id));
     let remap = |errors| ValidationFailure(crate::transform::remap_all(tool, &id, errors));
     if reads_in_place(&read_pipeline(path, None)?.source_type) {

@@ -139,8 +139,7 @@ wait budget/maximum, and deadline limits. They assert exactly one request and no
 refused sleep, distinguish a local stop from retry-attempt exhaustion, and reject
 provider/configuration canaries in output. Core regressions additionally cover
 all asynchronous job phases, job deadline abort handling, OAuth token rotation
-before a pending deadline, legacy session validation fallback, and durable
-manifest/status projection. These diagnostics extend local observability without
+before a pending deadline, and durable manifest/status projection. These diagnostics extend local observability without
 changing the authenticator's existing retry policy.
 
 OAuth-specific real HTTPS tests run the production core and HTTPS adapter with an

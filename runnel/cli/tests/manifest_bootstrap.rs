@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports)]
 #![cfg(feature = "http")]
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
@@ -32,7 +32,7 @@ impl TestRequest {
 fn runnel(args: &[&str]) -> Command {
     let args: Vec<String> = args.iter().map(|argument| (*argument).to_owned()).collect();
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
-    command.args(legacy_args::expand(&args));
+    command.args(document_args::expand(&args));
     command
 }
 

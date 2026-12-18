@@ -1,4 +1,4 @@
-//! Regression coverage for durable execution evidence and legacy receipt bytes.
+//! Regression coverage for durable execution evidence and receipts that carry none.
 use super::*;
 use runnel_core::{
     commit::ActiveRun,
@@ -6,40 +6,41 @@ use runnel_core::{
 };
 use std::time::Duration;
 
-const LEGACY_RECEIPT: &[u8] = include_bytes!("fixtures/legacy-receipt.json");
+const RECEIPT_WITHOUT_METRICS: &[u8] =
+    include_bytes!("fixtures/receipt-without-memory-metrics.json");
 const PIPELINE: &str = "metrics-pipeline";
 const RUN: &str = "metrics-run";
 const ATTEMPT: &str = "metrics-attempt";
 
 #[test]
-fn legacy_receipt_without_memory_metrics_reads_manifest_status_and_durable_receipt() {
+fn receipt_without_memory_metrics_reads_manifest_status_and_durable_receipt() {
     register().unwrap();
     let path = format!("{DUCKDB_COMMIT_PREFIX}/{PIPELINE}/{RUN}/{ATTEMPT}.json");
     let mut control = DuckDbControlStore::in_memory().unwrap();
     let generation = control
-        .create_immutable(&path, LEGACY_RECEIPT.to_vec(), Duration::from_secs(1))
+        .create_immutable(
+            &path,
+            RECEIPT_WITHOUT_METRICS.to_vec(),
+            Duration::from_secs(1),
+        )
         .unwrap();
-    let reference = object_ref(&path, generation, LEGACY_RECEIPT).unwrap();
+    let reference = object_ref(&path, generation, RECEIPT_WITHOUT_METRICS).unwrap();
     let receipt =
         read_durable_receipt(&mut control, PIPELINE, RUN, ATTEMPT, Duration::from_secs(1))
             .unwrap()
             .unwrap();
     assert_eq!(receipt.record.memory_estimate, None);
     assert_eq!(receipt.terminal_record, reference);
-    // The same receipt in the names this release writes: only the execution key differs.
-    let written = String::from_utf8(LEGACY_RECEIPT.to_vec())
-        .unwrap()
-        .replace("\"cloud_run_execution\":", "\"runtime_execution_id\":");
     assert_eq!(
         serde_json::to_value(&receipt.record).unwrap(),
-        serde_json::from_str::<serde_json::Value>(&written).unwrap(),
-        "absent evidence must remain absent when a legacy receipt is serialized"
+        serde_json::from_slice::<serde_json::Value>(RECEIPT_WITHOUT_METRICS).unwrap(),
+        "absent evidence must remain absent when a receipt without it is serialized"
     );
     let manifest = DuckDbTerminalRecords
-        .run_manifest(&reference, LEGACY_RECEIPT, PIPELINE, RUN)
+        .run_manifest(&reference, RECEIPT_WITHOUT_METRICS, PIPELINE, RUN)
         .unwrap();
     let status = DuckDbTerminalRecords
-        .run_status(&reference, LEGACY_RECEIPT, PIPELINE, RUN)
+        .run_status(&reference, RECEIPT_WITHOUT_METRICS, PIPELINE, RUN)
         .unwrap();
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
     assert_eq!(status.status, TerminalStatus::Succeeded);
@@ -52,7 +53,7 @@ fn legacy_receipt_without_memory_metrics_reads_manifest_status_and_durable_recei
 fn publication_persists_all_memory_counters_and_retry_preserves_original_receipt() {
     register().unwrap();
     let mut control = DuckDbControlStore::in_memory().unwrap();
-    let legacy: DuckDbCommitRecord = serde_json::from_slice(LEGACY_RECEIPT).unwrap();
+    let stored: DuckDbCommitRecord = serde_json::from_slice(RECEIPT_WITHOUT_METRICS).unwrap();
     let now = Utc::now();
     let active = ActiveRun {
         repair_id: None,
@@ -63,7 +64,7 @@ fn publication_persists_all_memory_counters_and_retry_preserves_original_receipt
         fence: 1,
         lease_deadline: now + chrono::Duration::minutes(5),
         created_at: Some(now),
-        manifest_inputs: legacy.manifest_inputs,
+        manifest_inputs: stored.manifest_inputs,
         cursor_boundaries: BTreeMap::new(),
         resolved_secret_versions: BTreeMap::new(),
     };

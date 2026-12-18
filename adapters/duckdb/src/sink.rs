@@ -799,21 +799,6 @@ impl StagedRun {
         crate::staging::discard(&self.connection, run_id)
     }
 
-    /// Whether a stream's table holds rows in the layout of an earlier release. Such a table is
-    /// refused, never altered: the run reports the identity mismatch and the table is reset.
-    pub(crate) fn has_outdated_table(&self, config: &DestinationConfig) -> Result<bool, String> {
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| "database_lock_failed".to_owned())?;
-        for stream in self.stream_names.values() {
-            if crate::apply::has_legacy_layout(&connection, &config.table_name(stream))? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     pub fn streams(&self) -> &BTreeMap<usize, String> {
         &self.stream_names
     }

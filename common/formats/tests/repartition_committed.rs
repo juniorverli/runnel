@@ -1,4 +1,5 @@
-//! Actual encoded files, maintenance publication and subsequent native incremental runs.
+//! Actual encoded files read by the date scan and rewritten by the resumable maintenance.
+#![allow(dead_code, unused_imports)]
 use runnel_core::{
     commit::*,
     date_partitioning::{self, PARTITION_COLUMN},
@@ -62,7 +63,7 @@ fn maintenance_plan_at(
         .iter()
         .find(|stream| stream.source_index == index)
         .unwrap();
-    plan_repartition(
+    plan_repartition_segmented(
         store,
         "conn",
         &stream.stream_key,
@@ -116,7 +117,8 @@ fn rewrite(
     let mut inputs = target.plan.manifest_inputs().clone();
     inputs.selected_streams = 1;
     inputs.selected_stream_names = vec![plan.stream.clone()];
-    run_repartition(
+    let binding = "c".repeat(64);
+    run_repartition_resumable(
         store,
         plan,
         run_id,
@@ -127,7 +129,8 @@ fn rewrite(
         policy(),
         TIMEOUT,
         inputs,
-        |control, snapshot| {
+        &binding,
+        |control, plan, handle, mut position| {
             let mut writer = RepartitionWriter::new(
                 mapping,
                 output,
@@ -144,21 +147,49 @@ fn rewrite(
                 index,
                 32,
             )
+            .and_then(|writer| writer.with_confirmed_output_objects(position.output_objects))
+            .and_then(|writer| writer.with_boundary_object_limit(MAX_CONTINUATION_PAGE_OBJECTS))
             .map_err(|_| CommitError::InvalidPreparedOutput)?;
-            for object in &snapshot.source_objects {
-                let bytes = control.read_output(object, MAX_BYTES, TIMEOUT)?;
-                let count = writer
-                    .rewrite_object(&bytes, MAX_ROWS, &mut FixtureProgress)
-                    .map_err(|_| CommitError::InvalidPreparedOutput)?;
-                assert_eq!(count as u64, object.records);
+            let mut cursor = RepartitionCursor::new(plan)?;
+            cursor.seek(position.next_input)?;
+            while position.next_input < plan.source_object_count() {
+                let batch = cursor.next_batch(control, TIMEOUT)?;
+                if batch.is_empty() {
+                    return Err(CommitError::InvalidPointer);
+                }
+                for object in batch {
+                    let bytes = control.read_output(&object, MAX_BYTES, TIMEOUT)?;
+                    let count = writer
+                        .rewrite_object(&bytes, MAX_ROWS, &mut FixtureProgress)
+                        .map_err(|_| CommitError::InvalidPreparedOutput)?;
+                    assert_eq!(count as u64, object.records);
+                    // Each input object is confirmed with the outputs it completed.
+                    let objects = writer
+                        .finish_input_object()
+                        .map_err(|_| CommitError::InvalidPreparedOutput)?;
+                    position.next_input += 1;
+                    position.input_bytes += object.bytes;
+                    position.input_records += object.records;
+                    position.output_objects += objects.len() as u64;
+                    confirm_repartition_input(
+                        control,
+                        handle,
+                        position.clone(),
+                        objects,
+                        &|| at("2026-11-03T00:00:00Z"),
+                        TIMEOUT,
+                    )?;
+                }
             }
-            Ok(writer
+            if !writer
                 .finish()
                 .map_err(|_| CommitError::InvalidPreparedOutput)?
                 .objects
-                .into_iter()
-                .map(|object| object.object_ref())
-                .collect())
+                .is_empty()
+            {
+                return Err(CommitError::InvalidPreparedOutput);
+            }
+            Ok(())
         },
     )
 }

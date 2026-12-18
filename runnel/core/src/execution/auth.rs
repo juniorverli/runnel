@@ -12,7 +12,7 @@
 //! - `jwt`: `JwtAuth` signing.
 //! - `hmac`, `sigv4`: request signers, set on each send.
 //! - `pbes2`: the encrypted PKCS#8 key decryption that `jwt` signs with.
-//! - `session`: `SessionTokenAuth` and `LegacySessionTokenAuth`.
+//! - `session`: `SessionTokenAuth`.
 //! - `selective`: `SelectiveAuth` resolution while compiling.
 //!
 //! Validation and the compiler share each check ([`check`] and the
@@ -53,8 +53,8 @@ pub(crate) use oauth::{
 pub(crate) use oauth_errors::oauth_error_classifier;
 pub(super) use pool::{PoolRun, TokenPool, Verdict};
 pub(crate) use selective::{SELECTIVE_FIELDS, Unselected, effective, selected, unselected};
-use session::{Injection, Legacy, Session};
-pub(crate) use session::{LEGACY_FIELDS, SESSION_FIELDS, TokenTemplate};
+use session::{Injection, Session};
+pub(crate) use session::{SESSION_FIELDS, TokenTemplate};
 use sigv4::Sigv4;
 pub use sigv4::{SigV4Credentials, SigV4Error, SigV4Scope, sigv4_headers};
 pub(super) use token::{Token, static_context, url_component_safe};
@@ -152,7 +152,6 @@ pub(super) enum RequestAuth {
     /// before each send; it holds only the config keys of its credentials.
     TokenPool(Arc<TokenPool>),
     Session(Arc<Dynamic<Session>>),
-    Legacy(Arc<Dynamic<Legacy>>),
 }
 
 /// A token authenticator's declaration. Streams with identical declarations
@@ -182,7 +181,6 @@ impl RequestAuth {
             Self::OAuth(d) => Some(d.id),
             Self::Jwt(d) => Some(d.id),
             Self::Session(d) => Some(d.id),
-            Self::Legacy(d) => Some(d.id),
             _ => None,
         }
     }
@@ -196,20 +194,12 @@ impl RequestAuth {
             Self::Basic { .. } | Self::Bearer { .. } | Self::OAuth(_) => authorization(),
             Self::Jwt(jwt) => jwt.inner.option.clone(),
             Self::Session(session) => session.inner.option(),
-            Self::Legacy(legacy) => OptionField {
-                header: true,
-                name: legacy.inner.header.clone(),
-                ..Default::default()
-            },
         })
     }
 
     /// Whether the runner sets the credential on each send.
     pub(super) fn dynamic(&self) -> bool {
-        matches!(
-            self,
-            Self::OAuth(_) | Self::Jwt(_) | Self::Session(_) | Self::Legacy(_)
-        )
+        matches!(self, Self::OAuth(_) | Self::Jwt(_) | Self::Session(_))
     }
 
     /// Offline checks of a token authenticator's own requests and templates,
@@ -242,9 +232,6 @@ pub(crate) enum AuthIssue {
     LoginEndpoint,
     /// A config value substituted into a login URL is not URL-component safe.
     LoginEndpointConfig,
-    /// A config value that supplies a legacy session API's whole address does not hold a bare host.
-    LoginHost,
-    LegacyUnsupported,
     SelectiveUnsupported,
     SelectionMissing,
     SelectionUnknown,
@@ -270,8 +257,6 @@ impl AuthIssue {
             Self::SessionUnsupported => "RNL-AUTH-SESSION-UNSUPPORTED",
             Self::LoginEndpoint => "RNL-AUTH-SESSION-ENDPOINT-UNSAFE",
             Self::LoginEndpointConfig => "RNL-AUTH-SESSION-ENDPOINT-CONFIG-UNSAFE",
-            Self::LoginHost => "RNL-AUTH-SESSION-HOST-INVALID",
-            Self::LegacyUnsupported => "RNL-AUTH-LEGACY-SESSION-UNSUPPORTED",
             Self::SelectiveUnsupported => "RNL-AUTH-SELECTIVE-UNSUPPORTED",
             Self::SelectionMissing => "RNL-AUTH-SELECTIVE-SELECTION-MISSING",
             Self::SelectionUnknown => "RNL-AUTH-SELECTIVE-SELECTION-UNKNOWN",
@@ -304,12 +289,6 @@ impl AuthIssue {
             }
             Self::LoginEndpointConfig => {
                 "A config value substituted into a session login or validation URL must not contain / ? # @ \\ :, %, whitespace, or control characters."
-            }
-            Self::LoginHost => {
-                "A config value that supplies a session API's address must be an https URL whose host is a bare host (letters, digits, dots and hyphens) with an optional port, followed only by a plain path: no userinfo, query, fragment, or / ? # @ \\ % in the host."
-            }
-            Self::LegacyUnsupported => {
-                "Legacy session token authenticator needs a sendable header name, a static session_token_response_key, and a pre-defined session_token or a username and password, and no other field."
             }
             Self::SelectiveUnsupported => {
                 "SelectiveAuth needs a non-empty auth_selection_path of strings and an authenticators map, and no other field."
@@ -346,10 +325,9 @@ impl From<AuthIssue> for ExecutionError {
     fn from(issue: AuthIssue) -> Self {
         match issue {
             AuthIssue::Secret => Self::Secret,
-            AuthIssue::LoginEndpoint
-            | AuthIssue::LoginEndpointConfig
-            | AuthIssue::LoginHost
-            | AuthIssue::HeaderName => Self::UnsafeRequest,
+            AuthIssue::LoginEndpoint | AuthIssue::LoginEndpointConfig | AuthIssue::HeaderName => {
+                Self::UnsafeRequest
+            }
             AuthIssue::JwtSecretTemplate => Self::Template,
             AuthIssue::SelectionMissing | AuthIssue::SelectionUnknown => Self::Configuration,
             AuthIssue::Collision => Self::Collision,
@@ -360,8 +338,6 @@ impl From<AuthIssue> for ExecutionError {
 
 /// The requester facts an authenticator depends on.
 pub(crate) struct Requester<'a> {
-    /// The `url` or `url_base` template.
-    endpoint: Option<&'a str>,
     post: bool,
     /// The configured JSON body (`request_body.value` or `request_body_json`).
     body: Option<&'a Value>,
@@ -370,10 +346,6 @@ pub(crate) struct Requester<'a> {
 impl<'a> Requester<'a> {
     pub(crate) fn of(q: &'a Value) -> Self {
         Self {
-            endpoint: q
-                .get("url")
-                .or_else(|| q.get("url_base"))
-                .and_then(Value::as_str),
             post: q.get("http_method").and_then(Value::as_str) == Some("POST"),
             body: q
                 .get("request_body")
@@ -475,7 +447,6 @@ enum Checked {
     Hmac(Hmac),
     Pool(TokenPool),
     Session(Session),
-    Legacy(Legacy),
     ApiKeyBody(String, bool),
     /// Static and OAuth authenticators have their own rules.
     Other,
@@ -501,12 +472,6 @@ fn checked(
             Checked::Pool(pool::check(a, is_secret)?)
         }
         Some("SessionTokenAuth") => Checked::Session(session::check(a, config, is_secret)?),
-        Some("LegacySessionTokenAuth") => Checked::Legacy(session::check_legacy(
-            a,
-            requester.endpoint,
-            config,
-            is_secret,
-        )?),
         Some("ApiKeyAuth") if api_key_in_body(a) => {
             Checked::ApiKeyBody(api_key_body(a, requester)?, api_key_body_is_form(a))
         }
@@ -527,11 +492,6 @@ pub(crate) fn check(
     let option = match checked(a, &Requester::of(q), config, is_secret)? {
         Checked::Jwt(jwt) => Some(jwt.option),
         Checked::Session(session) => Some(session.option()),
-        Checked::Legacy(legacy) => Some(OptionField {
-            header: true,
-            name: legacy.header,
-            ..Default::default()
-        }),
         Checked::Pool(pool) => Some(pool.option()),
         Checked::ApiKeyBody(..) | Checked::Sigv4(_) | Checked::Hmac(_) | Checked::Other => None,
     };
@@ -652,15 +612,6 @@ pub(super) fn compile(
             }))),
             Checked::Session(inner) => Some(RequestAuth::Session(Arc::new(Dynamic {
                 id: dynamic(declarations),
-                inner,
-            }))),
-            Checked::Legacy(inner) => Some(RequestAuth::Legacy(Arc::new(Dynamic {
-                // Legacy URLs are relative to the requester. Raw declaration equality
-                // alone does not identify the provider that issued this session.
-                id: declaration_id(
-                    &serde_json::json!([a, inner.cache_endpoints()]),
-                    declarations,
-                ),
                 inner,
             }))),
             Checked::Sigv4(inner) => Some(RequestAuth::Sigv4(Arc::new(inner))),
@@ -1055,7 +1006,6 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         RequestAuth::OAuth(d) => self.oauth_token(&d.inner),
                         RequestAuth::Jwt(d) => d.inner.sign(&self.context(), now),
                         RequestAuth::Session(d) => self.session_token(&d.inner),
-                        RequestAuth::Legacy(d) => self.legacy_token(&d.inner),
                         _ => Err(ExecutionError::Configuration),
                     };
                     return owner.complete(result);
@@ -1121,7 +1071,6 @@ pub(super) fn apply_token(
             Injection::ApiKey { template, .. } => template.render(token),
             Injection::Bearer => format!("Bearer {token}"),
         },
-        RequestAuth::Legacy(_) => token.to_owned(),
         _ => format!("Bearer {token}"),
     };
     let option = auth.option().ok_or(ExecutionError::Configuration)?;

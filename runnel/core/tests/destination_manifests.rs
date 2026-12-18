@@ -176,7 +176,7 @@ fn no_manifest_declares_a_pipeline_owned_field_or_type() {
 #[test]
 fn repair_is_declared_by_the_destinations_that_take_part_and_by_no_other() {
     use runnel_core::destinations::repair_dedup_declared;
-    let all = ["none", "skip_existing", "when_changed"];
+    let all = ["replace", "skip_existing", "when_changed"];
     // The object stores and the table destinations whose commit this release repairs.
     for taking_part in [
         "gcs",
@@ -223,7 +223,7 @@ fn a_declared_repair_names_known_modes_and_a_commit_kind() {
         );
         for mode in repair["dedup"].as_array().expect("dedup list") {
             assert!(
-                ["none", "skip_existing", "when_changed"]
+                ["replace", "skip_existing", "when_changed"]
                     .contains(&mode.as_str().unwrap_or_default()),
                 "{id}: {mode}"
             );

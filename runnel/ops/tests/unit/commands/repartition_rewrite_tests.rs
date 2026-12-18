@@ -1,11 +1,15 @@
 //! Exercise the production CLI rewrite against the same in-memory ports as the format tests.
-use super::{Limits, PlanFile, rewrite, rewrite_resumable};
+use super::{Limits, PlanFile, rewrite_resumable};
+// The included format-test modules read these through `super::`.
+#[allow(unused_imports)]
 use runnel_core::{
     commit::*,
     date_partitioning::{self, PARTITION_COLUMN},
     execution::{DestinationFormat, ExecutionError, NeverCancelled, ObjectPort},
 };
+#[allow(unused_imports)]
 use runnel_formats::{BatchLimits, ConfiguredRecordSink};
+#[allow(unused_imports)]
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -63,7 +67,7 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
         let selected = target.plan.selected_stream_descriptors();
         let index = selected[0].source_index;
         let inputs = target.plan.manifest_inputs();
-        let plan = plan_repartition(
+        let plan = plan_repartition_segmented(
             &mut store,
             "conn",
             &selected[0].stream_key,
@@ -79,7 +83,7 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
         )
         .unwrap();
         assert!(
-            plan.source_objects.len() >= 2,
+            plan.source_object_count() >= 2,
             "fixture must span multiple committed objects"
         );
         let old_schema =
@@ -105,16 +109,24 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
             max_output_objects: 32,
             timeout_seconds: 300,
         };
+        let file = PlanFile {
+            version: 2,
+            run_id: uuid::Uuid::new_v4().to_string(),
+            limits,
+            evidence: plan,
+        };
+        file.validate().unwrap();
+        let binding = file.binding_sha256().unwrap();
         let mut maintenance_inputs = target.plan.manifest_inputs().clone();
         maintenance_inputs.selected_streams = 1;
-        maintenance_inputs.selected_stream_names = vec![plan.stream.clone()];
+        maintenance_inputs.selected_stream_names = vec![file.evidence.stream.clone()];
         let output_store = store.clone();
         let started = Instant::now();
         let policy = object_run_lease_policy(300).unwrap();
-        let result = run_repartition(
+        let result = run_repartition_resumable(
             &mut store,
-            &plan,
-            "maintenance",
+            &file.evidence,
+            &file.run_id,
             "rewrite",
             "worker",
             &chrono::Utc::now,
@@ -122,18 +134,22 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
             policy,
             Duration::from_secs(60),
             maintenance_inputs,
-            |control, snapshot| {
-                rewrite(
+            &binding,
+            |control, evidence, handle, position| {
+                rewrite_resumable(
                     control,
-                    snapshot,
+                    evidence,
+                    handle,
+                    position,
                     &target,
                     mapping,
                     output_store,
-                    &limits,
-                    "maintenance",
+                    &file.limits,
+                    &file.run_id,
                     "rewrite",
                     started,
-                )
+                )?;
+                Ok(())
             },
         )
         .unwrap();
@@ -150,7 +166,7 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
                 row.as_object_mut().unwrap().remove(PARTITION_COLUMN);
                 row
             })
-            .collect::<Vec<Value>>();
+            .collect::<Vec<_>>();
         assert_eq!(
             without_partition, original_rows,
             "ordered physical rows and control columns changed"
@@ -158,6 +174,16 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
         let after = store.pointer();
         assert_eq!(after.cursor_states, before.cursor_states);
         assert_eq!(after.metadata_generations, before.metadata_generations);
+        assert!(
+            repartition_completed_resumable(
+                &mut store,
+                &file.evidence,
+                &file.run_id,
+                &binding,
+                TIMEOUT
+            )
+            .unwrap()
+        );
     }
 }
 

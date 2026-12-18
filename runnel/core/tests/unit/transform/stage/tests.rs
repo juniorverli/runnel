@@ -48,22 +48,18 @@ fn codes(pipeline: &Value, source_type: Option<&str>) -> Vec<&'static str> {
 }
 
 #[test]
-fn a_block_with_a_tool_key_is_the_legacy_form_and_any_other_key_is_a_stage_id() {
-    let legacy = json!({"transform": {"outputs": {}}, "enrich": {"stream": "s", "outputs": {}}});
-    for tool in [Tool::Transform, Tool::Enrich] {
-        let found = stages(&legacy, tool);
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].form, Form::Legacy);
-        assert_eq!(found[0].id, None);
-    }
+fn every_key_of_a_tool_key_is_a_stage_id() {
     let mapped = json!({"transform": {"a-transform": {}, "b-transform": {}}});
     let found = stages(&mapped, Tool::Transform);
     assert_eq!(
         found.iter().map(|stage| stage.id).collect::<Vec<_>>(),
-        [Some("a-transform"), Some("b-transform")]
+        ["a-transform", "b-transform"]
     );
-    assert!(found.iter().all(|stage| stage.form == Form::Mapped));
     assert!(stages(&json!({}), Tool::Transform).is_empty());
+    // A tool key that is not a map holds no stage, and is refused.
+    let text = json!({"transform": "sql/pokemon.sql"});
+    assert!(stages(&text, Tool::Transform).is_empty());
+    assert_eq!(codes(&text, Some("api")), ["RNL-STAGE-ID-INVALID"]);
 }
 
 #[test]
@@ -75,7 +71,7 @@ fn a_stage_rebuilds_the_companion_documents_init_wrote() {
         "pokemon-transform",
     )
     .expect("the stage rebuilds");
-    // The rebuild produces the internal linked shape alongside the block-form fixture's origin.
+    // The rebuild produces the internal linked shape, with the origin the fixture holds.
     assert_eq!(
         companion.pipeline,
         json!({
@@ -203,10 +199,8 @@ fn an_enrich_stage_names_its_stream_in_input() {
 }
 
 #[test]
-fn a_valid_stage_passes_and_the_legacy_form_is_left_to_its_own_check() {
+fn a_valid_stage_passes() {
     assert!(codes(&pokemon_with_stage(), Some("api")).is_empty());
-    let legacy = json!({"id": "x", "transform": {"outputs": {}}});
-    assert!(codes(&legacy, Some("api")).is_empty());
 }
 
 #[test]
@@ -230,10 +224,10 @@ fn a_stage_id_is_a_pipeline_id_and_does_not_collide() {
     }});
     assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-ID-TAKEN"]);
 
-    // A block with a key of the tool's own is the old form, whatever else it holds.
+    // A key of the tool's own block is not a stage id.
     let mut pipeline = pokemon_with_stage();
     pipeline["transform"]["outputs"] = json!({});
-    assert_eq!(stages(&pipeline, Tool::Transform)[0].form, Form::Legacy);
+    assert_eq!(codes(&pipeline, Some("api")), ["RNL-STAGE-ID-INVALID"]);
 
     // An output id `<stage>--<table>` is not another stage's id.
     let mut pipeline = pokemon_with_stage();
@@ -457,11 +451,8 @@ fn a_destination_that_companions_cannot_write_is_refused() {
 fn the_raw_pipeline_keeps_no_stage_map() {
     let mut pipeline = pokemon_with_stage();
     pipeline["enrich"] = json!({"x": {}});
-    strip_mapped(&mut pipeline);
+    strip_stages(&mut pipeline);
     assert!(pipeline.get("transform").is_none() && pipeline.get("enrich").is_none());
-    let mut legacy = json!({"transform": {"outputs": {}}});
-    strip_mapped(&mut legacy);
-    assert!(legacy.get("transform").is_some());
 }
 
 #[test]
@@ -469,7 +460,7 @@ fn a_missing_or_unknown_stage_is_named() {
     let pipeline = pokemon_with_stage();
     assert_eq!(
         select(&pipeline, Tool::Transform, None).map(|stage| stage.id),
-        Ok(Some("pokemon-transform"))
+        Ok("pokemon-transform")
     );
     assert_eq!(
         select(&pipeline, Tool::Transform, Some("nope")).map(|stage| stage.id),
@@ -560,4 +551,60 @@ fn t40_a_view_pipeline_whose_origin_is_in_the_bundle_belongs_in_the_origin() {
     assert!(bundle_codes(&view, Some(&origin), &[raw("another-bucket")]).is_empty());
     // An origin that no file of the bundle writes keeps its form too.
     assert!(bundle_codes(&view, Some(&origin), &[]).is_empty());
+}
+
+#[test]
+fn a_pointer_of_the_rebuilt_companion_is_shown_where_the_document_holds_the_value() {
+    note_stage(Tool::Enrich, Some("tickets-raw-enrich"));
+    let shown = |path: &str| retarget(path);
+    // The block's own keys sit in the stage.
+    assert_eq!(shown("/enrich"), "/enrich/tickets-raw-enrich");
+    assert_eq!(
+        shown("/enrich/model/provider"),
+        "/enrich/tickets-raw-enrich/model/provider"
+    );
+    // The table schemas the companion collects sit in `outputs.<table>.schema` of the stage.
+    assert_eq!(
+        shown("/output/stream_schemas"),
+        "/enrich/tickets-raw-enrich/outputs"
+    );
+    assert_eq!(
+        shown("/output/stream_schemas/tickets_enriched"),
+        "/enrich/tickets-raw-enrich/outputs/tickets_enriched/schema"
+    );
+    assert_eq!(
+        shown("/output/stream_schemas/tickets_enriched/properties/id"),
+        "/enrich/tickets-raw-enrich/outputs/tickets_enriched/schema/properties/id"
+    );
+    // A pointer in the stage already, and one that is neither, stay as they are.
+    assert_eq!(
+        shown("/enrich/tickets-raw-enrich/outputs"),
+        "/enrich/tickets-raw-enrich/outputs"
+    );
+    assert_eq!(shown("/output/prefix"), "/output/prefix");
+    assert_eq!(shown("/streams/0"), "/streams/0");
+    note_stage(Tool::Enrich, None);
+    assert_eq!(
+        shown("/output/stream_schemas/tickets_enriched"),
+        "/output/stream_schemas/tickets_enriched"
+    );
+}
+
+#[test]
+fn a_failure_of_the_rebuilt_companion_is_remapped_the_same_way() {
+    let errors = vec![
+        problem("RNL-X", "/output/stream_schemas/t".to_owned(), "m"),
+        problem("RNL-X", "/enrich/stream".to_owned(), "m"),
+    ];
+    let paths: Vec<String> = remap_all(Tool::Enrich, "a-enrich", errors)
+        .into_iter()
+        .map(|error| error.path)
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "/enrich/a-enrich/outputs/t/schema",
+            "/enrich/a-enrich/stream"
+        ]
+    );
 }

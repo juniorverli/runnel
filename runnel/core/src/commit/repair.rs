@@ -33,21 +33,32 @@ pub const MAX_REPAIR_WINDOWS: u64 = 100_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RepairDedup {
-    /// Write every row the source returns for the range.
-    None,
+    /// The rows the source returns for a window replace what the destination held for the
+    /// window's period: written first, and what they superseded removed after.
+    Replace,
     /// Skip a row whose key the folder already holds.
     SkipExisting,
     /// Skip a row whose key and content digest the folder already holds.
     WhenChanged,
+    /// An `append_deduped` stream: each window is merged by the stream's own rule. There is no
+    /// row filter to choose, and the command line takes no value for it.
+    Merge,
 }
 
 impl RepairDedup {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::None => "none",
+            Self::Replace => "replace",
             Self::SkipExisting => "skip_existing",
             Self::WhenChanged => "when_changed",
+            Self::Merge => "merge",
         }
+    }
+
+    /// Whether the repair compares the window's keys with the rows the destination holds
+    /// (`skip_existing` and `when_changed`).
+    pub fn compares_keys(self) -> bool {
+        matches!(self, Self::SkipExisting | Self::WhenChanged)
     }
 }
 
@@ -67,6 +78,14 @@ pub struct RepairCounts {
     pub rows_skipped_unchanged: u64,
     pub rows_outside_range: u64,
     pub existing_rows_without_key: u64,
+    /// Rows of a replaced period that the destination held and the source no longer returned,
+    /// removed by `--dedup replace` windows. Left out of the entry while zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rows_removed: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl RepairCounts {
@@ -86,6 +105,7 @@ impl RepairCounts {
             existing_rows_without_key: self
                 .existing_rows_without_key
                 .checked_add(other.existing_rows_without_key)?,
+            rows_removed: self.rows_removed.checked_add(other.rows_removed)?,
         })
     }
 }
@@ -188,13 +208,6 @@ impl Repairs {
     /// The entry with this key, if any.
     pub fn entry_by_key(&self, key: &str) -> Option<&RepairEntry> {
         self.entries.values().find(|entry| entry.key == key)
-    }
-
-    /// The entry with this key, or else the entry a repair written by 0.1.5 holds under the key
-    /// `replaces` (see `state_identity_legacy`).
-    pub fn entry_by_key_or(&self, key: &str, replaces: Option<&str>) -> Option<&RepairEntry> {
-        self.entry_by_key(key)
-            .or_else(|| replaces.and_then(|old| self.entry_by_key(old)))
     }
 }
 

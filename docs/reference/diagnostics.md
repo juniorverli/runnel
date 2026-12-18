@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-877 codes in 106 families.
+874 codes in 105 families.
 
 ## adapter
 
@@ -86,7 +86,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-AUTH-HMAC-UNSUPPORTED` | An HMAC signer uses a field, value or text to sign outside the supported subset, or runs where it cannot sign. | Give a secret, a signature_header and a string_to_sign that reads a request placeholder; set only the documented fields; keep it off jobs. |
 | `RNL-AUTH-JWT-SECRET-TEMPLATE` | A JWT header, claim, or header_prefix template reads a secret, which would be sent in cleartext. | Build JWT templates from non-secret config only, and keep the signing key out of them. |
 | `RNL-AUTH-JWT-UNSUPPORTED` | A JWT authenticator uses an algorithm, token_duration, template, or request option outside the supported subset. | Use a supported JWT algorithm and a token_duration of 1 to 86400 seconds, with config-only templates. |
-| `RNL-AUTH-LEGACY-SESSION-UNSUPPORTED` | A session token authenticator of the older form lacks a required field, or sets a field it does not allow. | Set a sendable header name, a static session_token_response_key, and session_token or a username and password, and no other field. |
 | `RNL-AUTH-OAUTH-ENDPOINT-CONFIG-UNSAFE` | A config value in the OAuth token_refresh_endpoint has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-OAUTH-ENDPOINT-UNSAFE` | The OAuth token_refresh_endpoint is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set token_refresh_endpoint to an https URL without query, userinfo, or fragment, built from non-secret config only. |
 | `RNL-AUTH-OAUTH-PROFILE-ASSERTION` | An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuth`. |  |
@@ -99,7 +98,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-AUTH-SELECTIVE-UNSUPPORTED` | A selective authenticator lacks a non-empty auth_selection_path or an authenticators map, or sets another field. | Give the selective authenticator a non-empty auth_selection_path of strings and an authenticators map, and no other field. |
 | `RNL-AUTH-SESSION-ENDPOINT-CONFIG-UNSAFE` | A config value in a session login or validation URL has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-SESSION-ENDPOINT-UNSAFE` | A session login or validation URL is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set the login and validation URLs to https URLs without query, userinfo, or fragment, built from non-secret config only. |
-| `RNL-AUTH-SESSION-HOST-INVALID` | A config value that supplies a session API's address does not hold an https URL with a bare host (letters, digits, dots, hyphens) and an optional port. | Set the option to an https URL with a host of letters, digits, dots and hyphens, an optional port, and a plain path. |
 | `RNL-AUTH-SESSION-UNSUPPORTED` | A session token authenticator uses a field or login form outside the supported subset. | Use a session login form inside the supported subset that the message lists. |
 | `RNL-AUTH-SIGV4-UNSUPPORTED` | A SigV4 signer is refused where Runnel cannot sign every request it sends. |  |
 | `RNL-AUTH-TOKEN-POOL-UNSUPPORTED` | A token pool uses a field, a credential or a place outside the supported subset. | Give two to sixteen different secret config keys as credentials, set only header, prefix and default_rest_seconds, and keep the pool off jobs and files. |
@@ -109,7 +107,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-BATCH-JOB-FAILED` | A batch job failed or expired, was submitted once more and failed again, so the window failed and committed nothing. | Read the provider's job state, fix the cause (quota, model, input), then run again: the collected answers are cached. |
-| `ENR-BATCH-REQUIRES-BATCH-MODE` | A batch block is set but the mode is not batch. | Set enrich.mode to batch, or remove the batch block. |
+| `ENR-BATCH-REQUIRES-BATCH-MODE` | enrich.<stage>.batch is set but the mode is not batch. | Set enrich.<stage>.mode to batch, or remove enrich.<stage>.batch. |
 | `ENR-BATCH-SUBMIT-FAILED` | The provider refused a batch job call (create, search or status), so the run stopped and committed nothing. | Check the model settings, the quota and the access of the Vertex service agent to the destination bucket. |
 
 ## bigquery
@@ -133,17 +131,11 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED` | BigQuery denied the read-only preflight that checks the ownership metadata of the destination table. | Grant the runtime identity read access to the destination table metadata. |
 | `RNL-BIGQUERY-TABLE-NOT-OWNED` | An existing BigQuery table lacks this pipeline's runnel-pipeline label, so Runnel refuses it. |  |
 
-## block
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `ENR-BLOCK-REQUIRED` | The pipeline has no enrich block, so there is nothing for Runnel Enrich to run. | Add an enrich block, or run the pipeline with runnel or runnel-transform. |
-
 ## budget
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-BUDGET-EXHAUSTED` | The next model call would pass limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
+| `ENR-BUDGET-EXHAUSTED` | The next model call would pass enrich.<stage>.limits.max_calls_per_run, so the run stopped and committed nothing. | Run again: the result cache keeps the paid work, and the next run makes only the calls that are missing. |
 
 ## circuit
 
@@ -388,7 +380,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DOCUMENT-ID-INVALID` | Document id must be a lowercase identifier using letters, digits, hyphens, and underscores. |  |
 | `RNL-DOCUMENT-INVALID-UTF8` | Document must be valid UTF-8. |  |
 | `RNL-DOCUMENT-KIND-INVALID` | Document must be a mapping that declares its kind. |  |
-| `RNL-DOCUMENT-KIND-RETIRED` | Source and Destination documents no longer exist: a Pipeline holds both in its source and destination blocks. | Create the Pipeline with runnel pipeline create, or convert the old files once with dev/scripts/convert-three-documents.py of the Runnel repository. |
+| `RNL-DOCUMENT-KIND-RETIRED` | Source and Destination documents no longer exist: a Pipeline holds both in its source and destination blocks. | Create the Pipeline with runnel pipeline create. |
 | `RNL-DOCUMENT-MALFORMED` | Document is not valid JSON. |  |
 | `RNL-DOCUMENT-OUTPUT-PREFIX-INVALID` | Output prefix, table_prefix and raw_path must each be a string. | Set the output field to a string. |
 | `RNL-DOCUMENT-TOO-LARGE` | Document exceeds the 16 MiB validation limit. |  |
@@ -428,10 +420,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-ENRICH-NOT-IN-RUNNEL` | A runnel or runnel-transform command found an enrich block, which neither runs: runnel-enrich run runs the pipeline that carries it. | Run the pipeline with runnel-enrich run, after runnel run has committed the origin pipeline it reads. |
+| `RNL-ENRICH-NOT-IN-RUNNEL` | A runnel or runnel-transform command found an enrich stage, which neither runs: runnel-enrich run --stage runs it. | Run the stage with runnel-enrich run --stage, after runnel run has committed the origin pipeline it reads. |
 | `RNL-ENRICH-SKIP-INVALID` | The exclusion list or an input key is missing or invalid. | Fix the list and its key columns before running Runnel Enrich. |
-| `RNL-ENRICH-SOURCE-UNSUPPORTED` | The enrich block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the pipeline, or remove the block. |
-| `RNL-ENRICH-WITH-TRANSFORM` | A pipeline holds both an enrich block and a transform block. | Put the enrich block in one pipeline and the transform block in a pipeline that reads its output. |
 
 ## eval
 
@@ -685,7 +675,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-INPUT-INVALID` | An input row has no value for a primary key column of the output, so its output row could not be deduplicated. | Fix the origin rows, or name a primary key that every input row has. |
-| `ENR-INPUT-NOT-ALLOWED` | An operation reads an input column that enrich.allow_input does not list. | Add the whole column to allow_input, or read another column. |
+| `ENR-INPUT-NOT-ALLOWED` | An operation reads an input column that enrich.<stage>.allow_input does not list. | Add the whole column to allow_input, or read another column. |
 | `ENR-INPUT-SCHEMA-UNDECLARED` | The input columns are not declared offline, so name collisions and unknown properties were not checked against them. | Declare the input columns in the files source, or accept that a run finds the rest. |
 
 ## inspect
@@ -705,7 +695,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-ITEM-LIMIT` | The captured input window has more rows than limits.max_items_per_run permits. | Use a smaller input window or raise the limit for the instance. |
+| `ENR-ITEM-LIMIT` | The captured input window has more rows than enrich.<stage>.limits.max_items_per_run permits. | Use a smaller input window or raise the limit for the instance. |
 
 ## kafka
 
@@ -883,7 +873,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-ONLY-LIST-INVALID` | enrich.only names no source or both, or its stream is not a full-refresh stream of its own, or its list cannot be read. | Name one of path or stream, make the stream a full_refresh stream of its own, and check the list's key column. |
+| `ENR-ONLY-LIST-INVALID` | enrich.<stage>.only names no source or both, or its stream is not a full-refresh stream of its own, or its list cannot be read. | Name one of path or stream, make the stream a full_refresh stream of its own, and check the list's key column. |
 
 ## operation
 
@@ -899,13 +889,13 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-ORDER-BY-NOT-DECLARED` | order_by names a column that the table's schema does not declare. | Declare the column in output.stream_schemas, or use _runnel_enrich_enriched_at. |
+| `ENR-ORDER-BY-NOT-DECLARED` | order_by names a column that the table's schema does not declare. | Declare the column in the table schema under enrich.<stage>.outputs.<table>.schema, or use _runnel_enrich_enriched_at. |
 
 ## output
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-OUTPUT-INVALID` | The enriched rows do not fit the table schema in output.stream_schemas, or the table is not an output of the block. | Declare each column with the type the operation produces, and list required columns every row has. |
+| `ENR-OUTPUT-INVALID` | The enriched rows do not fit the table schema under enrich.<stage>.outputs.<table>.schema, or the table is not an output of the enrich stage. | Declare each column with the type the operation produces, and list required columns every row has. |
 
 ## partition
 
@@ -920,7 +910,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-PIPELINE-ADD-FLOW-STYLE` | pipeline add found the tool's stages written in flow style, which it does not extend line by line. | Add the stage by hand, or rewrite the tool's stages as a block. |
-| `RNL-PIPELINE-ADD-OLD-BLOCK` | pipeline add found the tool's block in the old single form, which names no stage to add beside. | Rewrite the block as a map of stage ids, then add. |
 | `RNL-PIPELINE-ADD-REFUSED` | pipeline add refused its flags or the result: nothing was written. | Read the message, fix the flag, and run the command again. |
 | `RNL-PIPELINE-BUNDLE-MISSING` | A Pipeline document lives in a folder named pipelines, beside the manifests folder that holds its manifest. | Move the Pipeline file to <bundle>/pipelines/<id>/pipeline.yaml, with its manifest at <bundle>/manifests/<id>/manifest.yaml. |
 | `RNL-PIPELINE-CLIENT-CERTIFICATE-INVALID` | network.client_certificate must be the name of one secrets key, at most 128 bytes. |  |
@@ -982,7 +971,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-PRICING-MISSING` | Model pricing is missing, so USD estimates and costs are zero. | Set enrich.model.pricing to the model prices per million tokens. |
+| `ENR-PRICING-MISSING` | Model pricing is missing, so USD estimates and costs are zero. | Set enrich.<stage>.model.pricing to the model prices per million tokens. |
 
 ## primary
 
@@ -1060,32 +1049,36 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-REPAIR-BEFORE-START-DATE` | A repair's --from is before the stream's start date. | Move the start date earlier, or add --allow-before-start-date. |
 | `RNL-REPAIR-BOUND-FROM-CONFIG` | A request template reads a configuration key that the cursor's start or end also reads, so the request would carry the configured date instead of the window's. | Send the window through the start and end options or stream_interval. |
 | `RNL-REPAIR-BOUND-UNREPRESENTABLE` | A window bound is not held by the table's cursor column (a DATE column and a bound that is not midnight, or a narrower timestamp). It stops before any request. | Use bounds and a --step the column's type can hold (whole days for a DATE column), or declare the cursor column as a timestamp of the precision the bounds need. |
-| `RNL-REPAIR-COUNT-UNSUPPORTED` | The plan asks for --count source with skip_existing or when_changed on a table destination, which cannot compare source rows to the table's before reading them. | Use --count metadata or --count data, or --dedup none. |
-| `RNL-REPAIR-CURSOR-COLUMN-TYPE` | A repair with --dedup none replaces rows by the cursor column, and the table's cursor column is not a date or a timestamp. The repair stops before it reads. | Use --dedup skip_existing or --dedup when_changed on a stream with a primary key, or declare the cursor column as a date or a timestamp. |
+| `RNL-REPAIR-COUNT-UNSUPPORTED` | The plan asks for --count source with skip_existing or when_changed on a table destination, which cannot compare source rows to the table's before reading them. | Use --count metadata or --count data, or --dedup replace. |
+| `RNL-REPAIR-CURSOR-COLUMN-TYPE` | A repair with --dedup replace replaces rows by the cursor column, and the table's cursor column is not a date or a timestamp. The repair stops before it reads. | Use --dedup skip_existing or --dedup when_changed on a stream with a primary key, or declare the cursor column as a date or a timestamp. |
 | `RNL-REPAIR-CURSOR-FORMAT-COARSER` | The request cursor format is coarser than a format the stream reads, so the tail of each window is never requested. The repair stops before its first request. | Use a stream whose request format is as fine as the formats it reads, or remove the finer read formats from the manifest. |
 | `RNL-REPAIR-CURSOR-MISSING` | A record read for a repair has no cursor value in the cursor's date format, so the repair cannot place it in a window. | Fix the source data, or abandon the repair. |
 | `RNL-REPAIR-CURSOR-UNSUPPORTED` | A repair names a stream that is not incremental on a datetime cursor, so it has no range to repair. | Run the pipeline; this stream has no range to repair. |
-| `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED` | A repair asks for skip_existing or when_changed on non-Parquet output, which the deduplication read cannot open. | Use --dedup none. |
-| `RNL-REPAIR-DEDUP-MEMORY` | The keys of a folder a repair window touches do not fit the run's memory budget, so nothing of the window was committed. | Raise --memory-limit-bytes, or repair that range with --dedup none. |
+| `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED` | A repair asks for skip_existing or when_changed on non-Parquet output, which the deduplication read cannot open. | Use --dedup replace. |
+| `RNL-REPAIR-DEDUP-MEMORY` | The keys of a folder a repair window touches do not fit the run's memory budget, so nothing of the window was committed. | Raise --memory-limit-bytes, or repair that range with --dedup replace, which keeps no keys in memory. |
+| `RNL-REPAIR-DEDUP-NOT-APPLICABLE` | A repair gives a --dedup value for an append_deduped stream, which merges each window by its own rule and takes none. | Leave --dedup out. |
 | `RNL-REPAIR-DEDUP-READ` | The committed rows of a folder could not be read for a repair's deduplication, so nothing of the window was committed. | Run the repair again once storage is readable. |
-| `RNL-REPAIR-DEDUP-REQUIRES-KEY` | A repair asks for skip_existing or when_changed on a stream that declares no primary key. | Use --dedup none, or declare the key in the manifest. |
+| `RNL-REPAIR-DEDUP-REQUIRED` | A repair of an append stream names no --dedup value. | Use --dedup replace, skip_existing or when_changed; repair plan prints the value to use. |
+| `RNL-REPAIR-DEDUP-REQUIRES-KEY` | A repair asks for skip_existing or when_changed on a stream that declares no primary key. | Use --dedup replace, or declare the key in the manifest. |
 | `RNL-REPAIR-DESTINATION-UNSUPPORTED` | The destination type takes no part in a repair, or not in this mode. Object stores and table destinations that name a repair in their manifest do. | Run the pipeline; this destination type is not repaired in this release. |
 | `RNL-REPAIR-IDENTITY-MISMATCH` | The documents give another cursor or output identity than the committed view, so a repair would append under a different identity. | Restore the documents the view was written with, or abandon the repair. |
-| `RNL-REPAIR-KEY-COLUMN` | A repair with --dedup skip_existing or when_changed compares the primary key in the table, and a key path is not a declared column. It stops before it reads. | Use --dedup none, or declare each key path as a top-level column in the destination's schema. |
+| `RNL-REPAIR-KEY-COLUMN` | A repair with --dedup skip_existing or when_changed compares the primary key in the table, and a key path is not a declared column. It stops before it reads. | Use --dedup replace, or declare each key path as a top-level column in the destination's schema. |
 | `RNL-REPAIR-LIMIT` | A pipeline holds as many repairs as its commit pointer carries, so a new repair is not created. | Abandon repairs you no longer need, complete ones first. |
-| `RNL-REPAIR-NO-END-BOUND` | A repair names a stream that sends no window end to the API, so a repair could not bound what it reads. | Declare the end option on the incremental block if the API takes one. |
+| `RNL-REPAIR-NO-END-BOUND` | A repair names a stream that sends no window end to the API, so a repair could not bound what it reads or how many requests it takes. | Declare the end option on the incremental block if the API takes one, or add `--client-side-range` to keep only the rows of the range. |
 | `RNL-REPAIR-NO-LIVE-CURSOR` | A repair names a stream with no committed cursor, so there is no live position for the repair to fill behind. | Run the pipeline with runnel run, then repair. |
-| `RNL-REPAIR-NO-START-BOUND` | A repair names a stream that sends no window start to the API, so each window would read the same data. | Declare the start option on the incremental block. |
+| `RNL-REPAIR-NO-START-BOUND` | A repair names a stream that sends no window start to the API, so each window would read the same data. | Declare the start option on the incremental block, or add `--client-side-range` to read each partition to the present once and keep only the rows of the range. |
 | `RNL-REPAIR-NOT-FOUND` | No repair of the pipeline has the given ID, so nothing is abandoned. | Check the ID with runnel repair list. |
 | `RNL-REPAIR-OVERLAP` | A repair's range overlaps an open repair of the same stream. | Continue that repair, or abandon it. |
+| `RNL-REPAIR-REPLACE-MEMORY` | The objects holding rows of a replacing window do not fit the memory budget to be rewritten, so nothing of the window was committed or deleted. | Raise --memory-limit-bytes and run the repair again. |
+| `RNL-REPAIR-REPLACE-READ` | The objects that hold rows of a replacing repair's window could not be read, so nothing of the window was committed or deleted. | Run the repair again once storage is readable. |
 | `RNL-REPAIR-RUNNING` | The named repair's run holds the pipeline's lease, so the repair is not abandoned. | Cancel the run, or wait for it. |
 | `RNL-REPAIR-STEP-INVALID` | A repair's --step is not positive, is longer than the manifest's step, is not a whole number of granularities, or cuts a window the format cannot write. | Use the manifest's step or a divisor of it, or a shorter range. |
 | `RNL-REPAIR-STREAM-NOT-SELECTED` | A repair names a stream the pipeline does not select, so the repair stops before its first request. | Name a stream listed in the pipeline's streams, as runnel repair list shows it. |
-| `RNL-REPAIR-STREAM-UNSUPPORTED` | A repair names a stream with a parent, partition routers, an asynchronous job, a files block, a full or incremental switch, or a non-API source. | Run the pipeline; this release does not repair this stream. |
+| `RNL-REPAIR-STREAM-UNSUPPORTED` | A repair names a stream with a files block, a full or incremental switch, or a non-API source. | Run the pipeline; this release does not repair this stream. |
 | `RNL-REPAIR-TO-AHEAD-OF-CURSOR` | A repair's --to is after the stream's live cursor, so the repair would extract what the live run will extract. | Use the live cursor as --to, or abandon the repair. |
 | `RNL-REPAIR-WINDOW-INVALID` | A repair's --from or --to is not an RFC 3339 instant or a date, or --from is not before --to, so the repair stops before its first request. | Give two instants, --from first. |
 | `RNL-REPAIR-WINDOW-UNALIGNED` | A repair's --from or --to cannot be written exactly in the cursor's format, so the repair stops before its first request. | Use the instants the message names. |
-| `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | A repair names a stream whose write mode is not append, which this release does not repair. | Run the pipeline. |
+| `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | A repair names a stream whose write mode is not append or append_deduped, which this release does not repair. | Run the pipeline. |
 
 ## repartition
 
@@ -1200,8 +1193,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-SERVE-PIPELINE-DUPLICATE` | Two entries of a serve project name the same pipeline id. | List each pipeline once. |
 | `RNL-SERVE-PIPELINE-PIN-MISMATCH` | A pipeline document's SHA-256 differs from the sha256 its serve project entry pins. | Update the entry's sha256 after editing the document, or restore the pinned document. |
 | `RNL-SERVE-PROJECT-INVALID` | A serve project is not a mapping with api_version runnel/v1, kind serve, limits and pipelines, or holds another key. | Fix the field at the reported path; see schemas/runnel-serve.schema.json. |
-| `RNL-SERVE-TRANSFORM-INVALID` | A pipeline of a serve project with a transform block names no valid id, or runnel-transform validate refused it. | Fix the pipeline's id, or the diagnostics of runnel-transform validate that follow, which carry the entry's place in their path. |
-| `RNL-SERVE-TRANSFORM-MISSING` | A serve project lists a pipeline with a transform block, and runnel-transform was not found (RUNNEL_TRANSFORM_BIN, or beside runnel; not PATH). | Install Runnel Transform beside runnel, or set RUNNEL_TRANSFORM_BIN to its absolute path; runnel validate only warns, runnel serve refuses to start. |
+| `RNL-SERVE-TRANSFORM-INVALID` | A serve entry with a stage names a Pipeline document that cannot be read or lacks that stage in its transform key, or runnel-transform validate refused it. | Fix the entry's pipeline and stage, or the diagnostics of runnel-transform validate that follow, which carry the entry's place in their path. |
+| `RNL-SERVE-TRANSFORM-MISSING` | A serve project lists an entry with a transform stage, and runnel-transform was not found (RUNNEL_TRANSFORM_BIN, or beside runnel; not PATH). | Install Runnel Transform beside runnel, or set RUNNEL_TRANSFORM_BIN to its absolute path; runnel validate only warns, runnel serve refuses to start. |
 | `RNL-SERVE-WEBHOOK-ACTIVE-RUNS` | runnel serve was started with a webhook stream and --max-active-runs above 1, so it did not start: another run would bind the listener's port. | Start the service with --max-active-runs 1, which is the default. |
 | `RNL-SERVE-WEBHOOK-PORT-REQUIRED` | runnel serve was started with a webhook stream and no --webhook-port, or port 0, so it did not start: the port must stay the same across restarts. | Pass --webhook-port with a fixed port, and --webhook-bind only if the listener must not stay on loopback. |
 | `RNL-SERVE-WEBHOOK-STOPPED` | The run holding the webhook listener of runnel serve could not start, or kept failing, so the service stopped instead of restarting it for ever. | Read the diagnostic code in the service log, fix the cause (the secret, the port or the bind address, the configuration), and start the service again. |
@@ -1242,9 +1235,10 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
+| `ENR-STAGE-REQUIRED` | The pipeline holds no enrich stage, so there is nothing for Runnel Enrich to run. | Add a stage under enrich, or run the pipeline with runnel or runnel-transform. |
 | `RNL-STAGE-BELONGS-IN-ORIGIN` | A view Pipeline with a stage reads a Pipeline of the same bundle on the same store, so the stage has two places to be written. | Write the stage in the Pipeline it reads, under its transform or enrich key, and remove the view Pipeline. |
 | `RNL-STAGE-DESTINATION-UNSUPPORTED` | A stage's Pipeline writes to a destination type a stage cannot be rebuilt for; stages support gcs and local. | Use a gcs or local destination for the Pipeline, or keep the companion as its own Pipeline. |
-| `RNL-STAGE-ID-INVALID` | A stage id is not a valid document id, or is one of the reserved keys of the old single block. | Use lower-case letters, digits and hyphens, starting with a letter, and not a tool's block key. |
+| `RNL-STAGE-ID-INVALID` | A stage id is not a valid document id or is a key of the tool's own block, or the tool's key is not a map from stage id to stage. | Use lower-case letters, digits and hyphens, starting with a letter, and not a tool's block key. |
 | `RNL-STAGE-ID-TAKEN` | A stage id, or an output id <stage>--<table>, is already the id of a Pipeline, a stage or an output in the same bundle. | Rename one stage; a stage id also names its state. |
 | `RNL-STAGE-INPUT-ELSEWHERE` | A stage input names a Pipeline outside the bundle, without the stream, or in another store or prefix; or the stage reads a view or files source. | Name a Pipeline of the same bundle that writes to this Pipeline's store and prefix, or an output <stage>--<table> of the bundle. |
 | `RNL-STAGE-INPUT-INVALID` | A stage input is not a stream name with an optional pipeline and relation name, or names a stream the Pipeline does not select. | Name a stream listed under the Pipeline's streams, or another Pipeline's stream with pipeline. |
@@ -1281,9 +1275,9 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-STREAM-SCHEMA-MISSING` | An output table has no schema in output.stream_schemas. | Declare the table's schema; `runnel-enrich describe` prints one to copy. |
+| `ENR-STREAM-SCHEMA-MISSING` | An output table has no schema under enrich.<stage>.outputs.<table>.schema. | Declare the table's schema; `runnel-enrich describe` prints one to copy. |
 | `ENR-STREAM-SCHEMA-PROPERTY-UNKNOWN` | A property of a table's schema is neither an input column nor a column an operation or the row produces. | Remove it, or fix the name; `runnel-enrich describe` lists the columns. |
-| `ENR-STREAM-SCHEMA-UNKNOWN-TABLE` | output.stream_schemas names a table that is not an output of the enrich block. | Remove the schema or add the output. |
+| `ENR-STREAM-SCHEMA-UNKNOWN-TABLE` | A table schema is declared for a table that is not an output of the enrich stage. | Remove the schema or add the output under enrich.<stage>.outputs. |
 | `ENR-STREAM-UNKNOWN` | The enrich stream is not one of the pipeline's streams. | Name a stream of the pipeline. |
 | `RNL-STREAM-DESCRIPTOR-INVALID` | Each selected stream requires a non-empty name and optional string namespace. |  |
 | `RNL-STREAM-DUPLICATE` | Stream is selected more than once. |  |
@@ -1304,7 +1298,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-TABLE-UNKNOWN` | describe names a table that is not an output of the enrich block. | Use the name of an output table. |
+| `ENR-TABLE-UNKNOWN` | describe names a table that is not an output of the enrich stage. | Use the name of an output table. |
 
 ## taxonomy
 
@@ -1336,14 +1330,12 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `ENR-TOKEN-LEDGER-REQUIRED` | RUNNEL_TOKEN_LIMIT is set but RUNNEL_TOKEN_LEDGER is not, so the installation total has nowhere to live. | Set RUNNEL_TOKEN_LEDGER to an absolute directory or a gs:// location. |
 | `ENR-TOKEN-LEDGER-UNREACHABLE` | RUNNEL_TOKEN_LIMIT is set and the token ledger cannot be read or written, so no model call was made. | Restore access to the ledger named by RUNNEL_TOKEN_LEDGER and run again. |
 | `ENR-TOKEN-LIMIT-REACHED` | The next model call would pass the stage total (budget.max_tokens) or the installation total (RUNNEL_TOKEN_LIMIT), so no call was made. | Raise the named key or wait for the period to end; the window is published when it completes and paid results are reused from the cache. |
-| `ENR-TOKEN-LIMIT-REQUIRED` | The stage sets no budget.max_tokens, so nothing bounds what it may spend. | Set enrich.budget.max_tokens, and an optional enrich.budget.period (day or month). |
+| `ENR-TOKEN-LIMIT-REQUIRED` | The stage sets no budget.max_tokens, so nothing bounds what it may spend. | Set enrich.<stage>.budget.max_tokens, and an optional enrich.<stage>.budget.period (day or month). |
 
 ## transform
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-TRANSFORM-BLOCK-PRESENT` | A pipeline holds both a transform block and an enrich block. | Split them: enrich in one pipeline, transform in a pipeline that reads its output. |
-| `RNL-TRANSFORM-BLOCK-REQUIRED` | runnel-transform run was given a pipeline without a transform block, so it has nothing to run. | Run the pipeline with runnel run, or add a transform block. |
 | `RNL-TRANSFORM-CANCELLED` | A transform query was cancelled before any output committed. | Retry the run once the cancellation reason (such as shutdown) clears. |
 | `RNL-TRANSFORM-DEADLINE-EXCEEDED` | The run deadline left too little time for the next output table, so the run stopped without committing it. | Raise the run deadline. Outputs already committed stay committed, and the next run reads the same window and skips them. |
 | `RNL-TRANSFORM-ENGINE-FAILED` | The SQL engine failed for a reason that is not the SQL or the input, so no output was written. | Retry the run; if it repeats, report the code with the pipeline document. |
@@ -1352,10 +1344,10 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-TRANSFORM-INPUT-NAME-INVALID` | A stream name is not a lower-case identifier, so a transform cannot read it as a relation. | Rename the stream to letters, digits and underscores, starting with a letter or underscore. |
 | `RNL-TRANSFORM-INPUT-NAME-TAKEN` | Two inputs of a Runnel Transform stage would be read under one relation name, so the SQL could not tell them apart. | Give the second input `as: <name>` or read only one of the streams. |
 | `RNL-TRANSFORM-INPUT-SCHEMA-UNDECLARED` | runnel-transform validate warning: the input columns are not declared offline, so the SQL was checked for syntax and input names only. | Declare columns on the files stream, or the input complete (properties, additionalProperties: false) in the destination; a runnel-view input cannot be planned. |
-| `RNL-TRANSFORM-INVALID` | The transform block is not a mapping of outputs, or names no output, more than 16 outputs, or an unknown field. | Keep only outputs, a mapping of 1 to 16 output tables, each with a sql, a primary_key and an optional order_by field. |
+| `RNL-TRANSFORM-INVALID` | A transform stage has no outputs mapping, names no output or more than 16, or an output holds an unknown field. | Give the stage outputs: a mapping of 1 to 16 output tables, each with a sql, a primary_key, a schema and an optional order_by field. |
 | `RNL-TRANSFORM-LIMIT-EXCEEDED` | The transform input or one output query exceeded its row or memory limit, so it stopped without output. | Reduce the input rows or simplify the SQL. |
 | `RNL-TRANSFORM-NON-FINITE-NUMBER` | An output column holds NaN or an infinity, which the destination cannot store; the row would silently lose the value, so the run stopped before any commit. | Make the SQL give a finite number or NULL, for example CASE WHEN isnan(x) THEN NULL ELSE x END. |
-| `RNL-TRANSFORM-NOT-IN-RUNNEL` | A runnel command found a transform block, which Runnel does not run: runnel-transform run runs the pipeline that carries it. | Run the pipeline with runnel-transform run, after runnel run has committed the origin pipeline it reads. |
+| `RNL-TRANSFORM-NOT-IN-RUNNEL` | A runnel command found a transform stage on a view or files source, which Runnel does not run: runnel-transform run --stage runs it. | Run the stage with runnel-transform run --stage, after runnel run has committed the origin pipeline it reads. |
 | `RNL-TRANSFORM-ORDER-INVALID` | An output's order_by is not one column that its stream schema declares as an integer or a date-time string. | Name one column of the output that its stream schema types as integer, or as string with format date-time, or remove order_by. |
 | `RNL-TRANSFORM-ORDER-NOT-IN-OUTPUT` | order_by names a column that the output's SQL result does not have. | Select the order_by column in the output's SQL, or change order_by. |
 | `RNL-TRANSFORM-ORDER-TYPE-INVALID` | order_by names an output column whose SQL type is neither an integer nor a timestamp. | Cast the order_by column in the output's SQL to an integer or a timestamp. |
@@ -1369,12 +1361,12 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-TRANSFORM-PRIMARY-KEY-REQUIRED` | An output names no primary key, or an empty one, so a retry cannot deduplicate it. | Name the output's primary key in primary_key: a non-empty list of its columns. |
 | `RNL-TRANSFORM-RESERVED-COLUMN` | A transform output or destination table uses a reserved _runnel_ control column name, which the writer adds itself. | Rename the column; only the known _runnel_file_* and _runnel_enrich_* columns may pass through. |
 | `RNL-TRANSFORM-SCHEMA-MISMATCH` | A transform output does not match its destination table: a column is missing, extra, of another type, or null where the table requires a value. | Make the SQL output match the destination table schema, or change the schema. |
-| `RNL-TRANSFORM-SOURCE-UNSUPPORTED` | The transform block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the pipeline, or remove the block. |
 | `RNL-TRANSFORM-SQL-INVALID` | The output SQL does not parse, plan or run as one SELECT over the input streams. | Fix the SQL file of the output named in the path. |
 | `RNL-TRANSFORM-SQL-PATH-INVALID` | An output sql path is not a relative path to a .sql file without .. segments, backslashes or control characters. | Point sql at a relative .sql file inside the pipeline's directory. |
 | `RNL-TRANSFORM-SQL-PLAN` | The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error. | Fix the SQL file of the output named in the path; the detail line has the engine's message. |
 | `RNL-TRANSFORM-SQL-SYNTAX` | The SQL of an output does not parse as one SELECT statement. | Fix the SQL file of the output named in the path; the detail line has the parser's message. |
 | `RNL-TRANSFORM-SQL-UNREADABLE` | The SQL file of an output is missing, is not a regular text file, or is larger than 1 MiB. | Put the SQL file at the path the output names, relative to the Pipeline document. |
+| `RNL-TRANSFORM-STAGE-REQUIRED` | runnel-transform run was given a pipeline without a transform stage, so it has nothing to run. | Run the pipeline with runnel run, or add a transform stage. |
 | `RNL-TRANSFORM-STAGE-TIMEOUT` | A transform query ran longer than the time the run's lease leaves it, so the stage stopped before any output committed. | Read fewer origin rows per run, or simplify the SQL, so every query ends well inside the lease. |
 | `RNL-TRANSFORM-TARGET-MISSING` | An output table has no destination table schema to check its rows against. | Declare the destination table schema for every output table. |
 | `RNL-TRANSFORM-WORKER-UNAVAILABLE` | The run clock or cancellation signal has no worker view, so output runs could not share its deadline or its cancellation. | Report the runtime to its owner. The transform is refused before any commit, so nothing was written. |

@@ -24,7 +24,7 @@ fn dedupe(records: Vec<Value>) -> Vec<Value> {
 }
 
 #[test]
-fn envelope_payload_json_only_supplies_the_key() {
+fn envelope_data_json_only_supplies_the_key() {
     let later = json!({"_runnel_data_json": "{\"id\":1,\"v\":\"b\"}"});
     let earlier = json!({"_runnel_data_json": "{\"id\":1,\"v\":\"a\"}"});
     assert_eq!(dedupe(vec![earlier, later.clone()]), vec![later]);
@@ -105,13 +105,13 @@ fn repartition_target_rejects_tampered_base_output() {
     for (format, name) in FORMATS {
         assert!(
             !repartition_accepts(format, name, |base| {
-                base["record_layout"] = json!("legacy_raw");
+                base["record_layout"] = json!("direct");
             }),
-            "{name} legacy_raw"
+            "{name} extra record_layout"
         );
         assert!(
             !repartition_accepts(format, name, |base| {
-                base["column_profile"] = json!("legacy");
+                base["column_profile"] = json!("runnel");
             }),
             "{name} extra column_profile"
         );

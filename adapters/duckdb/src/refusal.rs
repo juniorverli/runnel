@@ -56,7 +56,6 @@ pub(crate) const STEPS: &[&str] = &[
     "schema_invalid",
     "schema_type_conflict",
     "table_name_conflict",
-    "table_layout_outdated",
     "deduplication_key_conflict",
     "deduplication_limit_exceeded",
     "metadata_invalid",
@@ -104,7 +103,6 @@ pub(crate) fn diagnostic(step: &str) -> Option<&'static str> {
         | "schema_invalid"
         | "schema_type_conflict"
         | "table_name_conflict"
-        | "table_layout_outdated"
         | "deduplication_key_conflict"
         | "metadata_invalid"
         | "value_invalid"

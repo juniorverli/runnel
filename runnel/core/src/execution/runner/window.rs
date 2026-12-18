@@ -50,6 +50,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         partition: &Map<String, Value>,
         state: &Map<String, Value>,
         checkpointed: bool,
+        end_limit: Option<DateTime<Utc>>,
     ) -> Result<(Vec<Map<String, Value>>, bool)> {
         let mut intervals = vec![Map::new()];
         let Some(cursor) = &stream.cursor else {
@@ -84,6 +85,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             self.now
         };
         let end = configured_end.min(self.now);
+        let end = end_limit.map_or(end, |limit| end.min(limit));
         // The committed cursor itself, before the lookback: a window ending at or before it was
         // read already.
         let committed = state

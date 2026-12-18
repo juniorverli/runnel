@@ -7,7 +7,7 @@
 use super::insert::insert_stage;
 use super::{Built, Problem, StreamInfo, enrich_stage, print_problems, transform_stage};
 use crate::commands::companion::{self, ToolValidation};
-use runnel_core::transform::{Form, Tool, stages};
+use runnel_core::transform::{Tool, stages};
 use runnel_runtime::exit::{EXIT_NOT_STARTED, EXIT_SUCCESS};
 use serde_json::Value;
 use std::{
@@ -288,19 +288,6 @@ fn add(args: &AddArgs) -> Result<Done, Vec<Problem>> {
         .to_path_buf();
     let streams = streams_of(&loaded);
 
-    if stages(&value, tool)
-        .iter()
-        .any(|entry| entry.form == Form::Legacy)
-    {
-        return Err(vec![Problem::coded(
-            "RNL-PIPELINE-ADD-OLD-BLOCK",
-            format!(
-                "{} writes its {} block in the old single form, which names no stage: rewrite it as a map of stages by hand, then add",
-                path.display(),
-                tool.key()
-            ),
-        )]);
-    }
     let first = build(args, &loaded.pipeline_id, &directory, &streams, None)
         .map_err(|problem| vec![problem])?;
     if !runnel_core::valid_document_id(&first.id) {
@@ -312,7 +299,7 @@ fn add(args: &AddArgs) -> Result<Done, Vec<Problem>> {
     let taken = [Tool::Transform, Tool::Enrich].iter().any(|other| {
         stages(&value, *other)
             .iter()
-            .any(|entry| entry.id == Some(first.id.as_str()))
+            .any(|entry| entry.id == first.id)
     }) || first.id == loaded.pipeline_id
         && loaded.source_type != "view"
         && loaded.source_type != "files";

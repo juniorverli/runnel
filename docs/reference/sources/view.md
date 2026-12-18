@@ -164,7 +164,8 @@ not change its answer to avoid redelivery.
 
 ## Transforming the view
 
-A pipeline with this source may carry a `transform` block: one SQL file per output table, run over the
+A pipeline with this source may hold a `transform` stage (a map from stage id to stage, see
+[Stages in the Pipeline](../../operations/transform.md#stages-in-the-pipeline)): one SQL file per output table, run over the
 origin rows the cursor has not consumed, each output written to its own table. The input stream is then not
 written, and the origin cursor advances after every output has committed. A stream with no new row in a run that has rows in another is an
 empty relation, and a join sees only the unconsumed increment of each side, by design.
@@ -172,6 +173,6 @@ empty relation, and a join sees only the unconsumed increment of each side, by d
 To transform Parquet that no Runnel pipeline committed, use a [files source](files.md) instead; it
 has no origin commit to rely on, and [Runnel Transform](../../operations/transform.md#which-source-to-use) compares the two.
 
-`runnel` does not run such a pipeline: it refuses the block with `RNL-TRANSFORM-NOT-IN-RUNNEL`. The Runnel Transform tool
+`runnel` does not run such a pipeline: it refuses the stage with `RNL-TRANSFORM-NOT-IN-RUNNEL`. The Runnel Transform tool
 runs it, with `runnel-transform run`, after `runnel run` has committed the origin pipeline this source reads. See
-[Runnel Transform](../../operations/transform.md) and [the transform block](../../operations/transform.md#the-transform-block).
+[Runnel Transform](../../operations/transform.md) and [a transform stage](../../operations/transform.md#a-transform-stage).

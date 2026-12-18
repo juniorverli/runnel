@@ -3,7 +3,7 @@
 //!
 //! Written without a build. The scenarios reuse the control store and the helpers of
 //! `idle_runs.rs`.
-use super::idle_runs::{At, Counting, Outcome, POINTER, load_documents, run_with, start};
+use super::idle_runs::{At, Counting, Outcome, load_documents, run_with, start};
 use super::*;
 
 const STREAM_A: &str = "[null,\"a\"]";
@@ -100,7 +100,6 @@ fn run_on(
 
 fn forget_notes() {
     let _ = crate::commit::identity_change::take_changed();
-    let _ = crate::commit::identity_change::take_migrated();
     let _ = crate::schema_drift::take_refused();
 }
 
@@ -240,7 +239,6 @@ fn replacing_a_manifest_keeps_the_state_of_its_streams_and_starts_the_new_one() 
         assert_ne!(change.previous_digest, change.current_digest);
         assert_eq!(change.cursor, "unchanged");
     }
-    assert!(crate::commit::identity_change::take_migrated().is_empty());
     assert!(crate::schema_drift::take_refused().is_empty());
 }
 
@@ -589,70 +587,6 @@ fn replacing_a_manifest_and_then_changing_cursors_never_stops_a_stream_or_loses_
     // Every row of the earlier runs is still there, and a restart only added to it.
     assert_nothing_removed(&store, &after_second);
     assert_nothing_removed(&store, &after_first);
-}
-
-/// Rewrite the stored identity of every stream as 0.1.5 wrote it: the digest of the old form
-/// (which the current plan accepts), no meaning, and another manifest digest.
-fn age_state(store: &mut Counting, loaded: &crate::ValidatedConfiguration) {
-    let mut pointer = store.pointer();
-    for (index, key) in loaded.plan.selected_stream_keys().iter().enumerate() {
-        let identity = loaded
-            .plan
-            .cursor_identity_of(loaded.plan.selected_stream_descriptors()[index].source_index)
-            .expect("the plan carries a cursor identity");
-        let old = identity
-            .accepts
-            .clone()
-            .expect("the plan computed the old form of the digest");
-        let checkpoint = pointer.cursor_states.get_mut(key).unwrap();
-        checkpoint.identity.cursor_definition_sha256 = old;
-        checkpoint.identity.cursor_meaning = None;
-        checkpoint.identity.manifest_sha256 = "0".repeat(64);
-    }
-    let generation = store.objects[POINTER].generation;
-    store.objects.get_mut(POINTER).unwrap().bytes = serde_json::to_vec(&pointer).unwrap();
-    store.objects.get_mut(POINTER).unwrap().generation = generation;
-}
-
-#[test]
-fn state_written_by_0_1_5_is_accepted_once_and_rewritten() {
-    forget_notes();
-    let mut store = Counting::default();
-    let loaded = load("legacy", &["a", "b"], |_| {});
-    run_on(&loaded, &mut store, "run-1", "2026-09-05")
-        .0
-        .unwrap();
-    age_state(&mut store, &loaded);
-    forget_notes();
-
-    run_on(&loaded, &mut store, "run-2", "2026-09-12")
-        .0
-        .expect("the state of the earlier form is accepted");
-    let mut migrated = crate::commit::identity_change::take_migrated();
-    migrated.sort();
-    assert_eq!(migrated, [STREAM_A, STREAM_B]);
-    // The run's commit wrote the identity in the form of this build.
-    let pointer = store.pointer();
-    for selected in loaded.plan.selected_stream_descriptors() {
-        let stream = selected.stream_key.as_str();
-        let identity = loaded
-            .plan
-            .cursor_identity_of(selected.source_index)
-            .unwrap();
-        let stored = &pointer.cursor_states[stream].identity;
-        assert!(stored.cursor_meaning.is_some(), "{stream}");
-        assert_eq!(
-            stored.cursor_definition_sha256, identity.cursor_definition_sha256,
-            "{stream}"
-        );
-    }
-
-    // The next run has nothing to accept.
-    forget_notes();
-    run_on(&loaded, &mut store, "run-3", "2026-09-20")
-        .0
-        .unwrap();
-    assert!(crate::commit::identity_change::take_migrated().is_empty());
 }
 
 #[test]

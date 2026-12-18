@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) const REPAIR_PLAN: Tool = command_tool!(
     "repair_plan",
-    "Run `runnel repair plan --json`: resolve the range, windows, deduplication and counts of one stream's repair behind the live cursor and print the `run_arguments` that run it. Experimental. It writes nothing: it reads the commit pointer of the destination (`gcs`, `local`, `s3` or `azure_blob`) or the stream's table (`duckdb`, `postgres`, `mysql` or `mssql`), and with `count` set to `source` it also sends requests to the source. Any other destination type is refused with RNL-REPAIR-DESTINATION-UNSUPPORTED.",
+    "Run `runnel repair plan --json`: resolve the range, windows, deduplication and counts of one stream's repair behind the live cursor and print the `run_arguments` that run it. It writes nothing: it reads the commit pointer of the destination (`gcs`, `local`, `s3` or `azure_blob`) or the stream's table (`duckdb`, `postgres`, `mysql` or `mssql`), and with `count` set to `source` it also sends requests to the source. `snowflake` and `redshift` take part too and are experimental. Any other destination type is refused with RNL-REPAIR-DESTINATION-UNSUPPORTED.",
     Class::Read,
     true,
     None,
@@ -27,8 +27,8 @@ pub(super) const REPAIR_PLAN: Tool = command_tool!(
         ),
         optional(
             "dedup",
-            Kind::Choice(&["none", "skip_existing", "when_changed"]),
-            "Which rows of a window are written. Default `skip_existing` with a primary key, else `none`."
+            Kind::Choice(&["replace", "skip_existing", "when_changed"]),
+            "Which rows of a window are written. Default `skip_existing` with a primary key, else `replace`. Leave it out for an append_deduped stream: its own rule decides, and any value is refused."
         ),
         optional(
             "step",
@@ -39,6 +39,11 @@ pub(super) const REPAIR_PLAN: Tool = command_tool!(
             "allow_before_start_date",
             Kind::Boolean,
             "Allow a range that starts before the stream's start date."
+        ),
+        optional(
+            "client_side_range",
+            Kind::Boolean,
+            "For an API that takes no window start or end: read each partition to the present in one window and keep only the rows of the range. Use it when the plan says the stream sends no window bound."
         ),
         optional(
             "count",
@@ -62,17 +67,18 @@ pub(crate) const REPAIR_REPLACE: Class = Class::Deletes {
     scope: Some("stream"),
 };
 
-/// Whether the `dedup` argument of `repair_run` replaces rows (`none`, `when_changed`).
+/// Whether the `dedup` argument of `repair_run` replaces rows (`replace`, `when_changed`, or none
+/// at all, which an `append_deduped` stream takes and merges by its own rule).
 pub(crate) fn replaces_rows(arguments: &Map<String, Value>) -> bool {
     matches!(
         arguments.get("dedup").and_then(Value::as_str),
-        Some("none" | "when_changed")
+        None | Some("replace" | "when_changed")
     )
 }
 
 pub(super) const REPAIR_RUN: Tool = command_tool!(
     "repair_run",
-    "Run `runnel repair run --json`: extract the range of one stream again, behind the live cursor, and commit it window by window with its own state. Experimental. This writes to the destination (`gcs`, `local`, `s3`, `azure_blob`, or the stream's table in `duckdb`, `postgres`, `mysql` or `mssql`) and never moves the live cursor. Take every argument from the `run_arguments` of `repair_plan`.",
+    "Run `runnel repair run --json`: extract the range of one stream again, behind the live cursor, and commit it window by window with its own state. This writes to the destination (`gcs`, `local`, `s3`, `azure_blob`, or the stream's table in `duckdb`, `postgres`, `mysql` or `mssql`; `snowflake` and `redshift` are experimental) and never moves the live cursor. Take every argument from the `run_arguments` of `repair_plan`.",
     Class::Writes("writes_destination"),
     true,
     None,
@@ -86,10 +92,10 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
         ),
         required("from", Kind::Text, "First instant of the range, included."),
         required("to", Kind::Text, "Instant the range ends before, excluded."),
-        required(
+        optional(
             "dedup",
-            Kind::Choice(&["none", "skip_existing", "when_changed"]),
-            "Which rows of a window are written."
+            Kind::Choice(&["replace", "skip_existing", "when_changed"]),
+            "Which rows of a window are written. Leave it out for an append_deduped stream: its own rule decides, and any value is refused."
         ),
         required(
             "step",
@@ -102,6 +108,11 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
             "Allow a range that starts before the stream's start date."
         ),
         optional(
+            "client_side_range",
+            Kind::Boolean,
+            "For an API that takes no window start or end: read each partition to the present in one window and keep only the rows of the range. Use it when the plan says the stream sends no window bound."
+        ),
+        optional(
             "max_runs",
             Kind::Integer { min: 1, max: 1000 },
             "Runs in all, up to 1000, while each succeeds and windows remain. Default 1."
@@ -109,7 +120,7 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
         optional(
             "confirm",
             Kind::Confirm,
-            "Required for none and when_changed: <pipeline id>:repair_replace:<stream>."
+            "Required for replace and when_changed, and when dedup is left out: <pipeline id>:repair_replace:<stream>."
         ),
     ],
     [],
@@ -118,7 +129,7 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
 
 pub(super) const REPAIR_LIST: Tool = command_tool!(
     "repair_list",
-    "Run `runnel repair list --json`: the open and complete repairs of a pipeline, read from the commit pointer of its destination (kept in the control table of a table destination). Experimental. It writes nothing and reads no source.",
+    "Run `runnel repair list --json`: the open and complete repairs of a pipeline, read from the commit pointer of its destination (kept in the control table of a table destination). It writes nothing and reads no source.",
     Class::Read,
     true,
     None,
@@ -130,7 +141,7 @@ pub(super) const REPAIR_LIST: Tool = command_tool!(
 
 pub(super) const REPAIR_ABANDON: Tool = command_tool!(
     "repair_abandon",
-    "Run `runnel repair abandon --json <id>`: end one repair. Its committed windows stay and its range is released. Experimental. This changes the repair state in the commit pointer of the destination (kept in the control table of a table destination).",
+    "Run `runnel repair abandon --json <id>`: end one repair. Its committed windows stay and its range is released. This changes the repair state in the commit pointer of the destination (kept in the control table of a table destination).",
     Class::Writes("changes_state"),
     true,
     None,

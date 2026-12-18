@@ -12,7 +12,6 @@ pub const MAX_POINTER_BYTES: usize = 1_048_576;
 pub const CURSOR_STATE_SCHEMA_VERSION: u32 = 2;
 /// Per-partition cursor maps are a versioned extension of scalar checkpoints.
 pub const PARTITIONED_CURSOR_STATE_SCHEMA_VERSION: u32 = 3;
-pub const LEGACY_CURSOR_STATE_SCHEMA_VERSION: u32 = 1;
 pub const MAX_CURSOR_STATE_BYTES: usize = 65_536;
 pub const MAX_SELECTED_STREAMS: usize = 256;
 /// Longest control-store path segment, such as a pipeline or run ID.
@@ -23,14 +22,13 @@ pub const MANIFEST_INPUTS_SCHEMA_VERSION: u32 = 1;
 pub struct CommitPointer {
     pub schema_version: u32,
     /// Immutable data namespace for a separately composed data/control store.
-    /// Present only at schema6; absent legacy pointers retain their exact bytes.
+    /// Present only at schema6; when absent the pointer keeps its exact bytes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub object_namespace: Option<String>,
     #[serde(default)]
     pub streams: BTreeMap<String, StreamView>,
     /// Streams published to an external table destination: first-class
-    /// outputs, never GCS objects. Written as `external_streams`; pointers
-    /// the previous release wrote under its old key still read.
+    /// outputs, never GCS objects.
     #[serde(default)]
     pub external_streams: BTreeMap<String, ExternalStreamView>,
     #[serde(default)]
@@ -106,10 +104,9 @@ pub struct ManifestInputs {
     pub destination_sha256: String,
     pub destination_semantic_sha256: String,
     /// The source-family adapter that interpreted the source document.
-    /// Missing on legacy records, which predate source adapter selection.
+    /// Absent when no source adapter was recorded.
     #[serde(default)]
     pub source_type: Option<String>,
-    #[serde(default = "default_destination_type")]
     pub destination_type: String,
     pub destination_bucket: String,
     pub selected_streams: usize,
@@ -167,27 +164,17 @@ pub struct CursorIdentity {
     pub cursor_definition_sha256: String,
     /// The canonical cursor meaning behind the digest, so a refusal can say what changed and a
     /// compatible change (a new value format that still reads the stored value) can continue.
-    /// Absent on state written before the field existed.
+    /// Absent for a stream that has no cursor of its own, such as a `view` or `files` stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor_meaning: Option<serde_json::Value>,
-    /// A digest of an earlier form that this definition is the same cursor as: the one-time
-    /// acceptance of state written by 0.1.5 and earlier (see `state_identity_legacy`). Never
-    /// stored: the next commit writes the current form only.
-    #[serde(skip)]
-    pub accepts: Option<String>,
 }
 
 impl CursorIdentity {
-    /// The same cursor meaning: equal digests, an accepted earlier digest, or two meanings that
+    /// The same cursor meaning: equal digests, or two meanings that
     /// differ only in the format of the stored value (whether the stored value still reads under
     /// the new format is checked before the run starts).
     pub fn same_cursor(&self, other: &Self) -> bool {
         if self.cursor_definition_sha256 == other.cursor_definition_sha256 {
-            return true;
-        }
-        if self.accepts.as_deref() == Some(other.cursor_definition_sha256.as_str())
-            || other.accepts.as_deref() == Some(self.cursor_definition_sha256.as_str())
-        {
             return true;
         }
         match (&self.cursor_meaning, &other.cursor_meaning) {
@@ -210,8 +197,6 @@ impl Eq for CursorIdentity {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CursorCheckpoint {
     pub schema_version: u32,
-    /// Missing on v1 checkpoints; those states were datetime cursors.
-    #[serde(default)]
     pub kind: CursorStateKind,
     pub identity: CursorIdentity,
     pub sync_mode: SourceSyncMode,
@@ -466,11 +451,11 @@ pub struct TerminalOutcome {
     #[serde(default)]
     pub cursor_boundaries: BTreeMap<String, String>,
     pub safe_error_code: Option<String>,
-    /// Bounded source HTTP failure evidence; absent in legacy outcomes.
+    /// Bounded source HTTP failure evidence; absent when not recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_error: Option<crate::execution::SourceHttpDiagnostic>,
-    /// The step of a deduplicating finish that failed, with its kind; absent in legacy outcomes
-    /// and in every other outcome.
+    /// The step of a deduplicating finish that failed, with its kind; absent in every other
+    /// outcome.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_failure: Option<crate::execution::ExecutionFailure>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -543,6 +528,8 @@ impl TerminalOutcome {
     }
 }
 
+/// The destination type of a plan built by the low-level compiler, which has no adapter
+/// selection. It is never read back as a default: a stored record names its type.
 pub(crate) fn default_destination_type() -> String {
     "gcs".into()
 }

@@ -25,9 +25,6 @@ use std::collections::BTreeMap;
 pub struct RepairClaimTarget<'a> {
     /// The repair key (`RepairKey::digest`).
     pub key: &'a str,
-    /// The key an open repair written by 0.1.5 holds, when the resolution matched one (see
-    /// `state_identity_legacy`); the claim rewrites the entry under `key`.
-    pub replaces: Option<&'a str>,
     /// The stream key as the pointer stores it.
     pub stream: &'a str,
     pub from: DateTime<Utc>,
@@ -43,6 +40,22 @@ pub struct RepairClaimTarget<'a> {
     pub step: &'a str,
 }
 
+/// A stream's live cursor as a repair entry keeps it: the stored text of a single value, and for a
+/// stream whose cursor is kept per partition (an object of values) the SHA-256 of the object's
+/// canonical JSON, 64 lowercase hex digits, so that the entry stays small and holds no partition
+/// value. The resolution and the claim read the pointer through this one function, so a live run
+/// that moved any partition's cursor between the two makes the claim fail and the caller resolve
+/// again.
+pub fn live_cursor_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Object(_) => {
+            crate::digest::canonical_sha256_hex(value).unwrap_or_else(|_| value.to_string())
+        }
+        other => other.to_string(),
+    }
+}
+
 /// Where the key stands on a pointer.
 enum Located {
     Complete(String),
@@ -56,9 +69,7 @@ enum Located {
 impl RepairClaimTarget<'_> {
     fn locate(&self, pointer: &CommitPointer) -> Result<Located, CommitError> {
         let repairs = pointer.repairs.as_ref();
-        if let Some(entry) =
-            repairs.and_then(|repairs| repairs.entry_by_key_or(self.key, self.replaces))
-        {
+        if let Some(entry) = repairs.and_then(|repairs| repairs.entry_by_key(self.key)) {
             return Ok(match entry.status {
                 RepairStatus::Complete => Located::Complete(entry.id.clone()),
                 RepairStatus::Open => Located::Open {
@@ -105,10 +116,7 @@ impl RepairClaimTarget<'_> {
             return Err(CommitError::ConcurrentModification);
         }
         let live = pointer.cursor_states.get(self.stream);
-        let live_text = live.map(|checkpoint| match &checkpoint.value {
-            serde_json::Value::String(text) => text.clone(),
-            other => other.to_string(),
-        });
+        let live_text = live.map(|checkpoint| live_cursor_text(&checkpoint.value));
         if live.is_none_or(|checkpoint| &checkpoint.identity != self.cursor_identity)
             || live_text.as_deref() != Some(self.live_cursor)
         {
@@ -125,7 +133,6 @@ impl RepairClaimTarget<'_> {
         match repairs.entries.get_mut(&id) {
             Some(entry) => {
                 entry.runs = run;
-                self.key.clone_into(&mut entry.key);
                 entry.cursor_identity = self.cursor_identity.clone();
                 entry.last_step = self.step.to_owned();
                 entry.updated_at = now;
@@ -242,20 +249,17 @@ fn claim_repair_run_with_history(
             Located::Complete(id) => return Ok(RepairClaim::Complete { id }),
             Located::Open { id, run } => {
                 let created = run == 1
-                    && pointer.repairs.as_ref().is_none_or(|repairs| {
-                        repairs
-                            .entry_by_key_or(request.target.key, request.target.replaces)
-                            .is_none()
-                    });
+                    && pointer
+                        .repairs
+                        .as_ref()
+                        .is_none_or(|repairs| repairs.entry_by_key(request.target.key).is_none());
                 (id, run, created)
             }
         };
         let done_through = pointer
             .repairs
             .as_ref()
-            .and_then(|repairs| {
-                repairs.entry_by_key_or(request.target.key, request.target.replaces)
-            })
+            .and_then(|repairs| repairs.entry_by_key(request.target.key))
             .map_or(request.target.from, |entry| entry.done_through);
         let run_id = repair_run_id(&id, run);
         if request
@@ -316,7 +320,7 @@ pub struct RepairProgress {
 
 /// Apply a window's progress to the entry. `Ok(false)` when there is nothing to record (no
 /// window, no count, no movement).
-fn apply_progress(
+pub(super) fn apply_progress(
     pointer: &mut CommitPointer,
     progress: &RepairProgress,
     now: DateTime<Utc>,
@@ -366,7 +370,8 @@ fn apply_progress(
 }
 
 /// Commit one window of the active repair run in one pointer swap: `prepared.objects` join the
-/// stream's view and the history, and the entry's progress moves, while the live cursor, the run's
+/// stream's view and the history (for an `append_deduped` stream they are the merged view and
+/// replace it), and the entry's progress moves, while the live cursor, the run's
 /// lease, owner and fence stay as they are. With no object the swap records progress alone (the
 /// quiet windows a run carries until its next commit). Returns the new generation, or `None` when
 /// there was nothing to record.
@@ -390,7 +395,7 @@ pub fn commit_repair_window(
     timeout: std::time::Duration,
 ) -> Result<Option<u64>, CommitError> {
     if prepared.cursor_checkpoint.is_some()
-        || prepared.mode != WriteMode::Append
+        || !matches!(prepared.mode, WriteMode::Append | WriteMode::AppendDeduped)
         || prepared.source_mode != SourceSyncMode::Incremental
     {
         return Err(CommitError::InvalidPreparedOutput);
@@ -560,6 +565,17 @@ pub fn read_pointer_snapshot(
     super::decode_pointer(&observed.bytes).map(Some)
 }
 
+/// What [`abandon_repair_cleaning`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AbandonedRepair {
+    /// The generation of the pointer after the swap.
+    pub generation: u64,
+    /// The objects a replacing repair had superseded, deleted before the entry left.
+    pub superseded: super::SettledSuperseded,
+    /// The staged parts of the repair's unfinished windows, deleted.
+    pub orphans: super::OrphanParts,
+}
+
 /// Remove an open or complete repair from the pointer, in one swap on an idle pointer. The rows it
 /// committed stay in the view, and the counter that keeps identifiers unique stays in `repairs`.
 /// An abandoned range may be repaired again, as a new repair with a new ID.
@@ -573,6 +589,22 @@ pub fn abandon_repair(
     id: &str,
     timeout: std::time::Duration,
 ) -> Result<u64, CommitError> {
+    abandon_repair_cleaning(store, pipeline_id, id, timeout).map(|abandoned| abandoned.generation)
+}
+
+/// [`abandon_repair`], and what it deleted besides the entry: the objects the repair's windows
+/// superseded and had not deleted yet, and the staged parts of windows that never committed.
+/// Both are deleted before the entry leaves the pointer, and no row of the view is touched.
+///
+/// # Errors
+/// As [`abandon_repair`]; `StoreFailure` when recorded superseded objects cannot be deleted, so
+/// that the entry stays and a later abandon tries again.
+pub fn abandon_repair_cleaning(
+    store: &mut impl CommitControlPort,
+    pipeline_id: &str,
+    id: &str,
+    timeout: std::time::Duration,
+) -> Result<AbandonedRepair, CommitError> {
     if !valid_segment(pipeline_id) {
         return Err(CommitError::InvalidPipelineId);
     }
@@ -597,6 +629,23 @@ pub fn abandon_repair(
                 CommitError::LeaseAlreadyHeld
             });
         }
+        // The objects a window of a replacing repair superseded are deleted before the entry that
+        // records them leaves the pointer. The rows they held are in the view's replacements.
+        let superseded = super::repair_replace::settle_superseded(store, pipeline_id, timeout)?;
+        let entry = pointer
+            .repairs
+            .as_ref()
+            .and_then(|repairs| repairs.entries.get(id))
+            .cloned()
+            .ok_or(CommitError::RepairNotFound)?;
+        // The parts of a window that never committed are in no view: deleted before the entry goes.
+        let orphans = super::repair_replace::collect_orphan_parts(
+            store,
+            pipeline_id,
+            &entry,
+            &pointer,
+            timeout,
+        );
         if let Some(repairs) = pointer.repairs.as_mut() {
             repairs.entries.remove(id);
         }
@@ -605,11 +654,21 @@ pub fn abandon_repair(
             return Err(CommitError::PointerTooLarge);
         }
         match store.compare_and_swap(&path, Some(observed.generation), bytes.clone(), timeout) {
-            Ok(CasResult::Written { generation }) => return Ok(generation),
+            Ok(CasResult::Written { generation }) => {
+                return Ok(AbandonedRepair {
+                    generation,
+                    superseded,
+                    orphans,
+                });
+            }
             write @ (Ok(CasResult::Conflict) | Err(_)) => {
                 match super::publish::read_after_pointer_write(store, &path, timeout, write)? {
                     Some(current) if current.bytes == bytes && current.generation > 0 => {
-                        return Ok(current.generation);
+                        return Ok(AbandonedRepair {
+                            generation: current.generation,
+                            superseded,
+                            orphans,
+                        });
                     }
                     // Another writer moved the pointer: read it again once.
                     Some(current) if attempt == 0 && current.generation != observed.generation => {}

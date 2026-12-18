@@ -84,14 +84,6 @@ pub(crate) fn emit_stream_definition_changes(
     }
 }
 
-/// Write the event of each stream whose state, written in the form of 0.1.5 and earlier, a run
-/// accepted once.
-pub(crate) fn emit_state_identity_migrated(run_id: &str, pipeline_id: &str, streams: &[String]) {
-    for stream in streams {
-        log::emit(&state_identity_migrated_event(run_id, pipeline_id, stream));
-    }
-}
-
 /// The structured event of a stream whose definition (authentication, headers, pagination,
 /// retries, windows, schema, version) differs from the one its state was written under, and which
 /// went on from that state. Digest prefixes only: never a definition. `cursor` is `unchanged`
@@ -119,22 +111,6 @@ pub(crate) fn stream_definition_changed_event(
         "current_manifest_sha256": change.current_digest,
         "cursor": change.cursor,
         "changed_parts": change.changed_parts.join(", "),
-    })
-}
-
-/// The structured event of a stream whose state was written in the form of 0.1.5 and earlier and
-/// accepted once; the run's commit writes it in the current form.
-pub(crate) fn state_identity_migrated_event(
-    run_id: &str,
-    pipeline_id: &str,
-    stream: &str,
-) -> serde_json::Value {
-    serde_json::json!({
-        "severity": "INFO",
-        "message": "runnel_state_identity_migrated",
-        "run_id": run_id,
-        "pipeline_id": pipeline_id,
-        "stream": stream,
     })
 }
 

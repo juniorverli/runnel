@@ -69,8 +69,7 @@ pub fn sync_token_state_is_valid(value: &Value) -> bool {
 }
 
 /// The checkpoint `next` becomes when it replaces `stored`: the same, with its `previous` slot
-/// set. When the cursor changed (another kind, or another cursor definition that is not the
-/// accepted earlier form of this one) the slot holds `stored`, kind, identity and value, and
+/// set. When the cursor changed (another kind, or another cursor definition) the slot holds `stored`, kind, identity and value, and
 /// replaces whatever the slot held; otherwise it keeps what `stored` held. A value that would
 /// take the checkpoint past [`MAX_CURSOR_STATE_BYTES`] is left out of the slot (`null`), and the
 /// identity still says which cursor it was.
@@ -82,9 +81,8 @@ pub fn carry_previous_cursor(
         return next;
     };
     let stored_digest = stored.identity.cursor_definition_sha256.as_str();
-    let changed = stored.kind != next.kind
-        || (stored_digest != next.identity.cursor_definition_sha256
-            && next.identity.accepts.as_deref() != Some(stored_digest));
+    let changed =
+        stored.kind != next.kind || stored_digest != next.identity.cursor_definition_sha256;
     next.previous = if changed {
         let size =
             |value: &Value| serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len());

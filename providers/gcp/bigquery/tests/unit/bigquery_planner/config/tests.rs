@@ -134,7 +134,7 @@ fn bigquery_destination_rejects_unsafe_config_and_removed_fields() {
     );
     for removed in ["column_profile", "record_layout"] {
         let mut config = destination_config("append");
-        config[removed] = json!("legacy");
+        config[removed] = json!("runnel");
         assert!(DestinationConfig::parse(&config).is_err(), "{removed}");
     }
     let mut config = destination_config("append");

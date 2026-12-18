@@ -779,7 +779,6 @@ const RAW_DIGEST_SITES: &[(&str, usize)] = &[
     ("runnel/core/src/commit/continuation/maintenance.rs", 2),
     ("runnel/core/src/commit/publish.rs", 1),
     ("runnel/core/src/commit/recovery.rs", 2),
-    ("runnel/core/src/commit/repartition.rs", 2),
     ("runnel/core/src/commit/repartition/resumable.rs", 2),
     ("runnel/core/src/commit/view_segments.rs", 1),
     ("runnel/core/src/digest.rs", 1),
@@ -3348,7 +3347,7 @@ fn retry_release_is_limited_to_protected_staging_owners() {
 }
 
 /// Production planning, registry lookup and commit projection select registered
-/// capabilities. One serialized default predates explicit destination identity.
+/// capabilities. One default stays: the destination type of a plan from the low-level compiler.
 #[test]
 fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
     let root = workspace_root();
@@ -3358,7 +3357,7 @@ fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
     // Its parent declaration, rather than a filename guess, establishes that it is test code.
     let declared_test_files = declared_test_files(&files);
     let mut measured = BTreeMap::new();
-    let mut legacy_defaults = 0;
+    let mut serialized_defaults = 0;
     for file in files {
         if declared_test_files.contains(&file) {
             continue;
@@ -3374,7 +3373,7 @@ fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
         let source = fs::read_to_string(&file).unwrap();
         for line in non_test_source(&source) {
             if relative == "runnel/core/src/commit/pointer.rs" && line.trim() == "\"gcs\".into()" {
-                legacy_defaults += 1;
+                serialized_defaults += 1;
                 continue;
             }
             for forbidden in [
@@ -3395,8 +3394,8 @@ fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
         }
     }
     assert_eq!(
-        legacy_defaults, 1,
-        "keep the historical serialized destination default explicit"
+        serialized_defaults, 1,
+        "keep the low-level compiler's destination default explicit"
     );
     assert_ratchet(
         "select storage through adapter contracts; preserve provider encodings in adapters",
@@ -4250,7 +4249,6 @@ const SPLIT_INTERPRETER: &[&str] = &[
     "manifest",
     "partial",
     "runnel_template",
-    "state_identity_legacy",
     "stream_refusal",
     "streaming",
     "validation",
@@ -4287,8 +4285,6 @@ const CONTRACT_TO_INTERPRETER: &[(&str, &str, usize)] = &[
     ("execution::stream_outputs", "execution::cursor", 1),
     ("execution::stream_outputs", "execution::hidden_parents", 1),
     ("execution::stream_outputs", "execution::plan", 7),
-    // The one-time acceptance of the identity 0.1.5 wrote; removed in the release after 0.1.6.
-    ("execution::stream_outputs", "state_identity_legacy", 3),
     ("interval", "validation", 2),
     ("load::object_destination", "load", 1),
     ("load::source_family", "load", 3),
@@ -5294,8 +5290,6 @@ fn contract_names() -> Vec<&'static str> {
         contract::PAYLOAD_COLUMN,
         contract::FILES_COLUMN,
         contract::RETIRED_ORDINAL_COLUMN,
-        contract::RETIRED_PAYLOAD_COLUMN,
-        contract::RETIRED_META_COLUMN,
         "_runnel_payload",
     ];
     names.extend(contract::CONTROL_COLUMNS.iter().map(|column| column.name));
@@ -5360,13 +5354,13 @@ fn contract_name_scanner_flags_a_whole_name_in_code_not_in_a_comment() {
         vec!["_runnel_data_json"]
     );
     assert_eq!(
-        contract_name_hits("SELECT x AS \"payload_json\"", &names),
-        vec!["payload_json"]
+        contract_name_hits("SELECT x AS \"_runnel_raw_id\"", &names),
+        vec!["_runnel_raw_id"]
     );
     assert!(contract_name_hits("// _runnel_data_json holds the record", &names).is_empty());
     // A longer identifier that contains a name is another name.
     assert!(contract_name_hits("let c = \"_runnel_data_json_copy\";", &names).is_empty());
-    assert!(contract_name_hits("let c = \"my_payload_json\";", &names).is_empty());
+    assert!(contract_name_hits("let c = \"my_runnel_raw_id\";", &names).is_empty());
 }
 
 /// The destination types the binary registers, as the names `main.rs` gives to the registry: the

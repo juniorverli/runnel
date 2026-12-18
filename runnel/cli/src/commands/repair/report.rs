@@ -88,6 +88,7 @@ impl Outcome<'_> {
                     after.counts.existing_rows_without_key,
                     counts.existing_rows_without_key,
                 ),
+                rows_removed: sub(after.counts.rows_removed, counts.rows_removed),
             },
         )
     }
@@ -155,6 +156,7 @@ impl Outcome<'_> {
                 "skipped_unchanged": counts.rows_skipped_unchanged,
                 "outside_range": counts.rows_outside_range,
                 "existing_without_key": counts.existing_rows_without_key,
+                "removed": counts.rows_removed,
             },
             "checkpoint_outputs": self.record_field("checkpoint_outputs", json!([])),
             "run_record": self.record_field("run_record", Value::Null),
@@ -219,6 +221,12 @@ impl Outcome<'_> {
             ));
         }
         row_parts.push(format!("{} outside the range", counts.rows_outside_range));
+        if counts.rows_removed > 0 {
+            row_parts.push(format!(
+                "{} removed from the replaced period",
+                counts.rows_removed
+            ));
+        }
         if counts.existing_rows_without_key > 0 {
             row_parts.push(format!(
                 "{} existing without key",
@@ -536,9 +544,14 @@ pub(super) struct PlanReport<'a> {
     pub step: String,
     /// `argument`, `manifest` or `default`.
     pub step_basis: &'static str,
+    /// The windows of one partition (of the stream, for a stream without partitions).
     pub windows: u64,
+    /// The range is read in one window per partition, to the present, keeping the rows of the range.
+    pub whole_range: bool,
+    /// What the documents say of the stream's partitions, for a stream that has some.
+    pub partitions: Option<PartitionsReport>,
     pub dedup: &'static str,
-    /// `argument`, `primary_key` or `no_primary_key`.
+    /// `argument`, `primary_key`, `no_primary_key` or `write_mode_append_deduped`; the value is `merge` for the last.
     pub dedup_basis: &'static str,
     /// The primary key as dotted paths, `None` when the stream declares none.
     pub primary_key: Option<Vec<String>>,
@@ -557,14 +570,84 @@ fn status_text(status: RepairStatus) -> &'static str {
     }
 }
 
+/// What a plan knows of the partitions of a stream before any request.
+pub(super) struct PartitionsReport {
+    /// How many partitions, when the manifest's lists give them; `None` when a parent stream does.
+    pub known: Option<u64>,
+    /// The parent streams the partitions come from, as people name streams.
+    pub parents: Vec<String>,
+    /// The live cursor is kept apart for each partition.
+    pub cursor_per_partition: bool,
+    /// Each window creates, polls and downloads an asynchronous job.
+    pub async_job: bool,
+}
+
+impl PartitionsReport {
+    /// The fewest requests one window of one partition takes: one page, or for an asynchronous job
+    /// its creation, one poll and its download.
+    fn requests_per_window(&self) -> u64 {
+        if self.async_job { 3 } else { 1 }
+    }
+
+    /// The fewest requests the windows take, when the partitions are known; the parents' own
+    /// requests and the pages a window pages through come on top, so it bounds nothing from above.
+    fn at_least(&self, windows: u64) -> Option<u64> {
+        self.known.map(|known| {
+            known
+                .saturating_mul(windows)
+                .saturating_mul(self.requests_per_window())
+        })
+    }
+
+    fn value(&self, windows: u64) -> Value {
+        json!({
+            "known": self.known,
+            "parents": self.parents,
+            "cursor_per_partition": self.cursor_per_partition,
+            "asynchronous_job": self.async_job,
+            "windows_per_partition": windows,
+            "requests_at_least": self.at_least(windows),
+            "requests_bounded": false,
+        })
+    }
+
+    fn lines(&self, windows: u64) -> Vec<String> {
+        let mut lines = vec![match (self.known, self.parents.as_slice()) {
+            (Some(known), _) => format!("Partitions: {known}, from the lists of the manifest"),
+            (None, []) => "Partitions: known at run time".to_owned(),
+            (None, parents) => format!(
+                "Partitions: one for each record of {}, read at run time",
+                parents.join(", ")
+            ),
+        }];
+        lines.push(if self.cursor_per_partition {
+            "  Each partition is repaired behind its own live cursor; a partition the live run has not read yet is left to it.".to_owned()
+        } else {
+            "  One live cursor bounds every partition.".to_owned()
+        });
+        lines.push(match self.at_least(windows) {
+            Some(requests) => format!(
+                "Requests: at least {requests} ({windows} windows for each partition{}); the pages of a window and the parents' own requests come on top, so the plan cannot bound them.",
+                if self.async_job { ", an asynchronous job of at least 3 requests each" } else { "" }
+            ),
+            None => format!(
+                "Requests: at least {} for each partition ({windows} windows{}), and the partitions are not known before the parents are read, so the plan cannot bound them.",
+                windows.saturating_mul(self.requests_per_window()),
+                if self.async_job { ", an asynchronous job of at least 3 requests each" } else { "" }
+            ),
+        });
+        lines
+    }
+}
+
 impl PlanReport<'_> {
     /// Warnings of the plan as `(code, message)`.
     fn warnings(&self) -> Vec<(&'static str, String)> {
         let mut warnings = Vec::new();
-        if self.dedup == "none" {
+        if self.dedup == "replace" {
             warnings.push((
-                "rows_written_again",
-                "every row of the range is written again, including rows already there".to_owned(),
+                "period_replaced",
+                "the rows the source returns for each window replace what the destination holds for that period, so a row the destination held that the source no longer returns for the period is removed; each window is read in full and written before the rows it replaces are removed".to_owned(),
             ));
         }
         warnings.extend(self.count.warnings());
@@ -609,6 +692,13 @@ impl PlanReport<'_> {
         });
         if let Value::Object(fields) = &mut value {
             fields.extend(self.count.fields());
+            // Named only for a stream that has them, so a plan of any other is unchanged.
+            if let Some(partitions) = &self.partitions {
+                fields.insert("partitions".to_owned(), partitions.value(self.windows));
+            }
+            if self.whole_range {
+                fields.insert("whole_range".to_owned(), json!(true));
+            }
         }
         value
     }
@@ -646,6 +736,15 @@ impl PlanReport<'_> {
                 self.cursor_field
             ),
         ];
+        if self.whole_range {
+            lines.push(
+                "  Each partition is read to the present in one window, and only the rows of the range are kept (--client-side-range)."
+                    .to_owned(),
+            );
+        }
+        if let Some(partitions) = &self.partitions {
+            lines.extend(partitions.lines(self.windows));
+        }
         lines.push(match &self.primary_key {
             Some(key) => format!(
                 "Deduplication: {}, on primary key [{}]",

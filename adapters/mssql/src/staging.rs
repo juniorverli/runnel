@@ -13,7 +13,7 @@ use tiberius::{ColumnData, TokenRow};
 use crate::DestinationConfig;
 use crate::control::{CONTROL_TABLE, Connector, OWNERS_TABLE, Session, TIMEOUT};
 use crate::refusal;
-use crate::sql::{Column, RETIRED_KEY, columns, move_rows, quote};
+use crate::sql::{Column, columns, move_rows, quote};
 
 #[cfg(test)]
 #[path = "staging_tests.rs"]
@@ -226,14 +226,14 @@ impl Staging {
             .tables
             .get(&index)
             .ok_or(CommitError::InvalidPreparedOutput)?;
-        if stage.mode != WriteMode::Append {
+        if !matches!(stage.mode, WriteMode::Append | WriteMode::AppendDeduped) {
             return Err(CommitError::InvalidPreparedOutput);
         }
         let stream_key = stage.layout.stream.clone();
         if !self.contexts.contains_key(&stream_key) {
             return Err(CommitError::InvalidPreparedOutput);
         }
-        let keys = if window.dedup == RepairDedup::None {
+        let keys = if window.dedup == RepairDedup::Replace {
             Vec::new()
         } else {
             stage
@@ -276,7 +276,32 @@ impl Staging {
                     u64::try_from(count).map_err(|_| CommitError::StoreFailure)
                 };
                 let inserted = match window.dedup {
-                    RepairDedup::None => {
+                    // An `append_deduped` stream's window goes through the statement a live run
+                    // merges its rows with: the row with the greatest cursor value stays, a tie
+                    // goes to the row extracted last, and rows of keys the window does not hold
+                    // stay as they are.
+                    RepairDedup::Replace | RepairDedup::Merge
+                        if stage.mode == WriteMode::AppendDeduped =>
+                    {
+                        tx.session.batch(
+                            &move_rows(
+                                &target,
+                                &stage.name,
+                                columns,
+                                WriteMode::AppendDeduped,
+                                stage.layout.cursor.as_deref(),
+                                &stage
+                                    .layout
+                                    .primary_key
+                                    .iter()
+                                    .map(|path| path[0].clone())
+                                    .collect::<Vec<_>>(),
+                            )?,
+                            REPAIR_STATEMENT,
+                        )?;
+                        staged
+                    }
+                    RepairDedup::Replace | RepairDedup::Merge => {
                         let cursor = stage
                             .layout
                             .cursor
@@ -331,7 +356,7 @@ impl Staging {
                 counts.rows_written = inserted;
                 let kept_out = staged.saturating_sub(inserted);
                 match window.dedup {
-                    RepairDedup::None => {}
+                    RepairDedup::Replace | RepairDedup::Merge => {}
                     RepairDedup::SkipExisting => counts.rows_skipped_existing += kept_out,
                     RepairDedup::WhenChanged => counts.rows_skipped_unchanged += kept_out,
                 }
@@ -702,14 +727,6 @@ impl Stage {
                     )?;
                 }
             }
-            // The column an earlier release kept for its own matching is not part of the table.
-            session.batch(
-                &format!(
-                    "IF COL_LENGTH(N'{}', N'{RETIRED_KEY}') IS NOT NULL ALTER TABLE {target} DROP COLUMN [{RETIRED_KEY}]",
-                    target.replace('\'', "''")
-                ),
-                TIMEOUT,
-            )?;
             session.query(
                 &format!("UPDATE {owners} SET [layout] = @P1 WHERE [object_id] = @P2"),
                 &[&layout, &object],

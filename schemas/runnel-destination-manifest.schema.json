@@ -98,7 +98,7 @@
           "uniqueItems": true,
           "items": {
             "enum": [
-              "none",
+              "replace",
               "skip_existing",
               "when_changed"
             ]

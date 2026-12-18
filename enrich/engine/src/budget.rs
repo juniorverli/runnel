@@ -102,8 +102,7 @@ impl Level {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LimitReached {
     pub level: Level,
-    /// The key to change: `enrich.budget.max_tokens` (with the stage id in it once stages exist) or
-    /// `RUNNEL_TOKEN_LIMIT`.
+    /// The key to change: `enrich.<stage>.budget.max_tokens`, or `RUNNEL_TOKEN_LIMIT`.
     pub key: String,
     /// The pointer into the Pipeline document of a stage's key; empty for the global limit.
     pub pointer: String,
@@ -172,8 +171,8 @@ pub(crate) struct Spend {
     max_tokens: Option<u64>,
     period: Option<Period>,
     max_calls: Option<u64>,
-    /// The pointer of the stage in the Pipeline document: `/enrich` today. A stage id goes in it
-    /// when stages exist, and the key shown to the person follows.
+    /// The pointer of the stage in the Pipeline document, `/enrich/<stage>`; the key shown to the
+    /// person follows it.
     pointer: String,
     spent_tokens: u64,
     reserved_tokens: u64,
@@ -183,7 +182,7 @@ pub(crate) struct Spend {
     calls: u64,
 }
 
-/// The key of `pointer`'s `budget.max_tokens`, as the person writes it in a message.
+/// The key of `pointer`'s `leaf`, as the person writes it in a message: `enrich.<stage>.budget.max_tokens`.
 pub(crate) fn dotted_key(pointer: &str, leaf: &str) -> String {
     let base = pointer.trim_matches('/').replace('/', ".");
     format!("{base}.{leaf}")

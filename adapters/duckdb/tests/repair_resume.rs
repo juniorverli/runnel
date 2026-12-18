@@ -240,7 +240,7 @@ fn repair_invocation(
         from: "2024-01-02",
         to: "2024-01-05",
         step: "P1D",
-        dedup: RepairDedup::None,
+        dedup: RepairDedup::Replace,
         allow_before_start_date: false,
         destination_supported: true,
         now: chrono::Utc::now(),

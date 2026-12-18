@@ -72,7 +72,7 @@ where
 /// Remove references reachable from history from an already bounded set of GC candidates.
 ///
 /// Inline history is visited first, followed by the complete verified archive chain. Each
-/// entry's legacy inline objects are struck automatically. `visit_inventory` must visit the
+/// entry's inline objects are struck automatically. `visit_inventory` must visit the
 /// entry's additional segmented inventory, if any, using the same `history` context and the
 /// callback. It must validate the entire inventory, even if every candidate was already struck.
 ///

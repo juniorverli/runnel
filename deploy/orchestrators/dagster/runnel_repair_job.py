@@ -3,9 +3,9 @@
 #
 # Why a job and not a partitioned asset: `runnel run` reads from the committed cursor to now, so a
 # Dagster partition or partition backfill does not select data. A range is a repair
-# (docs/reference/repair.md), which is EXPERIMENTAL; it refuses full-refresh streams, id or
-# sync-token cursors, child streams, `append_deduped` and overwrite, BigQuery, Databricks and
-# ClickHouse, a `to` ahead of the live cursor (RNL-REPAIR-TO-AHEAD-OF-CURSOR) and a `from` before
+# (docs/reference/repair.md), which is experimental on Snowflake and Redshift only; it refuses
+# full-refresh streams, id or sync-token cursors, child streams, `append_deduped` and overwrite,
+# BigQuery, Databricks and ClickHouse, a `to` ahead of the live cursor (RNL-REPAIR-TO-AHEAD-OF-CURSOR) and a `from` before
 # the stream's start date (RNL-REPAIR-BEFORE-START-DATE).
 #
 # Keys and retries: a repair has no idempotency key. The same pipeline, stream, `from`, `to` and

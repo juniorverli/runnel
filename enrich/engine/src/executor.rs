@@ -69,8 +69,8 @@ pub struct RunOptions {
     pub period_tokens: u64,
     /// The installation's total, when `RUNNEL_TOKEN_LIMIT` is set.
     pub global: Option<Arc<dyn GlobalTokens>>,
-    /// Where the stage sits in the Pipeline document, which its limits name in a refusal. A
-    /// stage id goes here when Pipelines hold stages.
+    /// Where the stage sits in the Pipeline document, `/enrich/<stage>`, which its limits name in a
+    /// refusal. The default, `/enrich`, names no stage.
     pub limit_pointer: String,
     /// Generation attempts used by earlier output tables in this invocation.
     pub prior_run_calls: u64,
@@ -366,7 +366,7 @@ impl Executor {
             .outputs
             .iter()
             .find(|o| o.table == table)
-            .ok_or_else(|| format!("the block has no output table `{table}`"))?;
+            .ok_or_else(|| format!("the stage has no output table `{table}`"))?;
         let mut by_name: BTreeMap<String, PlannedOperation> = BTreeMap::new();
         for plan in plans {
             if output.operation(&plan.operation.name).is_none() {

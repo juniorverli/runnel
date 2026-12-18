@@ -48,7 +48,7 @@ def _keys(log: Path) -> list[str]:
 
 
 def _materialize(binary: str, streams: list[str]):
-    assets = runnel_assets(pipeline_path="/etc/runnel/pipeline.yaml", streams=streams)
+    assets = runnel_assets(pipeline_path="/etc/runnel/pipelines/example-pipeline/pipeline.yaml", streams=streams)
     return dagster.materialize(
         [assets],
         resources={"runnel": RunnelResource(runnel_bin=binary, busy_wait_seconds=0)},

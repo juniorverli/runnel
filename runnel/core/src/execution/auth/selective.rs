@@ -20,7 +20,6 @@ const CHILDREN: &[&str] = &[
     "OAuth2Auth",
     "JwtAuth",
     "SessionTokenAuth",
-    "LegacySessionTokenAuth",
 ];
 
 pub(crate) fn is_selective(a: &Value) -> bool {

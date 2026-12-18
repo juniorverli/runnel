@@ -111,16 +111,6 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
         composition(&scope_plan)["policy"],
         "partition-scope-composition-v4"
     );
-    // A view committed in the forms 0.1.5 and earlier wrote continues once: each plan names them.
-    for plan in [&record_plan, &scope_plan] {
-        let predecessors = &plan.scope_tuning_predecessors[&0];
-        assert!(!predecessors.is_empty());
-        assert!(
-            predecessors
-                .iter()
-                .all(|p| *p != *plan.output_identity_of(0).unwrap())
-        );
-    }
     let got = [declarations(&record_plan), declarations(&scope_plan)];
     // Both digests hash the transformation declarations and the stream's resolved definition,
     // which carry Runnel's own component names (0.1.6). The test pins a digest on purpose: a

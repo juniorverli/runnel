@@ -267,7 +267,6 @@ fn a_checkpointed_childs_parent_window_split_after_a_delivered_page_gives_each_p
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     });
     let mut replies = replies();
     replies.truncate(5);

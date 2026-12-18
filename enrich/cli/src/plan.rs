@@ -49,7 +49,7 @@ const PLAN_MEMORY_BYTES: u64 = 1 << 30;
 
 #[derive(clap::Args, Clone, Default)]
 pub struct PlanArgs {
-    /// Pipeline document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` stage. It names its source and
     /// destination documents itself.
     #[arg(long)]
     pub pipeline: Option<PathBuf>,
@@ -210,7 +210,7 @@ impl OutputProducer for PlanProducer {
             chrono::Utc::now(),
         )
         .and_then(|filter| filter.read(rows))
-        .map_err(|error| refuse_row(&error))?;
+        .map_err(|error| refuse_row(&self.pipeline, &error))?;
         let mut options = RunOptions::new(self.pipeline.clone(), "1970-01-01T00:00:00Z");
         options.backfill = self.backfill.clone();
         let executor = Executor::new(&self.block, table, plan.operations.clone(), options)
@@ -274,16 +274,21 @@ impl OutputProducer for PlanProducer {
 
 /// The model and the cost line of operation `name` of `table`: what the operation will call and the
 /// prices that apply, with the online and the batch rate apart.
-fn operation_cost(block: &EnrichBlock, table: &str, name: &str) -> Option<OperationCost> {
+fn operation_cost(
+    block: &EnrichBlock,
+    stage: &str,
+    table: &str,
+    name: &str,
+) -> Option<OperationCost> {
     block
         .outputs
         .iter()
         .find(|output| output.table == table)
         .and_then(|output| output.operation(name))
-        .map(|operation| OperationCost::of(block, operation))
+        .map(|operation| OperationCost::of(block, operation, stage))
 }
 
-fn table_value(block: &EnrichBlock, found: &TableEstimate) -> Value {
+fn table_value(block: &EnrichBlock, stage: &str, found: &TableEstimate) -> Value {
     json!({
         "table": found.table,
         "items": found.estimate.items,
@@ -294,8 +299,8 @@ fn table_value(block: &EnrichBlock, found: &TableEstimate) -> Value {
         "cache_hits": found.estimate.cache_hits(),
         "operations": found.estimate.operations.iter().map(|op| json!({
             "operation": op.operation,
-            "model": operation_cost(block, &found.table, &op.operation).map(|cost| cost.model),
-            "cost": operation_cost(block, &found.table, &op.operation).map(|cost| cost.to_json()),
+            "model": operation_cost(block, stage, &found.table, &op.operation).map(|cost| cost.model),
+            "cost": operation_cost(block, stage, &found.table, &op.operation).map(|cost| cost.to_json()),
             "calls": op.calls,
             "cache_hits": op.cache_hits,
             "input_tokens": op.input_tokens,
@@ -553,7 +558,7 @@ fn report(
                 "over_max_items_per_run": input_items > limit,
                 "max_calls_per_run": run_cap,
                 "over_max_calls_per_run": run_cap.is_some_and(|cap| calls > cap),
-                "tables": found.iter().map(|table| table_value(block, table)).collect::<Vec<_>>(),
+                "tables": found.iter().map(|table| table_value(block, pipeline, table)).collect::<Vec<_>>(),
             })
             .to_string(),
         );
@@ -590,12 +595,13 @@ fn report(
     {
         let each = period.map_or(String::new(), |period| format!(" each {}", period.name()));
         console.out(&format!(
-            "  Over max_tokens ({cap}{each}): a run stops at the limit and publishes nothing; paid results stay cached, and the window is published by the run that completes it."
+            "  Over {} ({cap}{each}): a run stops at the limit and publishes nothing; paid results stay cached, and the window is published by the run that completes it.",
+            crate::limits::stage_key(pipeline)
         ));
     }
     if input_items > limit {
         console.out(&format!(
-            "  Input window has {input_items} rows and would exceed limits.max_items_per_run ({limit})."
+            "  Input window has {input_items} rows and would exceed enrich.{pipeline}.limits.max_items_per_run ({limit})."
         ));
     }
     if let Some(cap) = run_cap
@@ -604,11 +610,11 @@ fn report(
         let rest = skips.over_run_cap;
         if block.mode == runnel_enrich::Mode::Batch {
             console.out(&format!(
-                "  Over limits.max_calls_per_run ({cap}): a job holds {cap} call(s); {rest} row(s) wait for a later submission."
+                "  Over enrich.{pipeline}.limits.max_calls_per_run ({cap}): a job holds {cap} call(s); {rest} row(s) wait for a later submission."
             ));
         } else {
             console.out(&format!(
-                "  Over limits.max_calls_per_run ({cap}): a run stops at {cap} call(s); {rest} row(s) wait for a later run."
+                "  Over enrich.{pipeline}.limits.max_calls_per_run ({cap}): a run stops at {cap} call(s); {rest} row(s) wait for a later run."
             ));
         }
     }
@@ -618,7 +624,7 @@ fn report(
                 "  {}.{}: {} call(s), {} cache hit(s), ${:.6}",
                 found.table, op.operation, op.calls, op.cache_hits, op.usd
             ));
-            if let Some(cost) = operation_cost(block, &found.table, &op.operation) {
+            if let Some(cost) = operation_cost(block, pipeline, &found.table, &op.operation) {
                 console.out(&format!("    model and cost: {}", cost.line()));
             }
             // An analysis: one call per row that lacks a field, asking the missing fields together.

@@ -450,9 +450,6 @@ fn runnel_control_columns_take_reserved_field_ids_and_user_columns_skip_the_bloc
         reserved_field_id("_runnel_data_json"),
         Some(RUNNEL_FIELD_ID_BASE + 5)
     );
-    // The name of contract version 1 gave up its ID.
-    assert_eq!(reserved_field_id("_runnel_meta"), None);
-    assert_eq!(reserved_field_id("payload_json"), None);
 }
 
 /// The `runnel` profile's table schema: the reserved IDs appear in the table's own schema, and

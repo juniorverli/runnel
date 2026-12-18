@@ -148,11 +148,11 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 "body":request.body,
                 "json_rpc_id":request.json_rpc_id,
             });
-            let bytes = super::super::numeric_identity::legacy_identity_bytes(&shape)?;
+            let bytes = super::super::numeric_identity::exact_identity_bytes(&shape)?;
             Ok(crate::digest::sha256_hex(bytes))
         };
         let request_digest = creation_digest(&self.config)?;
-        let partition_bytes = super::super::numeric_identity::legacy_identity_bytes(
+        let partition_bytes = super::super::numeric_identity::exact_identity_bytes(
             &Value::Object(partition.clone()),
         )?;
         let partition_key = crate::digest::sha256_hex(partition_bytes);
@@ -241,22 +241,6 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         use super::super::source_job::AsyncJobPreflight;
         if has_locator && preflight == AsyncJobPreflight::Absent {
             return Err(ExecutionError::SourceJobControl);
-        }
-        if !has_locator
-            && preflight != AsyncJobPreflight::Absent
-            && let Some(key) = &locator_key
-        {
-            let timeout = self.remaining()?;
-            super::super::source_job::record_async_job_locator(
-                self.lease_supervisor
-                    .as_deref_mut()
-                    .ok_or(ExecutionError::SourceJobControl)?,
-                self.clock,
-                self.cancellation,
-                key,
-                &identity,
-                timeout,
-            )?;
         }
         match preflight {
             AsyncJobPreflight::Skipped => return Ok(None),

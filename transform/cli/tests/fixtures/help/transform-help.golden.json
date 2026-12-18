@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel-transform",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "global_arguments": [
     {
       "long": "--log-level",
@@ -32,7 +32,7 @@
       "path": [
         "run"
       ],
-      "about": "Apply a pipeline's transform block to what Runnel committed, and write each output table to the GCS destination",
+      "about": "Apply a pipeline's transform stage to what Runnel committed, and write each output table to the GCS destination",
       "takes_documents": [
         "pipeline:reads"
       ],

@@ -80,7 +80,6 @@ fn checkpoint() -> CursorCheckpoint {
             manifest_sha256: "3".repeat(64),
             cursor_definition_sha256: "4".repeat(64),
             cursor_meaning: None,
-            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,
@@ -545,7 +544,6 @@ fn repair_pointer_with_an_open_repair_is_pinned() {
             manifest_sha256: "5".repeat(64),
             cursor_definition_sha256: "a".repeat(64),
             cursor_meaning: None,
-            accepts: None,
         },
         output_identity: OutputIdentity {
             schema: "7".repeat(64),
@@ -562,6 +560,7 @@ fn repair_pointer_with_an_open_repair_is_pinned() {
             rows_skipped_unchanged: 0,
             rows_outside_range: 12,
             existing_rows_without_key: 0,
+            rows_removed: 0,
         },
         runs: 2,
         created_at: at("2026-11-27T06:02:10Z"),
@@ -747,16 +746,16 @@ fn pinned_pointers_pass_the_core_read_paths() {
 }
 
 #[test]
-fn run_manifest_step_failure_and_transport_kind_round_trip_and_keep_legacy_compatibility() {
-    let legacy_json = std::fs::read_to_string(fixture_path("run-record-bigquery.json")).unwrap();
-    let legacy: RunManifest = serde_json::from_str(&legacy_json).unwrap();
-    assert_eq!(legacy.step_failure, None);
-    assert_eq!(legacy.transport_kind, None);
-    let legacy_reencoded = serde_json::to_string(&legacy).unwrap();
-    assert!(!legacy_reencoded.contains("step_failure"));
-    assert!(!legacy_reencoded.contains("transport_kind"));
+fn run_manifest_step_failure_and_transport_kind_round_trip_and_stay_absent_when_unset() {
+    let plain_json = std::fs::read_to_string(fixture_path("run-record-bigquery.json")).unwrap();
+    let plain: RunManifest = serde_json::from_str(&plain_json).unwrap();
+    assert_eq!(plain.step_failure, None);
+    assert_eq!(plain.transport_kind, None);
+    let plain_reencoded = serde_json::to_string(&plain).unwrap();
+    assert!(!plain_reencoded.contains("step_failure"));
+    assert!(!plain_reencoded.contains("transport_kind"));
 
-    let mut populated = legacy;
+    let mut populated = plain;
     populated.step_failure = Some(runnel_core::commit::PersistedStepFailure {
         step: "extract".into(),
         diagnostic_code: Some("RNL-SOURCE-HTTP".into()),

@@ -18,8 +18,7 @@
 //! A small control record per stream (`pipelines/<pipeline>/flat-parts/<stream>.json`, written with
 //! compare-and-swap) keeps each folder's counter, the numbers the current list holds, how many positions
 //! are named and copied, and the identity of the last one, which is how a replaced list is told from a
-//! longer one. See [`FlatPartsState`] for the fields; the earlier numbering is adopted as described in the layout
-//! document, `docs/architecture/bigquery-readable-raw-layout-2026-11-20.md`.
+//! longer one. See [`FlatPartsState`] for the fields.
 //!
 //! Every copy is server side, pinned to the committed generation and create-only. A copy that finds
 //! its name taken checks that the object there holds exactly the committed bytes, so a retry, a
@@ -55,9 +54,6 @@ pub const EMPTY_PARTITION_DAY: &str = "1970-01-01";
 const SEQUENCE_DIGITS: usize = 8;
 /// The schema version of a stream's publication record: per-folder numbers and their counters.
 const STATE_SCHEMA_VERSION: u32 = 2;
-/// The schema version of a record written by the earlier numbering, where every part of a stream
-/// took the stream's own sequence. Read and adopted, never written.
-const SEQUENCE_SCHEMA_VERSION: u32 = 1;
 /// View positions read and copied per batch, so a large view never sits in memory at once.
 const COPY_WINDOW: u64 = 1_000;
 /// The most objects one stream's published prefix may list when old names are retired.
@@ -234,18 +230,14 @@ fn staged_extension(staged: &str) -> Result<&str, CommitError> {
         .ok_or(CommitError::InvalidPointer)
 }
 
-/// The number a folder takes next: its entry in `counters`, or `fresh` for a folder with none.
-fn counter(counters: &BTreeMap<String, u64>, fresh: u64, folder: &str) -> u64 {
-    counters.get(folder).copied().unwrap_or(fresh)
+/// The number a folder takes next: its entry in `counters`, or zero for a folder with none.
+fn counter(counters: &BTreeMap<String, u64>, folder: &str) -> u64 {
+    counters.get(folder).copied().unwrap_or(0)
 }
 
 /// Takes the next number of `folder` and advances its counter.
-fn take_number(
-    counters: &mut BTreeMap<String, u64>,
-    fresh: u64,
-    folder: &str,
-) -> Result<u64, CommitError> {
-    let number = counter(counters, fresh, folder);
+fn take_number(counters: &mut BTreeMap<String, u64>, folder: &str) -> Result<u64, CommitError> {
+    let number = counter(counters, folder);
     let next = number.checked_add(1).ok_or(CommitError::InvalidManifest)?;
     counters.insert(folder.to_owned(), next);
     Ok(number)
@@ -255,13 +247,12 @@ fn take_number(
 /// and a folder new to the list records the number its first object takes in `first`.
 fn number_objects(
     counters: &mut BTreeMap<String, u64>,
-    fresh: u64,
     first: &mut BTreeMap<String, u64>,
     objects: &[ObjectRef],
 ) -> Result<(), CommitError> {
     for object in objects {
         let folder = staged_folder(&object.path)?;
-        let number = take_number(counters, fresh, &folder)?;
+        let number = take_number(counters, &folder)?;
         first.entry(folder).or_insert(number);
     }
     Ok(())
@@ -276,13 +267,11 @@ pub(crate) fn valid_day(day: &str) -> bool {
         })
 }
 
-/// A published name under a stream prefix: its day directory, the numbers it holds (one for a
-/// run's part, a range for a compacted file of the earlier form) and its extension.
+/// A published name under a stream prefix: its day directory, its number and its extension.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublishedName {
     pub day: Option<String>,
-    pub first: u64,
-    pub last: u64,
+    pub number: u64,
     pub extension: String,
 }
 
@@ -294,9 +283,8 @@ impl PublishedName {
 }
 
 /// The parts of a published name under `stream_prefix`, when it is one this layout writes:
-/// `[dt=D/]part-<first>.<ext>` or `[dt=D/]part-<first>-<last>.<ext>`, the form an earlier compaction
-/// wrote. Prune and the retirement of a replaced list use it; a compacted file of the current form
-/// is named by the compaction record instead, and any other name is left alone.
+/// `[dt=D/]part-<number>.<ext>`. Prune and the retirement of a replaced list use it; a compacted
+/// file is named by the compaction record instead, and any other name is left alone.
 pub fn published_name(stream_prefix: &str, name: &str) -> Option<PublishedName> {
     let rest = name.strip_prefix(stream_prefix)?;
     let (day, file) = match rest.split_once('/') {
@@ -320,14 +308,9 @@ pub fn published_name(stream_prefix: &str, name: &str) -> Option<PublishedName> 
             .then(|| digits.parse::<u64>().ok())
             .flatten()
     };
-    let (first, last) = match stem.split_once('-') {
-        Some((first, last)) => (sequence(first)?, sequence(last)?),
-        None => (sequence(stem)?, sequence(stem)?),
-    };
-    (first <= last).then(|| PublishedName {
+    Some(PublishedName {
         day,
-        first,
-        last,
+        number: sequence(stem)?,
         extension: extension.to_owned(),
     })
 }
@@ -355,8 +338,7 @@ impl From<&ObjectRef> for PublishedIdentity {
 
 /// What a stream has published, in the control store.
 ///
-/// The current list's positions `0..count` are published under per-folder numbers, except the leading
-/// `sequenced` positions, which keep the names of the earlier numbering. Each folder has a counter in
+/// The current list's positions `0..count` are published under per-folder numbers. Each folder has a counter in
 /// `next`: the number its next object takes, one above the highest number the folder ever held, so
 /// no number is reused. `first` records where the current list starts in each folder it holds, so a
 /// name of the list lies in `first..next` and any name below `first` belongs to an earlier list.
@@ -373,7 +355,7 @@ pub struct FlatPartsState {
     /// The run that committed that pointer's newest entry.
     pub run_id: Option<String>,
     /// The identity of the current list, which moves past the previous list's positions each time
-    /// the list is replaced. Under the earlier numbering it was the sequence of the first object.
+    /// the list is replaced.
     pub base: u64,
     /// View positions named: the current list's objects at `0..count`.
     pub count: u64,
@@ -387,20 +369,11 @@ pub struct FlatPartsState {
     /// rather than a committed object in the stream's view.
     #[serde(default)]
     pub empty_part: bool,
-    /// The leading positions named by the earlier numbering, `part-<base + position>`. Positions
-    /// from here on take per-folder numbers.
-    #[serde(default)]
-    pub sequenced: u64,
-    /// The number a folder without an entry in `next` takes first. Zero, except where an adopted
-    /// earlier numbering could not be read in full and every folder must start above all of it.
-    #[serde(default)]
-    pub fresh: u64,
     /// Per folder (`""` for the stream's root, `YYYY-MM-DD` for a day): the number the folder's next
     /// object takes, after the positions `0..count`. Never lowered, so a number is never reused.
     #[serde(default)]
     pub next: BTreeMap<String, u64>,
-    /// Per folder: the number the folder's next object takes at the copy's resume point, which is
-    /// `max(verified, sequenced)`.
+    /// Per folder: the number the folder's next object takes at the copy's resume point.
     #[serde(default)]
     pub cursor: BTreeMap<String, u64>,
     /// Per folder of the current list: the number its first object takes.
@@ -429,8 +402,6 @@ impl FlatPartsState {
             last: None,
             retire: false,
             empty_part: false,
-            sequenced: 0,
-            fresh: 0,
             next: BTreeMap::new(),
             cursor: BTreeMap::new(),
             first: BTreeMap::new(),
@@ -453,22 +424,18 @@ impl FlatPartsState {
         self.next
             .iter()
             .filter_map(|(folder, to)| {
-                let from = counter(&self.cursor, self.fresh, folder);
+                let from = counter(&self.cursor, folder);
                 (from < *to).then(|| (folder.clone(), (from, *to)))
             })
             .collect()
     }
 
-    /// Whether a published name belongs to the current list. A record of the earlier numbering
-    /// names the list by its sequences `base..base + count`.
+    /// Whether a published name belongs to the current list.
     pub(crate) fn holds_current(&self, name: &PublishedName) -> bool {
-        if self.schema_version == SEQUENCE_SCHEMA_VERSION {
-            return self.base <= name.first && name.last < self.base.saturating_add(self.count);
-        }
         let folder = name.folder();
         self.first
             .get(&folder)
-            .is_some_and(|start| *start <= name.first && name.last < self.counter_of(&folder))
+            .is_some_and(|start| *start <= name.number && name.number < self.counter_of(&folder))
     }
 
     /// The number a folder's list ends before: the names of a folder below this number that are not
@@ -483,7 +450,7 @@ impl FlatPartsState {
 
     /// The counter of a folder: the number its next object takes.
     fn counter_of(&self, folder: &str) -> u64 {
-        counter(&self.next, self.fresh, folder)
+        counter(&self.next, folder)
     }
 
     /// Whether every folder key is the stream's root or a valid day.
@@ -742,13 +709,23 @@ pub(crate) fn read_state<C: CommitControlPort + ?Sized>(
     };
     let state: FlatPartsState =
         serde_json::from_slice(&stored.bytes).map_err(|_| CommitError::InvalidManifest)?;
-    if !matches!(
-        state.schema_version,
-        SEQUENCE_SCHEMA_VERSION | STATE_SCHEMA_VERSION
-    ) || state.pipeline_id != pipeline_id
+    // A record whose first positions keep the names of the numbering before the per-folder one
+    // (`sequenced`, `fresh`) is not read: its names would be numbered again.
+    let earlier_numbering = serde_json::from_slice::<serde_json::Value>(&stored.bytes)
+        .map_err(|_| CommitError::InvalidManifest)?
+        .as_object()
+        .is_some_and(|record| {
+            ["sequenced", "fresh"].iter().any(|key| {
+                record
+                    .get(*key)
+                    .is_some_and(|value| value.as_u64() != Some(0))
+            })
+        });
+    if earlier_numbering
+        || state.schema_version != STATE_SCHEMA_VERSION
+        || state.pipeline_id != pipeline_id
         || state.stream != stream.key
         || state.verified > state.count
-        || state.sequenced > state.count
         || !state.folders_valid()
         || (state.empty_part && (state.count != 1 || state.last.is_some()))
     {
@@ -834,8 +811,8 @@ where
     D: PublishedObjectPort + ?Sized,
 {
     let path = state_path(target.pipeline_id, &stream.dir);
-    let (stored, mut expected) = read_state(control, target.pipeline_id, stream, timeout)?;
-    if stored.pointer_generation > committed.generation {
+    let (state, mut expected) = read_state(control, target.pipeline_id, stream, timeout)?;
+    if state.pointer_generation > committed.generation {
         return Ok(FlatPartsOutcome::Stale);
     }
     let empty = StreamView {
@@ -869,34 +846,17 @@ where
     // published object at its position (or both are the synthetic empty part); otherwise it was
     // replaced and starts a new list.
     let continues = if publish_empty {
-        stored.empty_part && stored.count == 1
+        state.empty_part && state.count == 1
     } else {
-        !stored.empty_part
-            && stored.count <= length
-            && match (&stored.last, stored.count) {
+        !state.empty_part
+            && state.count <= length
+            && match (&state.last, state.count) {
                 (_, 0) => true,
                 (Some(last), count) => read(control, count - 1, count)?
                     .first()
                     .is_some_and(|object| PublishedIdentity::from(object) == *last),
                 (None, _) => false,
             }
-    };
-    // A record of the earlier numbering is adopted before anything else, and written, so every
-    // later step, and every replay, numbers from the same record.
-    let state = if stored.schema_version == SEQUENCE_SCHEMA_VERSION {
-        let adopted = adopt_sequence(
-            control,
-            data,
-            &read,
-            &stored,
-            continues,
-            &stream_prefix,
-            timeout,
-        )?;
-        expected = Some(write_state(control, &path, expected, &adopted, timeout)?);
-        adopted
-    } else {
-        stored
     };
     let last = match length {
         0 => None,
@@ -923,12 +883,7 @@ where
         let mut from = state.count;
         while from < length {
             let to = from.saturating_add(COPY_WINDOW).min(length);
-            number_objects(
-                &mut counters,
-                state.fresh,
-                &mut first,
-                &read(control, from, to)?,
-            )?;
+            number_objects(&mut counters, &mut first, &read(control, from, to)?)?;
             from = to;
         }
         next.next = counters;
@@ -949,7 +904,6 @@ where
             .base
             .checked_add(state.count)
             .ok_or(CommitError::InvalidManifest)?;
-        next.sequenced = 0;
         next.verified = 0;
         next.retire = state.count > 0 || state.retire;
         // What the replaced list had reserved and not copied is probed by name later, and what an
@@ -971,18 +925,13 @@ where
             } else {
                 String::new()
             };
-            let number = take_number(&mut counters, state.fresh, &folder)?;
+            let number = take_number(&mut counters, &folder)?;
             first.insert(folder, number);
         } else {
             let mut from = 0;
             while from < length {
                 let to = from.saturating_add(COPY_WINDOW).min(length);
-                number_objects(
-                    &mut counters,
-                    state.fresh,
-                    &mut first,
-                    &read(control, from, to)?,
-                )?;
+                number_objects(&mut counters, &mut first, &read(control, from, to)?)?;
                 from = to;
             }
         }
@@ -1024,15 +973,9 @@ where
         let mut from = next.verified;
         while from < next.count {
             let to = from.saturating_add(COPY_WINDOW).min(next.count);
-            for (offset, object) in (from..).zip(read(control, from, to)?) {
-                let number = if offset < next.sequenced {
-                    next.base
-                        .checked_add(offset)
-                        .ok_or(CommitError::InvalidManifest)?
-                } else {
-                    let folder = staged_folder(&object.path)?;
-                    take_number(&mut cursor, next.fresh, &folder)?
-                };
+            for object in read(control, from, to)? {
+                let folder = staged_folder(&object.path)?;
+                let number = take_number(&mut cursor, &folder)?;
                 let name = part_name(&stream_prefix, &object.path, number)?;
                 match data.copy_create_only(&object, &name, timeout)? {
                     Some(generation) => {
@@ -1090,83 +1033,6 @@ where
         reused,
         retired,
     })
-}
-
-/// Brings a record of the earlier numbering to this one. Its names stay where they are: when the
-/// list continues, its positions keep their sequence names (`sequenced`), and each folder's counter
-/// starts one above the highest number the folder holds. That number is the larger of the highest
-/// name listed in the folder and the highest sequence the list's own positions name there, so a copy
-/// the earlier publisher had not finished is covered too. When the list was replaced, the listing
-/// alone decides. A stream whose listing is past [`MAX_LISTED_OBJECTS`] starts every folder above the
-/// whole earlier sequence instead. Written before any copy, so every replay numbers the same way.
-fn adopt_sequence<C, D, R>(
-    control: &mut C,
-    data: &mut D,
-    read: &R,
-    stored: &FlatPartsState,
-    continues: bool,
-    stream_prefix: &str,
-    timeout: Duration,
-) -> Result<FlatPartsState, CommitError>
-where
-    C: CommitControlPort + ?Sized,
-    D: PublishedObjectPort + ?Sized,
-    R: Fn(&mut C, u64, u64) -> Result<Vec<ObjectRef>, CommitError>,
-{
-    let mut state = stored.clone();
-    state.schema_version = STATE_SCHEMA_VERSION;
-    state.sequenced = if continues { stored.count } else { 0 };
-    state.first = BTreeMap::new();
-    let mut counters = BTreeMap::new();
-    let mut listed_all = true;
-    match data.list_published(stream_prefix, MAX_LISTED_OBJECTS, timeout) {
-        Ok(listed) => {
-            for object in listed {
-                if let Some(name) = published_name(stream_prefix, &object.path) {
-                    let end = name
-                        .last
-                        .checked_add(1)
-                        .ok_or(CommitError::InvalidManifest)?;
-                    let floor = counters.entry(name.folder()).or_insert(0);
-                    *floor = (*floor).max(end);
-                }
-            }
-        }
-        Err(CommitError::StagingLimitExceeded) => {
-            listed_all = false;
-            counters.clear();
-            state.fresh = stored
-                .base
-                .checked_add(stored.count)
-                .ok_or(CommitError::InvalidManifest)?;
-        }
-        Err(error) => return Err(error),
-    }
-    if continues {
-        let mut from = 0;
-        while from < stored.count {
-            let to = from.saturating_add(COPY_WINDOW).min(stored.count);
-            for (offset, object) in (from..).zip(read(control, from, to)?) {
-                let sequence = stored
-                    .base
-                    .checked_add(offset)
-                    .ok_or(CommitError::InvalidManifest)?;
-                let folder = staged_folder(&object.path)?;
-                state.first.entry(folder.clone()).or_insert(sequence);
-                if listed_all {
-                    let end = sequence
-                        .checked_add(1)
-                        .ok_or(CommitError::InvalidManifest)?;
-                    let floor = counters.entry(folder).or_insert(0);
-                    *floor = (*floor).max(end);
-                }
-            }
-            from = to;
-        }
-    }
-    state.next = counters.clone();
-    state.cursor = counters;
-    Ok(state)
 }
 
 pub mod compaction;

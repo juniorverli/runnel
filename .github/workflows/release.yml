@@ -100,7 +100,7 @@ jobs:
   require-gate:
     # A tag publishes only a commit whose Gate checks passed. The checks are read from the commit
     # with the workflow token (`checks: read`): `gate`, the one `feature-matrix` check that joins the
-    # feature groups, `postgres` and `mysql`, all of the Gate workflow (.github/workflows/gate.yml).
+    # feature groups, `postgres`, `mysql`, `mssql` and `repair-emulators`, all of the Gate workflow (.github/workflows/gate.yml).
     # `gcs-emulator` reports and does not gate yet, and the memory gate runs in the next job. A
     # manual dry run has no tag to publish and passes this job without a query.
     needs: verify
@@ -122,7 +122,7 @@ jobs:
           runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?per_page=100" \
             --jq '.check_runs[] | [.name, .status, (.conclusion // "none")] | @tsv')
           failed=0
-          for check in gate feature-matrix postgres mysql; do
+          for check in gate feature-matrix postgres mysql mssql repair-emulators; do
             states=$(awk -F '\t' -v check="$check" '$1 == check { print $2 "/" $3 }' <<<"$runs" | sort -u)
             if [ "$states" != completed/success ]; then
               echo "Gate check '$check' did not conclude success for commit $GITHUB_SHA (found: ${states:-no such check})" >&2

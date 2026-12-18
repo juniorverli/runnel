@@ -6,8 +6,8 @@
 # fall in one of these two places, and nothing else in the bucket is touched:
 #   project   $RUNNEL_PROOF_PROJECT, a placeholder when unset (never the gcloud default project)
 #   bucket    $RUNNEL_PROOF_BUCKET, a placeholder when unset
-#   data      e2e-view/                          (run output)
-#   control   pipelines/runnel-e2e-*/          (commit pointers of our pipelines only)
+#   data      e2e-view/                          (run output and, under each pipeline's own prefix,
+#                                                 its control records: e2e-view/<name>/_runnel/control/)
 
 CLOUD_PROOF_PROJECT="${RUNNEL_PROOF_PROJECT:-example-project}"
 CLOUD_PROOF_BUCKET="${RUNNEL_PROOF_BUCKET:-example-bucket}"
@@ -27,6 +27,14 @@ CLOUD_PROOF_SOURCE_MANIFEST="$CLOUD_PROOF_REPOSITORY_ROOT/sources/pokeapi/manife
 
 # The binary is a copy the operator made after the build. Set it explicitly; there is no default.
 CLOUD_PROOF_BIN="${CLOUD_PROOF_BIN:-}"
+
+# The Pipeline document of one generated config (a bundle under $CLOUD_PROOF_WORK/configs/<config>).
+cloud_proof_pipeline_file() {
+    local found
+    found="$(find "$CLOUD_PROOF_WORK/configs/$1/pipelines" -name pipeline.yaml | sort | head -n 1)"
+    [[ -n "$found" ]] || cloud_proof_die "no pipeline document under configs/$1"
+    printf '%s\n' "$found"
+}
 
 cloud_proof_die() {
     echo "proof: $*" >&2
@@ -56,12 +64,13 @@ cloud_proof_require_binary() {
     echo "proof: $version tree-head=$head (the tree the copy was built from)" >&2
 }
 
-# Stops before any work unless both credentials work: gcloud can list the approved pipelines/
-# root, and the application-default credential that the runnel binary uses can fetch a token.
+# Stops before any work unless both credentials work: gcloud can list the approved data
+# prefix (an empty prefix is fine), and the application-default credential that the runnel binary uses can fetch a token.
 # A listing failure inside a command substitution cannot stop a script, so the preflight is here.
 cloud_proof_require_cloud() {
     local err="$CLOUD_PROOF_WORK/preflight.err"
-    if ! gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/pipelines/" >/dev/null 2>"$err"; then
+    if ! gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/$CLOUD_PROOF_DATA_PREFIX" >/dev/null 2>"$err" &&
+        ! grep -q 'matched no objects' "$err"; then
         cat "$err" >&2
         cloud_proof_die "gcloud cannot list the bucket; check the operator login"
     fi
@@ -79,13 +88,27 @@ cloud_proof_require_pipeline_id() {
         cloud_proof_die "pipeline id outside the approved names: $id"
 }
 
-# True when a bucket object name is inside the approved data or control prefix.
+# True when a bucket object name is inside the approved data prefix. Every pipeline writes under its
+# own output prefix, and its control records lie under that prefix in `_runnel/control/`.
 cloud_proof_in_scope() {
     case "$1" in
         "$CLOUD_PROOF_DATA_PREFIX"*) return 0 ;;
-        pipelines/runnel-e2e-*) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+# The output prefix of a pipeline of this proof, the convention of gen-configs.sh: e2e-view/<name>/.
+cloud_proof_data_prefix_of() {
+    cloud_proof_require_pipeline_id "$1"
+    echo "${CLOUD_PROOF_DATA_PREFIX}${1#"$CLOUD_PROOF_PIPELINE_PREFIX"}/"
+}
+
+# The object-name prefix of a pipeline's control records, and the name of its commit pointer.
+cloud_proof_control_prefix_of() {
+    echo "$(cloud_proof_data_prefix_of "$1")_runnel/control/pipelines/$1/"
+}
+cloud_proof_pointer_name_of() {
+    echo "$(cloud_proof_control_prefix_of "$1")commit-pointer.json"
 }
 
 cloud_proof_require_in_scope() {
@@ -115,7 +138,7 @@ cloud_proof_list() {
 cloud_proof_require_fresh() {
     local id="$1"
     cloud_proof_require_pipeline_id "$id"
-    if [[ -n "$(cloud_proof_list "pipelines/$id/")" ]]; then
+    if [[ -n "$(cloud_proof_list "$(cloud_proof_control_prefix_of "$id")")" ]]; then
         if [[ "${CLOUD_PROOF_REUSE:-0}" == 1 ]]; then
             echo "proof: reusing existing control state of $id" >&2
         else
@@ -135,16 +158,19 @@ cloud_proof_download() {
 cloud_proof_fetch_pointer() {
     local id="$1" dest="$2"
     cloud_proof_require_pipeline_id "$id"
-    if [[ -z "$(cloud_proof_list "pipelines/$id/commit-pointer.json")" ]]; then
+    local name
+    name="$(cloud_proof_pointer_name_of "$id")"
+    if [[ -z "$(cloud_proof_list "$name")" ]]; then
         return 1
     fi
-    cloud_proof_download "pipelines/$id/commit-pointer.json" "$dest"
+    cloud_proof_download "$name" "$dest"
 }
 
 # The pointer generation of a pipeline, or 0 when the pointer is absent.
 cloud_proof_pointer_generation() {
-    local id="$1" name="pipelines/$1/commit-pointer.json"
+    local id="$1" name
     cloud_proof_require_pipeline_id "$id"
+    name="$(cloud_proof_pointer_name_of "$id")"
     if [[ -z "$(cloud_proof_list "$name")" ]]; then
         echo 0
         return 0
@@ -157,13 +183,19 @@ cloud_proof_pointer_generation() {
 # bytes, records. The view's segment files are downloaded into the directory $3 first, and each is
 # checked against its pointer reference (size, digest and object count) by pointer.py.
 cloud_proof_pointer_objects() {
-    local pointer="$1" stream="$2" segdir="$3" path list
+    local pointer="$1" stream="$2" segdir="$3" path name list
     mkdir -p -- "$segdir"
     list="$segdir.paths"
     python3 -I "$CLOUD_PROOF_SCRIPT_DIR/helpers/pointer.py" segment-paths "$pointer" "$stream" >"$list"
     while IFS= read -r path; do
         [[ -n "$path" ]] || continue
-        cloud_proof_download "$path" "$segdir/$(basename -- "$path")"
+        # A segment path is a logical control path (pipelines/<id>/view-segments/...): the object lies
+        # under the pipeline's output prefix, in _runnel/control/.
+        name="$path"
+        if [[ "$path" == pipelines/* ]]; then
+            name="$(cloud_proof_data_prefix_of "$(cut -d/ -f2 <<<"$path")")_runnel/control/$path"
+        fi
+        cloud_proof_download "$name" "$segdir/$(basename -- "$path")"
     done <"$list"
     rm -f -- "$list"
     python3 -I "$CLOUD_PROOF_SCRIPT_DIR/helpers/pointer.py" objects "$pointer" "$stream" "$segdir"
@@ -301,15 +333,12 @@ cloud_proof_names_429() {
     grep -i -E 'http|status|retry|throttl|too many' "$1" | grep -q '429'
 }
 
-# The control and data prefixes of the pipelines named in $@. A pipeline's data lives under
-# e2e-view/<its name without the approved prefix>/, the convention of gen-configs.sh.
+# The prefixes of the pipelines named in $@: one per pipeline, e2e-view/<its name without the
+# approved prefix>/, the convention of gen-configs.sh. It holds the data and the control records.
 cloud_proof_prefixes_for() {
-    local id short
+    local id
     for id in "$@"; do
-        cloud_proof_require_pipeline_id "$id"
-        short="${id#"$CLOUD_PROOF_PIPELINE_PREFIX"}"
-        echo "pipelines/$id/"
-        echo "${CLOUD_PROOF_DATA_PREFIX}${short}/"
+        cloud_proof_data_prefix_of "$id"
     done
 }
 

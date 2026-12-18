@@ -59,7 +59,7 @@ pub fn stability_declared(destination_type: &str) -> Option<&'static str> {
 }
 
 /// What the destination manifest of `destination_type` declares of a repair: the deduplication
-/// modes (`none`, `skip_existing`, `when_changed`) a repair may ask for, or `None` for a type whose
+/// modes (`replace`, `skip_existing`, `when_changed`) a repair may ask for, or `None` for a type whose
 /// manifest has no `repair` block and so takes no part in one.
 pub fn repair_dedup_declared(destination_type: &str) -> Option<Vec<String>> {
     catalog_ids()

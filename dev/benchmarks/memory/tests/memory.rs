@@ -1176,14 +1176,13 @@ fn published_rows_digest(store: &MemoryStore, format: &str) -> (usize, String) {
         .expect("a published object decodes");
         for mut record in decoded {
             // The control columns name the run that wrote the row, so they differ between runs.
-            // The whole record (`_runnel_data_json`) does not: it stays in the digest, under the
-            // name it had in contract version 1, so the pinned values hold across the rename and
-            // show that version 2 changed no row.
+            // The whole record (`_runnel_data_json`) does not: it stays in the digest, under a
+            // neutral name.
             if let Some(fields) = record.as_object_mut() {
                 let data = fields.remove("_runnel_data_json");
                 fields.retain(|name, _| !name.starts_with("_runnel_"));
                 if let Some(data) = data {
-                    fields.insert("payload_json".to_owned(), data);
+                    fields.insert("record_json".to_owned(), data);
                 }
             }
             hasher.update(serde_json::to_string(&record).unwrap().as_bytes());
@@ -1224,10 +1223,12 @@ fn golden_append_deduped(format: &str) -> MemoryStore {
 }
 
 /// The rows the golden run publishes, as count and digest (see `published_rows_digest`), without
-/// the control columns that differ between runs. Both formats hold the same rows.
+/// the control columns that differ between runs. Both formats hold the same rows. The digest was
+/// taken again when the digest's record key became `record_json` (contract version 2 names): the
+/// rows and their count are the ones the earlier digest covered.
 const GOLDEN_ROWS: (usize, &str) = (
     19_000,
-    "90501ec86ac02ce06ba556a0dc6495bb0f0123f8c8916cf35709a615f9a6f20b",
+    "f0141c282ed14b219a217a09f8a21c0383eed7887b20776b7dc235080dc7c621",
 );
 
 #[test]
@@ -1258,7 +1259,7 @@ fn append_deduped_parquet_output_is_pinned() {
 /// default (in-memory) mode, without their control columns.
 const GOLDEN_OVERWRITE_ROWS: (usize, &str) = (
     9_000,
-    "deda21cdd4bc7ffc2b7cf11b58a8c4cae6b89ee344154be9c1e174c20ef95866",
+    "c0ad14b0e59acdc57308d3d6119f20e63556a3505eae7e3910cd99f78f34a876",
 );
 
 fn golden_overwrite_deduped(format: &str, buffer_limit: Option<usize>) -> MemoryStore {

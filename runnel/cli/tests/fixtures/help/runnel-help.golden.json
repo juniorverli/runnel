@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "global_arguments": [
     {
       "long": "--log-level",
@@ -1152,13 +1152,13 @@
           "value_name": "DEDUP",
           "value_type": "string",
           "possible_values": [
-            "none",
+            "replace",
             "skip_existing",
             "when_changed"
           ],
           "required": false,
           "repeatable": false,
-          "help": "Which rows of a window are written [default `skip_existing` with a primary key, else `none`]"
+          "help": "Which rows of a window are written [default `skip_existing` with a primary key, else `replace`; an append_deduped stream takes no value, and its own rule decides]"
         },
         {
           "long": "--step",
@@ -1174,6 +1174,13 @@
           "required": false,
           "repeatable": false,
           "help": "Allow a range that starts before the stream's start date"
+        },
+        {
+          "long": "--client-side-range",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "For an API that takes no window start or end: read each partition to the present in one window and keep only the rows of the range. The plan cannot bound that read's requests"
         },
         {
           "long": "--count",
@@ -1266,13 +1273,13 @@
           "value_name": "DEDUP",
           "value_type": "string",
           "possible_values": [
-            "none",
+            "replace",
             "skip_existing",
             "when_changed"
           ],
-          "required": true,
+          "required": false,
           "repeatable": false,
-          "help": "Which rows of a window are written"
+          "help": "Which rows of a window are written [default `skip_existing` with a primary key, else `replace`; an append_deduped stream takes no value, and its own rule decides]"
         },
         {
           "long": "--step",
@@ -1288,6 +1295,13 @@
           "required": false,
           "repeatable": false,
           "help": "Allow a range that starts before the stream's start date"
+        },
+        {
+          "long": "--client-side-range",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "For an API that takes no window start or end: read each partition to the present in one window and keep only the rows of the range"
         },
         {
           "long": "--max-runs",

@@ -120,6 +120,36 @@ impl RecordSink for QualitySink<'_> {
         self.inner.repair_commits_in_destination()
     }
 
+    fn repair_merges_window(&self) -> bool {
+        self.inner.repair_merges_window()
+    }
+
+    /// The window's checks run here, before its rows are merged into the view, as they run before
+    /// [`take_checkpoint_objects`](Self::take_checkpoint_objects) hands over an `append` window.
+    fn merge_repair_window(
+        &mut self,
+        stream_index: usize,
+        input: crate::dedup::DeduplicationInput,
+        progress: &mut dyn super::DeduplicationProgress,
+    ) -> Result<Vec<crate::commit::ObjectRef>> {
+        if self.run.end_unit(stream_index) {
+            self.stopped = true;
+            return Err(ExecutionError::QualityCheckFailed);
+        }
+        self.inner
+            .merge_repair_window(stream_index, input, progress)
+    }
+
+    /// The rows a repair keeps from a replaced object are not the run's records: the checks do not
+    /// count them.
+    fn repair_rewrite_rows(
+        &mut self,
+        stream_index: usize,
+        rows: &[Value],
+    ) -> Result<Vec<crate::commit::ObjectRef>> {
+        self.inner.repair_rewrite_rows(stream_index, rows)
+    }
+
     /// A repair window of a table destination commits through the sink instead of through
     /// [`take_checkpoint_objects`](Self::take_checkpoint_objects): the window's checks run here,
     /// before the sink opens its transaction. A failed check leaves the table and the repair's

@@ -163,7 +163,7 @@ fn run_unnoted(
     let repair = loaded.plan.repair().cloned();
     if let Some(repair) = &repair {
         sink = sink.with_repair_commits(config.clone(), &loaded.pipeline_id);
-        if repair.dedup != runnel_core::commit::RepairDedup::None {
+        if repair.dedup.compares_keys() {
             sink = sink.with_required_primary_keys(true);
         }
     } else if loaded.commit_granularity == runnel_core::CommitGranularity::Window {
@@ -279,16 +279,6 @@ fn run_unnoted(
                 .map_err(CommittedExecutionError::Commit)?;
             // The publication retypes the columns of a widening the policy approved.
             let staged = staged.with_evolutions(proofs.clone());
-            // A table written before the output contract has another layout and another
-            // identity: it is refused with the same diagnostic as a changed identity.
-            if staged.has_outdated_table(&config).map_err(|error| {
-                crate::refusal::note(&error);
-                CommittedExecutionError::Execution(ExecutionError::Sink)
-            })? {
-                return Err(CommittedExecutionError::Commit(
-                    CommitError::AppendIdentityMismatch,
-                ));
-            }
             if !checkpointed {
                 staged.discard_other_staging(&run_id).map_err(|error| {
                     crate::refusal::note(&error);

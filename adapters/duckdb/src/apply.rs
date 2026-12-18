@@ -287,20 +287,6 @@ pub(crate) fn apply_stage(
     Ok(())
 }
 
-pub(crate) fn has_column(
-    connection: &Connection,
-    table: &str,
-    column: &str,
-) -> Result<bool, String> {
-    connection
-        .query_row(
-            "SELECT COUNT(*) > 0 FROM duckdb_columns() WHERE database_name = current_database() AND schema_name = 'main' AND lower(table_name) = lower(?) AND lower(column_name) = lower(?)",
-            duckdb::params![table, column],
-            |row| row.get(0),
-        )
-        .map_err(|_| "database_read_failed".to_owned())
-}
-
 /// The columns of the table of a stream, by lower-case name.
 pub(crate) fn existing_columns(
     connection: &Connection,
@@ -374,12 +360,6 @@ fn widened_columns<'a>(
     Ok(retyped)
 }
 
-/// Whether the table holds rows in the layout of an earlier release: one JSON column named `data`
-/// and no contract columns. Such a table is refused, never altered.
-pub(crate) fn has_legacy_layout(connection: &Connection, table: &str) -> Result<bool, String> {
-    Ok(has_column(connection, table, "data")? && !has_column(connection, table, RAW_ID_COLUMN)?)
-}
-
 /// Create the output table of a stream, or add the columns it lacks. A column whose type a
 /// widening the schema drift policy approved (`changes`) makes wider is changed in place, and
 /// DuckDB converts every stored value. No other column is retyped or dropped.
@@ -392,9 +372,6 @@ pub(crate) fn ensure_output_table(
     stream: &str,
     changes: &[Change],
 ) -> Result<(), String> {
-    if has_legacy_layout(transaction, table)? {
-        return Err("table_layout_outdated".to_owned());
-    }
     let all = columns::all(&config.schema)?;
     let definitions = all
         .iter()
@@ -536,7 +513,7 @@ fn repair_key_columns(declared: &[Column], keys: &[Vec<String>]) -> Result<Vec<C
 /// Apply one window's staged rows to the output table inside the transaction that also moves the
 /// pointer.
 ///
-/// - `none` replaces the table's rows whose cursor lies in the window with the staged rows.
+/// - `replace` replaces the table's rows whose cursor lies in the window with the staged rows.
 /// - `skip_existing` adds the staged rows whose key the table does not hold.
 /// - `when_changed` replaces the table's rows whose key a staged row repeats with other content,
 ///   then adds the staged rows whose key the table does not hold.
@@ -558,7 +535,7 @@ pub(crate) fn apply_repair_stage(
     let values = stage_expressions(&declared, context)?.join(", ");
     let index_param = duckdb::params![index as i64];
     let inserted = match spec.dedup {
-        RepairDedup::None => {
+        RepairDedup::Replace | RepairDedup::Merge => {
             let cursor = spec.cursor.ok_or("repair_cursor_column_unsupported")?;
             let column = declared
                 .iter()
@@ -633,7 +610,7 @@ pub(crate) fn apply_repair_stage(
     })
 }
 
-/// Whether the table's columns can carry a repair of `dedup`: `none` replaces rows by the cursor
+/// Whether the table's columns can carry a repair of `dedup`: `replace` replaces rows by the cursor
 /// column, which must hold a date or a timestamp, and the other modes compare the primary key, whose
 /// paths must each be a declared column. The refusal is a registered code.
 pub(crate) fn repair_columns_supported(
@@ -643,7 +620,7 @@ pub(crate) fn repair_columns_supported(
     primary_key: &[Vec<String>],
 ) -> Result<(), &'static str> {
     let declared = columns::declared(schema).map_err(|_| "destination_invalid")?;
-    if dedup == runnel_core::commit::RepairDedup::None {
+    if dedup == runnel_core::commit::RepairDedup::Replace {
         return match declared.iter().find(|column| column.name == cursor_field) {
             Some(column)
                 if matches!(

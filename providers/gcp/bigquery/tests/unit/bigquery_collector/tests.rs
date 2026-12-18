@@ -134,7 +134,6 @@ fn bigquery_record_collector_uses_validated_stream_selection_and_bounds_pages() 
             manifest_sha256: "c".repeat(64),
             cursor_definition_sha256: "d".repeat(64),
             cursor_meaning: None,
-            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,

@@ -80,8 +80,6 @@ fn plan_for(source: &Value, pipeline: &Value, destination: DestinationConfig) ->
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        // The digest 0.1.5 computed for the same cursor, as the loader sets it.
-        accepts: Some("d".repeat(64)),
     });
     plan
 }
@@ -96,7 +94,13 @@ fn plan(cursor: Value) -> ExecutionPlan {
 }
 
 fn pointer(plan: &ExecutionPlan, live: &str) -> CommitPointer {
-    let key = stream_key(None, "items");
+    pointer_named(plan, "items", json!(live))
+}
+
+/// The pointer a live run of the stream `name` left: its cursor state is `value` (a text for one
+/// cursor, an object keyed by partition digest for a cursor kept per partition).
+fn pointer_named(plan: &ExecutionPlan, name: &str, value: Value) -> CommitPointer {
+    let key = stream_key(None, name);
     let mut pointer = CommitPointer::empty();
     pointer.cursor_states.insert(
         key.clone(),
@@ -105,7 +109,7 @@ fn pointer(plan: &ExecutionPlan, live: &str) -> CommitPointer {
             kind: CursorStateKind::Datetime,
             identity: plan.cursor_identity_of(0).unwrap().clone(),
             sync_mode: SourceSyncMode::Incremental,
-            value: json!(live),
+            value,
             boundary_records: Default::default(),
             http_validators: None,
             previous: None,
@@ -131,7 +135,7 @@ fn request<'a>(from: &'a str, to: &'a str, step: &'a str) -> RepairRequest<'a> {
         from,
         to,
         step,
-        dedup: RepairDedup::None,
+        dedup: RepairDedup::Replace,
         allow_before_start_date: false,
         destination_supported: true,
         now: at("2026-06-01"),
@@ -422,103 +426,6 @@ fn a_changed_step_continues_the_same_repair_at_its_last_boundary() {
     assert_eq!(windows[5].end, at("2026-03-09"));
 }
 
-/// A repair as 0.1.5 wrote it: the cursor identity without a meaning document, under the key
-/// that form computed, on a pointer whose live cursor is in that form too.
-fn written_by_0_1_5(
-    plan: &ExecutionPlan,
-    mut pointer: CommitPointer,
-    first: &RepairResolution,
-) -> (CommitPointer, String) {
-    let current = plan.cursor_identity_of(0).unwrap();
-    let old = crate::commit::CursorIdentity {
-        manifest_version: current.manifest_version.clone(),
-        manifest_sha256: current.manifest_sha256.clone(),
-        cursor_definition_sha256: current
-            .accepts
-            .clone()
-            .expect("the plan computes the digest 0.1.5 wrote"),
-        cursor_meaning: None,
-        accepts: None,
-    };
-    let mut entry = entry_of(first, 1);
-    entry.cursor_identity = old.clone();
-    entry.key = crate::state_identity_legacy::repair_key("conn", &entry).expect("the old form");
-    entry.done_through = at("2026-03-03");
-    entry.windows_committed = 1;
-    let key = entry.key.clone();
-    for checkpoint in pointer.cursor_states.values_mut() {
-        checkpoint.identity = old.clone();
-    }
-    (with_entries(pointer, vec![entry]), key)
-}
-
-#[test]
-fn an_open_repair_written_by_0_1_5_continues_once_under_the_new_key() {
-    let (plan, pointer) = day_plan_and_pointer();
-    let first = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-09", "P2D"), Some(&pointer))
-        .unwrap();
-    let (pointer, old_key) = written_by_0_1_5(&plan, pointer, &first);
-    let again = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-09", "P1D"), Some(&pointer))
-        .unwrap();
-    assert_eq!(again.replaces.as_deref(), Some(old_key.as_str()));
-    assert_ne!(
-        again.key, old_key,
-        "the claim rewrites the key in the new form"
-    );
-    let RepairDisposition::Continue { id, done_through } = &again.disposition else {
-        panic!("{:?}", again.disposition)
-    };
-    assert_eq!((id.as_str(), *done_through), ("r1", at("2026-03-03")));
-    assert_eq!(again.run_id.as_deref(), Some("repair-r1-2"));
-}
-
-#[test]
-fn a_complete_repair_written_by_0_1_5_still_answers_complete() {
-    let (plan, pointer) = day_plan_and_pointer();
-    let first = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
-        .unwrap();
-    let (mut pointer, _) = written_by_0_1_5(&plan, pointer, &first);
-    let entry = pointer
-        .repairs
-        .as_mut()
-        .unwrap()
-        .entries
-        .get_mut("r1")
-        .unwrap();
-    entry.status = RepairStatus::Complete;
-    entry.done_through = entry.to;
-    entry.completed_at = Some(at("2026-05-03T00:00:00Z"));
-    let done = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
-        .unwrap();
-    assert_eq!(
-        done.disposition,
-        RepairDisposition::Complete { id: "r1".into() }
-    );
-}
-
-#[test]
-fn an_entry_whose_key_is_not_the_one_0_1_5_computed_is_not_taken_for_it() {
-    let (plan, pointer) = day_plan_and_pointer();
-    let first = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-09", "P2D"), Some(&pointer))
-        .unwrap();
-    let (mut pointer, _) = written_by_0_1_5(&plan, pointer, &first);
-    pointer
-        .repairs
-        .as_mut()
-        .unwrap()
-        .entries
-        .get_mut("r1")
-        .unwrap()
-        .key = "e".repeat(64);
-    let refused = plan.resolve_repair(&request("2026-03-01", "2026-03-09", "P2D"), Some(&pointer));
-    assert_eq!(code_of(refused), RepairRefusalCode::Overlap);
-}
-
 #[test]
 fn the_key_changes_with_the_range_the_dedup_and_the_identities() {
     let (plan, pointer) = day_plan_and_pointer();
@@ -527,13 +434,13 @@ fn the_key_changes_with_the_range_the_dedup_and_the_identities() {
         asked.dedup = dedup;
         plan.resolve_repair(&asked, Some(&pointer)).unwrap().key
     };
-    let base = key("2026-03-01", "2026-03-04", RepairDedup::None);
+    let base = key("2026-03-01", "2026-03-04", RepairDedup::Replace);
     assert_eq!(
         base,
-        key("2026-03-01", "2026-03-04T00:00:00Z", RepairDedup::None)
+        key("2026-03-01", "2026-03-04T00:00:00Z", RepairDedup::Replace)
     );
-    assert_ne!(base, key("2026-03-02", "2026-03-04", RepairDedup::None));
-    assert_ne!(base, key("2026-03-01", "2026-03-05", RepairDedup::None));
+    assert_ne!(base, key("2026-03-02", "2026-03-04", RepairDedup::Replace));
+    assert_ne!(base, key("2026-03-01", "2026-03-05", RepairDedup::Replace));
     assert_ne!(
         base,
         key("2026-03-01", "2026-03-04", RepairDedup::SkipExisting)
@@ -610,6 +517,229 @@ fn the_start_date_and_the_live_cursor_come_from_the_configuration_and_the_pointe
     assert_eq!(resolved.stream_index, 0);
 }
 
+#[test]
+fn an_append_deduped_stream_resolves_with_the_merge_rule_and_keeps_its_write_mode() {
+    let (source, pipeline) = with_cursor(day_cursor());
+    let plan = plan_for(
+        &source,
+        &pipeline,
+        destination(DestinationFormat::Parquet, WriteMode::AppendDeduped),
+    );
+    let pointer = pointer(&plan, "2026-05-01");
+    let mut asked = request("2026-03-01", "2026-03-04", "P1D");
+    asked.dedup = RepairDedup::Merge;
+    let resolved = plan.resolve_repair(&asked, Some(&pointer)).unwrap();
+    assert_eq!(resolved.write_mode, WriteMode::AppendDeduped);
+    assert_eq!(resolved.dedup, RepairDedup::Merge);
+    assert_eq!(resolved.live_cursor, at("2026-05-01"));
+    let appended = day_plan_and_pointer();
+    let resolved = appended
+        .0
+        .resolve_repair(
+            &request("2026-03-01", "2026-03-04", "P1D"),
+            Some(&appended.1),
+        )
+        .unwrap();
+    assert_eq!(resolved.write_mode, WriteMode::Append);
+}
+
+#[test]
+fn the_reads_of_a_partition_end_one_granularity_after_its_cursor_or_at_the_ranges_end() {
+    let (plan, pointer) = day_plan_and_pointer();
+    let resolved = plan
+        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
+        .unwrap();
+    // The rows dated at the cursor are read again, so a window that replaces its period replaces
+    // them with the rest.
+    assert_eq!(resolved.read_limit(at("2026-03-02")), at("2026-03-03"));
+    assert_eq!(resolved.read_limit(at("2026-03-03")), at("2026-03-04"));
+    assert_eq!(resolved.read_limit(at("2026-03-04")), at("2026-03-04"));
+    assert_eq!(resolved.read_limit(at("2026-05-01")), at("2026-03-04"));
+    let hourly = plan_with_hour_cursor();
+    let resolved = hourly
+        .resolve_repair(
+            &request("2026-03-01", "2026-03-04", "P1D"),
+            Some(&pointer_of_hour(&hourly)),
+        )
+        .unwrap();
+    assert_eq!(
+        resolved.read_limit(at("2026-03-02T10:00:05Z")),
+        at("2026-03-02T10:00:06Z")
+    );
+}
+
+fn plan_with_hour_cursor() -> ExecutionPlan {
+    plan(hour_cursor())
+}
+
+fn pointer_of_hour(plan: &ExecutionPlan) -> CommitPointer {
+    pointer(plan, "2026-05-01T00:00:00Z")
+}
+
+fn tenant_digest(tenant: &str) -> String {
+    super::super::cursor::partition_state_key(json!({"tenant":tenant}).as_object().unwrap())
+        .unwrap()
+}
+
+fn partitioned_source(global: bool) -> (Value, Value) {
+    let (mut source, pipeline) = with_cursor(day_cursor());
+    source["streams"][0]["reader"]["partition_by"] = json!({
+        "type":"ListPartitions","values":["a","b"],"cursor_field":"tenant",
+        "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"tenant"}
+    });
+    if global {
+        source["streams"][0]["cursor_sync"]["global_substream_cursor"] = json!(true);
+    }
+    (source, pipeline)
+}
+
+fn plan_of(source: &Value, pipeline: &Value) -> ExecutionPlan {
+    plan_for(
+        source,
+        pipeline,
+        destination(DestinationFormat::Parquet, WriteMode::Append),
+    )
+}
+
+#[test]
+fn a_stream_with_a_cursor_per_partition_resolves_against_the_greatest_of_them() {
+    let (source, pipeline) = partitioned_source(false);
+    let plan = plan_of(&source, &pipeline);
+    let state = json!({
+        tenant_digest("a"): "2026-05-01",
+        tenant_digest("b"): "2026-04-01",
+        // A key that is no partition's digest is not a cursor.
+        "not-a-partition": "2027-01-01",
+    });
+    let pointer = pointer_named(&plan, "items", state);
+    let resolved = plan
+        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
+        .unwrap();
+    assert!(resolved.partitioned);
+    assert!(!resolved.whole_range);
+    assert_eq!(resolved.live_cursor, at("2026-05-01"));
+    // The claim carries a digest of the whole map, not one partition's value.
+    assert_eq!(resolved.live_cursor_text.len(), 64);
+    let ahead = plan
+        .resolve_repair(&request("2026-04-01", "2026-05-02", "P1D"), Some(&pointer))
+        .err()
+        .expect("--to is after every partition's cursor");
+    assert_eq!(ahead.code, RepairRefusalCode::ToAheadOfCursor);
+    assert!(ahead.detail.contains("the greatest of the partitions"));
+}
+
+#[test]
+fn a_stream_with_a_cursor_per_partition_and_no_value_that_reads_has_no_live_cursor() {
+    let (source, pipeline) = partitioned_source(false);
+    let plan = plan_of(&source, &pipeline);
+    for state in [
+        json!("2026-05-01"),
+        json!({"not-a-partition": "2026-05-01"}),
+    ] {
+        let pointer = pointer_named(&plan, "items", state);
+        let refused = plan
+            .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
+            .err()
+            .unwrap();
+        assert_eq!(refused.code, RepairRefusalCode::NoLiveCursor);
+    }
+}
+
+#[test]
+fn a_stream_with_one_cursor_for_every_partition_resolves_like_a_plain_stream() {
+    let (source, pipeline) = partitioned_source(true);
+    let plan = plan_of(&source, &pipeline);
+    let pointer = pointer_named(&plan, "items", json!("2026-05-01"));
+    let resolved = plan
+        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
+        .unwrap();
+    // Partitioned for the runner (it reads each partition), one cursor for the claim.
+    assert!(resolved.partitioned);
+    assert_eq!(resolved.live_cursor, at("2026-05-01"));
+    assert_eq!(resolved.live_cursor_text, "2026-05-01");
+}
+
+fn async_source(body: Value) -> (Value, Value) {
+    let (mut source, mut pipeline) = super::super::tests::async_documents();
+    pipeline["streams"][0]["sync_mode"] = json!("incremental");
+    source["streams"][0]["cursor_sync"] = day_cursor();
+    source["streams"][0]["primary_key"] = json!("id");
+    source["streams"][0]["reader"]["creation_request"]["request_body_json"] = body;
+    (source, pipeline)
+}
+
+fn async_request() -> RepairRequest<'static> {
+    let mut asked = day_request();
+    asked.stream = "exports";
+    asked
+}
+
+#[test]
+fn an_asynchronous_job_stream_whose_creation_request_sends_the_window_resolves() {
+    let (source, pipeline) = async_source(json!({
+        "since":"{{ stream_interval.start_time }}","until":"{{ stream_interval.end_time }}"
+    }));
+    let plan = plan_of(&source, &pipeline);
+    let pointer = pointer_named(&plan, "exports", json!("2026-05-01"));
+    let resolved = plan
+        .resolve_repair(&async_request(), Some(&pointer))
+        .unwrap();
+    assert!(!resolved.partitioned && !resolved.whole_range);
+    assert_eq!(resolved.live_cursor, at("2026-05-01"));
+}
+
+#[test]
+fn an_asynchronous_job_stream_whose_creation_request_sends_no_window_is_refused() {
+    // The cursor's own window options belong to no request of the job: the body decides.
+    let (source, pipeline) = async_source(json!({"kind":"daily"}));
+    let plan = plan_of(&source, &pipeline);
+    let pointer = pointer_named(&plan, "exports", json!("2026-05-01"));
+    let refused = plan
+        .resolve_repair(&async_request(), Some(&pointer))
+        .err()
+        .unwrap();
+    assert_eq!(refused.code, RepairRefusalCode::NoEndBound);
+    let (source, pipeline) = async_source(json!({"until":"{{ stream_interval.end_time }}"}));
+    let plan = plan_of(&source, &pipeline);
+    let pointer = pointer_named(&plan, "exports", json!("2026-05-01"));
+    let refused = plan
+        .resolve_repair(&async_request(), Some(&pointer))
+        .err()
+        .unwrap();
+    assert_eq!(refused.code, RepairRefusalCode::NoStartBound);
+}
+
+#[test]
+fn a_stream_with_no_window_bounds_is_read_whole_only_when_the_flag_says_so() {
+    let mut open = day_cursor();
+    let fields = open.as_object_mut().unwrap();
+    fields.remove("start_time_option");
+    fields.remove("end_time_option");
+    let plan = plan(open);
+    let pointer = pointer(&plan, "2026-05-01");
+    let asked = request("2026-03-01", "2026-03-04", "P1D");
+    let refused = plan.resolve_repair(&asked, Some(&pointer)).err().unwrap();
+    assert_eq!(refused.code, RepairRefusalCode::NoEndBound);
+    assert!(refused.detail.contains("--client-side-range"));
+    let resolved = plan
+        .resolve_repair_with(
+            &asked,
+            Some(&pointer),
+            RepairOptions {
+                client_side_range: true,
+            },
+        )
+        .unwrap();
+    assert!(resolved.whole_range);
+    // One window for the whole range, whatever the step asked for.
+    let windows = resolved.windows_from(resolved.from).unwrap();
+    assert_eq!(windows.len(), 1);
+    assert_eq!(
+        (windows[0].begin, windows[0].end),
+        (resolved.from, resolved.to)
+    );
+}
+
 /// One row of design D and E, or of the pointer rules: what the repair is asked of and the code it is
 /// refused with. Each row is checked before any request: the resolver has no port to send one.
 struct Row {
@@ -645,34 +775,6 @@ fn rows() -> Vec<Row> {
                 let (plan, pointer) = day_plan_and_pointer();
                 let mut asked = day_request();
                 asked.stream = "other";
-                (plan, pointer, asked)
-            },
-        },
-        Row {
-            name: "a child of a parent or a stream with a partition router",
-            code: Code::StreamUnsupported,
-            build: || {
-                let (mut source, pipeline) = with_cursor(day_cursor());
-                source["streams"][0]["reader"]["partition_by"] = json!({
-                    "type":"ListPartitions","values":["a","b"],"cursor_field":"tenant",
-                    "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"tenant"}
-                });
-                let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
-                (plan, pointer, day_request())
-            },
-        },
-        Row {
-            name: "an asynchronous job",
-            code: Code::StreamUnsupported,
-            build: || {
-                let (mut source, mut pipeline) = super::super::tests::async_documents();
-                pipeline["streams"][0]["sync_mode"] = json!("incremental");
-                pipeline["streams"][0]["name"] = json!("exports");
-                source["streams"][0]["cursor_sync"] = day_cursor();
-                let (plan, mut pointer) = built(source, pipeline, Some("2026-05-01"));
-                pointer.cursor_states.clear();
-                let mut asked = day_request();
-                asked.stream = "exports";
                 (plan, pointer, asked)
             },
         },
@@ -756,10 +858,68 @@ fn rows() -> Vec<Row> {
             },
         },
         Row {
-            name: "append_deduped",
+            name: "overwrite_deduped",
             code: Code::WriteModeUnsupported,
             build: || {
                 let (source, pipeline) = with_cursor(day_cursor());
+                let plan = plan_for(
+                    &source,
+                    &pipeline,
+                    destination(DestinationFormat::Parquet, WriteMode::OverwriteDeduped),
+                );
+                let pointer = pointer(&plan, "2026-05-01");
+                (plan, pointer, day_request())
+            },
+        },
+        Row {
+            name: "append with no --dedup value",
+            code: Code::DedupRequired,
+            build: || {
+                let (plan, pointer) = day_plan_and_pointer();
+                let mut asked = day_request();
+                asked.dedup = RepairDedup::Merge;
+                (plan, pointer, asked)
+            },
+        },
+        Row {
+            name: "append_deduped with replace",
+            code: Code::DedupNotApplicable,
+            build: || {
+                let (source, pipeline) = with_cursor(day_cursor());
+                let plan = plan_for(
+                    &source,
+                    &pipeline,
+                    destination(DestinationFormat::Parquet, WriteMode::AppendDeduped),
+                );
+                let pointer = pointer(&plan, "2026-05-01");
+                (plan, pointer, day_request())
+            },
+        },
+        Row {
+            name: "append_deduped with skip_existing",
+            code: Code::DedupNotApplicable,
+            build: || {
+                let (source, pipeline) = with_cursor(day_cursor());
+                let plan = plan_for(
+                    &source,
+                    &pipeline,
+                    destination(DestinationFormat::Parquet, WriteMode::AppendDeduped),
+                );
+                let pointer = pointer(&plan, "2026-05-01");
+                let mut asked = day_request();
+                asked.dedup = RepairDedup::SkipExisting;
+                (plan, pointer, asked)
+            },
+        },
+        Row {
+            name: "append_deduped without a primary key",
+            code: Code::DedupRequiresKey,
+            build: || {
+                let (mut source, pipeline) = with_cursor(day_cursor());
+                source["streams"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("primary_key");
                 let plan = plan_for(
                     &source,
                     &pipeline,
@@ -940,6 +1100,8 @@ fn every_refusal_code_is_a_registered_diagnostic() {
         Code::WriteModeUnsupported,
         Code::DestinationUnsupported,
         Code::DedupRequiresKey,
+        Code::DedupNotApplicable,
+        Code::DedupRequired,
         Code::DedupFormatUnsupported,
         Code::NoLiveCursor,
         Code::ToAheadOfCursor,
