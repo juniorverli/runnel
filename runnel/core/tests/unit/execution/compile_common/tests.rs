@@ -51,6 +51,7 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
             "use_cache",
             "connect_timeout_in_seconds",
             "read_timeout_in_seconds",
+            "total_timeout_in_seconds",
             "use_tcp_keepalive",
         ] as &[&str],
     ),

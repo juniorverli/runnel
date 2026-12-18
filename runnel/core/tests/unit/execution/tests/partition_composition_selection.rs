@@ -163,8 +163,9 @@ fn scoped_composition_binds_the_partitions_and_what_its_transformations_read() {
     edited["streams"][0]["reader"]["paging_rule"] = paginator("PageNumberPaging");
     assert_eq!(original, bind(&edited, &pipeline, false).unwrap());
     // A config value or secret reference that a transformation reads does bind it.
+    // (The `original` field: `scope` is an object that the next two fields write into.)
     let mut reading = source.clone();
-    reading["streams"][0]["transformations"][0]["fields"][1]["value"] =
+    reading["streams"][0]["transformations"][0]["fields"][0]["value"] =
         json!("{{ config['account'] }}");
     let read_original = bind(&reading, &pipeline, false).unwrap();
     let mut read_changed = pipeline.clone();

@@ -384,7 +384,7 @@ fn a_cancel_during_the_publication_stops_before_the_next_batch() {
         &loaded,
         "run-1",
         "attempt-1",
-        &mut buffered_run::SteppingClock::from_seconds(FIRST),
+        &mut buffered_run::SteppingClock::fine_from_seconds(FIRST),
         &incremental_run::Raised(raised),
         &mut http,
     );

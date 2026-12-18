@@ -39,12 +39,14 @@ fn documents(names: &[&str], edit: impl FnOnce(&mut Value)) -> (Value, Value) {
         .pointer("/config_schema/properties")
         .and_then(Value::as_object)
         .map(|properties| {
+            // The fake secret port answers `projects/test/secrets/key/versions/7` whatever it is
+            // asked: the reference names that secret, or the run's pin check refuses the version.
             properties
                 .keys()
                 .map(|name| {
                     (
                         name.clone(),
-                        json!(format!("projects/12345/secrets/{name}/versions/latest")),
+                        json!("projects/test/secrets/key/versions/latest"),
                     )
                 })
                 .collect::<serde_json::Map<_, _>>()
@@ -473,6 +475,7 @@ fn replacing_a_manifest_and_then_changing_cursors_never_stops_a_stream_or_loses_
         replacement(manifest);
         for stream in manifest["streams"].as_array_mut().unwrap() {
             stream["incremental"]["step"] = json!("P365D");
+            stream["incremental"]["granularity"] = json!("P1D");
         }
     });
     let (outcome, http) = run_on_fields(&second, &mut store, "run-2", "2026-09-12");
@@ -508,6 +511,7 @@ fn replacing_a_manifest_and_then_changing_cursors_never_stops_a_stream_or_loses_
         replacement(manifest);
         for stream in manifest["streams"].as_array_mut().unwrap() {
             stream["incremental"]["step"] = json!("P365D");
+            stream["incremental"]["granularity"] = json!("P1D");
         }
         manifest["streams"][0]["incremental"]["cursor_field"] = json!("created");
         manifest["streams"][1]["incremental"]["cursor_field"] = json!("ymd");

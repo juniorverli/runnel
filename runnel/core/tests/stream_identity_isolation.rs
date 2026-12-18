@@ -539,7 +539,10 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
     // A transformation is part of the scoped output: changing it changes the output identity, and
     // the commit layer refuses to append under it.
     let mut a_transformed = make_source("/b", "updated_at", false, "PT1H");
-    a_transformed["streams"][0]["transformations"]["add_fields"]["tag"] = json!("v2");
+    // Under date partitioning a transformation may only read the record, the partition or the
+    // window: a text literal such as "v2" is refused at load, so the added field is the window end.
+    a_transformed["streams"][0]["transformations"]["add_fields"]["_runnel_scope_interval_end"] =
+        json!("{{ stream_interval.end_time }}");
     let loaded_a_transformed = write_set("a_transformed", a_transformed, make_conn("PT1H"));
     assert_ne!(
         base.plan.output_identity_of(0),
