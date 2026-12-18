@@ -146,7 +146,7 @@ impl DestinationConfig {
             "write_mode": self.write_mode,
             "schema": self.schema,
         });
-        // Preserve the fingerprint of documents already used by an earlier release.
+        // `false` and an absent key are one document: the key joins the identity only when it is true.
         if self.reject_empty_overwrite == Some(true) {
             config["reject_empty_overwrite"] = Value::Bool(true);
         }

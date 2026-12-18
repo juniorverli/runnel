@@ -37,9 +37,7 @@ fn other_policy_output_remains_readable_and_cannot_append_into_lossless_policy()
     let mut store = MemoryStore::default();
     let current = mapper(json!({"id":{"type":"integer","minimum":9007199254740993_u64}}));
     let mut other_document = current.identity_document().clone();
-    other_document["mapping_policy"] = json!(
-        "runnel-output-mapping-v6:declared-complex-properties-rfc8785-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;direct-mixed-metadata-column-names;unmapped-top-level-properties-rfc8785-json-in-_runnel_data_json"
-    );
+    other_document["mapping_policy"] = json!("another-mapping-policy");
     let other = OutputIdentity {
         schema: crate::mapping::schema_document_identity(&other_document).unwrap(),
         format: current.identity().format,

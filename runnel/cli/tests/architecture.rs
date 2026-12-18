@@ -3348,7 +3348,7 @@ fn retry_release_is_limited_to_protected_staging_owners() {
 }
 
 /// Production planning, registry lookup and commit projection select registered
-/// capabilities. One serialized default stays: a pointer without a destination type reads as gcs.
+/// capabilities. One default stays: the destination type of a plan from the low-level compiler.
 #[test]
 fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
     let root = workspace_root();
@@ -3396,7 +3396,7 @@ fn object_storage_runtime_has_no_provider_selection_or_transport_encoding() {
     }
     assert_eq!(
         serialized_defaults, 1,
-        "keep the serialized destination default explicit"
+        "keep the low-level compiler's destination default explicit"
     );
     assert_ratchet(
         "select storage through adapter contracts; preserve provider encodings in adapters",

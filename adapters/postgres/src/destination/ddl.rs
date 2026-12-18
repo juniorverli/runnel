@@ -48,7 +48,8 @@ pub(crate) struct ExistingColumn {
 /// * A table that is absent is created and marked with the pipeline that owns it.
 /// * A table that exists must carry that mark: a table somebody else made, or another pipeline's,
 ///   is never written.
-/// * A column the schema declares and the table lacks is added, nullable. A column whose type
+/// * A column the schema declares and the table lacks is added, nullable; a column of the output
+///   contract that the table lacks is a conflict. A column whose type
 ///   differs is refused (nothing is converted), unless the schema drift policy approved the
 ///   change as a widening (`changes`), when its type is changed and every value cast; one whose
 ///   `NOT NULL` the schema no longer asks for is relaxed.
@@ -151,8 +152,11 @@ pub(crate) fn plan_evolution(
                     steps.push(Step::DropNotNull(name.clone()));
                 }
             }
-            // A column the schema declares or the contract names and the table lacks is added,
-            // nullable: rows written before it read null there.
+            // A table without a column of the output contract was not made by this build: it is
+            // refused, never given the column.
+            None if is_contract_column(name) => return Err("schema_type_conflict"),
+            // A column the schema declares and the table lacks is added, nullable: rows written
+            // before it read null there.
             None => steps.push(Step::AddColumn(Column {
                 name: name.clone(),
                 kind: *kind,
@@ -170,6 +174,11 @@ pub(crate) fn plan_evolution(
         }
     }
     Ok(steps)
+}
+
+/// Whether `name` is the payload or a control column of the output contract.
+fn is_contract_column(name: &str) -> bool {
+    name == PAYLOAD_COLUMN || CONTROL_COLUMNS.iter().any(|column| column.name == name)
 }
 
 fn evolve(

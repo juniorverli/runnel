@@ -2118,10 +2118,10 @@ fn conforms_to_output_contract() {
 
 #[test]
 #[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
-fn a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows() {
+fn a_table_without_the_contract_columns_is_refused() {
     let world = World::new("earlier");
     let loaded = world.load("append", &plain_properties(), &["id"], false);
-    // A table made before the contract columns existed: declared columns and a payload only.
+    // A table that lacks the contract columns: declared columns and a payload only.
     let marker = "runnel:v1:items-pipeline";
     let mut client = admin();
     client
@@ -2133,15 +2133,7 @@ fn a_table_from_before_the_contract_gains_the_columns_and_keeps_its_rows() {
             t = world.table("runnel_items")
         ))
         .unwrap();
-    run(&loaded, "earlier-run", &records(vec![record(2, "new")])).unwrap();
-    let rows = world.rows(&format!(
-        "SELECT id::text, name, _runnel_raw_id, _runnel_metadata_json::text FROM {} ORDER BY id",
-        world.table("runnel_items")
-    ));
-    // The old row reads null in every new column; the new row has them.
-    assert_eq!(rows[0][0].as_deref(), Some("1"));
-    assert!(rows[0][2].is_none() && rows[0][3].is_none());
-    assert!(rows[1][2].is_some() && rows[1][3].is_some());
+    assert!(run(&loaded, "earlier-run", &records(vec![record(2, "new")])).is_err());
 }
 
 fn raw_ids(world: &World) -> Vec<String> {
