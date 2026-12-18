@@ -1,9 +1,7 @@
-//! Stage equality for Runnel Transform: the
-//! Pipeline `pokemon` with the stage `pokemon-transform` loads, as a stage, to what the separate
-//! companion Pipeline of `transform/cli/tests/fixtures/pokemon-transform` loads to. Every key a
-//! companion derives its state from is computed from the loaded configuration, so equal
-//! configurations keep the commit pointer, the output ids, the run keys, the ownership markers and
-//! the family digest of the companion that ran before the stage existed.
+//! A Runnel Transform stage written in a Pipeline that extracts: the stage `pokemon-transform` of the
+//! Pipeline `pokemon` loads under its own id. Every key a companion derives its state from (the commit
+//! pointer, the output ids, the run keys, the ownership markers, the family digest) is computed from
+//! the loaded configuration, so the stage id alone names the state, wherever the stage is written.
 
 use std::path::{Path, PathBuf};
 
@@ -29,13 +27,12 @@ fn fixtures() -> PathBuf {
     repo().join("runnel/cli/tests/fixtures")
 }
 
-/// The directory of the separate companion Pipeline `pokemon-transform`.
-fn companion() -> PathBuf {
+/// The directory of the Pipeline `pokemon-transform`, which holds the same stage over a `view` source.
+fn fixture() -> PathBuf {
     repo().join("transform/cli/tests/fixtures/pokemon-transform/pipelines/pokemon-transform")
 }
 
-/// A bundle with the Pipeline `pokemon` and its stage, in the form the stage replaces the second
-/// Pipeline with.
+/// A bundle with the Pipeline `pokemon` and its stage.
 fn stage_bundle(name: &str, extra: &str) -> (Scratch, PathBuf) {
     let dir = std::env::temp_dir().join(format!("transform-stage-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -48,7 +45,7 @@ fn stage_bundle(name: &str, extra: &str) -> (Scratch, PathBuf) {
     )
     .unwrap();
     std::fs::copy(
-        companion().join("sql/pokemon.sql"),
+        fixture().join("sql/pokemon.sql"),
         pipeline_dir.join("sql/pokemon.sql"),
     )
     .unwrap();
@@ -90,19 +87,14 @@ transform:
     (Scratch(dir), pipeline)
 }
 
-fn old_pipeline() -> PathBuf {
-    companion().join("pipeline.yaml")
-}
-
 fn load(path: &Path, stage: Option<&str>) -> ValidatedConfiguration {
     runnel_transform_cli::command::register();
     load_stage(path, Tool::Transform, stage)
         .unwrap_or_else(|failure| panic!("{} does not load: {failure}", path.display()))
 }
 
-/// Everything a companion's state keys come from. The family document's bytes are not compared: a
-/// stage renders it without the comment a person wrote above the old file, and every digest below
-/// is computed from the parsed value, so the text does not reach a state key.
+/// Everything a companion's state keys come from. The family document's bytes are not compared:
+/// every digest below is computed from the parsed value, so the text does not reach a state key.
 fn identity(loaded: &ValidatedConfiguration) -> Value {
     let plan = plan_of(loaded).unwrap().expect("the block is there");
     let configurations =
@@ -135,20 +127,38 @@ fn identity(loaded: &ValidatedConfiguration) -> Value {
 }
 
 #[test]
-fn t39_a_stage_loads_to_what_its_companion_pipeline_loaded_to() {
-    let (_scratch, pipeline) = stage_bundle("equal", "");
-    let old = identity(&load(&old_pipeline(), None));
-    let new = identity(&load(&pipeline, None));
-    for (key, value) in old.as_object().unwrap() {
-        assert_eq!(&new[key], value, "{key} differs");
+fn a_stage_names_its_state_by_its_own_id() {
+    let (_scratch, pipeline) = stage_bundle("state", "");
+    let held = identity(&load(&pipeline, None));
+    assert_eq!(held["pipeline_id"], "pokemon-transform");
+    assert_eq!(
+        held["pointer"],
+        json!(runnel_core::commit::pointer_path("pokemon-transform"))
+    );
+    assert_eq!(
+        held["marker"],
+        json!(output::owner_marker_path("pokemon-transform"))
+    );
+    assert_eq!(held["output_ids"][0]["id"], "pokemon-transform--pokemon");
+    assert_eq!(
+        held["output_ids"][0]["marker"],
+        json!(output::owner_marker_path("pokemon-transform--pokemon"))
+    );
+    // The same stage id, written in a Pipeline over a `view` source, names the same state.
+    let over_view = identity(&load(&fixture().join("pipeline.yaml"), None));
+    for key in ["pipeline_id", "pointer", "marker"] {
+        assert_eq!(held[key], over_view[key], "{key} differs");
     }
-    assert_eq!(new, old);
-    assert_eq!(new["pipeline_id"], "pokemon-transform");
-    assert_eq!(new["output_ids"][0]["id"], "pokemon-transform--pokemon");
+    for field in ["id", "marker"] {
+        assert_eq!(
+            held["output_ids"][0][field], over_view["output_ids"][0][field],
+            "{field} of the output differs"
+        );
+    }
 }
 
 #[test]
-fn t39_the_stage_is_named_by_its_key_and_an_unknown_stage_is_refused() {
+fn the_stage_is_named_by_its_key_and_an_unknown_stage_is_refused() {
     let (_scratch, pipeline) = stage_bundle("named", "");
     assert_eq!(
         load(&pipeline, Some("pokemon-transform")).pipeline_id,
@@ -162,7 +172,7 @@ fn t39_the_stage_is_named_by_its_key_and_an_unknown_stage_is_refused() {
 }
 
 #[test]
-fn t39_editing_a_stage_does_not_change_what_identifies_the_extraction() {
+fn editing_a_stage_does_not_change_what_identifies_the_extraction() {
     // The extraction is the Pipeline without its stages: the loaded identity of `runnel run`.
     let (_a, one) = stage_bundle("extraction-a", "");
     let (_b, two) = stage_bundle("extraction-b", "");
@@ -218,7 +228,7 @@ fn join_battles(pipeline: &Path, bucket: &str) {
 }
 
 #[test]
-fn t45_a_stage_reads_a_stream_of_another_pipeline_of_the_same_store_in_one_input_run() {
+fn a_stage_reads_a_stream_of_another_pipeline_of_the_same_store_in_one_input_run() {
     let (_scratch, pipeline) = stage_bundle("join", "");
     join_battles(&pipeline, "example-bucket");
     let loaded = load(&pipeline, None);
@@ -239,7 +249,7 @@ fn t45_a_stage_reads_a_stream_of_another_pipeline_of_the_same_store_in_one_input
 }
 
 #[test]
-fn t47_a_stream_of_a_pipeline_in_another_store_is_refused_at_the_input() {
+fn a_stream_of_a_pipeline_in_another_store_is_refused_at_the_input() {
     let (_scratch, pipeline) = stage_bundle("elsewhere", "");
     join_battles(&pipeline, "another-bucket");
     runnel_transform_cli::command::register();

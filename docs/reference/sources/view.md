@@ -175,4 +175,4 @@ has no origin commit to rely on, and [Runnel Transform](../../operations/transfo
 
 `runnel` does not run such a pipeline: it refuses the stage with `RNL-TRANSFORM-NOT-IN-RUNNEL`. The Runnel Transform tool
 runs it, with `runnel-transform run`, after `runnel run` has committed the origin pipeline this source reads. See
-[Runnel Transform](../../operations/transform.md) and [its stages](../../operations/transform.md#stages-in-the-pipeline).
+[Runnel Transform](../../operations/transform.md) and [a transform stage](../../operations/transform.md#a-transform-stage).

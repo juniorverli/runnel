@@ -71,7 +71,7 @@ fn a_stage_rebuilds_the_companion_documents_init_wrote() {
         "pokemon-transform",
     )
     .expect("the stage rebuilds");
-    // The rebuild produces the internal linked shape alongside the block-form fixture's origin.
+    // The rebuild produces the internal linked shape, with the origin the fixture holds.
     assert_eq!(
         companion.pipeline,
         json!({

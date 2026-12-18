@@ -4,6 +4,12 @@ kind: pipeline
 id: "pokemon-transform"
 source: {"manifest":"pokemon-view"}
 destination: {"manifest":"gcs","config":{"bucket":"example-bucket","format":"parquet"}}
-output: {"schema":{"type":"object"},"stream_schemas":{"pokemon":{"properties":{"name":{"type":"string"},"url":{"format":"uri","type":"string"}},"required":["name","url"],"type":"object"}},"write_mode":"append_deduped"}
-transform: {"outputs":{"pokemon":{"primary_key":["name","url"],"sql":"sql/pokemon.sql"}}}
 streams: [{"name":"pokemon","sync_mode":"incremental"}]
+transform:
+  pokemon-transform:
+    inputs: [{"stream":"pokemon"}]
+    outputs:
+      pokemon:
+        sql: sql/pokemon.sql
+        primary_key: [name, url]
+        schema: {"properties":{"name":{"type":"string"},"url":{"format":"uri","type":"string"}},"required":["name","url"],"type":"object"}
