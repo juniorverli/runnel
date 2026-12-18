@@ -174,7 +174,7 @@ fn audit_daily_total_counts_paid_calls_from_uncommitted_runs() {
     assert_eq!(result["published"], false, "{result}");
     assert_eq!(result["limit"]["level"], "pipeline", "{result}");
     assert_eq!(
-        result["limit"]["key"], "enrich.budget.max_tokens",
+        result["limit"]["key"], "enrich.surveys-daily.budget.max_tokens",
         "{result}"
     );
     assert_eq!(result["limit"]["limit"], 10_250, "{result}");
@@ -191,7 +191,7 @@ fn audit_daily_total_counts_paid_calls_from_uncommitted_runs() {
     );
     let reached = event(&stderr, "enrich.limit_reached");
     assert_eq!(
-        reached["limit"]["key"], "enrich.budget.max_tokens",
+        reached["limit"]["key"], "enrich.surveys-daily.budget.max_tokens",
         "{stderr}"
     );
     assert_eq!(reached["limit"]["items_done"], 2, "{stderr}");

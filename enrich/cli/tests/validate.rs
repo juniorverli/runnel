@@ -458,7 +458,7 @@ fn a_stage_without_max_tokens_is_refused_and_the_refusal_names_the_key() {
         findings[0]["message"]
             .as_str()
             .unwrap()
-            .contains("enrich.budget.max_tokens"),
+            .contains("enrich.herbarium-memos-enriched.budget.max_tokens"),
         "{findings:?}"
     );
 }

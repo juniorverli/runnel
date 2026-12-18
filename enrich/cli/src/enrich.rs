@@ -348,6 +348,7 @@ impl EnrichProducer {
         };
         let at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let mut options = RunOptions::new(self.pipeline.clone(), at.clone());
+        options.limit_pointer = crate::limits::stage_pointer(&self.pipeline);
         options.prior_run_calls = self.totals.get().provider_calls;
         if let Some(journal) = &self.journal
             && let Some(budget) = self.block.budget.as_ref()

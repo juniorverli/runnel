@@ -302,7 +302,7 @@ Stage tickets-enrich
   Model: vertex gemini-2.5-flash (example-project, us-central1)
   Limits:
     Per call: input not limited, output at most 8,192 tokens a call.
-    Stage (enrich.budget.max_tokens): 50,000,000 tokens, period day; used 0, remaining 50,000,000.
+    Stage (enrich.tickets-enrich.budget.max_tokens): 50,000,000 tokens, period day; used 0, remaining 50,000,000.
     Installation (RUNNEL_TOKEN_LIMIT): 1,000,000 tokens, period month, ledger <LEDGER>; used 0, remaining 1,000,000.
   Output tickets_enriched -> pipeline tickets-enrich--tickets_enriched
     Primary key: id
@@ -556,7 +556,7 @@ and `limits.max_items_per_run` stay, as `limits`, and stop the run as before.
 **What a stop does.** When the stage or the installation total would be passed, the window publishes nothing, the input
 cursor stays, results already paid for stay in the cache and are not paid again, and the run ends with exit code 0,
 the status `limit_reached` and a `limit` object: `level` (`pipeline` or `global`), `key` (the key to change,
-`enrich.budget.max_tokens` or `RUNNEL_TOKEN_LIMIT`), `used`, `limit`, `needed`, `remaining`, `period`, `reached`,
+`enrich.<stage>.budget.max_tokens` or `RUNNEL_TOKEN_LIMIT`), `used`, `limit`, `needed`, `remaining`, `period`, `reached`,
 `items_done` and `items_remaining`. The message says that nothing of the window is published yet, how many items
 are done and cached, and how many remain. Raise the limit, or wait for the period to restart, and run again: a window
 larger than one period's total completes over several periods and publishes once.
@@ -617,10 +617,9 @@ it measures the input, reserves the call's worst case, and refuses the call with
 spend records, so the next run counts it. `runnel-enrich taxonomy drift` drafts the next version from the recorded run stats and
 calls no model, so it spends no tokens and no limit stops it.
 
-**The stage total.** A stage sets its total at `enrich.<stage>.budget.max_tokens` in the Pipeline document, and a
-refusal names it at the pointer `/enrich/<stage>/budget/max_tokens`. A run, `plan`, `describe` and `status` print the
-key as `enrich.budget.max_tokens`, without the stage id. The spend records and the ledger records are keyed by the
-stage id.
+**The stage total.** A stage sets its total at `enrich.<stage>.budget.max_tokens` in the Pipeline document. A refusal
+names it at the pointer `/enrich/<stage>/budget/max_tokens`, and `run`, `plan`, `describe` and `status` print the same
+key, with the stage's id in place of `<stage>`. The spend records and the ledger records are keyed by the stage id.
 
 ## Run stats, the spend records and the drift check
 

@@ -346,7 +346,7 @@ fn a_total_that_the_job_would_pass_stops_the_run_before_the_submission() {
     assert_eq!(result["status"], "limit_reached", "{result}");
     assert_eq!(result["limit"]["level"], "pipeline", "{result}");
     assert_eq!(
-        result["limit"]["key"], "enrich.budget.max_tokens",
+        result["limit"]["key"], "enrich.surveys-capped.budget.max_tokens",
         "{result}"
     );
     assert_eq!(result["limit"]["limit"], 100, "{result}");

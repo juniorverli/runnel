@@ -116,7 +116,7 @@ impl Limits {
     fn view<'a>(&'a self, stage: &'a Stage<'_>) -> limits::View<'a> {
         limits::View {
             block: &stage.valid.block,
-            key: "enrich.budget.max_tokens".to_owned(),
+            key: limits::stage_key(&stage.id),
             stage_usage: self.stage_usage,
             global: self.global.as_ref(),
             global_usage: self.global_usage.as_ref(),
@@ -125,11 +125,11 @@ impl Limits {
 }
 
 /// The store that holds the stage's spend records cannot be read.
-fn spend_store_failed(detail: String) -> runnel_enrich::Diagnostic {
+fn spend_store_failed(stage: &str, detail: String) -> runnel_enrich::Diagnostic {
     runnel_enrich::Diagnostic::new(
         "ENR-SPEND-STORE-FAILED",
         "destination",
-        "/enrich/budget",
+        format!("{}/budget", limits::stage_pointer(stage)),
         "The store that records billed model usage cannot be read, so the stage's use is unknown.",
     )
     .with_detail(detail)
@@ -164,8 +164,12 @@ fn read_limits(stage: &Stage<'_>, with_usage: bool) -> Result<Limits, runnel_enr
         .destination()
         .map(|destination| (destination.bucket.clone(), destination.prefix.clone()))
         .unwrap_or_default();
-    let store = ProcessStores::open(loaded, &bucket, &prefix)
-        .map_err(|code| spend_store_failed(format!("the destination cannot be opened: {code}")))?;
+    let store = ProcessStores::open(loaded, &bucket, &prefix).map_err(|code| {
+        spend_store_failed(
+            &stage.id,
+            format!("the destination cannot be opened: {code}"),
+        )
+    })?;
     let results = ResultStore::for_process(store, &prefix);
     let now = Utc::now();
     let stage_usage = limits::stage_usage(
@@ -174,7 +178,7 @@ fn read_limits(stage: &Stage<'_>, with_usage: bool) -> Result<Limits, runnel_enr
         stage.valid.block.budget.as_ref().and_then(|b| b.period),
         now,
     )
-    .map_err(spend_store_failed)?;
+    .map_err(|detail| spend_store_failed(&stage.id, detail))?;
     let global_usage = global
         .as_ref()
         .map(|config| ledger::usage(config, now))
@@ -213,7 +217,7 @@ fn stage_value(stage: &Stage<'_>, table: Option<&str>, limits: &Limits) -> Value
                         "kind": operation.kind.name(),
                         "reads": reads(operation),
                         "model": operation.model_name(&block.model),
-                        "cost": OperationCost::of(block, operation).to_json(),
+                        "cost": OperationCost::of(block, operation, &stage.id).to_json(),
                         "prompt": operation.prompt,
                         "instructions": match &operation.kind {
                             OperationKind::Structured { instructions, .. } => json!(instructions),
@@ -318,7 +322,7 @@ fn describe_text(
                 ));
                 console.out(&format!(
                     "      Model and cost: {}",
-                    OperationCost::of(block, operation).line()
+                    OperationCost::of(block, operation, &stage.id).line()
                 ));
             }
             if let Some(schema) = runnel_enrich::output_schema(block, &output.table) {
@@ -362,8 +366,11 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
         let diagnostic = runnel_enrich::Diagnostic::new(
             "ENR-TABLE-UNKNOWN",
             "pipeline",
-            "/enrich/outputs",
-            "describe names a table that is not an output of the enrich block.",
+            match stages.as_slice() {
+                [only] => format!("{}/outputs", limits::stage_pointer(&only.id)),
+                _ => "/enrich".to_owned(),
+            },
+            "describe names a table that is not an output of the enrich stage.",
         )
         .with_detail(format!("table `{wanted}`"));
         if args.json {

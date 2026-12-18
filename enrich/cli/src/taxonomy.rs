@@ -175,6 +175,14 @@ pub fn select<'a>(
 
 /// Prints the diagnostics of a refusal, as `runnel-enrich validate` does, and returns exit code `2`.
 pub(crate) fn refuse(console: &mut dyn Console, json: bool, failure: &Failure) -> u8 {
+    let failure = &Failure(
+        failure
+            .0
+            .iter()
+            .cloned()
+            .map(crate::validate::in_stage)
+            .collect(),
+    );
     if json {
         console.err(&serde_json::to_string(&failure.0).expect("diagnostics serialize"));
     } else {

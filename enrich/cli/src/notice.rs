@@ -132,7 +132,8 @@ impl Concern {
     /// The JSON pointer of the pipeline value the stop is about; only a pointer (it starts with `/`).
     #[must_use]
     pub(crate) fn pointer(mut self, pointer: &str) -> Self {
-        self.pointer = plain(pointer, POINTER_MAX_BYTES).filter(|text| text.starts_with('/'));
+        self.pointer = plain(&crate::validate::at_stage(pointer), POINTER_MAX_BYTES)
+            .filter(|text| text.starts_with('/'));
         self
     }
 
