@@ -1,11 +1,16 @@
 //! Exercise the production CLI rewrite against the same in-memory ports as the format tests.
 use super::{Limits, PlanFile, rewrite_resumable};
+// The included format-test modules read these through `super::`.
+#[allow(unused_imports)]
 use runnel_core::{
     commit::*,
-    date_partitioning::PARTITION_COLUMN,
-    execution::{DestinationFormat, NeverCancelled},
+    date_partitioning::{self, PARTITION_COLUMN},
+    execution::{DestinationFormat, ExecutionError, NeverCancelled, ObjectPort},
 };
-use serde_json::json;
+#[allow(unused_imports)]
+use runnel_formats::{BatchLimits, ConfiguredRecordSink};
+#[allow(unused_imports)]
+use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 #[allow(dead_code)]
