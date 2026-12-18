@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 18] = [
+const RUN_SCOPED_EVENTS: [&str; 19] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
     "runnel_run_progress",
     "runnel_partition_retries",
     "runnel_quality_checks",
+    "runnel_schema_validation",
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
     "runnel_run_resources",
@@ -170,7 +171,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 35] = [
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 49;
+const EMIT_SITES: usize = 50;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {

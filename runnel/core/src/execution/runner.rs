@@ -395,6 +395,7 @@ impl ExecutionPlan {
                             report.merge_schema_observations(
                                 &output.report.source_schema_observations,
                             );
+                            report.merge_nulled_values(&output.report.nulled_values);
                             for (stream, evictions) in output.report.partition_evictions_by_stream {
                                 report.record_partition_evictions(stream, evictions);
                             }
@@ -726,6 +727,7 @@ impl ExecutionPlan {
         sample: Option<SampleRunOptions>,
         mut repair_source_count: Option<&mut repair_dedup::RepairSourceCountState<'lease>>,
     ) -> Result<(ExecutionOutcome, bool)> {
+        self.schema_validation.begin();
         with_step(SourceType::API.as_str(), "limits", |_| {
             if self.requires_dynamic_resolution {
                 return Err(ExecutionError::Unsupported);
@@ -1151,6 +1153,9 @@ impl ExecutionPlan {
             super::conditional_get::note_not_modified(&report.not_modified);
             report.memory = usage.memory().metrics();
             sink.source_schema_observations(&report.source_schema_observations);
+            let validations = report.schema_validations();
+            sink.schema_validations(&validations);
+            self.schema_validation().publish(validations);
             for (index, evictions) in &report.partition_evictions_by_stream {
                 sink.partition_states_evicted(*index, evictions.total());
                 sink.partition_state_evictions(*index, *evictions);

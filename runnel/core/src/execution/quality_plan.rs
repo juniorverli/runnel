@@ -14,6 +14,29 @@ impl ExecutionPlan {
         &self.quality
     }
 
+    /// What the latest run of this plan validated of each selected stream, by source index.
+    #[must_use]
+    pub fn schema_validation(&self) -> &super::SchemaValidationSlot {
+        &self.schema_validation
+    }
+
+    /// What the latest run validated of each selected stream, by stream key, with the keys the
+    /// run's events and result name streams by. A stream the run validated nothing of is absent.
+    #[must_use]
+    pub fn schema_validations_by_stream(
+        &self,
+    ) -> std::collections::BTreeMap<String, super::SchemaValidation> {
+        let validated = self.schema_validation.last();
+        self.selected_stream_descriptors()
+            .into_iter()
+            .filter_map(|descriptor| {
+                validated
+                    .get(&descriptor.source_index)
+                    .map(|validation| (descriptor.stream_key.clone(), validation.clone()))
+            })
+            .collect()
+    }
+
     /// [`crate::sources::execute_selected`] for a committed extraction: under this plan's checks
     /// when it has any, and as it is otherwise.
     pub fn execute_selected_checked(

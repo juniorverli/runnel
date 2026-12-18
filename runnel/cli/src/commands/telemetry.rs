@@ -470,6 +470,11 @@ impl Telemetry {
         if let Some(report) = super::quality::last_report(loaded, matches!(result, Ok((_, true)))) {
             log::emit(&super::quality::event(run_id, &loaded.pipeline_id, &report));
         }
+        // So is what the run validated of each stream's records against its declared schema.
+        let validations = super::schema_validation::last(loaded, matches!(result, Ok((_, true))));
+        for event in super::schema_validation::events(run_id, &loaded.pipeline_id, &validations) {
+            log::emit(&event);
+        }
         let finished = SystemTime::now();
         if let Some(summary) = Self::summary_from_result(
             loaded,

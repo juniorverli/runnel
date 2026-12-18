@@ -213,6 +213,11 @@ impl RecordSink for QualitySink<'_> {
         self.inner.source_schema_observations(observations);
     }
 
+    fn schema_validations(&mut self, validations: &BTreeMap<usize, super::SchemaValidation>) {
+        self.run.schema_validations(validations);
+        self.inner.schema_validations(validations);
+    }
+
     fn partition_states_evicted(&mut self, stream_index: usize, count: usize) {
         self.inner.partition_states_evicted(stream_index, count);
     }

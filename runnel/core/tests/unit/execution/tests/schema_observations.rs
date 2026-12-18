@@ -106,3 +106,58 @@ fn streams_without_usable_validators_are_unobserved() {
         assert_eq!(sink.pages[0].1.len(), 1);
     }
 }
+
+fn run_with_metadata_mapper(rows: Value) -> (ExecutionPlan, ExecutionOutcome) {
+    let (source, pipeline) = documents();
+    let schema = json!({
+        "type": "object",
+        "required": ["id"],
+        "properties": {"id": {"type": "integer"}, "amount": {"type": "number"}}
+    });
+    let mapper = crate::mapping::Mapper::compile_with_metadata(&schema, "avro").unwrap();
+    let plan = compile_with_mapper(&source, &pipeline, Some(mapper), None).unwrap();
+    let mut http = Http::new(vec![(200, json!({"items": rows}))]);
+    let (result, _sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
+    (plan, result.unwrap())
+}
+
+#[test]
+fn values_the_mapper_writes_as_null_are_counted_by_field_in_the_report_and_the_plan() {
+    let (plan, outcome) = run_with_metadata_mapper(json!([
+        {"id": 1, "amount": "12.50"},
+        {"id": 2, "amount": 3},
+        {"id": 3, "amount": "n/a"}
+    ]));
+    let nulled = &outcome.report.nulled_values[&0];
+    assert_eq!(nulled.rows, 2);
+    assert_eq!(
+        nulled.by_field,
+        BTreeMap::from([("amount".to_owned(), 2_usize)])
+    );
+    let validation = &outcome.report.schema_validations()[&0];
+    assert_eq!(validation.examined, 3);
+    assert_eq!(validation.rows_with_nulled_values, 2);
+    assert_eq!(validation.nulled_values(), 2);
+    assert!(validation.found_problems());
+    // The plan keeps the numbers of its latest run for the run's result, event and metrics.
+    assert_eq!(plan.schema_validation().last()[&0], *validation);
+    assert_eq!(plan.schema_validations_by_stream().len(), 1);
+}
+
+#[test]
+fn a_clean_run_counts_no_nulled_value_and_a_new_run_forgets_the_last_one() {
+    let (plan, outcome) = run_with_metadata_mapper(json!([{"id": 1, "amount": 1.5}]));
+    assert!(outcome.report.nulled_values.is_empty());
+    let validation = &plan.schema_validation().last()[&0];
+    assert_eq!((validation.examined, validation.matching), (1, 1));
+    assert!(!validation.found_problems());
+    let mut http = Http::new(vec![(200, json!({"items": [{"id": 2, "amount": "x"}]}))]);
+    let (result, _sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
+    result.unwrap();
+    let validation = &plan.schema_validation().last()[&0];
+    assert_eq!(
+        (validation.examined, validation.rows_with_nulled_values),
+        (1, 1),
+        "the second run's numbers replace the first run's, they do not add to them"
+    );
+}

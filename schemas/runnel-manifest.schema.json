@@ -1003,6 +1003,28 @@
               "default": "fail"
             }
           }
+        },
+        "valid_records": {
+          "description": "The share of the commit unit's records that do not match the stream's declared schema, or had a value written as null because its JSON type is not the column's, stays at or below max_invalid_ratio. Counted from the schema validation of the run (the runnel_schema_validation event). The short form valid_records: {} allows no invalid record.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "max_invalid_ratio": {
+              "description": "The most invalid records a commit unit may hold, as a share of the records it was judged on, from 0 to 1. Default 0: no record may be invalid.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "default": 0
+            },
+            "on_fail": {
+              "description": "What a failed check does. fail (default) stops the commit: the previous committed result and the cursor stay. warn records the failure in the run's results and lets the commit go on.",
+              "enum": [
+                "fail",
+                "warn"
+              ],
+              "default": "fail"
+            }
+          }
         }
       }
     },

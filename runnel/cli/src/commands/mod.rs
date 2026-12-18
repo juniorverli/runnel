@@ -29,6 +29,7 @@ mod read_sink;
 mod recording;
 pub(crate) mod repair;
 pub(crate) mod run;
+pub(crate) mod schema_validation;
 pub(crate) mod serve;
 pub(crate) mod serve_token_digest;
 pub(crate) mod source;

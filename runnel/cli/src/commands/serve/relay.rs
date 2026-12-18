@@ -7,7 +7,7 @@ use runnel_runtime::log::HTTP_ERROR_FIELDS;
 
 /// The structured events a `run` child writes that the service forwards to its own log. Every other
 /// event of the child is dropped, so a child's free text never reaches the service log.
-pub(super) const FORWARDED_EVENTS: [&str; 33] = [
+pub(super) const FORWARDED_EVENTS: [&str; 34] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_serve_backoff_skipped",
@@ -15,6 +15,7 @@ pub(super) const FORWARDED_EVENTS: [&str; 33] = [
     "runnel_run_progress",
     "runnel_partition_retries",
     "runnel_quality_checks",
+    "runnel_schema_validation",
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
     "runnel_iceberg_full_listing",
@@ -185,6 +186,12 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
                     | "attempt"
                     | "max_attempts"
                     | "worker_errors"
+                    | "examined"
+                    | "matching"
+                    | "mismatching"
+                    | "rows_with_nulled_values"
+                    | "nulled_values"
+                    | "nulled_in_other_fields"
             ) || (eviction_event && EVICTION_EVENT_FIELDS.contains(&key.as_str()))
                 || (telemetry_event && TELEMETRY_EVENT_FIELDS.contains(&key.as_str()))
                 || (enrich_stop && ENRICH_STOP_FIELDS.contains(&key.as_str()))
@@ -266,6 +273,12 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
         "attempt",
         "max_attempts",
         "worker_errors",
+        "examined",
+        "matching",
+        "mismatching",
+        "rows_with_nulled_values",
+        "nulled_values",
+        "nulled_in_other_fields",
         "unresolved",
         "oldest",
         "state_bytes",

@@ -1,5 +1,5 @@
 use super::*;
-use crate::execution::{ExecutionError, RecordSink};
+use crate::execution::{ExecutionError, RecordSink, SchemaValidation};
 
 type SinkResult<T> = Result<T, ExecutionError>;
 use chrono::{DateTime, Utc};
@@ -67,6 +67,12 @@ fn a_block_is_read_with_the_defaults_and_the_limits() {
         json!({"freshness": {"field": "t", "max_age": "P1M"}}),
         json!({"freshness": {"field": "t", "max_age": "PT0S"}}),
         json!({"freshness": {"field": "t"}}),
+        json!({"valid_records": {"max_invalid_ratio": -0.1}}),
+        json!({"valid_records": {"max_invalid_ratio": 1.01}}),
+        json!({"valid_records": {"max_invalid_ratio": "0.1"}}),
+        json!({"valid_records": {"on_fail": "ignore"}}),
+        json!({"valid_records": {"ratio": 0.1}}),
+        json!({"valid_records": true}),
     ] {
         assert!(!rejected(block.clone()).is_empty(), "{block}");
     }
@@ -78,6 +84,36 @@ fn a_block_is_read_with_the_defaults_and_the_limits() {
         [(
             CODE_CONFIG,
             "/streams/0/quality/min_records/count".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn valid_records_takes_the_short_form_with_no_invalid_record_allowed() {
+    let short = parse(json!({"valid_records": {}})).valid_records.unwrap();
+    assert_eq!(short.max_invalid_ratio, 0.0);
+    assert_eq!(short.on_fail, OnFail::Fail);
+    let extended = parse(json!({"valid_records": {"max_invalid_ratio": 0.25, "on_fail": "warn"}}))
+        .valid_records
+        .unwrap();
+    assert_eq!(extended.max_invalid_ratio, 0.25);
+    assert_eq!(extended.on_fail, OnFail::Warn);
+    assert_eq!(
+        parse(json!({"valid_records": {"max_invalid_ratio": 1}}))
+            .valid_records
+            .unwrap()
+            .max_invalid_ratio,
+        1.0
+    );
+    assert_eq!(
+        parse(json!({"valid_records": {"max_invalid_ratio": 0.25}})).describe(),
+        json!({"valid_records": {"max_invalid_ratio": 0.25, "on_fail": "fail"}})
+    );
+    assert_eq!(
+        rejected(json!({"valid_records": {"max_invalid_ratio": 2}})),
+        [(
+            CODE_CONFIG,
+            "/streams/0/quality/valid_records/max_invalid_ratio".to_owned()
         )]
     );
 }
@@ -253,6 +289,147 @@ fn a_checkpoint_ends_a_commit_unit_and_the_tail_is_its_own_unit() {
     let (report, failed) = run.finish();
     assert!(!failed);
     assert_eq!(report.results.len(), 1);
+}
+
+/// The run's validation of stream 0 so far, as the runner hands it to the sink: cumulative.
+fn validated(
+    examined: usize,
+    mismatching: usize,
+    nulled_rows: usize,
+) -> BTreeMap<usize, SchemaValidation> {
+    let mut nulled = crate::execution::NulledValues::default();
+    for _ in 0..nulled_rows {
+        nulled.note_row(&["amount".to_owned()]);
+    }
+    BTreeMap::from([(
+        0,
+        SchemaValidation::of(
+            Some(crate::execution::SourceSchemaObservation {
+                examined,
+                matching: examined - mismatching,
+                mismatching,
+            }),
+            Some(&nulled),
+        ),
+    )])
+}
+
+#[test]
+fn valid_records_passes_fails_and_warns_on_the_ratio_of_invalid_records() {
+    // (config, examined, mismatching, rows with a nulled value, status)
+    for (config, examined, mismatching, nulled, status) in [
+        (json!({}), 10, 0, 0, CheckStatus::Pass),
+        (json!({}), 10, 1, 0, CheckStatus::Fail),
+        (json!({}), 10, 0, 1, CheckStatus::Fail),
+        (
+            json!({"max_invalid_ratio": 0.1}),
+            10,
+            1,
+            0,
+            CheckStatus::Pass,
+        ),
+        (
+            json!({"max_invalid_ratio": 0.1}),
+            10,
+            2,
+            0,
+            CheckStatus::Fail,
+        ),
+        (
+            json!({"max_invalid_ratio": 0.1, "on_fail": "warn"}),
+            10,
+            2,
+            0,
+            CheckStatus::Warn,
+        ),
+        // The same two records counted by both numbers are two invalid records, not four.
+        (
+            json!({"max_invalid_ratio": 0.2}),
+            10,
+            2,
+            2,
+            CheckStatus::Pass,
+        ),
+    ] {
+        let mut run = run_of(json!({"valid_records": config.clone()}));
+        run.observe(0, &records(examined));
+        run.schema_validations(&validated(examined, mismatching, nulled));
+        let (report, failed) = run.finish();
+        assert_eq!(
+            statuses(&report),
+            [("valid_records".to_owned(), status)],
+            "{config} {examined} {mismatching} {nulled}"
+        );
+        assert_eq!(failed, status == CheckStatus::Fail);
+        let result = &report.results[0];
+        assert_eq!(result.observed["examined"], examined);
+        assert_eq!(result.observed["mismatching"], mismatching);
+        assert_eq!(result.observed["rows_with_nulled_values"], nulled);
+        if status == CheckStatus::Pass {
+            assert!(result.code.is_none());
+        } else {
+            assert_eq!(result.code.as_deref(), Some(CODE_VALID_RECORDS));
+        }
+        assert_eq!(
+            report.failed_codes(),
+            if status == CheckStatus::Fail {
+                vec![CODE_VALID_RECORDS]
+            } else {
+                Vec::new()
+            }
+        );
+    }
+}
+
+#[test]
+fn valid_records_judges_each_commit_unit_by_what_it_added_to_the_run() {
+    let mut run = run_of(json!({"valid_records": {"max_invalid_ratio": 0.1}}));
+    run.observe(0, &records(10));
+    run.schema_validations(&validated(10, 1, 0));
+    assert!(
+        !run.end_unit(0),
+        "one invalid record in ten is at the limit"
+    );
+    // The second unit reads 10 more records, 5 of them invalid: the run's totals are 20 and 6,
+    // but the unit's own are 10 and 5.
+    run.observe(0, &records(10));
+    run.schema_validations(&validated(20, 6, 0));
+    assert!(run.end_unit(0));
+    let report = run.into_report();
+    assert_eq!(report.results[1].unit, 2);
+    assert_eq!(report.results[1].observed["examined"], 10);
+    assert_eq!(report.results[1].observed["invalid_records"], 5);
+    assert_eq!(report.results[1].observed["invalid_ratio"], 0.5);
+}
+
+#[test]
+fn valid_records_with_nothing_judged_passes_and_a_stream_without_validation_counts_only_nulled_values()
+ {
+    let run = run_of(json!({"valid_records": {}}));
+    let (report, failed) = run.finish();
+    assert!(!failed);
+    assert_eq!(report.results[0].observed["invalid_ratio"], 0.0);
+    // No validator: nothing examined and nothing mismatching, but a value written as null counts.
+    let mut run = run_of(json!({"valid_records": {"max_invalid_ratio": 0.75}}));
+    run.observe(0, &records(4));
+    run.schema_validations(&validated(0, 0, 3));
+    let (report, failed) = run.finish();
+    assert!(!failed, "3 of the 4 records received is the limit");
+    assert_eq!(report.results[0].observed["records"], 4);
+    assert_eq!(report.results[0].observed["invalid_records"], 3);
+}
+
+#[test]
+fn the_sink_wrapper_gives_the_checks_the_validation_the_runner_hands_it() {
+    use crate::execution::quality_sink::QualitySink;
+    let mut destination = Counting::default();
+    let mut sink = QualitySink::new(&mut destination, run_of(json!({"valid_records": {}})));
+    sink.owned_page(0, records(3)).unwrap();
+    sink.schema_validations(&validated(3, 1, 0));
+    assert_eq!(
+        sink.take_checkpoint_objects(0).err(),
+        Some(ExecutionError::QualityCheckFailed)
+    );
 }
 
 #[test]

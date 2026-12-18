@@ -9,7 +9,7 @@
 - [CLI reference](cli.md) and [diagnostic codes](diagnostics.md).
 - [Evidence per destination](evidence.md): which tests exist for a killed writer, a lost acknowledgement and a schema change on a later run, per destination type, checked against the code by a test.
 - [Source conformance](source-conformance.md): generated. For each shipped source, whether a recording of its HTTP exchanges exists and replays (`dry-run --replay`). Experimental.
-- [Data-quality checks](quality-checks.md): `quality` on a stream, with `min_records`, `not_null` and `freshness`, evaluated before a commit for every destination. Experimental.
+- [Data-quality checks](quality-checks.md): `quality` on a stream, with `min_records`, `not_null`, `freshness` and `valid_records`, evaluated before a commit for every destination. Experimental.
 - [Webhook streams](streaming-webhooks.md): `streaming.form: webhook`, experimental. Records arrive as signed requests to a listener under `runnel run` or `runnel serve`, and are answered after the micro-batch commits; delivery is at least once.
 - [Repair a stream's history](repair.md) and its [state contract](repair-state.md): `runnel repair`, experimental, implemented for the object-store destinations (`gcs`, `local`, `s3`, `azure_blob`) and proven on the Cloud Storage, S3 and Azure Blob emulators.
 - [gRPC streaming source](streaming-grpc.md): `form: grpc`, built with the `grpc` feature. Experimental, at-least-once; tested against a local test server only.

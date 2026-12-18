@@ -173,7 +173,10 @@ pub use preparation::prepare_record_metadata;
 pub use profile::{InstanceLimits, MIB, ResourceProfile};
 pub use safe_url::{safe_https_url, safe_url};
 mod schema_observation;
-pub use schema_observation::SourceSchemaObservation;
+pub use schema_observation::{
+    MAX_NULLED_FIELDS_LISTED, NulledValues, SchemaValidation, SchemaValidationSlot,
+    SourceSchemaObservation,
+};
 
 pub use runner::{
     ExecutionOutcome, ExecutionReport, PARTITION_STATE_EVICTION_WARNING, PartitionEvictions,

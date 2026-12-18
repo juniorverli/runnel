@@ -798,3 +798,47 @@ streams:
         id: { type: string }
       required: [id]
 ```
+
+### Quality checks on a stream
+
+A stream can declare `quality` checks as the default of every pipeline that selects it (a check the
+pipeline declares replaces the default of the same name). `valid_records` judges the stream's records
+against its declared `schema`: a record is invalid when it does not match the schema, or when the
+mapper wrote one of its values as null because its JSON type is not the column's. The short form
+`valid_records: {}` allows no invalid record (`max_invalid_ratio` 0, `on_fail: fail`); the extended
+form sets a ratio from 0 to 1 and what a failure does. Without the key the run still succeeds, and the
+counts of the run's `schema_validation`, the `runnel_schema_validation` event and the metrics show the
+invalid records. See [Data-quality checks](quality-checks.md#valid-records).
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: quality-example
+version: 0.1.0
+base_url: https://api.example.com/v2/
+auth:
+  type: none
+streams:
+  - name: orders
+    path: orders
+    primary_key: [id]
+    quality:
+      valid_records: {}
+    schema:
+      type: object
+      properties:
+        id: { type: string }
+        amount: { type: number }
+  - name: events
+    path: events
+    primary_key: [id]
+    quality:
+      valid_records:
+        max_invalid_ratio: 0.01
+        on_fail: warn
+    schema:
+      type: object
+      properties:
+        id: { type: string }
+        count: { type: integer }
+```

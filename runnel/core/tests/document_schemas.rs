@@ -798,10 +798,15 @@ fn the_quality_schema_agrees_with_the_loader() {
         json!({"min_records": {"count": 1000000000000_u64, "on_fail": "warn"}}),
         json!({"not_null": {"fields": ["id", "/customer/id"], "on_fail": "fail"}}),
         json!({"freshness": {"field": "updated_at", "max_age": "PT6H"}}),
+        json!({"valid_records": {}}),
+        json!({"valid_records": {"max_invalid_ratio": 0}}),
+        json!({"valid_records": {"max_invalid_ratio": 0.01, "on_fail": "warn"}}),
+        json!({"valid_records": {"max_invalid_ratio": 1}}),
         json!({
             "min_records": {"count": 10},
             "not_null": {"fields": ["id"]},
             "freshness": {"field": "/a/b", "max_age": "P1D", "on_fail": "warn"},
+            "valid_records": {"max_invalid_ratio": 0.5},
         }),
     ];
     for block in accepted {
@@ -822,6 +827,11 @@ fn the_quality_schema_agrees_with_the_loader() {
         json!({"not_null": {"fields": ["id", "id"]}}),
         json!({"freshness": {"field": "t"}}),
         json!({"freshness": {"max_age": "PT1H"}}),
+        json!({"valid_records": {"max_invalid_ratio": -0.1}}),
+        json!({"valid_records": {"max_invalid_ratio": 1.5}}),
+        json!({"valid_records": {"max_invalid_ratio": "0.1"}}),
+        json!({"valid_records": {"on_fail": "ignore"}}),
+        json!({"valid_records": {"ratio": 0.1}}),
     ];
     for block in rejected {
         let document = pipeline_with_quality(block.clone());
@@ -871,4 +881,8 @@ fn the_manifest_schema_takes_quality_on_a_stream() {
     assert!(manifest.is_valid(&document(json!({"min_records": {"count": 5}}))));
     assert!(!manifest.is_valid(&document(json!({"min_records": {"count": 0}}))));
     assert!(!manifest.is_valid(&document(json!({"other": {}}))));
+    assert!(manifest.is_valid(&document(json!({"valid_records": {}}))));
+    assert!(!manifest.is_valid(&document(
+        json!({"valid_records": {"max_invalid_ratio": 2}})
+    )));
 }

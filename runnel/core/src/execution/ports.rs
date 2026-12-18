@@ -479,6 +479,13 @@ pub trait RecordSink {
     ) {
     }
 
+    /// What the run validated of each stream so far: the source observations and the values the
+    /// mapper wrote as null, cumulative for the run. Replaces the previous snapshot; called with
+    /// [`Self::source_schema_observations`], before a commit unit ends and once after a successful
+    /// extraction. Counters and declared field names only; a sink that does not read them keeps
+    /// the default.
+    fn schema_validations(&mut self, _validations: &BTreeMap<usize, super::SchemaValidation>) {}
+
     /// Successful extraction evicted cursor entries that may be replayed next run.
     /// Only safe counts are passed; adapters persist them with their publication.
     fn partition_states_evicted(&mut self, _stream_index: usize, _count: usize) {}
