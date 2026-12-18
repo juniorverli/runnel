@@ -226,7 +226,7 @@ impl Staging {
             .tables
             .get(&index)
             .ok_or(CommitError::InvalidPreparedOutput)?;
-        if stage.mode != WriteMode::Append {
+        if !matches!(stage.mode, WriteMode::Append | WriteMode::AppendDeduped) {
             return Err(CommitError::InvalidPreparedOutput);
         }
         let stream_key = stage.layout.stream.clone();
@@ -276,6 +276,29 @@ impl Staging {
                     u64::try_from(count).map_err(|_| CommitError::StoreFailure)
                 };
                 let inserted = match window.dedup {
+                    // An `append_deduped` stream's window goes through the statement a live run
+                    // merges its rows with: the row with the greatest cursor value stays, a tie
+                    // goes to the row extracted last, and rows of keys the window does not hold
+                    // stay as they are.
+                    RepairDedup::None if stage.mode == WriteMode::AppendDeduped => {
+                        tx.session.batch(
+                            &move_rows(
+                                &target,
+                                &stage.name,
+                                columns,
+                                WriteMode::AppendDeduped,
+                                stage.layout.cursor.as_deref(),
+                                &stage
+                                    .layout
+                                    .primary_key
+                                    .iter()
+                                    .map(|path| path[0].clone())
+                                    .collect::<Vec<_>>(),
+                            )?,
+                            REPAIR_STATEMENT,
+                        )?;
+                        staged
+                    }
                     RepairDedup::None => {
                         let cursor = stage
                             .layout

@@ -44,6 +44,19 @@ impl<O: ObjectPort> ObjectPort for SupervisedObjectPort<'_, O> {
     }
 }
 
+/// The sink's own object port, lent for one repair window, so the window's writer does not take it.
+struct BorrowedObjectPort<'a, O>(&'a mut O);
+
+impl<O: ObjectPort> ObjectPort for BorrowedObjectPort<'_, O> {
+    fn put(&mut self, path: &str, data: Vec<u8>, timeout: Duration) -> Result<u64, ExecutionError> {
+        self.0.put(path, data, timeout)
+    }
+
+    fn file_sinks(&self) -> Option<std::sync::Arc<dyn runnel_core::execution::FileSinkProvider>> {
+        self.0.file_sinks()
+    }
+}
+
 const MAX_DEDUP_BUFFER_RECORDS: usize = 1_000_000;
 const MAX_DEDUP_BUFFER_BYTES: usize = runnel_core::dedup::MAX_DEDUP_BYTES;
 
@@ -85,6 +98,9 @@ pub struct DeduplicatingRecordSink<O: ObjectPort> {
     incremental: BTreeSet<usize>,
     primary_keys: BTreeMap<usize, Vec<Vec<String>>>,
     ordinals: BTreeMap<usize, usize>,
+    /// The repair windows this sink has merged, which keep the objects of each under a directory of
+    /// their own.
+    merged_windows: usize,
 }
 
 /// The Iceberg field IDs of the merged output: one table's, or each stream's own table's by source index.
@@ -134,6 +150,7 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
             incremental: BTreeSet::new(),
             primary_keys: BTreeMap::new(),
             ordinals: BTreeMap::new(),
+            merged_windows: 0,
         }
     }
 
@@ -241,6 +258,7 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
             incremental: self.incremental,
             primary_keys: self.primary_keys,
             ordinals: self.ordinals,
+            merged_windows: self.merged_windows,
         }
     }
 }
@@ -481,6 +499,96 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
         }
         let output = writer.finish()?;
         completion(&self.retained, output, incremental)
+    }
+
+    /// Merge the rows buffered for `stream_index` (one repair window) into the committed view
+    /// `input` carries, by the same rule and the same merge as [`Self::finish`], and write the merged
+    /// view as new objects. The sink keeps nothing of the stream afterwards, so the next window
+    /// buffers again from empty. The merge is in memory: a view that does not fit the dedup buffer
+    /// fails with a budget error, and nothing is staged.
+    ///
+    /// The objects of each window stage under a directory of their own, so two windows of one run
+    /// never write the same name.
+    pub(crate) fn merge_window(
+        &mut self,
+        stream_index: usize,
+        mut input: runnel_core::execution::DeduplicationInput,
+        progress: &mut dyn DeduplicationProgress,
+    ) -> Result<Vec<StagedObject>, ExecutionError> {
+        if self.spill.is_some()
+            || input.max_records == 0
+            || input.max_records > MAX_DEDUP_BUFFER_RECORDS
+            || input.max_bytes == 0
+            || input.max_bytes > MAX_DEDUP_BUFFER_BYTES
+        {
+            return Err(ExecutionError::Budget);
+        }
+        let primary_key = input
+            .primary_keys
+            .get(&stream_index)
+            .ok_or(ExecutionError::Configuration)?;
+        let committed = input
+            .committed_objects
+            .remove(&stream_index)
+            .unwrap_or_default();
+        let new_records = self.records.remove(&stream_index).unwrap_or_default();
+        // The window's rows leave the buffer: the next window counts from what is left.
+        self.record_count = self.record_count.saturating_sub(new_records.len());
+        if self.records.values().all(Vec::is_empty) {
+            self.encoded_bytes = 0;
+        }
+        if new_records.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.merged_windows += 1;
+        let mut destination = self.destination.clone();
+        let directory = runnel_core::execution::stream_dir(&destination.stream_dirs, stream_index);
+        destination.stream_dirs.insert(
+            stream_index,
+            format!("{directory}/merge-{:05}", self.merged_windows),
+        );
+        let format = destination.format;
+        let iceberg_field_ids = self.iceberg_field_ids.clone();
+        let progress = SharedDeduplicationProgress(Rc::new(RefCell::new(progress)));
+        let writer = ConfiguredRecordSink::new_regular(
+            SupervisedObjectPort {
+                inner: BorrowedObjectPort(&mut self.object_store),
+                progress: progress.clone(),
+            },
+            &destination,
+            self.pipeline_id.clone(),
+            self.run_id.clone(),
+            self.attempt_id.clone(),
+            self.limits,
+        )?
+        .with_buffer_limit(self.retained.metrics().limit_bytes)?;
+        let mut writer = match iceberg_field_ids.map(|ids| *ids) {
+            None => writer,
+            Some(IcebergIds::Single(ids)) => writer.with_iceberg_field_ids(Some(ids))?,
+            Some(IcebergIds::ByStream(ids)) => writer.with_iceberg_field_ids_by_stream(ids)?,
+        };
+        let deduplicated = dedup::merge_output_records_with_progress(
+            format,
+            destination.schema_of(stream_index),
+            &committed,
+            new_records,
+            primary_key,
+            input.cursors.get(&stream_index),
+            input.max_records,
+            input.max_bytes,
+            &mut progress.clone(),
+            &mut self.retained,
+        )?;
+        drop(committed);
+        if !deduplicated.rows.is_empty() {
+            writer.page(stream_index, &deduplicated.rows)?;
+            // The winners stay live while the writer fills its own buffers.
+            self.retained
+                .observe_extra(writer.destination_buffer_metrics().peak_buffered_bytes);
+        }
+        drop(deduplicated.rows);
+        self.retained.release(deduplicated.retained_bytes);
+        Ok(writer.finish()?.objects)
     }
 
     /// [`DeduplicatingRecordSink::finish`] through the spill files: the same streams, quotas and

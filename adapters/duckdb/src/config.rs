@@ -115,11 +115,14 @@ impl DestinationConfig {
         destinations::parse_write_mode(&self.write_mode).is_some_and(destinations::is_deduplicated)
     }
 
-    /// Whether a repair can write into this destination: it replaces or adds rows of a table that
-    /// a live run only appends to, so the write mode must be `append`. The refusal is a registered
-    /// code.
+    /// Whether a repair can write into this destination: it replaces or adds rows of a table, so
+    /// the write mode must be `append`, or `append_deduped`, where each window is merged by the
+    /// stream's key and cursor as a live run merges its rows. The refusal is a registered code.
     pub(crate) fn repair_write_mode_supported(&self) -> Result<(), &'static str> {
-        if destinations::parse_write_mode(&self.write_mode) == Some(WriteMode::Append) {
+        if matches!(
+            destinations::parse_write_mode(&self.write_mode),
+            Some(WriteMode::Append | WriteMode::AppendDeduped)
+        ) {
             Ok(())
         } else {
             Err("RNL-REPAIR-WRITE-MODE-UNSUPPORTED")

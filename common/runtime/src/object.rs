@@ -246,6 +246,11 @@ pub fn run_staging_parts_prepared_with_checkpoint_publication(
                 .iter()
                 .map(|stream| (stream.source_index, stream.primary_key_paths.clone()))
                 .collect();
+            // A repair of an `append_deduped` stream buffers each window and merges it into the
+            // view at its end, in memory, instead of staging the window as it is.
+            let merges_windows = loaded.plan.repair().is_some_and(|repair| {
+                repair.write_mode == runnel_core::commit::WriteMode::AppendDeduped
+            });
             let sink = runnel_formats::ConfiguredRecordSink::new_for_selection(
                 objects,
                 destination,
@@ -258,7 +263,7 @@ pub fn run_staging_parts_prepared_with_checkpoint_publication(
             .with_primary_keys(primary_keys)
             .with_checkpoints(
                 loaded.commit_granularity == runnel_core::CommitGranularity::Window
-                    || loaded.plan.repair().is_some(),
+                    || (loaded.plan.repair().is_some() && !merges_windows),
             )?
             .with_page_confirmation(loaded.plan.resumes_full_refresh())?;
             let sink = with_pre_run_field_ids(sink, loaded, run_id, prepared)?;
@@ -267,17 +272,22 @@ pub fn run_staging_parts_prepared_with_checkpoint_publication(
             // the system's temporary directory when the variable is unset. `incremental_merge`
             // is an in-memory merge, so a destination that asks for it spills only when the
             // variable says so.
-            let spill = resources::dedup_spill().or_else(|| {
-                let in_memory = loaded
-                    .plan
-                    .destination()
-                    .is_some_and(|destination| destination.incremental_merge);
-                if in_memory {
-                    None
-                } else {
-                    resources::default_dedup_spill()
-                }
-            });
+            let spill = resources::dedup_spill()
+                .filter(|_| !merges_windows)
+                .or_else(|| {
+                    if merges_windows {
+                        return None;
+                    }
+                    let in_memory = loaded
+                        .plan
+                        .destination()
+                        .is_some_and(|destination| destination.incremental_merge);
+                    if in_memory {
+                        None
+                    } else {
+                        resources::default_dedup_spill()
+                    }
+                });
             let sink = sink.with_dedup_spill(spill.as_ref())?;
             let raw_names = loaded.raw_names();
             let raw_path = loaded.raw_path();

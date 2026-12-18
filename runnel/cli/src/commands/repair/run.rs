@@ -44,7 +44,7 @@ pub(crate) struct RunArgs {
     /// Instant the range ends before, excluded.
     #[arg(long)]
     to: String,
-    /// Which rows of a window are written.
+    /// Which rows of a window are written; with write_mode append_deduped only `none`, and the stream's own rule decides.
     #[arg(long, value_enum)]
     dedup: DedupArg,
     /// Length of one window, an ISO 8601 duration; it may change between runs of one repair.

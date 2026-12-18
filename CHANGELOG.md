@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A repair accepts `write_mode: append_deduped`.** Until now a repair of an `append_deduped` stream was refused with `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`. It now runs on every destination that repairs `append` and lists `append_deduped` as a write mode: `gcs` (staging and `flat_parts`), `local`, `s3`, `azure_blob`, `duckdb`, `postgres`, `mysql` and `mssql`. Each window is merged by the stream's own rule, with the code of a normal `append_deduped` run: one row per primary key, the greatest cursor value wins, and on a tie the row extracted last wins. A stored row with a newer cursor stays, a new key is added, a key the window does not hold is not touched, and the live cursor stays. The repair keeps its lease, its window-by-window resume, its history, `list`, `abandon` and telemetry. `--dedup` takes only `none` for such a stream (the stream's rule decides, so there is no row filter), `plan` fills it in with `dedup.basis` `write_mode_append_deduped`, and `skip_existing` or `when_changed` are refused with the new code `RNL-REPAIR-DEDUP-NOT-APPLICABLE`; a stream without a primary key keeps `RNL-REPAIR-DEDUP-REQUIRES-KEY`. On an object store the merge reads the committed view into memory and writes it again for each window with rows, and does not spill to disk; on a table the merge is the statement a normal run uses, inside the window's transaction. `snowflake` and `redshift` do not list `append_deduped` as a write mode, and `bigquery`, `databricks`, `clickhouse` and the others have no repair, so they refuse as before. `RecordSink` gains the defaulted methods `repair_merges_window` and `merge_repair_window`, and the span `runnel.repair.merge` times each merge. Written without a build or a test run.
+
 ### Changed
 
 - **0.1.7 reads only what it writes: every one-time acceptance and reader of an older form is removed.** The releases up to 0.1.6 carried paths that took state written in an earlier shape and wrote it again in the current one; none of them is left. What an upgrade does now:

@@ -25,7 +25,7 @@ impl DuckDbRecordSink {
         let write_mode = config
             .mode_for_source(self.source_modes[&index])
             .map_err(|_| "write_mode_unsupported".to_owned())?;
-        if write_mode != WriteMode::Append {
+        if !matches!(write_mode, WriteMode::Append | WriteMode::AppendDeduped) {
             return Err("checkpoint_unsupported".to_owned());
         }
         let connection = self
@@ -64,7 +64,30 @@ impl DuckDbRecordSink {
             .cloned()
             .ok_or("record_context_missing")?;
         let mut counts = window.counts;
-        if staged > 0 {
+        if staged > 0 && write_mode == WriteMode::AppendDeduped {
+            // The stream's own rule, the live run's code: one row per key, the version with the
+            // greatest cursor value, and on a tie the row extracted last. Rows of keys the window
+            // does not hold stay as they are.
+            crate::apply::apply_stage(
+                &transaction,
+                &config,
+                &durable,
+                &output_table,
+                &stream,
+                index,
+                WriteMode::AppendDeduped,
+                &self.primary_keys,
+                &self.cursor_fields,
+                &context,
+            )?;
+            counts.rows_written = staged;
+            transaction
+                .execute(
+                    "DELETE FROM runnel_stage WHERE stream_index = ?",
+                    duckdb::params![index as i64],
+                )
+                .map_err(|_| "database_write_failed".to_owned())?;
+        } else if staged > 0 {
             let keys = self.primary_keys.get(&index).cloned().unwrap_or_default();
             let cursor = self.cursor_fields.get(&index).cloned().flatten();
             let applied = crate::apply::apply_repair_stage(

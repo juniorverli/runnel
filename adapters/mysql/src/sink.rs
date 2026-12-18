@@ -296,6 +296,17 @@ impl Sink {
             counts.rows_written = 0;
             if staged > 0 {
                 let inserted = match window.dedup {
+                    // An `append_deduped` stream's stage carries the key and the rank a live run's
+                    // does: the same statement merges the window, so the row with the greatest
+                    // cursor value stays and a tie goes to the row extracted last. Rows of keys
+                    // the window does not hold stay as they are.
+                    RepairDedup::None if self.keyed => {
+                        db.text(
+                            &sql::move_rows(&stage, &target, &self.columns, true, true),
+                            REPAIR_STATEMENT,
+                        )?;
+                        staged
+                    }
                     RepairDedup::None => {
                         let cursor = cursor.as_deref().ok_or(CommitError::InvalidPreparedOutput)?;
                         let kind = cursor_kind.ok_or(CommitError::InvalidPreparedOutput)?;

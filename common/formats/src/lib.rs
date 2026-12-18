@@ -378,6 +378,12 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.finish(),
             Self::Csv(sink) => sink.finish(),
             Self::Orc(sink) => sink.finish(),
+            // A repair of an `append_deduped` stream merged and committed each window as it went, so
+            // the sink ends holding nothing; one that holds rows merges them at `finish_deduplicated`.
+            Self::Deduplicating(sink) if sink.is_empty() => Ok(CompleteOutput {
+                objects: Vec::new(),
+                buffer_metrics: sink.destination_buffer_metrics(),
+            }),
             Self::Deduplicating(_) => Err(ExecutionError::Unsupported),
             Self::Mixed(sink) => sink.finish(),
         }
@@ -636,6 +642,26 @@ impl<O: ObjectPort> RecordSink for ConfiguredRecordSink<O> {
         stream_index: usize,
     ) -> Result<Option<Vec<runnel_core::commit::ObjectRef>>, ExecutionError> {
         self.take_objects(stream_index, |checkpoints, _| checkpoints)
+    }
+
+    fn repair_merges_window(&self) -> bool {
+        matches!(self, Self::Deduplicating(_))
+    }
+
+    fn merge_repair_window(
+        &mut self,
+        stream_index: usize,
+        input: runnel_core::execution::DeduplicationInput,
+        progress: &mut dyn DeduplicationProgress,
+    ) -> Result<Vec<runnel_core::commit::ObjectRef>, ExecutionError> {
+        match self {
+            Self::Deduplicating(sink) => Ok(sink
+                .merge_window(stream_index, input, progress)?
+                .into_iter()
+                .map(StagedObject::object_ref)
+                .collect()),
+            _ => Err(ExecutionError::Unsupported),
+        }
     }
 
     fn confirms_pages(&self) -> bool {

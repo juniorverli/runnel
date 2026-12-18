@@ -1158,7 +1158,7 @@
           ],
           "required": false,
           "repeatable": false,
-          "help": "Which rows of a window are written [default `skip_existing` with a primary key, else `none`]"
+          "help": "Which rows of a window are written [default `skip_existing` with a primary key, else `none`; with write_mode append_deduped only `none`, and the stream's own rule decides]"
         },
         {
           "long": "--step",
@@ -1272,7 +1272,7 @@
           ],
           "required": true,
           "repeatable": false,
-          "help": "Which rows of a window are written"
+          "help": "Which rows of a window are written; with write_mode append_deduped only `none`, and the stream's own rule decides"
         },
         {
           "long": "--step",

@@ -217,8 +217,8 @@ fn repair_document(write_mode: &str) -> Value {
 }
 
 #[test]
-fn a_repair_needs_the_append_write_mode() {
-    for mode in ["overwrite", "append_deduped", "overwrite_deduped"] {
+fn a_repair_needs_an_append_write_mode() {
+    for mode in ["overwrite", "overwrite_deduped"] {
         let config = DestinationConfig::parse(&repair_document(mode)).unwrap();
         assert_eq!(
             config.repair_write_mode_supported(),
@@ -226,8 +226,10 @@ fn a_repair_needs_the_append_write_mode() {
             "{mode}"
         );
     }
-    let config = DestinationConfig::parse(&repair_document("append")).unwrap();
-    assert_eq!(config.repair_write_mode_supported(), Ok(()));
+    for mode in ["append", "append_deduped"] {
+        let config = DestinationConfig::parse(&repair_document(mode)).unwrap();
+        assert_eq!(config.repair_write_mode_supported(), Ok(()), "{mode}");
+    }
 }
 
 #[test]

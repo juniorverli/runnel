@@ -548,7 +548,12 @@ impl<S: crate::commit::CommitControlPort> LeaseSupervisor for DestinationRunCont
             attempt_id: self.attempt_id.to_owned(),
             stream: stream.to_owned(),
             identity: identity.clone(),
-            mode: crate::commit::WriteMode::Append,
+            // The objects of an `append_deduped` stream's window are the merged view.
+            mode: if self.repair.as_ref().is_some_and(|hold| hold.merges_view) {
+                crate::commit::WriteMode::AppendDeduped
+            } else {
+                crate::commit::WriteMode::Append
+            },
             source_mode: crate::commit::SourceSyncMode::Incremental,
             // A repair never moves the live cursor.
             cursor_checkpoint: None,

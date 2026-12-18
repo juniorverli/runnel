@@ -1277,6 +1277,107 @@ fn run_middle_day_proof(kind: StoreKind, endpoint: &str) {
     );
 }
 
+/// Repairs one middle day of an `append_deduped` stream: the plan takes no row filter, a filter of
+/// the append write mode is refused, the run replaces the one row that changed at the source (the
+/// same cursor, extracted later) without adding a second copy, a repeated repair runs nothing, and
+/// the live cursor is the same after every step.
+fn run_append_deduped_proof(kind: StoreKind, endpoint: &str) {
+    const PIPELINE: &str = "pipelines/emu-repair/pipeline.yaml";
+    let api = MockApi::start();
+    let bucket = create_store_namespace(kind, endpoint, "append-deduped");
+    let ws = Workspace::new(kind, endpoint, &bucket, &api);
+    ws.write_pipeline("2026-01-01", "2026-02-20", None, &api.host);
+    let path = ws.dir.join(PIPELINE);
+    let text = fs::read_to_string(&path).expect("read pipeline");
+    assert!(text.contains("  write_mode: append\n"));
+    fs::write(
+        &path,
+        text.replacen(
+            "  write_mode: append\n",
+            "  write_mode: append_deduped\n",
+            1,
+        ),
+    )
+    .expect("write pipeline");
+
+    let (code, live, err) = ws.exec_json(&["run", "--pipeline", PIPELINE, "--json"]);
+    assert_eq!(code, Some(0), "{}: live run: {err}", kind.label());
+    assert_eq!(live["status"], "succeeded", "{live}");
+    let cursor = ws.pointer()["cursor_states"].clone();
+    assert_eq!(committed_records(&ws.pointer()), 18, "live rows");
+
+    *api.state.mutated_id.lock().unwrap() = Some(6);
+    let day = [
+        "--from",
+        "2026-01-12",
+        "--to",
+        "2026-01-13",
+        "--step",
+        "P1D",
+    ];
+    let run_args = |dedup: &'static str| {
+        let mut args = vec!["repair", "run", "--pipeline", PIPELINE, "--stream", "items"];
+        args.extend_from_slice(&day);
+        args.extend_from_slice(&["--dedup", dedup, "--json"]);
+        args
+    };
+
+    // The plan names one window and says that the write mode sets the row filter.
+    let mut plan_args = vec![
+        "repair",
+        "plan",
+        "--pipeline",
+        PIPELINE,
+        "--stream",
+        "items",
+    ];
+    plan_args.extend_from_slice(&day);
+    plan_args.push("--json");
+    let (code, plan, err) = ws.exec_json(&plan_args);
+    assert_eq!(code, Some(0), "{}: plan: {err}", kind.label());
+    assert_eq!(plan["windows"], 1, "{plan}");
+    assert_eq!(plan["dedup"]["value"], "none", "{plan}");
+    assert_eq!(
+        plan["dedup"]["basis"], "write_mode_append_deduped",
+        "{plan}"
+    );
+
+    // A row filter of the append write mode does not apply: refused, nothing written.
+    let objects_before = list_objects(kind, endpoint, &bucket);
+    let (code, _, err) = ws.exec_json(&run_args("skip_existing"));
+    assert_eq!(code, Some(2), "{}: {err}", kind.label());
+    assert!(err.contains("RNL-REPAIR-DEDUP-NOT-APPLICABLE"), "{err}");
+    assert_eq!(
+        list_objects(kind, endpoint, &bucket),
+        objects_before,
+        "a refusal wrote nothing"
+    );
+
+    // The run merges the day into the view: the changed row replaces its stored copy, so the view
+    // holds the same 18 rows, and the live cursor stays.
+    let (code, first, err) = ws.exec_json(&run_args("none"));
+    assert_eq!(code, Some(0), "{}: repair run: {err}", kind.label());
+    assert_eq!(first["repair_status"], "complete", "{first}");
+    assert_eq!(first["windows"]["committed_total"], 1, "{first}");
+    assert_eq!(
+        committed_records(&ws.pointer()),
+        18,
+        "one row replaced, none added"
+    );
+    assert_eq!(
+        ws.pointer()["cursor_states"],
+        cursor,
+        "live cursor unchanged"
+    );
+
+    // The same repair again answers `complete` and runs nothing.
+    let (code, again, err) = ws.exec_json(&run_args("none"));
+    assert_eq!(code, Some(0), "{}: repeated repair: {err}", kind.label());
+    assert_eq!(again["repair_status"], "complete", "{again}");
+    assert_eq!(again["ran"], false, "{again}");
+    assert_eq!(committed_records(&ws.pointer()), 18, "still 18 rows");
+}
+
 #[cfg(feature = "gcs")]
 #[test]
 #[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
@@ -1349,4 +1450,43 @@ fn azure_blob_emulator_repair_middle_day() {
         return;
     };
     run_middle_day_proof(StoreKind::Azure, &endpoint);
+}
+
+#[cfg(feature = "gcs")]
+#[test]
+#[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
+fn gcs_emulator_repair_append_deduped() {
+    if std::env::var("RUNNEL_TEST_FLOCI_GCP").ok().as_deref() != Some("1") {
+        eprintln!("gcs_emulator_repair_append_deduped: skipped, RUNNEL_TEST_FLOCI_GCP is not 1");
+        return;
+    }
+    let endpoint = std::env::var("RUNNEL_FLOCI_GCP_ENDPOINT")
+        .unwrap_or_else(|_| "http://127.0.0.1:4588".to_owned());
+    run_append_deduped_proof(StoreKind::Gcs, &endpoint);
+}
+
+#[cfg(feature = "s3")]
+#[test]
+#[ignore = "needs the floci AWS S3 emulator (RUNNEL_TEST_FLOCI_AWS=1)"]
+fn s3_emulator_repair_append_deduped() {
+    if std::env::var("RUNNEL_TEST_FLOCI_AWS").ok().as_deref() != Some("1") {
+        eprintln!("s3_emulator_repair_append_deduped: skipped, RUNNEL_TEST_FLOCI_AWS is not 1");
+        return;
+    }
+    let endpoint =
+        std::env::var("FLOCI_AWS_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:4566".to_owned());
+    run_append_deduped_proof(StoreKind::S3, &endpoint);
+}
+
+#[cfg(feature = "azure")]
+#[test]
+#[ignore = "needs the floci-az Azure Blob emulator (RUNNEL_TEST_FLOCI_AZ=http://127.0.0.1:4577)"]
+fn azure_blob_emulator_repair_append_deduped() {
+    let Ok(endpoint) = std::env::var("RUNNEL_TEST_FLOCI_AZ") else {
+        eprintln!(
+            "azure_blob_emulator_repair_append_deduped: skipped, RUNNEL_TEST_FLOCI_AZ is unset"
+        );
+        return;
+    };
+    run_append_deduped_proof(StoreKind::Azure, &endpoint);
 }

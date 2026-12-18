@@ -28,7 +28,7 @@ pub(super) const REPAIR_PLAN: Tool = command_tool!(
         optional(
             "dedup",
             Kind::Choice(&["none", "skip_existing", "when_changed"]),
-            "Which rows of a window are written. Default `skip_existing` with a primary key, else `none`."
+            "Which rows of a window are written. Default `skip_existing` with a primary key, else `none`. With write_mode append_deduped only `none`: the stream's own rule decides."
         ),
         optional(
             "step",
@@ -89,7 +89,7 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
         required(
             "dedup",
             Kind::Choice(&["none", "skip_existing", "when_changed"]),
-            "Which rows of a window are written."
+            "Which rows of a window are written. With write_mode append_deduped only `none`: the stream's own rule decides."
         ),
         required(
             "step",

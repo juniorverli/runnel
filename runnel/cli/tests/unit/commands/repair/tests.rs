@@ -632,5 +632,8 @@ fn a_destination_that_declares_no_repair_is_refused_with_its_own_reason() {
         assert!(detail.contains("docs/reference/repair.md"), "{detail}");
     }
     let mode = repair_refusal_detail("RNL-REPAIR-WRITE-MODE-UNSUPPORTED", "postgres");
-    assert!(mode.contains("write_mode must be append"), "{mode}");
+    assert!(
+        mode.contains("write_mode must be append or append_deduped"),
+        "{mode}"
+    );
 }

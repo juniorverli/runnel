@@ -80,8 +80,11 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 stream, index, resolution, partition, state, projection, collected,
             );
         }
-        // A repair commits through the run's control store, one object set per window.
-        if !matches!(self.mode, Mode::Extract) || !self.sink.wants_checkpoints() {
+        // A repair commits through the run's control store, one object set per window. An
+        // `append_deduped` stream's sink holds each window and merges it into the view instead.
+        if !matches!(self.mode, Mode::Extract)
+            || !(self.sink.wants_checkpoints() || self.sink.repair_merges_window())
+        {
             return Err(ExecutionError::Configuration);
         }
         let mut position = self
@@ -188,11 +191,20 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 phase.complete();
                 continue;
             }
-            let objects = self
-                .sink
-                .take_checkpoint_objects(index)
-                .map_err(|_| ExecutionError::Sink)?
-                .ok_or(ExecutionError::Configuration)?;
+            let objects = if self.sink.repair_merges_window() {
+                // The window's rows are in the sink. They replace the view as the merge of the view
+                // and themselves, one row per key; a window that read none leaves the view as it is.
+                if written > 0 {
+                    self.merge_repair_window(index)?
+                } else {
+                    Vec::new()
+                }
+            } else {
+                self.sink
+                    .take_checkpoint_objects(index)
+                    .map_err(|_| ExecutionError::Sink)?
+                    .ok_or(ExecutionError::Configuration)?
+            };
             if !objects.is_empty() {
                 self.commit_repair_progress(index, objects, position, &mut carried)?;
                 committed_through = Some(position);
@@ -229,6 +241,91 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         Ok(false)
+    }
+
+    /// Merge the window just read into the stream's committed view, by the stream's own dedup rule,
+    /// and return the objects of the merged view, which the window's commit puts in place of the
+    /// view's. The rule is a live `append_deduped` run's, applied to the view as committed now: the
+    /// version with the greatest cursor value wins, and on a tie the one extracted last. The view is
+    /// read under the repair's lease, so no other writer moves it before the commit.
+    fn merge_repair_window(&mut self, index: usize) -> Result<Vec<crate::commit::ObjectRef>> {
+        crate::sources::failure::set_step("repair_merge");
+        #[cfg(feature = "otel")]
+        let span = crate::telemetry::Phase::start("runnel.repair.merge");
+        let merged = self.merge_repair_window_inner(index);
+        #[cfg(feature = "otel")]
+        span.finish(merged.is_err());
+        merged
+    }
+
+    fn merge_repair_window_inner(&mut self, index: usize) -> Result<Vec<crate::commit::ObjectRef>> {
+        self.before_effect()?;
+        let left = self.work_remaining()?;
+        let plan = self.plan;
+        let position = plan.selected.iter().position(|item| *item == index);
+        let (Some(stream_key), Some(destination)) = (
+            position.and_then(|position| plan.selected_stream_keys.get(position)),
+            plan.destination(),
+        ) else {
+            return Err(ExecutionError::Configuration);
+        };
+        let (primary_keys, cursors) =
+            crate::dedup::deduplication_keys(&plan.selected_stream_descriptors(), |stream| {
+                (destination.schema_of(stream), plan.mapper_of(stream))
+            })?;
+        let max_bytes = self.limits.total_bytes.min(crate::dedup::MAX_DEDUP_BYTES);
+        let metrics = self.sink.destination_buffer_metrics();
+        let read_cap = match metrics.limit_bytes {
+            0 => max_bytes,
+            limit => max_bytes.min(limit.saturating_sub(metrics.buffered_bytes)),
+        };
+        let max_records = self.limits.records;
+        let now = self.clock.now();
+        let clock = &*self.clock;
+        let cancellation = self.cancellation;
+        let sink = &mut *self.sink;
+        let supervisor = self
+            .lease_supervisor
+            .as_deref_mut()
+            .ok_or(ExecutionError::Configuration)?;
+        let pipeline_id = supervisor
+            .pipeline_id()
+            .ok_or(ExecutionError::Configuration)?
+            .to_owned();
+        let mut outcome: Option<Result<Vec<crate::commit::ObjectRef>>> = None;
+        let mut keys = Some((primary_keys, cursors));
+        supervisor.with_checkpoint_control(now, left, &mut |store, timeout| {
+            let Some((primary_keys, cursors)) = keys.take() else {
+                return;
+            };
+            let elapsed = || clock.elapsed();
+            let mut progress = MergeProgress {
+                elapsed: &elapsed,
+                cancellation,
+                ends_at: clock.elapsed().saturating_add(timeout),
+            };
+            outcome = Some(
+                read_merge_view(store, timeout, &pipeline_id, stream_key, read_cap).and_then(
+                    |committed| {
+                        sink.merge_repair_window(
+                            index,
+                            crate::dedup::DeduplicationInput {
+                                committed_objects: std::collections::BTreeMap::from([(
+                                    index, committed,
+                                )]),
+                                primary_keys,
+                                cursors,
+                                max_records,
+                                max_bytes,
+                            },
+                            &mut progress,
+                        )
+                    },
+                ),
+            );
+        });
+        // A budget that left no time for the merge is the lease's end, not an empty merge.
+        outcome.ok_or(ExecutionError::Lease)?
     }
 
     /// Read every window of `[resolution.from, resolution.to)` without claiming a lease or writing
@@ -505,4 +602,82 @@ impl execution::ExecutionPlan {
                 )
             })
     }
+}
+
+/// The run's lease, deadline and cancellation, as a merge of one window checks them: before it
+/// reads or writes an object, and when it bounds a write.
+struct MergeProgress<'a> {
+    elapsed: &'a dyn Fn() -> std::time::Duration,
+    cancellation: Option<&'a dyn CancellationPort>,
+    /// The run's elapsed time at which the budget the merge was given ends.
+    ends_at: std::time::Duration,
+}
+
+impl MergeProgress<'_> {
+    fn left(&self) -> std::time::Duration {
+        self.ends_at.saturating_sub((self.elapsed)())
+    }
+}
+
+impl execution::DeduplicationProgress for MergeProgress<'_> {
+    fn checkpoint(&mut self) -> Result<()> {
+        if self
+            .cancellation
+            .is_some_and(CancellationPort::is_cancelled)
+        {
+            return Err(ExecutionError::Cancelled);
+        }
+        if self.left().is_zero() {
+            return Err(ExecutionError::Deadline);
+        }
+        Ok(())
+    }
+
+    fn bound_write_timeout(
+        &mut self,
+        requested: std::time::Duration,
+    ) -> Result<std::time::Duration> {
+        self.checkpoint()?;
+        Ok(requested.min(self.left()))
+    }
+}
+
+/// The objects of the stream's committed view, read whole and in view order, as a live
+/// `append_deduped` run reads them: at most `max_bytes` of them, or the read is refused before any
+/// object is read. A stream with no view yet reads nothing.
+fn read_merge_view(
+    store: &mut dyn crate::commit::CommitControlPort,
+    timeout: std::time::Duration,
+    pipeline_id: &str,
+    stream: &str,
+    max_bytes: usize,
+) -> Result<Vec<Vec<u8>>> {
+    let pointer = crate::commit::read_pointer_snapshot(store, pipeline_id, timeout)
+        .map_err(|_| ExecutionError::Sink)?;
+    let Some(view) = pointer
+        .as_ref()
+        .and_then(|pointer| pointer.streams.get(stream))
+    else {
+        return Ok(Vec::new());
+    };
+    let objects = crate::commit::view_objects(store, pipeline_id, stream, view, timeout)
+        .map_err(|_| ExecutionError::Sink)?;
+    // A view that cannot fit is refused before any of its objects is read.
+    objects
+        .iter()
+        .try_fold(0_usize, |total, object| {
+            total.checked_add(usize::try_from(object.bytes).ok()?)
+        })
+        .filter(|total| *total <= max_bytes)
+        .ok_or(ExecutionError::DedupBufferExceeded)?;
+    let mut read = 0_usize;
+    let mut committed = Vec::with_capacity(objects.len());
+    for object in &objects {
+        let bytes = store
+            .read_output(object, max_bytes.saturating_sub(read), timeout)
+            .map_err(|_| ExecutionError::Sink)?;
+        read = read.saturating_add(bytes.len());
+        committed.push(bytes);
+    }
+    Ok(committed)
 }

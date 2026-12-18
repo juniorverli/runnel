@@ -420,6 +420,32 @@ pub trait RecordSink {
         Err(ExecutionError::Unsupported)
     }
 
+    /// Whether this sink holds the rows of a repair window of an `append_deduped` stream until
+    /// [`merge_repair_window`](Self::merge_repair_window) merges them into the committed view. Only
+    /// the deduplicating object sink answers yes; its repair stays in the commit pointer and not in
+    /// a table.
+    fn repair_merges_window(&self) -> bool {
+        false
+    }
+
+    /// Merge the rows buffered for `stream_index` since the last call (one repair window) into the
+    /// committed view `input` carries, by the stream's own dedup rule: the version with the
+    /// greatest cursor value wins, and on a tie the one extracted last. Stage the merged view as
+    /// new objects and return them. The sink holds nothing of the stream afterwards. This is the
+    /// merge a run's `finish_deduplicated` makes, for one window instead of one run.
+    ///
+    /// # Errors
+    /// [`ExecutionError::Unsupported`] for a sink that does not merge, and the merge's own errors
+    /// (`Budget` for a view that does not fit the dedup buffer) otherwise. Nothing is committed.
+    fn merge_repair_window(
+        &mut self,
+        _stream_index: usize,
+        _input: DeduplicationInput,
+        _progress: &mut dyn DeduplicationProgress,
+    ) -> Result<Vec<crate::commit::ObjectRef>> {
+        Err(ExecutionError::Unsupported)
+    }
+
     /// Decode one committed object of this sink's own format into the output rows it holds, a batch
     /// at a time, for a repair's deduplication read. A sink that writes no object keeps the default.
     ///
@@ -887,6 +913,9 @@ pub struct RepairHold {
     pub run_id: String,
     /// The first window starts here.
     pub done_through: DateTime<Utc>,
+    /// Whether the stream is `append_deduped`: each window's commit replaces the view with the
+    /// merge of the view and the window, under the stream's own dedup rule, instead of appending.
+    pub merges_view: bool,
 }
 
 pub trait LeaseSupervisor: Send {

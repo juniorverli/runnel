@@ -39,6 +39,7 @@ pub enum RepairRefusalCode {
     DestinationUnsupported,
     DedupRequiresKey,
     DedupFormatUnsupported,
+    DedupNotApplicable,
     NoLiveCursor,
     ToAheadOfCursor,
     BeforeStartDate,
@@ -65,6 +66,7 @@ impl RepairRefusalCode {
             Self::DestinationUnsupported => "RNL-REPAIR-DESTINATION-UNSUPPORTED",
             Self::DedupRequiresKey => "RNL-REPAIR-DEDUP-REQUIRES-KEY",
             Self::DedupFormatUnsupported => "RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED",
+            Self::DedupNotApplicable => "RNL-REPAIR-DEDUP-NOT-APPLICABLE",
             Self::NoLiveCursor => "RNL-REPAIR-NO-LIVE-CURSOR",
             Self::ToAheadOfCursor => "RNL-REPAIR-TO-AHEAD-OF-CURSOR",
             Self::BeforeStartDate => "RNL-REPAIR-BEFORE-START-DATE",
@@ -171,6 +173,9 @@ pub struct RepairResolution {
     /// The live cursor as the checkpoint stores it.
     pub live_cursor_text: String,
     pub dedup: RepairDedup,
+    /// The stream's write mode: `append`, or `append_deduped`, where each window is merged into the
+    /// view under the stream's own dedup rule and `dedup` is `none`.
+    pub write_mode: WriteMode,
     /// The `--step` of this invocation.
     pub step: String,
     pub key: String,
@@ -835,13 +840,22 @@ impl ExecutionPlan {
                 "the destination cannot take part in a repair in this release",
             );
         }
-        match self.destination_write_modes.get(position) {
-            Some(WriteMode::Append) => {}
+        let write_mode = match self.destination_write_modes.get(position) {
+            Some(WriteMode::Append) => WriteMode::Append,
             Some(WriteMode::AppendDeduped) => {
-                return refuse(
-                    Code::WriteModeUnsupported,
-                    "append_deduped is not repaired in this release; run the pipeline",
-                );
+                if compiled.primary_key.is_empty() {
+                    return refuse(
+                        Code::DedupRequiresKey,
+                        "the stream declares no primary key, which write_mode append_deduped needs",
+                    );
+                }
+                if request.dedup != RepairDedup::None {
+                    return refuse(
+                        Code::DedupNotApplicable,
+                        "write_mode append_deduped merges each window by the stream's own rule, so --dedup skip_existing and --dedup when_changed do not apply; use --dedup none",
+                    );
+                }
+                WriteMode::AppendDeduped
             }
             _ => {
                 return refuse(
@@ -849,7 +863,7 @@ impl ExecutionPlan {
                     "the folder of an overwrite stream holds one complete view, which the next run replaces; run the pipeline",
                 );
             }
-        }
+        };
         if request.dedup != RepairDedup::None {
             if compiled.primary_key.is_empty() {
                 return refuse(
@@ -1040,6 +1054,13 @@ impl ExecutionPlan {
         disposition: RepairDisposition,
         (cursor, span): (Cursor, CursorStep),
     ) -> RepairResolution {
+        let write_mode = self
+            .selected
+            .iter()
+            .position(|item| *item == stream_index)
+            .and_then(|position| self.destination_write_modes.get(position))
+            .copied()
+            .unwrap_or(WriteMode::Append);
         RepairResolution {
             stream_index,
             stream,
@@ -1049,6 +1070,7 @@ impl ExecutionPlan {
             live_cursor,
             live_cursor_text,
             dedup: request.dedup,
+            write_mode,
             step: request.step.to_owned(),
             key,
             replaces: None,

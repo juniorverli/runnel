@@ -300,8 +300,11 @@ No code path may break these rules. Each has a test in the design note's plan.
 - **R3. Progress and rows commit together.** A window's objects join the stream's view in the same
   compare-and-swap that moves `done_through` past the window. There is no second write that could be lost
   between them.
-- **R4. A repair only appends.** A repair commit appends objects to the stream's view under the view's
-  identity, which must equal `output_identity`. It never replaces, removes or reorders an object of the view.
+- **R4. A repair only appends, except for a stream that merges by key.** A repair commit appends objects to the
+  stream's view under the view's identity, which must equal `output_identity`. It never replaces, removes or
+  reorders an object of the view. The one exception is a stream whose `write_mode` is `append_deduped`: a window's
+  commit puts the merged view (the committed rows merged with the window's by the stream's own rule) in place of
+  the view's objects, as a normal run of that stream does, under the same identity. No field of the state changes.
 - **R5. One writer.** Only the holder of the lease writes `repairs`. A repair run holds the lease from its
   claim to its terminal record, like any run.
 - **R6. No overlap.** Two `open` entries of one stream never have overlapping ranges.

@@ -366,7 +366,8 @@ fn apply_progress(
 }
 
 /// Commit one window of the active repair run in one pointer swap: `prepared.objects` join the
-/// stream's view and the history, and the entry's progress moves, while the live cursor, the run's
+/// stream's view and the history (for an `append_deduped` stream they are the merged view and
+/// replace it), and the entry's progress moves, while the live cursor, the run's
 /// lease, owner and fence stay as they are. With no object the swap records progress alone (the
 /// quiet windows a run carries until its next commit). Returns the new generation, or `None` when
 /// there was nothing to record.
@@ -390,7 +391,7 @@ pub fn commit_repair_window(
     timeout: std::time::Duration,
 ) -> Result<Option<u64>, CommitError> {
     if prepared.cursor_checkpoint.is_some()
-        || prepared.mode != WriteMode::Append
+        || !matches!(prepared.mode, WriteMode::Append | WriteMode::AppendDeduped)
         || prepared.source_mode != SourceSyncMode::Incremental
     {
         return Err(CommitError::InvalidPreparedOutput);
