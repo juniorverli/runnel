@@ -1417,7 +1417,7 @@ fn the_record_names_what_the_swap_removes_and_the_settle_deletes_only_what_left_
             still_in_view: 1
         }
     );
-    assert_eq!(store.deleted, [first.path.clone()]);
+    assert_eq!(store.deleted, std::slice::from_ref(&first.path));
     assert!(store.objects.contains_key(&live.path));
     let record: SupersededRecord =
         serde_json::from_slice(&store.objects[&repair_superseded_path("conn")].bytes).unwrap();
@@ -1475,7 +1475,11 @@ fn a_delete_that_fails_leaves_the_record_for_the_next_settle() {
     );
     let record: SupersededRecord =
         serde_json::from_slice(&store.objects[&repair_superseded_path("conn")].bytes).unwrap();
-    assert_eq!(record.objects, [first.clone()], "the record keeps it");
+    assert_eq!(
+        record.objects,
+        std::slice::from_ref(&first),
+        "the record keeps it"
+    );
     assert!(store.objects.contains_key(&first.path));
     // The store answers again: the next settle deletes it and empties the record.
     store.fail_delete_of.clear();
@@ -1543,7 +1547,7 @@ fn abandon_deletes_the_objects_a_crashed_window_superseded() {
     // The process died before the delete: its run ended and the repair is open.
     end_run(&mut store, &run, fence);
     abandon_repair(&mut store, "conn", &id, TIMEOUT).unwrap();
-    assert_eq!(store.deleted, [first.path.clone()]);
+    assert_eq!(store.deleted, std::slice::from_ref(&first.path));
     let record: SupersededRecord =
         serde_json::from_slice(&store.objects[&repair_superseded_path("conn")].bytes).unwrap();
     assert!(record.objects.is_empty());
@@ -1581,7 +1585,7 @@ fn abandon_deletes_the_parts_of_windows_that_never_committed_and_no_other() {
         }
     );
     assert_eq!(abandoned.superseded, SettledSuperseded::default());
-    assert_eq!(store.deleted, [orphan.clone()]);
+    assert_eq!(store.deleted, std::slice::from_ref(&orphan));
     assert!(!store.objects.contains_key(&orphan));
     // The committed parts, and the parts of other runs, stay.
     for kept in [&live.path, &first.path, &other, &live_orphan] {

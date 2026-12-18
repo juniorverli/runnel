@@ -615,7 +615,7 @@ mod tests {
     /// tool's own block (the stage without `input` and `output`, with `stream` and its tables without
     /// `schema`), and `output.stream_schemas` holds the schema of each table.
     fn rebuilt(text: &str) -> Value {
-        let mut pipeline = rebuilt(text);
+        let mut pipeline: Value = serde_saphyr::from_str(text).unwrap();
         let id = pipeline["enrich"]
             .as_object()
             .unwrap()

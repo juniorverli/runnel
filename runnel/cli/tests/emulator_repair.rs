@@ -2990,12 +2990,19 @@ macro_rules! proof_cells {
 mod local_repair_proof {
     use super::*;
 
-    proof_cells!(store: StoreKind::Local, Some(String::new()));
+    // The repair-emulators job runs these with --include-ignored; the feature groups that link
+    // DuckDB dynamically cannot start the child binary without the shared library.
+    proof_cells!(
+        #[ignore = "runs in the repair-emulators job"]
+        store: StoreKind::Local,
+        Some(String::new())
+    );
 
     /// A crash between the commit and the delete: the same proof the three emulators have
     /// (`*_emulator_repair_replace_crash_before_delete`), on a directory.
     #[cfg(feature = "crash-points")]
     #[test]
+    #[ignore = "runs in the repair-emulators job"]
     fn cell_9_a_crash_between_the_commit_and_the_delete_is_settled_by_the_next_run() {
         run_replace_crash_proof(StoreKind::Local, "", false);
     }

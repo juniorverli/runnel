@@ -4,7 +4,7 @@ mod common;
 
 use runnel_core::ValidationFailure;
 use runnel_core::documents::{
-    DESTINATION_BLOCK_FIELDS, OUTPUT_FIELDS, OUTPUT_TABLE_SCHEMAS_FIELD, PIPELINE_DOCUMENT_FIELDS,
+    DESTINATION_BLOCK_FIELDS, OUTPUT_FIELDS, PIPELINE_DOCUMENT_FIELDS,
     PIPELINE_OWNED_DESTINATION_FIELDS, SOURCE_BLOCK_FIELDS, STREAM_OUTPUT_FIELDS,
 };
 use runnel_core::execution::{
@@ -339,12 +339,8 @@ fn schema_fields_match_the_loader_constants() {
     );
     assert_eq!(
         names(&pipeline["properties"]["output"]["properties"]),
-        OUTPUT_FIELDS
-            .iter()
-            .chain(&[OUTPUT_TABLE_SCHEMAS_FIELD])
-            .copied()
-            .collect(),
-        "Pipeline output fields"
+        OUTPUT_FIELDS.iter().copied().collect(),
+        "Pipeline output fields (OUTPUT_TABLE_SCHEMAS_FIELD is the rebuilt companion value's, which no document holds)"
     );
     let stream = names(&pipeline["properties"]["streams"]["items"]["properties"]);
     for field in STREAM_OUTPUT_FIELDS {
