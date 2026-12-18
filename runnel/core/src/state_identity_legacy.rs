@@ -185,12 +185,12 @@ fn old_names(value: &Value) -> Value {
                     let old_key = KEYS
                         .iter()
                         .find(|(new, _)| new == key)
-                        .map_or(key.as_str(), |(_, old)| old);
+                        .map_or(key.as_str(), |(_, old)| *old);
                     let item = match (key.as_str(), item) {
                         ("type", Value::String(tag)) => Value::String(
                             TAGS.iter()
                                 .find(|(new, _)| new == tag)
-                                .map_or(tag.as_str(), |(_, old)| old)
+                                .map_or(tag.as_str(), |(_, old)| *old)
                                 .to_owned(),
                         ),
                         _ => old_names(item),
