@@ -219,13 +219,11 @@ pub use repair::{
     repair_sequence,
 };
 pub use repartition::{
-    MAX_REPARTITION_OBJECTS, POINTER_SCHEMA_VERSION_MAINTENANCE,
-    POINTER_SCHEMA_VERSION_RESUMABLE_MAINTENANCE, RepartitionCursor, RepartitionOutcome,
-    RepartitionPlan, RepartitionRecord, RepartitionSnapshot, decode_repartition_record,
-    next_repartition_batch, next_repartition_input, plan_repartition, plan_repartition_segmented,
-    publish_repartition, repartition_completed, repartition_completed_resumable,
-    repartition_plan_digest, run_repartition, run_repartition_resumable,
-    validate_repartition_claim, visit_maintenance_objects,
+    POINTER_SCHEMA_VERSION_MAINTENANCE, POINTER_SCHEMA_VERSION_RESUMABLE_MAINTENANCE,
+    RepartitionCursor, RepartitionOutcome, RepartitionPlan, RepartitionRecord, RepartitionSnapshot,
+    decode_repartition_record, next_repartition_batch, next_repartition_input,
+    plan_repartition_segmented, repartition_completed_resumable, repartition_plan_digest,
+    run_repartition_resumable, validate_repartition_claim, visit_maintenance_objects,
 };
 pub use reset::{StateResetCleared, StateResetReceipt, reset_stream_state};
 pub use run::{

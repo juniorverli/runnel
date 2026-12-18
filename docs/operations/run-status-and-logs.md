@@ -148,7 +148,7 @@ diagnostic evidence only. Confirm a successful extraction through `runnel status
 and its pointer-reachable outcome, not from a log line alone.
 
 Numeric partition identifiers used for incremental state that would change value
-under legacy identity canonicalization fail with a configuration error before child source access or
+under RFC 8785 identity canonicalization fail with a configuration error before child source access or
 candidate-state publication. Supply identifiers as JSON strings when needed;
 safe historical hashes remain unchanged. The guard does not repair previously
 collided state or reset it automatically. See
@@ -393,7 +393,7 @@ headers `x-request-id`, `cf-ray` and `x-amzn-requestid`, visible ASCII, at most 
 header is kept, and a failure with no response, or a response without one of these headers,
 omits the field. A binary that predates the field refuses a run record that carries it.
 The stable run `error_code` remains
-`execution_failed`. Legacy records and failures without an HTTP cause omit the
+`execution_failed`. Failures without an HTTP cause omit the
 object. Authentication endpoint failures retain their authenticator error codes
 and carry the endpoint's status and actual attempts. Malformed or missing tokens
 retain a successful 2xx response as context without exposing token contents.
@@ -728,5 +728,5 @@ the merge) or `dedup_finish` (the merge and the writes of its winners, after eve
 was read). `kind` is one of `deadline`, `lease`, `sink`, `budget`, `dedup_spill_unusable`,
 `dedup_spill_cap_exceeded`, `configuration`, `cancelled` or `other`. The object appears in native
 `run --json` results, run records and the terminal lifecycle log event, and stderr prints it as
-`Execution failure: step=<step> kind=<kind>`. It carries no record, URL or provider text. Legacy
-outcomes and every other failure omit it.
+`Execution failure: step=<step> kind=<kind>`. It carries no record, URL or provider text. Every other
+outcome omits it.

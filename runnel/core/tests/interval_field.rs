@@ -59,7 +59,7 @@ fn minimal_destination() -> Value {
     })
 }
 
-fn legacy_pipeline(schedule: Option<&str>, interval_seconds: Option<Value>) -> Value {
+fn pipeline_document(schedule: Option<&str>, interval_seconds: Option<Value>) -> Value {
     let mut conn = json!({
         "id": "interval-test",
         "streams": [{
@@ -76,10 +76,7 @@ fn legacy_pipeline(schedule: Option<&str>, interval_seconds: Option<Value>) -> V
     conn
 }
 
-fn try_load_legacy(
-    name: &str,
-    pipeline: Value,
-) -> Result<ValidatedConfiguration, ValidationFailure> {
+fn try_load(name: &str, pipeline: Value) -> Result<ValidatedConfiguration, ValidationFailure> {
     common::register_objects();
     let dir = fixture_dir(name);
     let source_path = dir.join("source.json");
@@ -147,17 +144,17 @@ fn pipeline_document_fields_and_schema_accept_interval_seconds() {
 #[test]
 fn accepted_intervals_for_every_minute_schedule() {
     for interval in [1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30, 60] {
-        let loaded = try_load_legacy(
+        let loaded = try_load(
             &format!("every-min-{interval}"),
-            legacy_pipeline(Some("* * * * *"), Some(json!(interval))),
+            pipeline_document(Some("* * * * *"), Some(json!(interval))),
         )
         .unwrap_or_else(|err| panic!("interval={interval} with `* * * * *` failed: {err}"));
         assert_eq!(loaded.pipeline_id, "interval-test");
     }
     // `*/1 * * * *` is also a 60-second schedule.
-    try_load_legacy(
+    try_load(
         "slash-1",
-        legacy_pipeline(Some("*/1 * * * *"), Some(json!(30))),
+        pipeline_document(Some("*/1 * * * *"), Some(json!(30))),
     )
     .expect("*/1 * * * * with interval 30 must succeed");
 }
@@ -166,14 +163,14 @@ fn accepted_intervals_for_every_minute_schedule() {
 fn accepted_intervals_for_general_uniform_schedules_and_omitted_default() {
     // Omitted schedule defaults to `*/15 * * * *` (900 s).
     for interval in [15, 20, 30, 60, 900] {
-        try_load_legacy(
+        try_load(
             &format!("default-sched-{interval}"),
-            legacy_pipeline(None, Some(json!(interval))),
+            pipeline_document(None, Some(json!(interval))),
         )
         .unwrap_or_else(|err| panic!("omitted schedule with interval={interval} failed: {err}"));
     }
     // `10` divides 900 cleanly, but 900 / 10 = 90 > 60 starts per request, so refused.
-    let too_many = try_load_legacy("default-sched-10", legacy_pipeline(None, Some(json!(10))))
+    let too_many = try_load("default-sched-10", pipeline_document(None, Some(json!(10))))
         .err()
         .expect("omitted schedule (900s) must refuse interval=10 (>60 starts)");
     assert!(
@@ -200,9 +197,9 @@ fn accepted_intervals_for_general_uniform_schedules_and_omitted_default() {
     .into_iter()
     .enumerate()
     {
-        try_load_legacy(
+        try_load(
             &format!("general-{idx}"),
-            legacy_pipeline(Some(sched), Some(json!(interval))),
+            pipeline_document(Some(sched), Some(json!(interval))),
         )
         .unwrap_or_else(|err| panic!("schedule={sched:?} interval={interval} failed: {err}"));
     }
@@ -233,9 +230,9 @@ fn refused_interval_values_report_registered_diagnostic() {
         (Some("0 0 * * 1-5"), json!(30)),
     ];
     for (idx, (sched, interval)) in cases.into_iter().enumerate() {
-        let err = try_load_legacy(
+        let err = try_load(
             &format!("refused-{idx}"),
-            legacy_pipeline(sched, Some(interval.clone())),
+            pipeline_document(sched, Some(interval.clone())),
         )
         .err()
         .unwrap_or_else(|| panic!("expected refusal for schedule={sched:?} interval={interval}"));
@@ -255,7 +252,7 @@ fn refused_interval_values_report_registered_diagnostic() {
     std::fs::write(&source_path, serde_json::to_vec(&minimal_source()).unwrap()).unwrap();
     let err = load_source_execution(
         &source_path,
-        legacy_pipeline(Some("* * * * *"), Some(json!(25))),
+        pipeline_document(Some("* * * * *"), Some(json!(25))),
     )
     .err()
     .expect("load_source_execution must refuse invalid interval_seconds");
@@ -270,15 +267,15 @@ fn refused_interval_values_report_registered_diagnostic() {
 
 #[test]
 fn interval_seconds_participates_in_pipeline_digests_only() {
-    let base = try_load_legacy("digest-none", legacy_pipeline(Some("* * * * *"), None)).unwrap();
-    let thirty = try_load_legacy(
+    let base = try_load("digest-none", pipeline_document(Some("* * * * *"), None)).unwrap();
+    let thirty = try_load(
         "digest-30",
-        legacy_pipeline(Some("* * * * *"), Some(json!(30))),
+        pipeline_document(Some("* * * * *"), Some(json!(30))),
     )
     .unwrap();
-    let fifteen = try_load_legacy(
+    let fifteen = try_load(
         "digest-15",
-        legacy_pipeline(Some("* * * * *"), Some(json!(15))),
+        pipeline_document(Some("* * * * *"), Some(json!(15))),
     )
     .unwrap();
 
@@ -307,9 +304,9 @@ fn interval_seconds_participates_in_pipeline_digests_only() {
 
 #[test]
 fn interval_shorter_than_deadline_loads_without_error() {
-    let mut conn = legacy_pipeline(Some("* * * * *"), Some(json!(30)));
+    let mut conn = pipeline_document(Some("* * * * *"), Some(json!(30)));
     conn["limits"] = json!({ "deadline_seconds": 60 });
-    let loaded = try_load_legacy("shorter-than-deadline", conn)
+    let loaded = try_load("shorter-than-deadline", conn)
         .expect("interval shorter than deadline must be allowed");
     assert_eq!(loaded.pipeline_id, "interval-test");
     assert_eq!(
@@ -321,9 +318,9 @@ fn interval_shorter_than_deadline_loads_without_error() {
     );
     assert_eq!(loaded.plan.interval_shorter_than_deadline(), Some((30, 60)));
 
-    let mut equal_conn = legacy_pipeline(Some("* * * * *"), Some(json!(30)));
+    let mut equal_conn = pipeline_document(Some("* * * * *"), Some(json!(30)));
     equal_conn["limits"] = json!({ "deadline_seconds": 30 });
-    let equal_loaded = try_load_legacy("equal-to-deadline", equal_conn).unwrap();
+    let equal_loaded = try_load("equal-to-deadline", equal_conn).unwrap();
     assert_eq!(equal_loaded.plan.interval_shorter_than_deadline(), None);
 }
 

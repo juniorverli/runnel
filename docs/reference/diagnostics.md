@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-878 codes in 106 families.
+875 codes in 106 families.
 
 ## adapter
 
@@ -86,7 +86,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-AUTH-HMAC-UNSUPPORTED` | An HMAC signer uses a field, value or text to sign outside the supported subset, or runs where it cannot sign. | Give a secret, a signature_header and a string_to_sign that reads a request placeholder; set only the documented fields; keep it off jobs. |
 | `RNL-AUTH-JWT-SECRET-TEMPLATE` | A JWT header, claim, or header_prefix template reads a secret, which would be sent in cleartext. | Build JWT templates from non-secret config only, and keep the signing key out of them. |
 | `RNL-AUTH-JWT-UNSUPPORTED` | A JWT authenticator uses an algorithm, token_duration, template, or request option outside the supported subset. | Use a supported JWT algorithm and a token_duration of 1 to 86400 seconds, with config-only templates. |
-| `RNL-AUTH-LEGACY-SESSION-UNSUPPORTED` | A session token authenticator of the older form lacks a required field, or sets a field it does not allow. | Set a sendable header name, a static session_token_response_key, and session_token or a username and password, and no other field. |
 | `RNL-AUTH-OAUTH-ENDPOINT-CONFIG-UNSAFE` | A config value in the OAuth token_refresh_endpoint has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-OAUTH-ENDPOINT-UNSAFE` | The OAuth token_refresh_endpoint is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set token_refresh_endpoint to an https URL without query, userinfo, or fragment, built from non-secret config only. |
 | `RNL-AUTH-OAUTH-PROFILE-ASSERTION` | An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuth`. |  |
@@ -99,7 +98,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-AUTH-SELECTIVE-UNSUPPORTED` | A selective authenticator lacks a non-empty auth_selection_path or an authenticators map, or sets another field. | Give the selective authenticator a non-empty auth_selection_path of strings and an authenticators map, and no other field. |
 | `RNL-AUTH-SESSION-ENDPOINT-CONFIG-UNSAFE` | A config value in a session login or validation URL has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-SESSION-ENDPOINT-UNSAFE` | A session login or validation URL is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set the login and validation URLs to https URLs without query, userinfo, or fragment, built from non-secret config only. |
-| `RNL-AUTH-SESSION-HOST-INVALID` | A config value that supplies a session API's address does not hold an https URL with a bare host (letters, digits, dots, hyphens) and an optional port. | Set the option to an https URL with a host of letters, digits, dots and hyphens, an optional port, and a plain path. |
 | `RNL-AUTH-SESSION-UNSUPPORTED` | A session token authenticator uses a field or login form outside the supported subset. | Use a session login form inside the supported subset that the message lists. |
 | `RNL-AUTH-SIGV4-UNSUPPORTED` | A SigV4 signer is refused where Runnel cannot sign every request it sends. |  |
 | `RNL-AUTH-TOKEN-POOL-UNSUPPORTED` | A token pool uses a field, a credential or a place outside the supported subset. | Give two to sixteen different secret config keys as credentials, set only header, prefix and default_rest_seconds, and keep the pool off jobs and files. |
@@ -430,8 +428,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-ENRICH-NOT-IN-RUNNEL` | A runnel or runnel-transform command found an enrich block, which neither runs: runnel-enrich run runs the pipeline that carries it. | Run the pipeline with runnel-enrich run, after runnel run has committed the origin pipeline it reads. |
 | `RNL-ENRICH-SKIP-INVALID` | The exclusion list or an input key is missing or invalid. | Fix the list and its key columns before running Runnel Enrich. |
-| `RNL-ENRICH-SOURCE-UNSUPPORTED` | The enrich block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the pipeline, or remove the block. |
-| `RNL-ENRICH-WITH-TRANSFORM` | A pipeline holds both an enrich block and a transform block. | Put the enrich block in one pipeline and the transform block in a pipeline that reads its output. |
 
 ## eval
 
@@ -920,7 +916,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-PIPELINE-ADD-FLOW-STYLE` | pipeline add found the tool's stages written in flow style, which it does not extend line by line. | Add the stage by hand, or rewrite the tool's stages as a block. |
-| `RNL-PIPELINE-ADD-OLD-BLOCK` | pipeline add found the tool's block in the old single form, which names no stage to add beside. | Rewrite the block as a map of stage ids, then add. |
 | `RNL-PIPELINE-ADD-REFUSED` | pipeline add refused its flags or the result: nothing was written. | Read the message, fix the flag, and run the command again. |
 | `RNL-PIPELINE-BUNDLE-MISSING` | A Pipeline document lives in a folder named pipelines, beside the manifests folder that holds its manifest. | Move the Pipeline file to <bundle>/pipelines/<id>/pipeline.yaml, with its manifest at <bundle>/manifests/<id>/manifest.yaml. |
 | `RNL-PIPELINE-CLIENT-CERTIFICATE-INVALID` | network.client_certificate must be the name of one secrets key, at most 128 bytes. |  |
@@ -1245,7 +1240,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-STAGE-BELONGS-IN-ORIGIN` | A view Pipeline with a stage reads a Pipeline of the same bundle on the same store, so the stage has two places to be written. | Write the stage in the Pipeline it reads, under its transform or enrich key, and remove the view Pipeline. |
 | `RNL-STAGE-DESTINATION-UNSUPPORTED` | A stage's Pipeline writes to a destination type a stage cannot be rebuilt for; stages support gcs and local. | Use a gcs or local destination for the Pipeline, or keep the companion as its own Pipeline. |
-| `RNL-STAGE-ID-INVALID` | A stage id is not a valid document id, or is one of the reserved keys of the old single block. | Use lower-case letters, digits and hyphens, starting with a letter, and not a tool's block key. |
+| `RNL-STAGE-ID-INVALID` | A stage id is not a valid document id or is a key of the tool's own block, or the tool's key is not a map from stage id to stage. | Use lower-case letters, digits and hyphens, starting with a letter, and not a tool's block key. |
 | `RNL-STAGE-ID-TAKEN` | A stage id, or an output id <stage>--<table>, is already the id of a Pipeline, a stage or an output in the same bundle. | Rename one stage; a stage id also names its state. |
 | `RNL-STAGE-INPUT-ELSEWHERE` | A stage input names a Pipeline outside the bundle, without the stream, or in another store or prefix; or the stage reads a view or files source. | Name a Pipeline of the same bundle that writes to this Pipeline's store and prefix, or an output <stage>--<table> of the bundle. |
 | `RNL-STAGE-INPUT-INVALID` | A stage input is not a stream name with an optional pipeline and relation name, or names a stream the Pipeline does not select. | Name a stream listed under the Pipeline's streams, or another Pipeline's stream with pipeline. |
@@ -1370,7 +1365,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-TRANSFORM-PRIMARY-KEY-REQUIRED` | An output names no primary key, or an empty one, so a retry cannot deduplicate it. | Name the output's primary key in primary_key: a non-empty list of its columns. |
 | `RNL-TRANSFORM-RESERVED-COLUMN` | A transform output or destination table uses a reserved _runnel_ control column name, which the writer adds itself. | Rename the column; only the known _runnel_file_* and _runnel_enrich_* columns may pass through. |
 | `RNL-TRANSFORM-SCHEMA-MISMATCH` | A transform output does not match its destination table: a column is missing, extra, of another type, or null where the table requires a value. | Make the SQL output match the destination table schema, or change the schema. |
-| `RNL-TRANSFORM-SOURCE-UNSUPPORTED` | The transform block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the pipeline, or remove the block. |
 | `RNL-TRANSFORM-SQL-INVALID` | The output SQL does not parse, plan or run as one SELECT over the input streams. | Fix the SQL file of the output named in the path. |
 | `RNL-TRANSFORM-SQL-PATH-INVALID` | An output sql path is not a relative path to a .sql file without .. segments, backslashes or control characters. | Point sql at a relative .sql file inside the pipeline's directory. |
 | `RNL-TRANSFORM-SQL-PLAN` | The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error. | Fix the SQL file of the output named in the path; the detail line has the engine's message. |

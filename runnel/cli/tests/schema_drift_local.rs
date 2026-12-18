@@ -6,8 +6,8 @@
 //! in `object_store_emulators.rs`. A refused run writes nothing and does not move the cursor: the
 //! fake API counts the requests, and the commit pointer is compared before and after.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -266,7 +266,7 @@ impl Flow {
                 self.api.port
             ),
         );
-        let args = legacy_args::expand_in(
+        let args = document_args::expand_in(
             &[
                 "run".to_owned(),
                 "--json".to_owned(),
@@ -620,7 +620,7 @@ fn validate(flow: &mut Flow, destination: &str, stream_drift: &str) -> (Option<i
             }
         ),
     );
-    let args = legacy_args::expand_in(
+    let args = document_args::expand_in(
         &[
             "validate".to_owned(),
             "--json".to_owned(),

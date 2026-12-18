@@ -28,6 +28,14 @@ CLOUD_PROOF_SOURCE_MANIFEST="$CLOUD_PROOF_REPOSITORY_ROOT/sources/pokeapi/manife
 # The binary is a copy the operator made after the build. Set it explicitly; there is no default.
 CLOUD_PROOF_BIN="${CLOUD_PROOF_BIN:-}"
 
+# The Pipeline document of one generated config (a bundle under $CLOUD_PROOF_WORK/configs/<config>).
+cloud_proof_pipeline_file() {
+    local found
+    found="$(find "$CLOUD_PROOF_WORK/configs/$1/pipelines" -name pipeline.yaml | sort | head -n 1)"
+    [[ -n "$found" ]] || cloud_proof_die "no pipeline document under configs/$1"
+    printf '%s\n' "$found"
+}
+
 cloud_proof_die() {
     echo "proof: $*" >&2
     exit 2

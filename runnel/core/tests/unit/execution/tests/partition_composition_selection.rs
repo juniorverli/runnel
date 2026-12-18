@@ -184,14 +184,14 @@ fn scoped_composition_binds_the_partitions_and_what_its_transformations_read() {
         .as_object_mut()
         .unwrap()
         .remove("transformations");
-    let legacy_identity = bind(&parent_only, &pipeline, false).unwrap();
+    let untransformed_identity = bind(&parent_only, &pipeline, false).unwrap();
     parent_only["streams"][0]["reader"]["partition_by"]["parent_links"][0]["stream"]["transformations"] = json!([{
         "type":"FieldAdd", "fields":[{"type":"FieldSpec", "path":["copy"], "value":"{{ record }}"}]
     }]);
-    // Legacy untransformed selected streams keep their existing identity; v2
+    // Untransformed selected streams keep their existing identity; v2
     // binds parent routing only for newly admitted selected transformations.
     assert_eq!(
-        legacy_identity,
+        untransformed_identity,
         bind(&parent_only, &pipeline, false).unwrap()
     );
 }

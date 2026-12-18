@@ -5,8 +5,8 @@
 //! Ignored by default: it needs `RUNNEL_TEST_POSTGRES_DISPOSABLE=1` and `RUNNEL_TEST_POSTGRES_PORT`,
 //! the disposable server the other PostgreSQL tests use (role and database `runnel_test`).
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 
 use std::{
     io::{Read, Write},
@@ -165,7 +165,7 @@ fn run(workspace: &Workspace, source_port: u16, pg_port: u16, schema: &str) -> O
             "type: postgres\nhost: 127.0.0.1\nport: {pg_port}\ndatabase: runnel_test\nusername: runnel_test\npassword_secret: env:RUNNEL_TEST_PG_PASSWORD\nssl_mode: disable\ntarget_schema: {schema}\ntable_prefix: runnel\nwrite_mode: overwrite\nschema: {{type: object, properties: {{id: {{type: integer}}, name: {{type: string}}, joined: {{type: string, format: date-time}}, score: {{type: [number, \"null\"]}}}}, required: [id, name]}}\n"
         ),
     );
-    let args = legacy_args::expand(&[
+    let args = document_args::expand(&[
         "run".to_owned(),
         "--json".to_owned(),
         "--source".to_owned(),

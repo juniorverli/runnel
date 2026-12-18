@@ -143,7 +143,7 @@ fn same_field(actual: &Value, desired: &Value) -> bool {
 
 /// Whether a table's schema, as `tables.get` returns it, is the one Runnel would create:
 /// the same fields in the same order, each with the same name, type and mode. The API spells
-/// types with their legacy names (`INTEGER`, `FLOAT`, `BOOLEAN`, `RECORD`), returns `mode`
+/// types with their alternate names (`INTEGER`, `FLOAT`, `BOOLEAN`, `RECORD`), returns `mode`
 /// `NULLABLE` when none was given, and adds properties Runnel does not set (`description`,
 /// `policyTags`, ...): those do not make a difference.
 fn same_schema(actual: &Value, desired: &Value) -> bool {

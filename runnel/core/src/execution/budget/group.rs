@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
-/// The source document field (and legacy pipeline field) that names a run's group.
+/// The source document field (and the pipeline field) that names a run's group.
 pub const BUDGET_GROUP_FIELD: &str = "budget_group";
 /// The longest one request waits for its group, a pause included, before the run fails.
 pub const MAX_GROUP_WAIT: Duration = Duration::from_secs(300);

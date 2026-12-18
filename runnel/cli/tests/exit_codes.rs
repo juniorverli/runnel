@@ -2,8 +2,8 @@
 //! Exit codes an orchestrator can branch on: `2` means the run could not start
 //! from its input, `3` means a started run failed.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 
 use serde_json::Value;
 use std::{path::PathBuf, process::Command};
@@ -84,7 +84,7 @@ fn run_with_options(
         args.extend(["--idempotency-key".to_owned(), (*key).to_owned()]);
     }
     Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(legacy_args::expand_in(&args, dir))
+        .args(document_args::expand_in(&args, dir))
         .output()
         .unwrap()
 }

@@ -124,7 +124,7 @@ pub(super) fn partition_state_key(partition: &Map<String, Value>) -> Result<Stri
 
 /// Inventory keys do not select a persisted cursor. Preserve ordinary
 /// full-refresh partition traversal, including numeric IDs, without migrating
-/// the legacy inventory representation.
+/// the inventory representation.
 pub(super) fn partition_inventory_key(partition: &Map<String, Value>) -> Result<String> {
     partition_key(partition, false)
 }
@@ -136,7 +136,7 @@ fn partition_key(partition: &Map<String, Value>, persistent: bool) -> Result<Str
     identity.remove(crate::expression::EXTRA_FIELDS);
     let identity = Value::Object(identity);
     let bytes = if persistent {
-        super::numeric_identity::legacy_identity_bytes(&identity)?
+        super::numeric_identity::exact_identity_bytes(&identity)?
     } else {
         serde_json_canonicalizer::to_vec(&identity).map_err(|_| ExecutionError::Configuration)?
     };

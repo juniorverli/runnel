@@ -122,7 +122,7 @@ fn registered_neutral_objects_load_commit_and_reuse_without_provider_names() {
 }
 
 #[test]
-fn low_level_object_compiler_retains_the_historical_serialized_destination_default() {
+fn a_stored_record_without_a_destination_type_is_not_read() {
     use crate::destinations::DestinationContract;
     let (source, pipeline) = documents();
     let configuration = json!({"type":"fixture", "bucket":"test-bucket", "format":"avro", "write_mode":"overwrite",
@@ -139,12 +139,7 @@ fn low_level_object_compiler_retains_the_historical_serialized_destination_defau
         Some(object.config),
     )
     .unwrap();
-    let mut legacy = serde_json::to_value(&plan.manifest_inputs).unwrap();
-    legacy.as_object_mut().unwrap().remove("destination_type");
-    let legacy: crate::commit::ManifestInputs = serde_json::from_value(legacy).unwrap();
-    assert_eq!(legacy.destination_type, "gcs");
-    assert_eq!(
-        plan.manifest_inputs.destination_type,
-        legacy.destination_type
-    );
+    let mut inputs = serde_json::to_value(&plan.manifest_inputs).unwrap();
+    inputs.as_object_mut().unwrap().remove("destination_type");
+    assert!(serde_json::from_value::<crate::commit::ManifestInputs>(inputs).is_err());
 }

@@ -886,7 +886,7 @@ fn unsupported_configurations_and_identity_changes_refuse_before_source_or_outpu
         assert!(project.load().is_err());
     }
     for (field, value) in [
-        ("record_layout", json!("legacy_raw")),
+        ("record_layout", json!("direct")),
         ("resume_full_refresh", json!(true)),
         ("compact_every_runs", json!(2)),
     ] {

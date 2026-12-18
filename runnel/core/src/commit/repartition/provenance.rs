@@ -102,12 +102,12 @@ fn prove_maintenance_batch(
     store: &mut impl CommitControlPort,
     cache: &mut MaintenanceProducer,
     plan: &RepartitionPlan,
+    objects: &[ObjectRef],
     scope: &str,
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
 ) -> Result<(), CommitError> {
-    let mut pending: std::collections::BTreeSet<_> = plan
-        .source_objects
+    let mut pending: std::collections::BTreeSet<_> = objects
         .iter()
         .filter(|item| item.path.starts_with(scope))
         .map(|o| {
@@ -235,17 +235,7 @@ pub(in crate::commit) fn indexed_repartition_batch<S: CommitControlPort + ?Sized
     index: u64,
     timeout: Duration,
 ) -> Result<Vec<ObjectRef>, CommitError> {
-    let Some(snapshot) = &plan.snapshot else {
-        let i = usize::try_from(index).map_err(|_| CommitError::InvalidPointer)?;
-        return Ok(plan
-            .source_objects
-            .get(i..)
-            .unwrap_or(&[])
-            .iter()
-            .take(128)
-            .cloned()
-            .collect());
-    };
+    let snapshot = plan.snapshot.as_ref().ok_or(CommitError::InvalidPointer)?;
     if index >= snapshot.objects {
         return Ok(Vec::new());
     }
@@ -400,14 +390,11 @@ pub fn plan_repartition_segmented(
         index = index
             .checked_add(batch.len() as u64)
             .ok_or(CommitError::InvalidPointer)?;
-        let mut singleton = plan.clone();
-        singleton.version = 1;
-        singleton.snapshot = None;
-        singleton.source_objects = batch;
         verify_producer_batch(
             store,
             &pointer,
-            &singleton,
+            &plan,
+            &batch,
             timeout,
             &mut history,
             &mut proof,
@@ -440,33 +427,17 @@ pub fn next_repartition_batch<S: CommitControlPort + ?Sized>(
     cursor.next_batch(store, timeout)
 }
 
-pub(super) fn verify_producers(
-    store: &mut impl CommitControlPort,
-    pointer: &CommitPointer,
-    plan: &RepartitionPlan,
-    timeout: Duration,
-    history: &mut HistoryReadContext<'_>,
-) -> Result<(), CommitError> {
-    verify_producer_batch(
-        store,
-        pointer,
-        plan,
-        timeout,
-        history,
-        &mut ProducerProofSession::default(),
-    )
-}
-
 pub(super) fn verify_producer_batch(
     store: &mut impl CommitControlPort,
     pointer: &CommitPointer,
     plan: &RepartitionPlan,
+    objects: &[ObjectRef],
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
     session: &mut ProducerProofSession,
 ) -> Result<(), CommitError> {
     let mut proven = std::collections::BTreeSet::new();
-    for object in &plan.source_objects {
+    for object in objects {
         history.check()?;
         let staging_prefix = paths::staging_prefix(&plan.target_prefix, &plan.pipeline_id);
         let suffix = object
@@ -497,7 +468,7 @@ pub(super) fn verify_producer_batch(
                     run,
                     attempt,
                 );
-                prove_maintenance_batch(store, cache, plan, &scope, timeout, history)?;
+                prove_maintenance_batch(store, cache, plan, objects, &scope, timeout, history)?;
                 proven.insert((run.to_owned(), attempt.to_owned()));
                 continue;
             }
@@ -519,12 +490,10 @@ pub(super) fn verify_producer_batch(
             let producer_objects = if paths::is_maintenance_path(&reference.path) {
                 let record = decode_repartition_record(&reference, &bytes)?;
                 if record.run_id != run
-                    || (record.version == 1 && record.attempt_id != attempt)
-                    || (record.version == 2
-                        && !record
-                            .attempts
-                            .iter()
-                            .any(|scope| scope.run_id == run && scope.attempt_id == attempt))
+                    || !record
+                        .attempts
+                        .iter()
+                        .any(|scope| scope.run_id == run && scope.attempt_id == attempt)
                     || record.stream != plan.stream
                     || record.pipeline_id != plan.pipeline_id
                     || record.target_identity != plan.source_identity
@@ -536,40 +505,36 @@ pub(super) fn verify_producer_batch(
                 {
                     return Err(CommitError::InvalidPreparedOutput);
                 }
-                if record.version == 2 {
-                    let scope = paths::attempt_staging_prefix(
-                        &plan.target_prefix,
-                        &plan.pipeline_id,
-                        run,
-                        attempt,
-                    );
-                    // Validate every segment's structure and aggregate count once per producer;
-                    // only selected objects receive physical output verification below.
-                    visit_repartition_outputs(store, &record, timeout, history, |_, _, _| {
-                        Ok(false)
-                    })?;
-                    session.maintenance = Some(MaintenanceProducer {
-                        run: run.to_owned(),
-                        record,
-                        next_segment: 0,
-                        current: Vec::new(),
-                        offset: 0,
-                    });
-                    prove_maintenance_batch(
-                        store,
-                        session
-                            .maintenance
-                            .as_mut()
-                            .ok_or(CommitError::InvalidPointer)?,
-                        plan,
-                        &scope,
-                        timeout,
-                        history,
-                    )?;
-                    proven.insert((run.to_owned(), attempt.to_owned()));
-                    continue;
-                }
-                record.outputs
+                let scope = paths::attempt_staging_prefix(
+                    &plan.target_prefix,
+                    &plan.pipeline_id,
+                    run,
+                    attempt,
+                );
+                // Validate every segment's structure and aggregate count once per producer;
+                // only selected objects receive physical output verification below.
+                visit_repartition_outputs(store, &record, timeout, history, |_, _, _| Ok(false))?;
+                session.maintenance = Some(MaintenanceProducer {
+                    run: run.to_owned(),
+                    record,
+                    next_segment: 0,
+                    current: Vec::new(),
+                    offset: 0,
+                });
+                prove_maintenance_batch(
+                    store,
+                    session
+                        .maintenance
+                        .as_mut()
+                        .ok_or(CommitError::InvalidPointer)?,
+                    plan,
+                    objects,
+                    &scope,
+                    timeout,
+                    history,
+                )?;
+                proven.insert((run.to_owned(), attempt.to_owned()));
+                continue;
             } else if reference.path.starts_with("commits/") {
                 let record: PreparedCommitRecord =
                     serde_json::from_slice(&bytes).map_err(|_| CommitError::InvalidManifest)?;
@@ -617,11 +582,7 @@ pub(super) fn verify_producer_batch(
             };
             let scope =
                 paths::attempt_staging_prefix(&plan.target_prefix, &plan.pipeline_id, run, attempt);
-            for candidate in plan
-                .source_objects
-                .iter()
-                .filter(|item| item.path.starts_with(&scope))
-            {
+            for candidate in objects.iter().filter(|item| item.path.starts_with(&scope)) {
                 if !producer_objects.contains(candidate) {
                     return Err(CommitError::InvalidPreparedOutput);
                 }

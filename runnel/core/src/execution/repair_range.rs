@@ -179,9 +179,6 @@ pub struct RepairResolution {
     /// The `--step` of this invocation.
     pub step: String,
     pub key: String,
-    /// The key of the open or complete repair written by 0.1.5 that this one continues, when there
-    /// is one; the claim rewrites that entry under `key`.
-    pub replaces: Option<String>,
     pub cursor_identity: CursorIdentity,
     pub output_identity: OutputIdentity,
     pub disposition: RepairDisposition,
@@ -1072,7 +1069,6 @@ impl ExecutionPlan {
             write_mode,
             step: request.step.to_owned(),
             key,
-            replaces: None,
             cursor_identity,
             output_identity,
             disposition,

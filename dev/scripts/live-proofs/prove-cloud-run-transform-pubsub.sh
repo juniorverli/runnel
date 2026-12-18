@@ -4,7 +4,7 @@
 # PROOF_PUSH_SA (existing service accounts in GCP_PROJECT). The caller needs actAs on both.
 # Pub/Sub's service agent must already be able to mint tokens for PROOF_PUSH_SA.
 # Required parity inputs: SURVEY_READINGS_PIPELINE (local Runnel Transform bundle for one day of real
-# raw data), SURVEY_READINGS_DBT_PARQUET (local legacy dbt export of that same day), and
+# raw data), SURVEY_READINGS_DBT_PARQUET (local dbt export of that same day), and
 # SURVEY_READINGS_COLUMNS (comma-separated business columns, including keys, in both results).
 # The bundle must name the generated output bucket/prefix, supplied as @PROOF_BUCKET@
 # in its YAML files. It reads raw through its existing origin configuration.

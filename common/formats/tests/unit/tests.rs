@@ -1264,16 +1264,15 @@ fn compact_through_sink(
         })
         .collect::<Vec<_>>();
     // Compacted files sort by canonical key bytes; test output comparisons
-    // normalize direct and legacy-envelope primary keys to id order.
+    // normalize direct and payload-carried primary keys to id order.
     rows.sort_by_key(|row| {
         row.get("id")
             .and_then(Value::as_i64)
             .or_else(|| {
-                ["_runnel_data_json", "_runnel_data"]
-                    .into_iter()
-                    .filter_map(|field| row.get(field).and_then(Value::as_str))
-                    .filter_map(|json| serde_json::from_str::<Value>(json).ok())
-                    .find_map(|payload| payload.get("id").and_then(Value::as_i64))
+                row.get("_runnel_data_json")
+                    .and_then(Value::as_str)
+                    .and_then(|json| serde_json::from_str::<Value>(json).ok())
+                    .and_then(|payload| payload.get("id").and_then(Value::as_i64))
             })
             .unwrap_or_default()
     });

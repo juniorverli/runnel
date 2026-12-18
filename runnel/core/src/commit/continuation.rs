@@ -92,7 +92,7 @@ pub struct ContinuationIdentity {
     pub destination_semantic_sha256: String,
     pub write_mode: WriteMode,
     pub output: OutputIdentity,
-    /// Maintenance's saved plan and limits digest; absent for legacy extraction.
+    /// Maintenance's saved plan and limits digest; absent when no maintenance plan applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maintenance_sha256: Option<String>,
 }

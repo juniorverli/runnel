@@ -131,7 +131,7 @@ fn mixed_url_and_response_predicates_retain_jinja_integer_bound() {
         &|_| false,
     )
     .unwrap();
-    let legacy = rules(
+    let response_only = rules(
         &handler("{{ response['reason'] == 'gone' }}"),
         &Map::new(),
         &|_| false,
@@ -145,7 +145,7 @@ fn mixed_url_and_response_predicates_retain_jinja_integer_bound() {
         SourceHttpAction::Ignore
     );
     // The mixed predicate reads natively, so the large integer is read as Python reads it and the
-    // predicate holds, as the legacy response-only predicate below does.
+    // predicate holds, as the response-only predicate below does.
     assert!(
         !crate::expression::Template::parse_response_predicate(
             "{{ request_url.endswith('/items') and response['reason'] == 'gone' }}"
@@ -171,9 +171,11 @@ fn mixed_url_and_response_predicates_retain_jinja_integer_bound() {
         resolve_response(&interpreted, &large, url).unwrap().action,
         SourceHttpAction::Fail
     );
-    // The existing response-only expression uses the legacy evaluator and still matches.
+    // The existing response-only expression keeps its own evaluation path and still matches.
     assert_eq!(
-        resolve_response(&legacy, &large, url).unwrap().action,
+        resolve_response(&response_only, &large, url)
+            .unwrap()
+            .action,
         SourceHttpAction::Ignore
     );
 }

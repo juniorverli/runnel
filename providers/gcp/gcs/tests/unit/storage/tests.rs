@@ -1042,7 +1042,7 @@ fn the_hidden_area_writes_only_staging_and_control() {
         std::collections::BTreeSet::from(["control".to_owned(), "staging".to_owned()]),
         "the hidden area holds staging and control and nothing else"
     );
-    for legacy in [
+    for retired in [
         "pipelines/",
         "runs/",
         "commits/",
@@ -1056,8 +1056,8 @@ fn the_hidden_area_writes_only_staging_and_control() {
                 .client
                 .control
                 .keys()
-                .any(|key| key.contains(&format!("_runnel/{legacy}"))),
-            "no record is written under the legacy name {legacy}"
+                .any(|key| key.contains(&format!("_runnel/{retired}"))),
+            "no record is written under the retired name {retired}"
         );
     }
 }

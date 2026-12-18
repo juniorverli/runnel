@@ -274,23 +274,19 @@ fn exited_event(pipeline_id: &str, code: Option<i32>, elapsed: Duration) -> Valu
     })
 }
 
-/// The readiness of a Runnel Transform pipeline: its document still names it and holds its `runnel-transform`
-/// block, and the `runnel-transform` executable is found. Its secrets and its control store are Runnel Transform's to
+/// The readiness of a Runnel Transform stage: its document still holds it, and the `runnel-transform` executable is found. Its secrets and its control store are Runnel Transform's to
 /// reach when it runs, so those two checks pass.
 pub(super) struct TransformProbes {
     pub(super) pipeline: PathBuf,
     pub(super) pipeline_id: String,
     /// The stage the entry runs; its document must still hold it.
-    pub(super) stage: Option<String>,
+    pub(super) stage: String,
 }
 
 impl ReadinessProbes for TransformProbes {
     fn configuration(&self) -> bool {
-        let named = match &self.stage {
-            Some(stage) => project::transform_stage_id(&self.pipeline, stage),
-            None => project::transform_pipeline_id(&self.pipeline),
-        };
-        named.as_deref() == Some(self.pipeline_id.as_str())
+        project::transform_stage_id(&self.pipeline, &self.stage).as_deref()
+            == Some(self.pipeline_id.as_str())
             && companion::installed(&TRANSFORM).is_ok()
     }
 

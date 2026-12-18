@@ -169,8 +169,8 @@ fn describe_text(stages: &[Stage], console: &mut dyn Console) {
     }
 }
 
-/// One stage for each load: the stage `--stage` names, else every stage of the map of stages, else
-/// the one stage of the old single block. A stage loads under its own id.
+/// One stage for each load: the stage `--stage` names, else every stage of the map of stages. A
+/// stage loads under its own id.
 fn load(args: &DescribeArgs) -> Result<Vec<Stage>, Failure> {
     let ids = runnel_runtime::load::stage_ids(
         args.pipeline.as_deref(),
@@ -181,26 +181,18 @@ fn load(args: &DescribeArgs) -> Result<Vec<Stage>, Failure> {
         None if ids.len() > 1 => ids.iter().map(|id| Some(id.as_str())).collect(),
         None => vec![None],
     };
-    if let Some(named) = &args.stage {
-        // The old single block is one stage, named by the id of its Pipeline.
-        let held = if ids.is_empty() {
-            let loaded = load_documents_offline(args.pipeline.as_deref(), None)
-                .map_err(|failure| Failure(Finding::of(failure)))?;
-            vec![loaded.pipeline_id]
-        } else {
-            ids.clone()
-        };
-        if !held.contains(named) {
-            return Err(Failure(vec![Finding::new(
-                STAGE_NOT_FOUND,
-                "/transform".to_owned(),
-                "--stage names a stage the pipeline does not hold.",
-                format!(
-                    "stage `{named}`; the pipeline's stage is `{}`",
-                    held.join("`, `")
-                ),
-            )]));
-        }
+    if let Some(named) = &args.stage
+        && !ids.contains(named)
+    {
+        return Err(Failure(vec![Finding::new(
+            STAGE_NOT_FOUND,
+            "/transform".to_owned(),
+            "--stage names a stage the pipeline does not hold.",
+            format!(
+                "stage `{named}`; the pipeline's stage is `{}`",
+                ids.join("`, `")
+            ),
+        )]));
     }
     wanted
         .into_iter()

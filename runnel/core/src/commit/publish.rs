@@ -184,7 +184,7 @@ pub fn commit_selected_streams_or_release_idle(
 }
 
 /// Publish with an optional run-wide retained-format-buffer peak. Absent metadata
-/// keeps legacy prepared bytes unchanged; it is never copied into each stream.
+/// keeps prepared bytes unchanged; it is never copied into each stream.
 #[allow(clippy::too_many_arguments)]
 pub fn commit_selected_streams_supervised_with_buffer_peak(
     store: &mut impl CommitControlPort,

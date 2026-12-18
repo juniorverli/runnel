@@ -6,8 +6,8 @@
 //! disables a certificate check, and no secret reaches any output.
 
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -105,7 +105,7 @@ fn runnel(workspace: &Workspace, args: &[&str], source: &str, pipeline: &str) ->
     expanded.push("--destination".to_owned());
     expanded.push(destination.to_string_lossy().into_owned());
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
-    command.args(legacy_args::expand(&expanded));
+    command.args(document_args::expand(&expanded));
     command
         .env_remove("RUNNEL_TEST_CA_CERT")
         .env_remove("RUNNEL_TEST_EGRESS_STRICT");
@@ -353,7 +353,7 @@ fn a_wrong_pipeline_pin_stops_a_run_before_the_load_sends_any_request() {
     );
     let destination = workspace.write("destination.yaml", DESTINATION);
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(legacy_args::expand(&[
+        .args(document_args::expand(&[
             "run".to_owned(),
             "--json".to_owned(),
             "--source".to_owned(),
@@ -390,7 +390,7 @@ fn a_listed_private_host_still_needs_allow_hosts() {
             &format!("{}limits:\n  max_retries: 0\n", pipeline(extra, false)),
         );
         Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(legacy_args::expand(&[
+            .args(document_args::expand(&[
                 "dry-run".to_owned(),
                 "--json".to_owned(),
                 "--source".to_owned(),

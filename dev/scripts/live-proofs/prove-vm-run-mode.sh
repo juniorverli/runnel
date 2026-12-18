@@ -39,41 +39,51 @@ chmod 755 "$stage"
 cp -- "$VM_RUNNEL_BIN" "$stage/runnel"
 cp -- "$here/../../../deploy/systemd/runnel.service" "$here/../../../deploy/systemd/runnel.timer" "$stage/"
 printf 'GOOGLE_CLOUD_PROJECT=%s\n' "$GCP_PROJECT" >"$stage/runnel.env"
-write_poke_manifest >"$stage/manifest.yaml"
+# One bundle: the two manifests under manifests/ and each Pipeline under pipelines/<id>/.
+mkdir -p -- "$stage/bundle/manifests/proof-poke" "$stage/bundle/manifests/proof-slow"
+write_poke_manifest >"$stage/bundle/manifests/proof-poke/manifest.yaml"
 sed -e "s#https://pokeapi.co/api/v2/#$VM_CANCEL_BASE_URL#" -e 's/path: pokemon?limit=20/path: slow/' \
-    "$stage/manifest.yaml" >"$stage/slow.yaml"
+    -e 's/^id: proof-poke$/id: proof-slow/' \
+    "$stage/bundle/manifests/proof-poke/manifest.yaml" >"$stage/bundle/manifests/proof-slow/manifest.yaml"
 pipeline() {
     local id=$1 manifest=$2
-    cat <<YAML
+    mkdir -p -- "$stage/bundle/pipelines/$id"
+    cat >"$stage/bundle/pipelines/$id/pipeline.yaml" <<YAML
 api_version: runnel/v1
 kind: pipeline
 id: $id
-source: {api_version: runnel/v1, kind: source, id: proof-poke, manifest: $manifest}
-destination: {api_version: runnel/v1, kind: destination, id: proof-gcs, type: gcs, bucket: $bucket, prefix: $id, format: parquet}
+source: {manifest: $manifest}
+destination: {manifest: gcs, config: {bucket: $bucket, format: parquet}}
 output:
   write_mode: overwrite
-  record_layout: direct
-  column_profile: runnel
+  prefix: $id
   schema: {type: object, properties: {name: {type: string}, url: {type: string}}, required: [name, url]}
 streams: [{name: pokemon, sync_mode: full_refresh}]
 limits: {max_requests: 2, max_pages: 2, max_records: 20, deadline_seconds: 90}
 YAML
 }
-pipeline "$tag-timer" manifest.yaml >"$stage/pipeline.yaml"
-pipeline "$tag-cancel" slow.yaml >"$stage/cancel.yaml"
+pipeline "$tag-timer" proof-poke
+pipeline "$tag-cancel" proof-slow
 cat >"$stage/verify.sh" <<'REMOTE'
 #!/usr/bin/env bash
 set -euo pipefail
 bucket=$1
 tag=$2
 sudo install -m 755 runnel /usr/local/bin/runnel
-sudo install -d -m 755 /etc/runnel /etc/systemd/system/runnel.timer.d
-sudo install -m 644 pipeline.yaml cancel.yaml manifest.yaml slow.yaml /etc/runnel/
+sudo install -d -m 755 /etc/runnel /etc/systemd/system/runnel.timer.d /etc/systemd/system/runnel.service.d
+sudo cp -r bundle/. /etc/runnel/
+sudo chmod -R a+rX /etc/runnel
 sudo install -m 600 runnel.env /etc/runnel/runnel.env
 sudo install -m 644 runnel.service runnel.timer /etc/systemd/system/
 # Exercise the shipped timer and service on the proof VM without waiting for a quarter-hour.
 printf '[Timer]\nOnCalendar=\nOnActiveSec=5s\nPersistent=false\n' |
     sudo tee /etc/systemd/system/runnel.timer.d/proof.conf >/dev/null
+# The shipped unit runs one fixed document; the proof points it at one Pipeline of the bundle.
+set_pipeline() {
+    printf '[Service]\nExecStart=\nExecStart=/usr/local/bin/runnel run --pipeline /etc/runnel/pipelines/%s/pipeline.yaml --json\n' "$1" |
+        sudo tee /etc/systemd/system/runnel.service.d/proof.conf >/dev/null
+}
+set_pipeline "$tag-timer"
 sudo systemd-analyze verify /etc/systemd/system/runnel.service /etc/systemd/system/runnel.timer
 sudo systemctl daemon-reload
 trap 'sudo journalctl -b -u runnel.timer -u runnel.service --no-pager --output=cat >&2' EXIT
@@ -103,8 +113,7 @@ wait_for_run() {
     return 1
 }
 status() {
-    local id=$1 run=$2 expected=$3 conn=/etc/runnel/pipeline.yaml
-    if [[ $id == *-cancel ]]; then conn=/etc/runnel/cancel.yaml; fi
+    local id=$1 run=$2 expected=$3 conn=/etc/runnel/pipelines/$1/pipeline.yaml
     runnel status --pipeline "$conn" --run-id "$run" --json |
         python3 -c '
 import json, sys
@@ -120,7 +129,8 @@ sudo systemctl stop runnel.timer
 sudo systemctl show runnel.timer --property=LastTriggerUSec >&2
 status "$tag-timer" "$timer_run" succeeded
 sudo systemctl stop runnel.service
-sudo install -m 644 /etc/runnel/cancel.yaml /etc/runnel/pipeline.yaml
+set_pipeline "$tag-cancel"
+sudo systemctl daemon-reload
 sudo systemctl start --no-block runnel.service
 cancel_run=$(wait_for_run "$tag-cancel" started 30)
 # Allow the run claim to become visible before stopping the service.
@@ -152,7 +162,7 @@ vm_ssh() {
 }
 # shellcheck disable=SC2016 # HOME is expanded by the VM shell.
 wait_until 180 vm_ssh 'command -v python3 >/dev/null && umask 077 && mkdir -p "$HOME/runnel-proof"'
-gcp compute scp "$stage/"* "$vm:runnel-proof/" --zone "$GCP_ZONE" ${ssh_options[@]+"${ssh_options[@]}"}
+gcp compute scp --recurse "$stage/"* "$vm:runnel-proof/" --zone "$GCP_ZONE" ${ssh_options[@]+"${ssh_options[@]}"}
 vm_ssh "cd runnel-proof && bash verify.sh '$bucket' '$tag'" >"$out/status.jsonl" 2>"$out/journal.log"
 gcp storage cat "$(pointer_uri "$tag-timer" "$tag-timer")" >"$out/timer-pointer.json"
 jq -e '[.streams[].objects[].records] | add == 20' "$out/timer-pointer.json" >/dev/null

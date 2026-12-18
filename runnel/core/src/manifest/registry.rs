@@ -6,7 +6,7 @@ pub(crate) struct UnsupportedComponent;
 
 /// The fields a source's `spec` may carry. The graph reads `connection_specification`,
 /// `advanced_auth`, `config_normalization_rules` and `documentation_url`; the rest are metadata
-/// that older specs wrote and the graph drops: a changelog link, the camel-case URL, the legacy OAuth record and the old protocol flags.
+/// that older specs wrote and the graph drops: a changelog link, the camel-case URL, the OAuth record and the old protocol flags.
 pub(crate) const SPEC_FIELDS: &[&str] = &[
     "connection_specification",
     "documentation_url",
@@ -22,7 +22,7 @@ pub(crate) const SPEC_FIELDS: &[&str] = &[
 ];
 
 /// A key of the source or its spec that describes the connector and runs nothing: none of them
-/// is read (`changelog_url` and the legacy `authSpecification` are not even in the schema).
+/// is read (`changelog_url` and `authSpecification` are not even in the schema).
 pub(crate) fn inert_metadata(key: &str) -> bool {
     matches!(
         key,
@@ -271,7 +271,6 @@ pub(crate) fn component_fields(
         Some("OAuth2Auth") => Some(crate::execution::OAUTH_FIELDS),
         Some("JwtAuth") => Some(crate::execution::JWT_FIELDS),
         Some("SessionTokenAuth") => Some(crate::execution::SESSION_FIELDS),
-        Some("LegacySessionTokenAuth") => Some(crate::execution::LEGACY_FIELDS),
         Some("SelectiveAuth") => Some(crate::execution::SELECTIVE_FIELDS),
         Some("ApiKey") => Some(&["inject_into", "api_token"]),
         Some("Bearer") => Some(&[]),

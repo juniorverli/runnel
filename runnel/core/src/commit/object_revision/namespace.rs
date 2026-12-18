@@ -66,7 +66,7 @@ fn read_namespace(
 }
 
 /// Initialize only an absent pointer, or verify its existing namespace.
-/// Existing legacy/unbound or differently bound pointers are never migrated.
+/// An unbound or differently bound existing pointer is never migrated.
 /// An ambiguous CAS is reconciled only by positive namespace authority in a
 /// valid nonzero pointer. Initialization never claims a lease or resets a fence.
 pub fn ensure_object_namespace<S: CommitControlPort + ?Sized>(

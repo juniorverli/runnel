@@ -5,8 +5,8 @@
 //! carries the outcome of its file in the `_runnel_file_*` columns. A rerun with the files in place
 //! calls the file host no more, and a file the host no longer has is a status, not a failed run.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -251,7 +251,7 @@ fn rendered(output: &Output) -> String {
 }
 
 fn runnel_run(workspace: &Workspace, key: &str) -> Output {
-    let args = legacy_args::expand_in(
+    let args = document_args::expand_in(
         &[
             "run".to_owned(),
             "--json".to_owned(),

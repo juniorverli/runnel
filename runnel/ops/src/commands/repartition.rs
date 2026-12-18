@@ -132,12 +132,8 @@ struct PlanFile {
 #[cfg(feature = "gcs")]
 impl PlanFile {
     fn validate(&self) -> Result<(), &'static str> {
-        if !matches!((self.version, self.evidence.version), (1, 1) | (2, 2))
-            || (self.version == 1
-                && (self.limits.max_objects > 4096
-                    || self.limits.max_input_bytes > 4_294_967_296
-                    || self.limits.max_records > 10_000_000
-                    || self.limits.max_output_objects > 4096))
+        if self.version != 2
+            || self.evidence.version != 2
             || uuid::Uuid::parse_str(&self.run_id)
                 .ok()
                 .is_none_or(|v| v.to_string() != self.run_id)
@@ -423,12 +419,7 @@ fn bounded_view(
         || !source_reference_batches_fit(plan, limits.memory_bytes)
         || plan.source_object_count() > limits.max_objects as u64
         || plan.max_source_object_bytes() > limits.max_object_bytes as u64
-        || plan.max_source_object_bytes()
-            > (if plan.version == 2 {
-                limits.memory_bytes / 4 * 3
-            } else {
-                limits.memory_bytes
-            } / 4) as u64
+        || plan.max_source_object_bytes() > (limits.memory_bytes / 4 * 3 / 4) as u64
         || plan
             .source_byte_count()
             .is_none_or(|n| n > limits.max_input_bytes)
@@ -648,22 +639,13 @@ fn apply(args: ApplyArgs) -> Result<(), Exit> {
         .map_err(|_| fail(args.json, runnel_gcs::PIPELINE_NOT_FOUND))?;
     if deadline
         .call(|timeout| {
-            if file.version == 1 {
-                runnel_core::commit::repartition_completed(
-                    &mut store,
-                    &file.evidence,
-                    &file.run_id,
-                    timeout,
-                )
-            } else {
-                runnel_core::commit::repartition_completed_resumable(
-                    &mut store,
-                    &file.evidence,
-                    &file.run_id,
-                    &binding,
-                    timeout,
-                )
-            }
+            runnel_core::commit::repartition_completed_resumable(
+                &mut store,
+                &file.evidence,
+                &file.run_id,
+                &binding,
+                timeout,
+            )
             .map_err(|error| safe_repartition_error(&error))
         })
         .map_err(|code| fail(args.json, code))?
@@ -693,69 +675,36 @@ fn apply(args: ApplyArgs) -> Result<(), Exit> {
     inputs.selected_stream_names = vec![file.evidence.stream.clone()];
     let output_metrics = std::cell::Cell::new(None);
     let remaining = deadline.remaining().map_err(|code| fail(args.json, code))?;
-    let result = if file.version == 1 {
-        runnel_core::commit::run_repartition(
-            &mut store,
-            &file.evidence,
-            &file.run_id,
-            &attempt_id,
-            &owner,
-            &chrono::Utc::now,
-            &crate::cancellation::HistoryCancellation,
-            policy,
-            remaining,
-            inputs,
-            |control, evidence| {
-                let objects = rewrite(
-                    control,
-                    evidence,
-                    &loaded,
-                    mapping,
-                    output_store,
-                    &file.limits,
-                    &file.run_id,
-                    &attempt_id,
-                    started,
-                )?;
-                output_metrics.set(Some((
-                    objects.len(),
-                    objects.iter().map(|object| object.records).sum::<u64>(),
-                )));
-                Ok(objects)
-            },
-        )
-    } else {
-        runnel_core::commit::run_repartition_resumable(
-            &mut store,
-            &file.evidence,
-            &file.run_id,
-            &attempt_id,
-            &owner,
-            &chrono::Utc::now,
-            &crate::cancellation::HistoryCancellation,
-            policy,
-            remaining,
-            inputs,
-            &binding,
-            |control, evidence, handle, position| {
-                let (objects, records) = rewrite_resumable(
-                    control,
-                    evidence,
-                    handle,
-                    position,
-                    &loaded,
-                    mapping,
-                    output_store,
-                    &file.limits,
-                    &file.run_id,
-                    &attempt_id,
-                    started,
-                )?;
-                output_metrics.set(Some((objects, records)));
-                Ok(())
-            },
-        )
-    };
+    let result = runnel_core::commit::run_repartition_resumable(
+        &mut store,
+        &file.evidence,
+        &file.run_id,
+        &attempt_id,
+        &owner,
+        &chrono::Utc::now,
+        &crate::cancellation::HistoryCancellation,
+        policy,
+        remaining,
+        inputs,
+        &binding,
+        |control, evidence, handle, position| {
+            let (objects, records) = rewrite_resumable(
+                control,
+                evidence,
+                handle,
+                position,
+                &loaded,
+                mapping,
+                output_store,
+                &file.limits,
+                &file.run_id,
+                &attempt_id,
+                started,
+            )?;
+            output_metrics.set(Some((objects, records)));
+            Ok(())
+        },
+    );
     let result = result.map_err(|error| {
         if let Err(code) = deadline.remaining() {
             return fail(args.json, code);
@@ -776,108 +725,6 @@ fn apply(args: ApplyArgs) -> Result<(), Exit> {
         println!("Repartition published.");
     }
     Ok(())
-}
-
-#[cfg(feature = "gcs")]
-#[allow(clippy::too_many_arguments)]
-fn rewrite<S: runnel_core::commit::CommitControlPort, O: runnel_core::execution::ObjectPort>(
-    control: &mut runnel_core::execution::DestinationRunControl<'_, S>,
-    evidence: &runnel_core::commit::RepartitionPlan,
-    loaded: &runnel_core::ValidatedConfiguration,
-    mapping: runnel_formats::RepartitionMapping,
-    output_store: O,
-    limits: &Limits,
-    run_id: &str,
-    attempt_id: &str,
-    started: std::time::Instant,
-) -> Result<Vec<runnel_core::commit::ObjectRef>, runnel_core::commit::CommitError> {
-    use runnel_core::{commit::CommitError, execution::DeduplicationProgress};
-    let timeout = std::time::Duration::from_secs(limits.timeout_seconds);
-    let remaining = timeout
-        .checked_sub(started.elapsed())
-        .filter(|d| !d.is_zero())
-        .ok_or(CommitError::LeaseExpired)?;
-    let bounded = control.supervise_lease(chrono::Utc::now(), remaining)?;
-    validate_cursor(control, loaded, evidence, bounded)
-        .map_err(|_| CommitError::ConcurrentModification)?;
-    let index = select_stream(loaded, Some(&evidence.stream))
-        .map_err(|_| CommitError::InvalidPreparedOutput)?
-        .1
-        .source_index;
-    let mapper = loaded
-        .plan
-        .mapper_of(index)
-        .ok_or(CommitError::InvalidPreparedOutput)?;
-    let remaining = timeout
-        .checked_sub(started.elapsed())
-        .filter(|d| !d.is_zero())
-        .ok_or(CommitError::LeaseExpired)?;
-    let bounded = control.supervise_lease(chrono::Utc::now(), remaining)?;
-    runnel_core::commit::record_output_schema(
-        control,
-        &evidence.pipeline_id,
-        &evidence.target_identity,
-        mapper.identity_document(),
-        bounded,
-    )?;
-    let destination = loaded
-        .plan
-        .destination()
-        .ok_or(CommitError::InvalidPreparedOutput)?;
-    let shared = std::rc::Rc::new(std::cell::RefCell::new(control));
-    let mut progress = RewriteProgress {
-        control: shared.clone(),
-        started,
-        deadline: timeout,
-    };
-    let output = RewriteObjects {
-        control: shared.clone(),
-        started,
-        deadline: timeout,
-        store: output_store,
-    };
-    let batch = runnel_formats::BatchLimits::run_default();
-    let mut writer = runnel_formats::RepartitionWriter::new(
-        mapping,
-        output,
-        destination,
-        evidence.pipeline_id.clone(),
-        run_id.into(),
-        attempt_id.into(),
-        batch,
-        limits.memory_bytes,
-        index,
-        limits.max_output_objects,
-    )
-    .map_err(|_| CommitError::InvalidPreparedOutput)?;
-    let mut records = 0u64;
-    for reference in &evidence.source_objects {
-        progress.checkpoint().map_err(execution_to_commit)?;
-        let bounded = progress
-            .bound_write_timeout(timeout)
-            .map_err(execution_to_commit)?;
-        let bytes = shared
-            .borrow_mut()
-            .read_output(reference, limits.max_object_bytes, bounded)?;
-        let remaining = usize::try_from(limits.max_records.saturating_sub(records))
-            .map_err(|_| CommitError::InvalidPreparedOutput)?;
-        let count = writer
-            .rewrite_object(&bytes, remaining, &mut progress)
-            .map_err(execution_to_commit)?;
-        if u64::try_from(count).ok() != Some(reference.records) {
-            return Err(CommitError::InvalidPreparedOutput);
-        }
-        records = records
-            .checked_add(reference.records)
-            .ok_or(CommitError::InvalidPreparedOutput)?;
-    }
-    progress.checkpoint().map_err(execution_to_commit)?;
-    let output = writer.finish().map_err(execution_to_commit)?;
-    Ok(output
-        .objects
-        .into_iter()
-        .map(runnel_formats::StagedObject::object_ref)
-        .collect())
 }
 
 #[cfg(feature = "gcs")]

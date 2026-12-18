@@ -27,10 +27,9 @@ pub fn read_pipeline_limits(pipeline: Option<&Path>) -> execution::PipelineLimit
 
 /// The limits a stage of `tool` runs within, read before loading as [`read_pipeline_limits`] is.
 ///
-/// A Pipeline that holds the old single block gives its own `limits`. A Pipeline that holds a
-/// map of stages gives a Runnel Transform stage its `limits` key and a Runnel Enrich stage none: the raw
+/// A Runnel Transform stage gives its `limits` key and a Runnel Enrich stage none: the raw
 /// Pipeline's limits bound the extraction, never a stage (the run caps of a Runnel Enrich stage are in its
-/// block).
+/// block). A Pipeline that holds no such stage gives its own `limits`.
 pub fn read_stage_limits(
     pipeline: Option<&Path>,
     tool: crate::transform::Tool,
@@ -43,14 +42,14 @@ pub fn read_stage_limits(
         return execution::PipelineLimits::default();
     };
     match crate::transform::select(&document, tool, stage) {
-        Ok(entry) if entry.form == crate::transform::Form::Mapped => {
+        Ok(entry) => {
             let limits = entry
                 .value
                 .get("limits")
                 .filter(|_| tool == crate::transform::Tool::Transform);
             execution::PipelineLimits::from_pipeline(&serde_json::json!({"limits": limits}))
         }
-        _ => execution::PipelineLimits::from_pipeline(&document),
+        Err(_) => execution::PipelineLimits::from_pipeline(&document),
     }
 }
 

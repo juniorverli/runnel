@@ -680,7 +680,7 @@ mod tests {
             Err(SnapshotError::UnsupportedSchema)
         );
         let mut changed = mapper.identity_document().clone();
-        changed["record_layout"] = json!("legacy_raw");
+        changed["record_layout"] = json!("direct");
         assert_eq!(
             verified_base(&changed, &identity, DestinationFormat::Parquet),
             Err(SnapshotError::UnsupportedSchema)

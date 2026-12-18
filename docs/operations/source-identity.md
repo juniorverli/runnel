@@ -52,7 +52,7 @@ every selected stream of the pipeline.
 ## Changing `source_identity` and external read state
 
 - **Omitted**: leaving `source_identity` unset preserves the existing cursor
-  definition digest and legacy checkpoint behavior.
+  definition digest and checkpoint behavior.
 - **Added, changed, or removed**: if an incremental checkpoint already exists in
   the commit pointer, cursor preflight refuses the run before ordinary
   extraction with `RNL-STATE-IDENTITY-MISMATCH`. This is the one change of a stored cursor

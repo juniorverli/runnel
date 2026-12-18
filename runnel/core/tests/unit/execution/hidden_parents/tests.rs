@@ -117,7 +117,7 @@ fn distinct_hidden_parents_still_obey_the_limit() {
 }
 
 #[test]
-fn incremental_dependency_keeps_legacy_aliases_for_repeated_parents() {
+fn incremental_dependency_keeps_numbered_aliases_for_repeated_parents() {
     for flag in [json!(true), Value::Null, json!("unrecognized")] {
         let parent = stream("parent", "/unfiltered");
         let mut dependent = child("dependent", parent.clone());
@@ -162,7 +162,7 @@ fn hidden_aliases_avoid_occupied_descriptors_without_consuming_parent_numbers() 
 }
 
 #[test]
-fn alias_in_a_different_namespace_keeps_the_legacy_name() {
+fn alias_in_a_different_namespace_keeps_the_numbered_name() {
     let mut other = stream("parent__parent_1", "/other");
     other["namespace"] = json!("other");
     let mut dependent = child("dependent", stream("parent", "/unfiltered"));
@@ -195,7 +195,7 @@ fn over_bound_dependency_reuse_avoids_an_occupied_alias() {
 }
 
 #[test]
-fn dependency_expansion_at_the_bound_keeps_the_legacy_last_alias() {
+fn dependency_expansion_at_the_bound_keeps_the_numbered_last_alias() {
     let parent = stream("parent", "/unfiltered");
     let mut declarations = vec![stream("parent", "/selected")];
     declarations.extend((0..MAX_HIDDEN).map(|i| child(&format!("child_{i}"), parent.clone())));
@@ -245,7 +245,7 @@ fn over_bound_dependency_graph_reuses_equivalent_parents_but_not_distinct_ones()
 }
 
 #[test]
-fn nested_router_flag_also_keeps_legacy_aliases() {
+fn nested_router_flag_also_keeps_numbered_aliases() {
     let parent = stream("parent", "/unfiltered");
     let mut nested = child("middle", parent.clone());
     nested["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] = json!(true);

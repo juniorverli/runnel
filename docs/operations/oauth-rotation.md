@@ -56,9 +56,7 @@ If a guard release itself fails, subsequent invocations also fail closed with
 Identical effective dynamic authenticator declarations share one in-memory token cache
 across stream and window workers. Nested asynchronous requesters and state
 delegates use the same declaration registry, so an independently compiled branch
-cannot reuse another provider's token by colliding with its local index. For
-legacy session authentication, the effective identity includes the resolved
-login and validation endpoints, including the requester's base URL.
+cannot reuse another provider's token by colliding with its local index.
 Only one worker obtains or refreshes a given token at a time. Waiting peers
 continue checking cancellation, deadline and lease bounds, and a failed or
 panicked owner wakes them with a failure. A delayed rejection of an older token

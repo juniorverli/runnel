@@ -11,7 +11,7 @@ fn run_with_secrets(fixture: &Fixture, key: &str, secrets: Option<&std::path::Pa
     if let Some(path) = secrets {
         command.env("RUNNEL_LOCAL_SECRETS_FILE", path);
     }
-    let args = super::legacy_args::expand(&[
+    let args = super::document_args::expand(&[
         "run".to_owned(),
         "--source".to_owned(),
         fixture
@@ -81,7 +81,7 @@ fn local_cli_persists_output_reuses_run_and_inspects_control_without_cloud() {
         Command::new(env!("CARGO_BIN_EXE_runnel"))
             .args(["status", "--pipeline"])
             .arg(
-                super::legacy_args::last_documents()
+                super::document_args::last_documents()
                     .expect("the run composed a pipeline")
                     .1,
             )

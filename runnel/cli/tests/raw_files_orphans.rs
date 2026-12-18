@@ -7,8 +7,8 @@
 //! file, keeps the orphan until it is past the seven day floor and then removes only the orphan.
 //! Every committed row still resolves to its file afterwards.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
@@ -279,7 +279,7 @@ streams:
 }
 
 fn runnel_command(workspace: &Workspace, key: &str) -> Command {
-    let args = legacy_args::expand_in(
+    let args = document_args::expand_in(
         &[
             "run".to_owned(),
             "--json".to_owned(),

@@ -103,9 +103,6 @@ pub(super) fn load_registered_source(
     crate::execution::validate_pipeline_resources(&pipeline, &mut errors);
     crate::interval::validate_interval_seconds(&pipeline, &mut errors);
     crate::maintenance::validate_maintenance(&pipeline, &mut errors);
-    // A family source never reaches the manifest validation, so the block is checked here: only a
-    // runnel-view and files sources may carry one. Whether the binary runs the block is its own decision.
-    crate::transform::check_block(Some(&source_type), &pipeline, &mut errors);
     crate::quality::refuse_for_family(&pipeline, &mut errors);
     inspect_inline_secrets(&source, "source", "", &mut errors);
     inspect_inline_secrets(&pipeline, "pipeline", "", &mut errors);
