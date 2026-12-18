@@ -4,7 +4,11 @@ use super::Runner;
 use super::parent_rows::ParentRows;
 use super::partitions::{PartitionProduct, RouterStorage, RouterValues, parent_slice};
 use super::read_window::{Window, WindowRead};
+use super::window_partial::{
+    WindowCarry, WindowPartitions, slice_partition_key, window_progress_after,
+};
 use execution::cursor::{CursorKind, Partition, parse_cursor_datetime, partition_state_key};
+use execution::window_progress::{PrefixDigest, WindowProgress};
 use execution::{
     CancellationPort, Clock, ExecutionError, HttpPort, Mode, RecordSink, Result, Stream,
 };
@@ -361,14 +365,36 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let mut committed = None;
         let mut progressed = false;
         let mut retried_owed = false;
-        for interval in intervals {
+        // The partitions of a window an earlier run committed: only the window read from the same
+        // cursor up to the same end can skip them, so they are used once, by the first window.
+        let mut carried = self.committed_window_progress(index);
+        // The run stopped before the windows it holds closed, with what it read committed.
+        let mut stopped = false;
+        let total_windows = intervals.len();
+        for (position, interval) in intervals.into_iter().enumerate() {
+            // A run that used its soft share of the deadline, or that has no request, page or
+            // record left, opens no new window once one is committed.
+            if progressed && self.window_must_stop() {
+                if self.plan.soft_stop < 1.0 && self.soft_stop_reached() {
+                    self.report
+                        .soft_stops
+                        .insert(index, total_windows.saturating_sub(position));
+                }
+                stopped = true;
+                break;
+            }
             let result = (|| {
-                let (product, next_floor) = self.child_window_partitions(
+                let end = interval
+                    .get("end_time")
+                    .cloned()
+                    .ok_or(ExecutionError::Configuration)?;
+                let (product, next_floor, carry) = self.child_window_partitions(
                     &window,
                     child,
                     interval,
                     floor.as_ref(),
                     owed.as_ref(),
+                    carried.take().as_ref(),
                 )?;
                 let _derived = self
                     .usage
@@ -386,19 +412,22 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     resolved.extend(states.keys().cloned());
                 }
                 self.resolved_partition_keys.insert(index, resolved);
-                if self.read_partitions(
-                    child,
-                    index,
-                    &product,
-                    (false, false, false),
-                    None,
-                    &mut owed,
-                    &mut collected,
-                )? {
-                    return Err(ExecutionError::Response);
+                // A run that must stop between two partitions commits the ones it read in full.
+                if let WindowPartitions::Stopped { done } =
+                    self.read_window_partitions(child, index, &product, &mut owed, &mut collected)?
+                {
+                    let progress =
+                        window_progress_after(&carry, (floor.as_ref(), &end), &product, done)?;
+                    self.checkpoint_partial_window(index, child, &parent_key, &progress)?;
+                    self.sink.window_committed_partially(
+                        index,
+                        progress.count,
+                        product.len().saturating_sub(done),
+                    );
+                    return Ok(true);
                 }
                 let Some(next_floor) = next_floor else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 progressed |= floor.as_ref() != Some(&next_floor);
                 floor = Some(next_floor.clone());
@@ -431,10 +460,14 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                             Some(self.child_checkpoint_snapshot(index, candidate, owed.as_ref()));
                     }
                 }
-                Ok(())
+                Ok(false)
             })();
             match result {
-                Ok(()) => {}
+                Ok(false) => {}
+                Ok(true) => {
+                    stopped = true;
+                    break;
+                }
                 Err(error) if is_backfill_limit(&error) && committed.is_some() => {
                     let (candidate, report, cleanups) =
                         committed.ok_or(ExecutionError::Configuration)?;
@@ -445,14 +478,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 Err(error) => return Err(error),
             }
         }
-        if more_windows {
-            if !progressed {
+        if stopped || more_windows {
+            if !stopped && !progressed {
                 return Err(ExecutionError::CheckpointNoProgress);
             }
             self.report.windows_remaining = true;
             self.sink.windows_remaining(index);
         }
-        if !retried_owed {
+        // A run that stopped has no request to spend on the owed partitions' retry pass.
+        if !stopped && !retried_owed {
             self.read_due_partitions(child, index, owed.as_mut(), &mut collected)?;
         }
         if owed.is_some() {
@@ -477,6 +511,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .cloned()
             .unwrap_or_default();
         states.insert(parent_key.to_owned(), floor);
+        // The window is closed: whatever progress an earlier run kept of it is done with.
+        states.remove(&self.window_state_key_of(index));
         self.cursor_candidates.insert(index, Value::Object(states));
         // Bound the partition state with both reserved entries protected.
         let stored = owed
@@ -539,7 +575,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         interval: Map<String, Value>,
         floor: Option<&Value>,
         owed: Option<&crate::partition_retry::OwedLedger>,
-    ) -> Result<(PartitionProduct, Option<Value>)> {
+        progress: Option<&WindowProgress>,
+    ) -> Result<(PartitionProduct, Option<Value>, WindowCarry)> {
         let cursor = window
             .stream
             .cursor
@@ -595,6 +632,25 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 values.push(slice);
             }
         }
+        // An earlier run committed the first partitions of this window: skip them when this is the
+        // same window and its first partitions are the ones that run committed. Anything else
+        // (a parent row that came or went) reads the window in full again.
+        let mut carry = WindowCarry::default();
+        if let Some(progress) = progress.filter(|progress| progress.is_of(floor, &end))
+            && progress.count <= values.len()
+        {
+            let mut digest = PrefixDigest::default();
+            for slice in &values[..progress.count] {
+                digest.push(&slice_partition_key(field, slice)?);
+            }
+            if digest.finish() == progress.digest {
+                values.drain(..progress.count);
+                carry = WindowCarry {
+                    count: progress.count,
+                    digest,
+                };
+            }
+        }
         if window.stream.requests_interval_end() && greatest.is_none_or(|best| best < upper) {
             checkpoint = Some(end);
         }
@@ -604,6 +660,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 values: RouterStorage::Materialized(values),
             }]),
             checkpoint,
+            carry,
         ))
     }
 }

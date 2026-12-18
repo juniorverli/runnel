@@ -471,6 +471,34 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         (self.emit)(event);
     }
 
+    fn window_committed_partially(
+        &mut self,
+        stream_index: usize,
+        committed: usize,
+        remaining: usize,
+    ) {
+        self.inner
+            .window_committed_partially(stream_index, committed, remaining);
+        #[cfg(feature = "otel")]
+        runnel_core::telemetry::child_window_partial(&self.pipeline_id);
+        let mut event = serde_json::json!({
+            "severity": "WARNING",
+            "message": "runnel_child_window_partial",
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stream_index": stream_index,
+            "stream_sha256": self.stream_sha256.get(&stream_index),
+            "elapsed_seconds": self.started.elapsed().as_secs(),
+            "partitions_committed": committed,
+            "partitions_remaining": remaining,
+            "windows_remaining": true,
+        });
+        if let Some((stream, _, _)) = self.stream_context.get(&stream_index) {
+            event["stream"] = serde_json::json!(stream);
+        }
+        (self.emit)(event);
+    }
+
     fn source_schema_observations(
         &mut self,
         observations: &std::collections::BTreeMap<

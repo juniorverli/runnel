@@ -7,7 +7,7 @@ use runnel_runtime::log::HTTP_ERROR_FIELDS;
 
 /// The structured events a `run` child writes that the service forwards to its own log. Every other
 /// event of the child is dropped, so a child's free text never reaches the service log.
-pub(super) const FORWARDED_EVENTS: [&str; 40] = [
+pub(super) const FORWARDED_EVENTS: [&str; 41] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_serve_backoff_skipped",
@@ -22,6 +22,7 @@ pub(super) const FORWARDED_EVENTS: [&str; 40] = [
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
     "runnel_run_soft_stop",
+    "runnel_child_window_partial",
     "runnel_iceberg_full_listing",
     "runnel_iceberg_publication_pending",
     "runnel_events_publication",
@@ -224,6 +225,8 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
                     | "max_attempts"
                     | "worker_errors"
                     | "windows_left"
+                    | "partitions_committed"
+                    | "partitions_remaining"
                     | "field"
                     | "record_ordinal"
                     | "examined"
@@ -381,6 +384,8 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
         "max_attempts",
         "worker_errors",
         "windows_left",
+        "partitions_committed",
+        "partitions_remaining",
         "record_ordinal",
         "examined",
         "matching",

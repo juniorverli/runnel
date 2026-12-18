@@ -30,6 +30,7 @@ pub struct FeatureMetrics {
     partition_states_evicted: Counter<u64>,
     cursor_beyond_ceiling: Counter<u64>,
     soft_stops: Counter<u64>,
+    child_window_partials: Counter<u64>,
     responses_ignored: Counter<u64>,
     secret_fetches: Counter<u64>,
     destination_retries: Counter<u64>,
@@ -129,6 +130,13 @@ impl FeatureMetrics {
                 .with_unit("{stream}")
                 .with_description(
                     "Streams that stopped opening request windows at the run's soft stop and left the rest for the next run",
+                )
+                .build(),
+            child_window_partials: meter
+                .u64_counter("runnel.child.window.partial")
+                .with_unit("{window}")
+                .with_description(
+                    "Parent windows a child stream committed only in part, because the run stopped before the window closed",
                 )
                 .build(),
             responses_ignored: meter
@@ -518,6 +526,17 @@ pub fn responses_ignored(pipeline_id: &str, status_class: &str, first_page: bool
 pub fn soft_stop(pipeline_id: &str) {
     observe(|m, _| {
         m.soft_stops
+            .add(1, &[KeyValue::new("pipeline_id", pipeline_id.to_owned())]);
+    });
+}
+
+/// Count one parent window a child stream committed only in part: the run stopped before the
+/// window closed (its soft stop, its deadline, a `max_*` limit) and committed the partitions it
+/// had read in full. `pipeline_id` is the pipeline's own identifier; no stream name, window bound
+/// or partition key is a label.
+pub fn child_window_partial(pipeline_id: &str) {
+    observe(|m, _| {
+        m.child_window_partials
             .add(1, &[KeyValue::new("pipeline_id", pipeline_id.to_owned())]);
     });
 }

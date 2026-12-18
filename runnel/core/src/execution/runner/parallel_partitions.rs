@@ -55,10 +55,11 @@ impl ExecutionPlan {
     /// How many partitions of stream `index` the run may read at once, as far as the plan can say:
     /// the stream's `partitions.concurrency` when everything the stream does can be read by
     /// workers and taken in order, else 1. A stream whose partitions are retried (`partition_retry`),
-    /// whose cursor is one value for every partition, stepped, a feed or a token, that lands
-    /// files, runs async jobs, streams, resolves its schema or its properties at run time, or
-    /// logs in with a session reads its partitions one after the other, as does a run with a
-    /// rotating key.
+    /// whose cursor is one value for every partition, a feed or a token, that runs async jobs,
+    /// streams, resolves its schema or its properties at run time, or logs in with a session
+    /// reads its partitions one after the other, as does a run with a rotating key. A stepped
+    /// cursor and landed files do not make a stream serial: each worker reads the step windows of
+    /// its partition one after the other and lands the files of its own pages.
     pub(in crate::execution) fn partition_pool(
         &self,
         index: usize,
@@ -79,13 +80,11 @@ impl ExecutionPlan {
             || stream.cursor.as_ref().is_some_and(|cursor| {
                 !stream.partitioned_state()
                     || cursor.kind == CursorKind::SyncToken
-                    || cursor.step.is_some()
                     || cursor.data_feed
                     || cursor.client_side
             })
             || self.date_partitioning_of(index).is_some()
             || self.partition_retry.contains_key(&index)
-            || self.file_landing.contains_any(&[index])
             || !self.rotating_keys.is_empty();
         if serial {
             1
@@ -124,16 +123,23 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .min(self.window_workers.len())
     }
 
-    /// Read every partition of the product, `pool` at a time, taking each batch in partition order.
+    /// Read the partitions of the product, `pool` at a time, taking each batch in partition order,
+    /// and return how many were read. All of them, unless `stoppable` and the run must stop
+    /// ([`Self::window_must_stop`]) once a batch is taken: then the partitions read are the first
+    /// ones, in full, and the rest are left.
     pub(super) fn read_partitions_in_parallel(
         &mut self,
         stream: &execution::Stream,
         index: usize,
         product: &super::partitions::PartitionProduct,
         pool: usize,
-    ) -> Result<()> {
+        stoppable: bool,
+    ) -> Result<usize> {
         let mut next = 0;
         while next < product.len() {
+            if stoppable && next > 0 && self.window_must_stop() {
+                return Ok(next);
+            }
             let end = product.len().min(next.saturating_add(pool));
             let tasks = (next..end)
                 .zip(self.window_workers.iter().cloned())
@@ -143,7 +149,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             self.read_partition_batch(stream, index, tasks)?;
             next = end;
         }
-        Ok(())
+        Ok(product.len())
     }
 
     fn read_partition_batch(
@@ -219,12 +225,19 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             repair_source_count: None,
         };
         let memory = Arc::clone(self.usage.memory());
+        // A stream that lands files has each worker land those of its own pages.
+        let file_sinks = if matches!(mode, Mode::Extract) && plan.file_landing.of(index).is_some() {
+            self.sink.file_sinks()
+        } else {
+            None
+        };
         let mut replayed_records = 0;
         let result = buffer::ordered(
             tasks,
             &memory,
             self.plan.resources.head_reserve(),
             |(position, partition, ports), pool_cancelled, pages| {
+                pages.lend_file_sinks(file_sinks.clone());
                 let mut ports = ports
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -407,6 +420,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         states.insert(key.clone(), best);
         let parent_key = self.incremental_parent_key(stream);
         let owed_key = self.owed_state_key_of(index);
+        let window_key = self.window_state_key_of(index);
         let (fitted, evictions) = execution::cursor::fit_partition_states_keeping(
             states,
             self.resolved_partition_keys.get(&index),
@@ -414,6 +428,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 Some(key.as_str()),
                 parent_key.as_deref(),
                 Some(owed_key.as_str()),
+                Some(window_key.as_str()),
             ],
             cursor,
         )
@@ -439,5 +454,8 @@ impl ExecutionReport {
         self.schemas_validated += worker.schemas_validated;
         self.merge_schema_observations(worker);
         self.merge_nulled_values(&worker.nulled_values);
+        for (index, files) in &worker.files {
+            self.files.entry(*index).or_default().merge(files);
+        }
     }
 }

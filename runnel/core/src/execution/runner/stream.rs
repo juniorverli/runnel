@@ -912,10 +912,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             states.insert(parent_key.clone(), value);
             if let Some(cursor) = stream.cursor.as_ref() {
                 let owed_key = self.owed_state_key_of(index);
+                let window_key = self.window_state_key_of(index);
                 let (fitted, evictions) = execution::cursor::fit_partition_states_keeping(
                     states,
                     self.resolved_partition_keys.get(&index),
-                    &[Some(parent_key.as_str()), Some(owed_key.as_str())],
+                    &[
+                        Some(parent_key.as_str()),
+                        Some(owed_key.as_str()),
+                        Some(window_key.as_str()),
+                    ],
                     cursor,
                 )
                 .map_err(|error| error.into_execution_error(&mut *self.sink, index))?;
@@ -970,7 +975,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         // A stream that asks for a pool reads its partitions in batches, taken in partition order.
         let pool = self.partition_pool_size(stream, index, reads, owed.is_some());
         if pool > 1 && product.len() > 1 {
-            self.read_partitions_in_parallel(stream, index, product, pool)?;
+            self.read_partitions_in_parallel(stream, index, product, pool, false)?;
             return Ok(false);
         }
         let delay = owed

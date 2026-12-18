@@ -72,6 +72,8 @@ mod start_offset;
 mod streamed_pages;
 #[path = "tests/sync_token.rs"]
 mod sync_token;
+#[path = "tests/window_partitions.rs"]
+mod window_partitions;
 use super::compile::compile;
 use super::cursor::duration;
 use super::*;

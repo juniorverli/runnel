@@ -144,6 +144,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 self.map_judged_records(index, records, originals)
             } else {
                 drop(originals);
+                let mut records = records;
+                // A partition worker lands the files of its own pages, so they exist before the
+                // run takes the page; their columns ride in the records to the mapping.
+                if !parent {
+                    self.land_files_in_worker(index, &mut records)?;
+                }
                 Ok(records)
             }
         })();

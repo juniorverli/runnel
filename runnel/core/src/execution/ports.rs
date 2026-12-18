@@ -535,6 +535,19 @@ pub trait RecordSink {
     /// the default.
     fn soft_stopped(&mut self, _stream_index: usize, _windows_left: usize) {}
 
+    /// A child stream stopped before the parent window it was reading closed (its soft stop, its
+    /// deadline, a `max_*` limit) and committed the partitions of the window it had read in full:
+    /// `committed` partitions of the window are done, this run's and earlier runs', and
+    /// `remaining` are left for the next run, which reads only those. Called when the partial
+    /// checkpoint is published. A sink that does not report keeps the default.
+    fn window_committed_partially(
+        &mut self,
+        _stream_index: usize,
+        _committed: usize,
+        _remaining: usize,
+    ) {
+    }
+
     /// Cumulative observations for this extraction. Replaces the previous snapshot;
     /// called before checkpoints and once after successful extraction.
     fn source_schema_observations(

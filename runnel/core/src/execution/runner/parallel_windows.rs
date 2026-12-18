@@ -451,6 +451,7 @@ pub(super) fn window_report_snapshot(report: &ExecutionReport) -> ExecutionRepor
         source_schema_observations: report.source_schema_observations.clone(),
         nulled_values: report.nulled_values.clone(),
         coerced_values: report.coerced_values.clone(),
+        files: report.files.clone(),
         partition_states_evicted: report.partition_states_evicted,
         partition_states_evicted_by_stream: report.partition_states_evicted_by_stream.clone(),
         partition_evictions_by_stream: report.partition_evictions_by_stream.clone(),

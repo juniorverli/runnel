@@ -30,6 +30,7 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_transform_serve_rejected",
         "runnel_transform_serve_receive_failed",
         "runnel_stream_definition_changed",
+        "runnel_child_window_partial",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -898,6 +899,36 @@ fn the_soft_stop_event_is_forwarded_with_its_count_and_drops_anything_else() {
     }))
     .unwrap();
     assert!(text.get("windows_left").is_none(), "{text}");
+}
+
+#[test]
+fn the_partial_window_event_is_forwarded_with_its_counts_and_drops_anything_else() {
+    let event = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_child_window_partial",
+        "run_id": "r1",
+        "pipeline_id": "orders",
+        "stream": "orders",
+        "stream_index": 0,
+        "elapsed_seconds": 481,
+        "partitions_committed": 120,
+        "partitions_remaining": 30,
+        "windows_remaining": true,
+        "cursor": "canary-cursor"
+    }))
+    .unwrap();
+    assert_eq!(event["pipeline_id"], "orders");
+    assert_eq!(event["partitions_committed"], 120);
+    assert_eq!(event["partitions_remaining"], 30);
+    assert_eq!(event["windows_remaining"], true);
+    assert!(event.get("cursor").is_none());
+    let text = forwarded(&json!({
+        "message": "runnel_child_window_partial",
+        "run_id": "r1",
+        "partitions_remaining": "canary-text"
+    }))
+    .unwrap();
+    assert!(text.get("partitions_remaining").is_none(), "{text}");
 }
 
 #[test]

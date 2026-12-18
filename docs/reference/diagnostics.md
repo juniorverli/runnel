@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-874 codes in 105 families.
+875 codes in 105 families.
 
 ## adapter
 
@@ -570,6 +570,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-FILES-FORMAT-UNSUPPORTED` | A files source names an unsupported format, or none. | Set format to parquet, csv, json, jsonl, avro, orc, or xlsx. |
 | `RNL-FILES-LIMITS-REQUIRED` | A selected stream whose manifest stream has a file_uploader has no files block in the pipeline, so its allowed origins and size caps are not explicit. | Add a files block with allowed_origins and the size caps to the stream selection, or deselect the stream. |
 | `RNL-FILES-LIST-LIMIT` | A record's list of files is longer than max_files_per_run, so the run stops before it downloads any file of that page. The list is never shortened. | Raise max_files_per_run to hold the longest list, or point list_path at the field that holds the files. |
+| `RNL-FILES-POOL-MEMORY` | A stream reads partitions at once and lands files, and the memory the run may hold is smaller than the downloads of every worker together (partitions.concurrency x files.concurrency x (upload_chunk_bytes plus the read buffers)), so the run is refused before its first request. | Lower partitions.concurrency or files.concurrency, lower files.upload_chunk_bytes, or raise the run's memory limit. |
 | `RNL-FILES-OBJECT-TOO-LARGE` | An object under a files stream's prefix is over the bytes, rows or memory one object may take, so the run stopped before it committed. | Raise limits.max_total_bytes or limits.max_records (at most 64 MiB and 1,000,000 rows per object), or have the writer write smaller objects. |
 | `RNL-FILES-OBJECT-UNREADABLE` | An object under a files stream's prefix is not a Parquet file the reader decodes, so the run stopped before it committed. | Remove or fix the named object, or give it a name that is not read: a last segment starting with _ or ., or another extension than .parquet. |
 | `RNL-FILES-PATH-CREDENTIALS` | A files stream path carries user information, a query or a fragment, where a credential or signature could be. | Write the path as <scheme>://<bucket>/<prefix>/ only; the store's own credentials are used. |
