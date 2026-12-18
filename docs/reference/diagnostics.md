@@ -219,7 +219,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-COMMIT-LEASE-ALREADY-HELD` | Another run holds the pipeline's lease. | Wait for that run to end, or for its lease to expire. |
 | `RNL-COMMIT-LEASE-EXPIRED` | The run's lease expired before its commit, so the commit is refused. | Run again; the next run starts from the committed state. |
 | `RNL-COMMIT-OUTCOME-UNKNOWN` | A conditional commit pointer write may have landed, but its result could not be verified. | Verify the run with `runnel status` before retrying. |
-| `RNL-COMMIT-POINTER-TOO-LARGE` | The commit pointer would exceed its size limit. |  |
+| `RNL-COMMIT-POINTER-TOO-LARGE` | The commit pointer would exceed its size limit. | When it fails at the preflight step, before any request, standard error names the bytes the pointer holds and the selected streams with the largest cursor states: select fewer incremental streams in this pipeline, or split them across pipelines. |
 | `RNL-COMMIT-PROVIDER-RECONCILIATION-REQUIRED` | The destination holds the effect of an earlier run that control state does not record yet; it must be reconciled first. |  |
 | `RNL-COMMIT-RENEWAL-TOO-EARLY` | A lease renewal was requested before its renewal interval had passed. |  |
 | `RNL-COMMIT-RUN-ALREADY-TERMINAL` | The run already has a terminal outcome, which a later write cannot change. |  |

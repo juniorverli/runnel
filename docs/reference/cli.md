@@ -15,9 +15,11 @@ pipeline), it probes the executable with `--version --json`: its product must be
 | 0 | Command succeeded. |
 | 1 | A non-run operation was unsuccessful or returned a negative result, such as an operator lookup that found nothing or a failed `runnel-transform develop` command. |
 | 2 | Invalid configuration or a command refused before it could start. |
-| 3 | A run or run-like operation started and failed. |
+| 3 | A run or run-like operation started and failed. It also covers a run whose outcome is unknown (`commit_outcome_unknown`): the exit code does not tell the two apart, so read `status` in the `--json` result. A failed run needs a new idempotency key; an unknown outcome needs the same key again, after `runnel status` shows what the commit did. |
 | 4 | A run was cancelled. |
 | 64 | The argument parser rejected the command line. |
+| 75 | A run was refused because another run holds the pipeline (`pipeline_active`): nothing started, so retry later with the same idempotency key. |
+| 101 | An uncaught panic on the main thread. It writes `runnel_panic` on standard error and stores no outcome; the run's lease expires and a later run recovers it. |
 
 ## Commands by noun
 

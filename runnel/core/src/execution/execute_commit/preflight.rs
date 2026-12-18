@@ -130,6 +130,16 @@ impl ExecutionPlan {
         if self.destination_write_modes.len() != self.selected.len() {
             return Err(crate::commit::CommitError::InvalidPreparedOutput);
         }
+        // The pointer must have room for the cursor states this run commits, so a run that
+        // cannot fit fails here and not after it has read everything.
+        let incremental: Vec<&str> = self
+            .selected_modes
+            .iter()
+            .zip(&self.selected_stream_keys)
+            .filter(|(mode, _)| matches!(**mode, SyncMode::Incremental))
+            .map(|(_, key)| key.as_str())
+            .collect();
+        crate::commit::preflight_pointer_capacity(store, pipeline_id, &incremental, timeout)?;
         let mut recorded = std::collections::BTreeSet::new();
         let mut result = Vec::with_capacity(self.selected.len());
         for (position, index) in self.selected.iter().copied().enumerate() {
