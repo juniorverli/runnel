@@ -317,7 +317,7 @@ fn cursor_source(format: &str) -> Value {
         "name": "items",
         "primary_key": "id",
         "incremental_sync": {
-            "type": "DatetimeBasedCursor", "cursor_field": "updated_at", "datetime_format": format
+            "type": "DatetimeCursor", "cursor_field": "updated_at", "datetime_format": format
         },
         "schema_loader": {"schema": {"type": "object", "properties": {
             "id": {"type": "integer"},

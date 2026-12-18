@@ -7,7 +7,7 @@ fn ceiling_documents(beyond: Option<&str>) -> (Value, Value) {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let mut cursor = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });

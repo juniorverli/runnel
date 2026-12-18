@@ -68,7 +68,7 @@ fn soft_stop_plan(limits: Option<Value>) -> ExecutionPlan {
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01",
         "end_datetime":"2026-09-06",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},

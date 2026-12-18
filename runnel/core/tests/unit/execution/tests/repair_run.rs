@@ -43,7 +43,7 @@ fn plan() -> ExecutionPlan {
 fn plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P2D","start_datetime":"2026-09-01",
         "end_datetime":"2026-09-10",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
@@ -827,13 +827,13 @@ fn a_window_the_source_splits_after_a_delivered_page_fails_and_commits_nothing()
     // The live read refuses this on every path (the halves would deliver the first page twice); a repair
     // reads its windows through the same code, so it refuses it too, and its remedy is a shorter --step.
     let mut plan = plan_with(|source| {
-        source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-        source["streams"][0]["retriever"]["request_window_splitting"] =
+        source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+        source["streams"][0]["reader"]["request_window_splitting"] =
             json!({"type":"RequestWindowSplitting"});
-        source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-            "type":"DefaultErrorHandler",
+        source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+            "type":"ErrorRules",
             "max_retries":0,
-            "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
+            "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
         });
     });
     let staged = Staged::default();
@@ -981,7 +981,7 @@ fn parquet_plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
 fn parquet_plan_over(mutate: impl FnOnce(&mut Value), schema: Value) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P2D","start_datetime":"2026-09-01",
         "end_datetime":"2026-09-10",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},

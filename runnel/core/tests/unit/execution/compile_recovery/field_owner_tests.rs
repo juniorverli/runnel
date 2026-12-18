@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 /// the component the migrated call now passes to `fields_of`.
 const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
     (
-        "DeclarativeSource",
+        "ManifestSource",
         &[
             "version",
             "check",
@@ -23,12 +23,12 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "DeclarativeStream",
+        "ManifestStream",
         &[
             "type",
             "name",
             "namespace",
-            "retriever",
+            "reader",
             "schema_loader",
             "incremental_sync",
             "primary_key",
@@ -38,9 +38,9 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "SimpleRetriever",
+        "PageReader",
         &[
-            "requester",
+            "request",
             "record_selector",
             "paginator",
             "partition_router",
@@ -55,7 +55,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
     // compile.rs: the request body wrapper; the four body types share this list.
     ("RequestBodyJsonObject", &["type", "value"]),
     (
-        "RecordSelector",
+        "RecordSelect",
         &[
             "extractor",
             "record_filter",
@@ -63,10 +63,10 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "schema_normalization",
         ],
     ),
-    ("RecordFilter", &["condition", "$parameters"]),
-    ("InlineSchemaLoader", &["schema"]),
+    ("RecordFilter", &["condition", "$params"]),
+    ("InlineSchema", &["schema"]),
     (
-        "CheckDynamicStream",
+        "DynamicStreamCheck",
         &[
             "type",
             "stream_count",
@@ -74,10 +74,10 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "config_overrides",
         ],
     ),
-    ("ResponseToFileExtractor", &["preserve_na_values"]),
-    ("DpathExtractor", &["field_path", "record_expander"]),
+    ("FileRecords", &["preserve_na_values"]),
+    ("PathExtractor", &["field_path", "record_expander"]),
     (
-        "CombinedExtractor",
+        "CombinedRecords",
         &["extractors", "mode", "skip_empty_records"],
     ),
     (
@@ -89,10 +89,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "property_selector",
         ],
     ),
-    (
-        "PropertiesFromEndpoint",
-        &["property_field_path", "retriever"],
-    ),
+    ("PropertiesFromEndpoint", &["property_field_path", "reader"]),
     (
         "PropertyChunking",
         &[
@@ -122,19 +119,19 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         &["type", "failure_message", "min_split_window"],
     ),
     (
-        "ListPartitionRouter",
+        "ListPartitions",
         &["values", "cursor_field", "request_option"],
     ),
     (
-        "GroupingPartitionRouter",
+        "GroupedPartitions",
         &["group_size", "underlying_partition_router", "deduplicate"],
     ),
     (
-        "ListPartitionRouter",
+        "ListPartitions",
         &["values", "cursor_field", "request_option"],
     ),
-    ("SubstreamPartitionRouter", &["parent_stream_configs"]),
-    ("SubstreamPartitionRouter", &["parent_stream_configs"]),
+    ("ParentPartitions", &["parent_stream_configs"]),
+    ("ParentPartitions", &["parent_stream_configs"]),
     (
         "ParentStreamConfig",
         &[
@@ -158,7 +155,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "DatetimeBasedCursor",
+        "DatetimeCursor",
         &[
             "cursor_field",
             "incremental_cursor",
@@ -209,14 +206,14 @@ fn migrated_literals_equal_the_registry() {
             .unwrap()
             .unwrap_or_else(|| panic!("{component} is not in the registry"));
         assert_eq!(
-            without(literal, &["type", "$parameters"]),
-            without(registered, &["$parameters"]),
+            without(literal, &["type", "$params"]),
+            without(registered, &["$params"]),
             "{component}"
         );
         assert_eq!(
-            literal.contains(&"$parameters"),
-            registered.contains(&"$parameters"),
-            "{component}: $parameters"
+            literal.contains(&"$params"),
+            registered.contains(&"$params"),
+            "{component}: $params"
         );
     }
 }

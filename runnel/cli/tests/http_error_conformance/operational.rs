@@ -2,7 +2,7 @@
 use super::*;
 
 fn paginated_read(fixture: &Fixture, kind: &str, header: &str, collision: bool) -> Output {
-    let mut pagination = if kind == "PageIncrement" {
+    let mut pagination = if kind == "PageNumberPaging" {
         json!({"type": "page_number", "page_param": header, "start_page": 1})
     } else {
         json!({"type": "offset", "offset_param": header})
@@ -60,8 +60,8 @@ fn postman_operational_header_pagination_https_cli() {
         .unwrap();
     let mut evidence = Vec::new();
     for (scenario, kind, header) in [
-        ("page-header", "PageIncrement", "X-Page"),
-        ("offset-header", "OffsetIncrement", "X-Offset"),
+        ("page-header", "PageNumberPaging", "X-Page"),
+        ("offset-header", "OffsetPaging", "X-Offset"),
     ] {
         let fixture = Fixture::postman(address, scenario);
         let output = paginated_read(&fixture, kind, header, false);

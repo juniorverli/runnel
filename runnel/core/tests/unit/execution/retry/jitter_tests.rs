@@ -7,18 +7,18 @@ use serde_json::Map;
 fn pinned_jitter_is_additive_for_constant_and_exponential_waits() {
     for (strategy, base, constant) in [
         (
-            json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0.25,"jitter_range_in_seconds":1.5}),
+            json!({"type":"ConstantBackoff","backoff_time_in_seconds":0.25,"jitter_range_in_seconds":1.5}),
             0.25,
             true,
         ),
         (
-            json!({"type":"ExponentialBackoffStrategy","factor":2,"jitter_range_in_seconds":1.5}),
+            json!({"type":"ExponentialBackoff","factor":2,"jitter_range_in_seconds":1.5}),
             8.0,
             false,
         ),
     ] {
         let rule = rules(
-            &json!({"type":"DefaultErrorHandler","backoff_strategies":[strategy]}),
+            &json!({"type":"ErrorRules","backoff_strategies":[strategy]}),
             &Map::new(),
             &|_| false,
         )
@@ -55,11 +55,11 @@ fn no_jitter_and_header_delays_do_not_consume_randomness() {
         body: Vec::new(),
     };
     for strategy in [
-        json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":9,"jitter_range_in_seconds":0}),
-        json!({"type":"WaitTimeFromHeader","header":"Retry-After"}),
+        json!({"type":"ConstantBackoff","backoff_time_in_seconds":9,"jitter_range_in_seconds":0}),
+        json!({"type":"WaitFromHeader","header":"Retry-After"}),
     ] {
         let rule = rules(
-            &json!({"type":"DefaultErrorHandler","backoff_strategies":[strategy]}),
+            &json!({"type":"ErrorRules","backoff_strategies":[strategy]}),
             &Map::new(),
             &|_| false,
         )
@@ -82,8 +82,8 @@ fn no_jitter_and_header_delays_do_not_consume_randomness() {
 #[test]
 fn jitter_waits_obey_delay_and_deadline_bounds_before_an_extra_request() {
     for strategy in [
-        json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3,"jitter_range_in_seconds":1}),
-        json!({"type":"ExponentialBackoffStrategy","factor":2,"jitter_range_in_seconds":1}),
+        json!({"type":"ConstantBackoff","backoff_time_in_seconds":3,"jitter_range_in_seconds":1}),
+        json!({"type":"ExponentialBackoff","factor":2,"jitter_range_in_seconds":1}),
     ] {
         let (source, pipeline) = documents(json!([strategy]));
         for limits in [

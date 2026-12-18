@@ -2,12 +2,12 @@ use super::*;
 
 #[test]
 fn page_and_offset_header_tokens_fetch_two_complete_pages() {
-    for (kind, first) in [("PageIncrement", "1"), ("OffsetIncrement", "0")] {
+    for (kind, first) in [("PageNumberPaging", "1"), ("OffsetPaging", "0")] {
         let (mut source, pipeline) = documents();
         let mut pagination = paginator(kind);
         pagination["page_token_option"] =
             json!({"type":"RequestOption","inject_into":"header","field_name":"X-Page"});
-        source["streams"][0]["retriever"]["paginator"] = pagination;
+        source["streams"][0]["reader"]["paginator"] = pagination;
         let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![
             (200, json!({"items":[{"id":1},{"id":2}]})),
@@ -35,26 +35,26 @@ fn page_and_offset_header_tokens_fetch_two_complete_pages() {
 
 #[test]
 fn increment_header_tokens_refuse_case_insensitive_collisions_before_http() {
-    for kind in ["PageIncrement", "OffsetIncrement"] {
+    for kind in ["PageNumberPaging", "OffsetPaging"] {
         for other in ["static", "auth", "size"] {
             let (mut source, mut pipeline) = documents();
             let mut pagination = paginator(kind);
             pagination["page_token_option"] =
                 json!({"type":"RequestOption","inject_into":"header","field_name":"X-Page"});
-            let requester = &mut source["streams"][0]["retriever"]["requester"];
+            let requester = &mut source["streams"][0]["reader"]["request"];
             match other {
                 "static" => requester["request_headers"] = json!({"x-PAGE":"value"}),
                 "auth" => {
                     pipeline["secrets"] =
                         json!({"api_key":"projects/test/secrets/key/versions/latest"});
-                    requester["authenticator"] = json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['api_key'] }}","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"x-PAGE"}})
+                    requester["authenticator"] = json!({"type":"ApiKeyAuth","api_token":"{{ config['api_key'] }}","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"x-PAGE"}})
                 }
                 _ => {
                     pagination["page_size_option"] =
                         json!({"type":"RequestOption","inject_into":"header","field_name":"x-PAGE"})
                 }
             }
-            source["streams"][0]["retriever"]["paginator"] = pagination;
+            source["streams"][0]["reader"]["paginator"] = pagination;
             assert!(
                 matches!(compile(&source, &pipeline), Err(ExecutionError::Collision)),
                 "{kind}: {other}"
@@ -66,7 +66,7 @@ fn increment_header_tokens_refuse_case_insensitive_collisions_before_http() {
 #[test]
 fn source_schema_counts_observe_normalized_rows_without_dropping_mismatches() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["record_selector"]["schema_normalization"] = json!("Default");
+    source["streams"][0]["reader"]["record_selector"]["schema_normalization"] = json!("Default");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":"7"},{"id":"wrong"}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
@@ -236,7 +236,7 @@ fn undeclared_fields_end_the_run_under_refuse_naming_the_record_and_field_never_
 #[test]
 fn the_raw_payload_keeps_the_record_as_the_source_sent_it_after_normalization() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["record_selector"]["schema_normalization"] = json!("Default");
+    source["streams"][0]["reader"]["record_selector"]["schema_normalization"] = json!("Default");
     let mapper = crate::mapping::Mapper::compile_with_metadata(
         &json!({"type":"object","properties":{"id":{"type":"integer"}}}),
         "avro",

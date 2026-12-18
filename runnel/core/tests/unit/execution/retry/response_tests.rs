@@ -4,12 +4,12 @@ use super::*;
 use serde_json::Map;
 
 fn strategy(expression: &str) -> Value {
-    json!({"type":"WaitTimeFromResponse","wait_time_in_seconds":expression})
+    json!({"type":"WaitFromResponse","wait_time_in_seconds":expression})
 }
 
 fn rule(strategies: Value, config: Value) -> super::super::Rule {
     rules(
-        &json!({"type":"DefaultErrorHandler","backoff_strategies":strategies}),
+        &json!({"type":"ErrorRules","backoff_strategies":strategies}),
         config.as_object().unwrap(),
         &|_| false,
     )
@@ -53,7 +53,7 @@ fn response_wait_converts_numbers_and_uses_the_shared_sleep_policy() {
 
 #[test]
 fn response_wait_invalid_values_and_evaluation_errors_consult_the_next_strategy() {
-    let fallback = json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":7});
+    let fallback = json!({"type":"ConstantBackoff","backoff_time_in_seconds":7});
     let rule = rule(
         json!([strategy("{{ response.wait }}"), fallback]),
         json!({}),
@@ -124,7 +124,7 @@ fn response_wait_invalid_values_and_evaluation_errors_consult_the_next_strategy(
 #[test]
 fn response_wait_reads_headers_config_parameters_and_each_attempt_clock() {
     let mut wait = strategy("{% set h = headers %}{{ h.get(config.header, parameters.fallback) }}");
-    wait["$parameters"] = json!({"fallback": 4});
+    wait["$params"] = json!({"fallback": 4});
     let rule = rule(json!([wait]), json!({"header":"x-WAIT"}));
     assert!(!rule.reads_body());
     assert_eq!(
@@ -199,7 +199,7 @@ fn response_wait_maximum_is_inclusive_and_checked_before_sleep_floor() {
         }
     }
     let mut strategy = strategy("{{ parameters.delay }}");
-    strategy["$parameters"] = json!({"delay":2,"extra":1});
+    strategy["$params"] = json!({"delay":2,"extra":1});
     strategy["max_waiting_time_in_seconds"] = json!("{{ config.cap + parameters.extra }}");
     assert!(matches!(
         rule(json!([strategy]), json!({"cap":1})).retry_wait(0, None, TestClock::default().now()),
@@ -254,7 +254,7 @@ fn response_wait_execution_observes_retry_and_delay_budgets() {
         assert_eq!((http.sent.len(), clock.elapsed_secs()), (requests, slept));
     }
     let mut source = source;
-    source["streams"][0]["retriever"]["requester"]["error_handler"]["max_retries"] = json!(1);
+    source["streams"][0]["reader"]["request"]["error_handler"]["max_retries"] = json!(1);
     let (outcome, http, clock) = run_with(
         &source,
         &pipeline,
@@ -288,13 +288,19 @@ fn response_wait_compilation_and_semantics_agree() {
             Some("RNL-RETRY-BACKOFF-TEMPLATE-UNSUPPORTED"),
         );
     }
-    assert!(rules(&json!({"type":"DefaultErrorHandler","backoff_strategies":[strategy("{{ response.wait }}")]}),
-        &Map::new(), &|_|false).is_ok());
+    assert!(
+        rules(
+            &json!({"type":"ErrorRules","backoff_strategies":[strategy("{{ response.wait }}")]}),
+            &Map::new(),
+            &|_| false
+        )
+        .is_ok()
+    );
 }
 
 #[test]
 fn response_wait_budget_exhaustion_is_not_an_invalid_json_fallback() {
-    let fallback = json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1});
+    let fallback = json!({"type":"ConstantBackoff","backoff_time_in_seconds":1});
     let rule = rule(
         json!([strategy("{{ response.wait }}"), fallback]),
         json!({}),
@@ -404,7 +410,7 @@ fn response_wait_preserves_the_shared_signed_integer_boundary() {
     let rule = rule(
         json!([
             strategy("{{ response.wait }}"),
-            json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":7})
+            json!({"type":"ConstantBackoff","backoff_time_in_seconds":7})
         ]),
         json!({}),
     );
@@ -441,7 +447,7 @@ fn response_wait_integer_overflow_never_panics() {
         let rule = rule(
             json!([
                 strategy(expression),
-                json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":7})
+                json!({"type":"ConstantBackoff","backoff_time_in_seconds":7})
             ]),
             json!({}),
         );

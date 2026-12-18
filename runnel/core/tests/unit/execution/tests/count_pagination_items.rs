@@ -1,4 +1,4 @@
-//! Count pagination (`PageIncrement`, `OffsetIncrement`) measures a page by the items the response
+//! Count pagination (`PageNumberPaging`, `OffsetPaging`) measures a page by the items the response
 //! held, not by the records an expander made of them, and ends early on a `stop_condition`.
 use super::*;
 
@@ -21,7 +21,7 @@ fn parents(first: u64, children: &[usize]) -> Vec<Value> {
 
 fn expanding(kind: &str, on_no_records: Option<&str>) -> (ExecutionPlan, Value) {
     let (mut source, pipeline) = documents();
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     retriever["paginator"] = paginator(kind);
     let mut expander = json!({
         "type":"RecordExpander",
@@ -46,7 +46,7 @@ fn ids(sink: &Sink) -> Vec<u64> {
 
 #[test]
 fn a_page_of_parents_with_empty_children_is_still_a_full_page() {
-    let (plan, _) = expanding("PageIncrement", None);
+    let (plan, _) = expanding("PageNumberPaging", None);
     // Two parents a page; the first of the first page has no children, so the page yields one
     // record from two items.
     let mut http = Http::new(vec![
@@ -62,7 +62,7 @@ fn a_page_of_parents_with_empty_children_is_still_a_full_page() {
 
 #[test]
 fn an_offset_advances_by_the_items_read_not_the_children() {
-    let (plan, _) = expanding("OffsetIncrement", None);
+    let (plan, _) = expanding("OffsetPaging", None);
     let mut http = Http::new(vec![
         (200, json!({"items": parents(1, &[0, 1])})),
         (200, json!({"items": parents(2, &[3, 0])})),
@@ -88,7 +88,7 @@ fn an_offset_advances_by_the_items_read_not_the_children() {
 
 #[test]
 fn a_parent_without_children_emitted_on_empty_is_one_record_and_one_item() {
-    let (plan, _) = expanding("PageIncrement", Some("emit_parent"));
+    let (plan, _) = expanding("PageNumberPaging", Some("emit_parent"));
     let mut http = Http::new(vec![
         (200, json!({"items": parents(1, &[0, 0])})),
         (200, json!({"items": parents(2, &[0])})),
@@ -102,7 +102,7 @@ fn a_parent_without_children_emitted_on_empty_is_one_record_and_one_item() {
 
 #[test]
 fn many_children_of_a_short_page_do_not_ask_for_another_page() {
-    let (plan, _) = expanding("PageIncrement", None);
+    let (plan, _) = expanding("PageNumberPaging", None);
     // One parent is a short page (the size is two) however many children it has.
     let mut http = Http::new(vec![
         (200, json!({"items": parents(1, &[2, 2])})),
@@ -117,8 +117,8 @@ fn many_children_of_a_short_page_do_not_ask_for_another_page() {
 #[test]
 fn a_full_page_continues_even_when_the_filter_drops_every_record() {
     let (mut source, pipeline) = documents();
-    let retriever = &mut source["streams"][0]["retriever"];
-    retriever["paginator"] = paginator("PageIncrement");
+    let retriever = &mut source["streams"][0]["reader"];
+    retriever["paginator"] = paginator("PageNumberPaging");
     retriever["record_selector"]["record_filter"] = json!({
         "type":"RecordFilter",
         "condition":"{{ record['id'] > 100 }}"
@@ -136,8 +136,8 @@ fn a_full_page_continues_even_when_the_filter_drops_every_record() {
 
 fn counted_with_stop(stop: &str) -> (Value, Value) {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] =
         json!(stop);
     (source, pipeline)
 }
@@ -184,12 +184,11 @@ fn an_invalid_stop_condition_of_a_count_pagination_is_a_configuration_error() {
     let (source, pipeline) = counted_with_stop("{{ response.page >= ");
     assert!(compile(&source, &pipeline).is_err());
     let (mut source, pipeline) = counted_with_stop("{{ response.page >= response.pages }}");
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
-        json!(3);
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] = json!(3);
     assert!(compile(&source, &pipeline).is_err());
     // A stop condition that reads the page size needs the strategy to declare one.
     let (mut source, pipeline) = counted_with_stop("{{ last_page_size < page_size }}");
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]
         .as_object_mut()
         .unwrap()
         .remove("page_size");

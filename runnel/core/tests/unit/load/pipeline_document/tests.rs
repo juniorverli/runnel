@@ -320,7 +320,7 @@ fn the_manifest_kind_selects_the_source_type() {
     );
     // A document that is not a manifest is refused as invalid.
     assert_eq!(
-        type_of("type: DeclarativeSource\n").unwrap_err().0[0].code,
+        type_of("type: ManifestSource\n").unwrap_err().0[0].code,
         "RNL-MANIFEST-INVALID"
     );
     assert_eq!(type_of(&format!("kind: {ADAPTER}\n")).unwrap(), ADAPTER);

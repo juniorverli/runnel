@@ -182,7 +182,7 @@ fn classifier_shape_and_location_have_the_same_validation_and_compile_verdict() 
         assert!(!validate(&auth, &pipeline).is_empty(), "{field}");
     }
     let mut auth = custom();
-    auth["refresh_token_updater"] =
+    auth["token_rotation"] =
         json!({"refresh_token_config_path":["refresh_token"],"refresh_token_error_key":"other"});
     let (source, pipeline) = documents(auth.clone(), GRANT_SECRETS);
     assert!(compile(&source, &pipeline).is_err());
@@ -195,7 +195,7 @@ fn messages_are_opaque_strings_not_templates_or_nested_components() {
     auth["refresh_token_error_messages"] = json!({
         "type":"{{ config['missing_secret'] }}",
         "$ref":"CANARY {{ config['missing_secret'] }}",
-        "$parameters":"CANARY {{ undefined_function() }}",
+        "$params":"CANARY {{ undefined_function() }}",
         "authenticator":"{{ config['client_secret'] }}",
         "api_token":"CANARY message"
     });
@@ -333,7 +333,7 @@ fn nonmatching_retryable_status_recovers_without_a_stale_diagnostic() {
 #[test]
 fn empty_updater_alias_accepts_an_outer_classifier() {
     let mut auth = refresh_grant();
-    auth["refresh_token_updater"] = json!({"refresh_token_config_path":["refresh_token"], "refresh_token_error_status_codes":[]});
+    auth["token_rotation"] = json!({"refresh_token_config_path":["refresh_token"], "refresh_token_error_status_codes":[]});
     auth["refresh_token_error_status_codes"] = json!([400]);
     auth["refresh_token_error_key"] = json!("error");
     auth["refresh_token_error_values"] = json!(["invalid_grant"]);

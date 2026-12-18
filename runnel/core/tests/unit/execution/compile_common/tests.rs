@@ -6,29 +6,26 @@ use std::collections::BTreeSet;
 const REPLACED_LITERALS: &[(&str, &[&str])] = &[
     ("ApiKey", &["api_token", "inject_into"] as &[&str]),
     (
-        "ApiKeyAuthenticator",
+        "ApiKeyAuth",
         &["api_token", "inject_into", "header"] as &[&str],
     ),
-    (
-        "BasicHttpAuthenticator",
-        &["username", "password"] as &[&str],
-    ),
-    ("BearerAuthenticator", &["api_token"] as &[&str]),
-    ("CompositeErrorHandler", &["error_handlers"] as &[&str]),
+    ("BasicAuth", &["username", "password"] as &[&str]),
+    ("BearerAuth", &["api_token"] as &[&str]),
+    ("ErrorRuleChain", &["error_handlers"] as &[&str]),
     (
         "CsvDecoder",
         &["encoding", "delimiter", "set_values_to_none"] as &[&str],
     ),
     (
-        "CursorPagination",
-        &["cursor_value", "stop_condition", "page_size", "$parameters"] as &[&str],
+        "CursorPaging",
+        &["cursor_value", "stop_condition", "page_size", "$params"] as &[&str],
     ),
     (
-        "DefaultErrorHandler",
+        "ErrorRules",
         &["response_filters", "backoff_strategies", "max_retries"] as &[&str],
     ),
     (
-        "DefaultPaginator",
+        "Paginator",
         &[
             "pagination_strategy",
             "page_token_option",
@@ -37,7 +34,7 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
     ),
     ("GzipDecoder", &["decoder"] as &[&str]),
     (
-        "HttpRequester",
+        "Request",
         &[
             "url",
             "url_base",
@@ -57,7 +54,7 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
         ] as &[&str],
     ),
     (
-        "HttpResponseFilter",
+        "ResponseRule",
         &[
             "http_codes",
             "action",
@@ -72,9 +69,9 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
     ("JsonItemsDecoder", &["items_path"] as &[&str]),
     ("JsonlDecoder", &[] as &[&str]),
     ("NoAuth", &[] as &[&str]),
-    ("NoPagination", &[] as &[&str]),
+    ("NoPaging", &[] as &[&str]),
     (
-        "PageIncrement",
+        "PageNumberPaging",
         &["page_size", "start_from_page", "inject_on_first_request"] as &[&str],
     ),
     (
@@ -95,10 +92,7 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
         &["inject_into", "field_name", "field_path"] as &[&str],
     ),
     ("RequestPath", &["inject_into", "field_name"] as &[&str]),
-    (
-        "ResponseToFileExtractor",
-        &["preserve_na_values"] as &[&str],
-    ),
+    ("FileRecords", &["preserve_na_values"] as &[&str]),
     ("StreamGroup", &["streams", "action"] as &[&str]),
     (
         "SyncTokenCursor",
@@ -108,7 +102,7 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
             "completion_condition",
             "initial_token",
             "cursor_field",
-            "$parameters",
+            "$params",
         ] as &[&str],
     ),
     ("XmlDecoder", &[] as &[&str]),
@@ -117,7 +111,7 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
 
 fn set(list: &[&str]) -> BTreeSet<String> {
     list.iter()
-        .filter(|name| **name != "type" && **name != "$parameters")
+        .filter(|name| **name != "type" && **name != "$params")
         .map(|name| (*name).to_owned())
         .collect()
 }
@@ -135,7 +129,7 @@ fn replaced_literals_equal_the_registry() {
 
 #[test]
 fn fields_of_follows_the_registry() {
-    for component in ["ApiKeyAuthenticator", "CsvDecoder", "DefaultErrorHandler"] {
+    for component in ["ApiKeyAuth", "CsvDecoder", "ErrorRules"] {
         let registered = crate::manifest::component_fields(Some(component), "")
             .unwrap()
             .unwrap();

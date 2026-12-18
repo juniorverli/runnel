@@ -9,10 +9,10 @@ mod config_add_fields_tests {
             "spec":{"config_normalization_rules":{
                 "type":"ConfigNormalizationRules",
                 "transformations":[
-                    {"type":"ConfigAddFields","fields":[
+                    {"type":"ConfigFieldAdd","fields":[
                         {"type":"AddedFieldDefinition","path":["derived","name"],"value":"{{ config['name'] }}","value_type":"string"}
                     ],"condition":"{{ config['enabled'] == true }}"},
-                    {"type":"ConfigAddFields","fields":[
+                    {"type":"ConfigFieldAdd","fields":[
                         {"type":"AddedFieldDefinition","path":["copy"],"value":"{{ config['derived']['name'] }}"}
                     ]}
                 ]
@@ -33,13 +33,13 @@ mod config_add_fields_tests {
             "spec":{"config_normalization_rules":{
                 "type":"ConfigNormalizationRules",
                 "config_migrations":[{"type":"ConfigMigration","description":"flatten","transformations":[
-                    {"type":"ConfigAddFields","condition":"{{ config.get('credentials') is mapping and value }}","fields":[
+                    {"type":"ConfigFieldAdd","condition":"{{ config.get('credentials') is mapping and value }}","fields":[
                         {"type":"AddedFieldDefinition","path":["client_secret"],"value":"{{ config.get('client_secret') or (config.get('credentials') or {}).get('client_secret') }}","value_type":"string"}
                     ]},
-                    {"type":"ConfigAddFields","condition":"{{ config.get('auth_type') is none }}","fields":[
+                    {"type":"ConfigFieldAdd","condition":"{{ config.get('auth_type') is none }}","fields":[
                         {"type":"AddedFieldDefinition","path":["auth_type"],"value":"oauth2.0","value_type":"string"}
                     ]},
-                    {"type":"ConfigRemoveFields","condition":"{{ config.get('credentials') is mapping }}","field_pointers":[["credentials"]]}
+                    {"type":"ConfigFieldRemove","condition":"{{ config.get('credentials') is mapping }}","field_pointers":[["credentials"]]}
                 ]}]
             }}
         });
@@ -66,7 +66,7 @@ mod config_add_fields_tests {
     #[test]
     fn config_add_fields_reject_non_config_templates_and_oversized_array_paths() {
         let source = json!({"spec":{"config_normalization_rules":{
-            "type":"ConfigNormalizationRules","transformations":[{"type":"ConfigAddFields","fields":[
+            "type":"ConfigNormalizationRules","transformations":[{"type":"ConfigFieldAdd","fields":[
                 {"type":"AddedFieldDefinition","path":["x"],"value":"{{ record['id'] }}"}
             ]}]
         }}});
@@ -93,7 +93,7 @@ mod config_migration_tests {
             "config_migrations":[{
                 "type":"ConfigMigration","description":"rename","transformations":transformations
             }],
-            "transformations":[{"type":"ConfigAddFields","fields":[
+            "transformations":[{"type":"ConfigFieldAdd","fields":[
                 {"type":"AddedFieldDefinition","path":["seen"],"value":"{{ config['plan'] }}"}
             ]}]
         }}})
@@ -103,7 +103,7 @@ mod config_migration_tests {
     fn config_migrations_run_in_order_before_normalization_on_the_in_memory_config() {
         let source = migration(json!([
             {"type":"ConfigRemapField","field_path":["plan"],"map":{"old":"new"}},
-            {"type":"ConfigRemoveFields","field_pointers":[["legacy"]]},
+            {"type":"ConfigFieldRemove","field_pointers":[["legacy"]]},
         ]));
         let mut pipeline = json!({"config":{"plan":"old","legacy":1}});
         normalize_source_config(&source, &mut pipeline).unwrap();
@@ -151,7 +151,7 @@ mod config_migration_tests {
         let add = |condition: &str, config: Value| {
             let source = json!({"spec":{"config_normalization_rules":{
                 "type":"ConfigNormalizationRules",
-                "transformations":[{"type":"ConfigAddFields","condition":condition,"fields":[
+                "transformations":[{"type":"ConfigFieldAdd","condition":condition,"fields":[
                     {"type":"AddedFieldDefinition","path":["added"],"value":"yes"}]}]
             }}});
             let mut pipeline = json!({"config":config});
@@ -175,7 +175,7 @@ mod config_migration_tests {
     fn config_remove_fields_conditions_share_the_truthiness_rule() {
         let source = json!({"spec":{"config_normalization_rules":{
             "type":"ConfigNormalizationRules",
-            "transformations":[{"type":"ConfigRemoveFields","field_pointers":[["gone"]],
+            "transformations":[{"type":"ConfigFieldRemove","field_pointers":[["gone"]],
                 "condition":"{{ config.get('flag', False) }}"}]
         }}});
         let mut on = json!({"config":{"flag":"yes","gone":1}});
@@ -190,7 +190,7 @@ mod config_migration_tests {
     fn config_remove_fields_skips_missing_and_null_conditions() {
         let source = json!({"spec":{"config_normalization_rules":{
             "type":"ConfigNormalizationRules",
-            "transformations":[{"type":"ConfigRemoveFields","field_pointers":[["gone"]],
+            "transformations":[{"type":"ConfigFieldRemove","field_pointers":[["gone"]],
                 "condition":"{{ config.get('flag') }}"}]
         }}});
         for config in [json!({"gone":1}), json!({"flag":null,"gone":1})] {
@@ -205,7 +205,7 @@ mod config_migration_tests {
 
     #[test]
     fn a_doubling_template_fails_closed_instead_of_growing_the_config() {
-        let double = json!({"type":"ConfigAddFields","fields":[
+        let double = json!({"type":"ConfigFieldAdd","fields":[
             {"type":"AddedFieldDefinition","path":["a"],"value":"{{ config['a'] ~ config['a'] }}"}
         ]});
         let migrations = json!([{"type":"ConfigMigration","transformations":vec![double; 64]}]);
@@ -272,7 +272,7 @@ mod config_remove_fields_tests {
     fn config_remove_fields_delete_nested_keys_and_null_array_items() {
         let source = json!({"spec":{"config_normalization_rules":{
             "type":"ConfigNormalizationRules","transformations":[{
-                "type":"ConfigRemoveFields","field_pointers":[
+                "type":"ConfigFieldRemove","field_pointers":[
                     ["nested","items","0","private"],
                     ["nested","items","1"],
                     ["missing"]
@@ -293,7 +293,7 @@ mod config_remove_fields_tests {
     fn config_remove_fields_condition_is_config_only_and_gates_all_paths() {
         let source = json!({"spec":{"config_normalization_rules":{
             "type":"ConfigNormalizationRules","transformations":[{
-                "type":"ConfigRemoveFields","field_pointers":[["private"]],
+                "type":"ConfigFieldRemove","field_pointers":[["private"]],
                 "condition":"{{ config['remove_private'] == true }}"
             }]
         }}});
@@ -314,7 +314,7 @@ mod config_remove_fields_tests {
         ] {
             let source = json!({"spec":{"config_normalization_rules":{
                 "type":"ConfigNormalizationRules","transformations":[{
-                    "type":"ConfigRemoveFields","field_pointers":[path],"condition":condition
+                    "type":"ConfigFieldRemove","field_pointers":[path],"condition":condition
                 }]
             }}});
             assert_eq!(
@@ -331,7 +331,7 @@ mod config_remove_fields_tests {
             .collect::<Vec<_>>();
         let source = json!({"spec":{"config_normalization_rules":{
             "type":"ConfigNormalizationRules","transformations":[{
-                "type":"ConfigRemoveFields","field_pointers":[oversized_path]
+                "type":"ConfigFieldRemove","field_pointers":[oversized_path]
             }]
         }}});
         assert_eq!(
@@ -341,7 +341,7 @@ mod config_remove_fields_tests {
 
         let source = json!({"spec":{"config_normalization_rules":{
             "type":"ConfigNormalizationRules","transformations":[{
-                "type":"ConfigRemoveFields","field_pointers":[["items","10001"]]
+                "type":"ConfigFieldRemove","field_pointers":[["items","10001"]]
             }]
         }}});
         assert_eq!(

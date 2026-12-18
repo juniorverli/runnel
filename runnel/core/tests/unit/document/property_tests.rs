@@ -166,8 +166,8 @@ fn arb_definition() -> impl Strategy<Value = Value> {
     prop_oneof![
         3 => arb_target().prop_map(|target| json!({"$ref": target})),
         2 => arb_target().prop_map(Value::String),
-        1 => arb_target().prop_map(|target| json!({"type": "HttpRequester", "url": target})),
-        1 => Just(json!({"type": "HttpRequester", "url": "https://example.invalid/"})),
+        1 => arb_target().prop_map(|target| json!({"type": "Request", "url": target})),
+        1 => Just(json!({"type": "Request", "url": "https://example.invalid/"})),
         1 => Just(json!("literal")),
     ]
 }
@@ -185,7 +185,7 @@ fn arb_manifest() -> impl Strategy<Value = Value> {
                 .map(|(name, definition)| (name.to_owned(), definition))
                 .collect();
             json!({
-                "type": "DeclarativeSource",
+                "type": "ManifestSource",
                 "definitions": definitions,
                 "streams": [stream],
             })
@@ -282,12 +282,12 @@ fn document_size_and_utf8_limits_refuse_with_their_codes() {
 #[test]
 fn reference_cycles_are_refused() {
     let two_node = json!({
-        "type": "DeclarativeSource",
+        "type": "ManifestSource",
         "definitions": {"a": {"$ref": "#/definitions/b"}, "b": {"$ref": "#/definitions/a"}},
         "streams": [{"$ref": "#/definitions/a"}],
     });
     let self_reference = json!({
-        "type": "DeclarativeSource",
+        "type": "ManifestSource",
         "definitions": {"a": {"$ref": "#/definitions/a"}},
         "streams": [{"$ref": "#/definitions/a"}],
     });

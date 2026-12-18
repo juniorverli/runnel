@@ -15,7 +15,7 @@ fn at(seconds: i64) -> DateTime<Utc> {
 /// A declaration; each field of `over` replaces the default, and `null` removes it.
 fn node(over: Value) -> Value {
     let mut node = json!({
-        "type": "CustomAuthenticator", "class_name": "runnel.ext.hmac",
+        "type": "CustomAuth", "class_name": "runnel.ext.hmac",
         "secret": "{{ config['hmac_key'] }}",
         "signature_header": "X-Signature",
         "timestamp_header": "X-Timestamp",

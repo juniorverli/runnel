@@ -4,15 +4,15 @@ use super::*;
 
 fn authenticated_download() -> (Value, Value) {
     let (mut source, mut pipeline) = async_documents();
-    source["streams"][0]["retriever"]["download_requester"]["authenticator"] =
-        json!({"type":"BearerAuthenticator","api_token":"{{ config['api_key'] }}"});
+    source["streams"][0]["reader"]["download_request"]["authenticator"] =
+        json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}"});
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
     (source, pipeline)
 }
 
 fn header_credential() -> (Value, Value) {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["download_requester"]["request_headers"] =
+    source["streams"][0]["reader"]["download_request"]["request_headers"] =
         json!({"Authorization":"Bearer literal-secret"});
     (source, pipeline)
 }
@@ -61,7 +61,7 @@ fn an_authenticated_download_to_an_unapproved_origin_sends_nothing() {
         ("header", header_credential()),
     ] {
         // The configured download origin the manifest names.
-        source["streams"][0]["retriever"]["download_requester"]["url"] =
+        source["streams"][0]["reader"]["download_request"]["url"] =
             json!("https://downloads.example.invalid/{{ download_target }}");
         let plan = compile(&source, &pipeline).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         for target in [
@@ -99,7 +99,7 @@ fn an_authenticated_download_to_an_unapproved_origin_sends_nothing() {
 #[test]
 fn an_authenticated_download_to_the_configured_origin_carries_its_credential() {
     let (mut source, pipeline) = authenticated_download();
-    source["streams"][0]["retriever"]["download_requester"]["url"] =
+    source["streams"][0]["reader"]["download_request"]["url"] =
         json!("https://downloads.example.invalid/{{ download_target }}");
     let plan = compile(&source, &pipeline).unwrap();
     let mut control = control("configured-origin");
@@ -122,12 +122,11 @@ fn an_authenticated_download_to_the_configured_origin_carries_its_credential() {
 fn a_pipeline_may_name_extra_origins_for_a_credentialed_download() {
     let (mut source, mut pipeline) = authenticated_download();
     // The manifest's download URL is the whole target: no origin of its own.
-    source["streams"][0]["retriever"]["download_requester"]
+    source["streams"][0]["reader"]["download_request"]
         .as_object_mut()
         .unwrap()
         .remove("url");
-    source["streams"][0]["retriever"]["download_requester"]["url_base"] =
-        json!("{{ download_target }}");
+    source["streams"][0]["reader"]["download_request"]["url_base"] = json!("{{ download_target }}");
     // Nothing trusted: it compiles, and every target is refused before any request.
     let plan = compile(&source, &pipeline).unwrap();
     let (outcome, http, _) = run(
@@ -195,7 +194,7 @@ fn a_signed_download_without_credentials_may_cross_origins() {
 #[test]
 fn a_recovered_download_target_is_checked_again_before_any_request() {
     let (mut source, mut pipeline) = authenticated_download();
-    source["streams"][0]["retriever"]["download_requester"]["url"] =
+    source["streams"][0]["reader"]["download_request"]["url"] =
         json!("https://downloads.example.invalid/{{ download_target }}");
     pipeline["async_download_origins"] = json!(["https://files.example.invalid"]);
     let allowed = compile(&source, &pipeline).unwrap();
@@ -211,7 +210,7 @@ fn a_recovered_download_target_is_checked_again_before_any_request() {
     assert!(stored.download_target.is_some());
     // The next run no longer trusts that origin: the stored target is refused before the request.
     pipeline["async_download_origins"] = json!([]);
-    source["streams"][0]["retriever"]["download_requester"]["url"] =
+    source["streams"][0]["reader"]["download_request"]["url"] =
         json!("https://downloads.example.invalid/{{ download_target }}");
     let narrowed = compile(&source, &pipeline).unwrap();
     let (outcome, http, _) = run(&narrowed, Vec::new(), &mut control);
@@ -231,10 +230,10 @@ fn a_recovered_download_target_is_checked_again_before_any_request() {
 #[test]
 fn a_separate_target_requester_answer_is_checked_the_same_way() {
     let (mut source, pipeline) = header_credential();
-    source["streams"][0]["retriever"]["download_requester"]["url"] =
+    source["streams"][0]["reader"]["download_request"]["url"] =
         json!("https://downloads.example.invalid/{{ download_target }}");
-    source["streams"][0]["retriever"]["download_target_requester"] = json!({
-        "type":"HttpRequester","url":"https://api.example.invalid/exports/target"
+    source["streams"][0]["reader"]["download_target_request"] = json!({
+        "type":"Request","url":"https://api.example.invalid/exports/target"
     });
     let plan = compile(&source, &pipeline).unwrap();
     let (outcome, http, _) = run(
@@ -262,10 +261,10 @@ fn a_token_authenticated_download_never_sends_its_token_to_an_unapproved_origin(
         "client_secret":"projects/test/secrets/key/versions/7",
         "refresh_token":"projects/test/secrets/key/versions/7"
     });
-    let download = &mut source["streams"][0]["retriever"]["download_requester"];
+    let download = &mut source["streams"][0]["reader"]["download_request"];
     download["url"] = json!("https://downloads.example.invalid/{{ download_target }}");
     download["authenticator"] = json!({
-        "type":"OAuthAuthenticator","client_id":"{{ config['client_id'] }}",
+        "type":"OAuth2Auth","client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}","refresh_token":"{{ config['refresh_token'] }}",
         "grant_type":"refresh_token","token_refresh_endpoint":"https://auth.example.invalid/token"
     });

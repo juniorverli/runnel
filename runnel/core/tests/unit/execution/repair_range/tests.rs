@@ -17,7 +17,7 @@ fn at(text: &str) -> DateTime<Utc> {
 
 fn cursor(format: &str, step: &str, granularity: &str) -> Value {
     json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":format,
         "start_datetime":"2026-01-01",
@@ -552,8 +552,8 @@ fn rows() -> Vec<Row> {
             code: Code::StreamUnsupported,
             build: || {
                 let (mut source, pipeline) = with_cursor(day_cursor());
-                source["streams"][0]["retriever"]["partition_router"] = json!({
-                    "type":"ListPartitionRouter","values":["a","b"],"cursor_field":"tenant",
+                source["streams"][0]["reader"]["partition_router"] = json!({
+                    "type":"ListPartitions","values":["a","b"],"cursor_field":"tenant",
                     "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"tenant"}
                 });
                 let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
@@ -634,7 +634,7 @@ fn rows() -> Vec<Row> {
                 configured["start_datetime"] = json!("{{ config['start_date'] }}");
                 let (mut source, mut pipeline) = with_cursor(configured);
                 pipeline["config"] = json!({"start_date":"2026-01-01"});
-                source["streams"][0]["retriever"]["requester"]["request_parameters"] =
+                source["streams"][0]["reader"]["request"]["request_parameters"] =
                     json!({"since":"{{ config['start_date'] }}"});
                 let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
                 (plan, pointer, day_request())

@@ -755,7 +755,7 @@ fn run_manifest_step_failure_and_transport_kind_round_trip_and_keep_legacy_compa
     populated.step_failure = Some(runnel_core::commit::PersistedStepFailure {
         step: "extract".into(),
         diagnostic_code: Some("RNL-SOURCE-HTTP".into()),
-        component: Some("HttpRequester".into()),
+        component: Some("Request".into()),
         schema_changes: Vec::new(),
     });
     populated.transport_kind = Some("http".into());

@@ -1,11 +1,11 @@
-//! Ordinary JSON (`JsonDecoder` with a static `DpathExtractor`) read as it arrives.
+//! Ordinary JSON (`JsonDecoder` with a static `PathExtractor`) read as it arrives.
 use super::parallel::offset_paginator;
 use super::*;
 
 // ---- Ordinary JSON, selected out of the document ----------------------------------------------
 //
 // The stream's manifest is the default one: no decoder (so `JsonDecoder`) and a static
-// `DpathExtractor` path. Nothing in it asks for streaming.
+// `PathExtractor` path. Nothing in it asks for streaming.
 
 /// `{"items":[` + `count` records `{"id": first + n}` + `]` + `tail` + `}`.
 fn items_document(first: u64, count: u64, tail: &'static str) -> Parts {
@@ -47,7 +47,7 @@ fn dense_unused(objects: usize) -> Parts {
 
 fn ordinary_json_plan(path: Value, extra: impl FnOnce(&mut Value)) -> ExecutionPlan {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] = path;
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] = path;
     extra(&mut source);
     let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_resources(ResourceLimits {
@@ -88,9 +88,9 @@ fn body_bytes(bytes: Vec<u8>) -> Parts {
 #[test]
 fn streamed_retry_bodies_consume_the_total_byte_allowance() {
     let plan = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-            "type":"DefaultErrorHandler",
-            "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}]
+        source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+            "type":"ErrorRules",
+            "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}]
         });
     });
     for total in [90, 100] {
@@ -130,9 +130,9 @@ fn streamed_retry_bodies_consume_the_total_byte_allowance() {
 #[test]
 fn streamed_ignored_bodies_consume_the_next_streams_byte_allowance() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"}]
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}]
     });
     source["streams"]
         .as_array_mut()
@@ -464,7 +464,7 @@ fn a_late_error_or_a_broken_body_of_ordinary_json_publishes_no_checkpoint_and_no
 #[test]
 fn an_expander_over_ordinary_json_hands_children_on_one_at_a_time() {
     let plan = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"] = json!({
+        source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"] = json!({
             "type":"RecordExpander","expand_records_from_field":["children"],
             "remain_original_record":true,"merge_parent":false
         });
@@ -593,10 +593,10 @@ fn pages_that_need_the_whole_response_keep_the_budgeted_buffer() {
     );
 
     let combined = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["retriever"]["record_selector"]["extractor"] = json!({
-            "type":"CombinedExtractor","extractors":[
-                {"type":"DpathExtractor","field_path":["items"]},
-                {"type":"DpathExtractor","field_path":["more"]}
+        source["streams"][0]["reader"]["record_selector"]["extractor"] = json!({
+            "type":"CombinedRecords","extractors":[
+                {"type":"PathExtractor","field_path":["items"]},
+                {"type":"PathExtractor","field_path":["more"]}
             ]
         });
     });
@@ -642,7 +642,7 @@ fn a_gzipped_ordinary_json_page_is_selected_too() {
     }
     let zipped = encoder.finish().unwrap();
     let plan = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["retriever"]["decoder"] = json!({
+        source["streams"][0]["reader"]["decoder"] = json!({
             "type":"GzipDecoder","decoder":{"type":"JsonDecoder"}
         });
     });
@@ -753,14 +753,14 @@ fn a_failing_sink_or_a_cancellation_returns_every_permit_for_ordinary_json() {
 #[test]
 fn an_ordinary_json_parent_streams_its_rows_to_the_children_that_read_them() {
     let mut child = stream("child");
-    child["retriever"]["requester"]["path"] = json!("child");
-    child["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    child["reader"]["request"]["path"] = json!("child");
+    child["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[parent_config("parent_a", "id", "pid")]
     });
     let source = json!({
-        "type":"DeclarativeSource","version":"original-version",
-        "check":{"type":"CheckStream","stream_names":["child"]},
+        "type":"ManifestSource","version":"original-version",
+        "check":{"type":"StreamCheck","stream_names":["child"]},
         "streams":[child, stream("parent_a")]
     });
     let pipeline = json!({"id":"test","streams":[{"name":"child","sync_mode":"full_refresh"}]});
@@ -799,7 +799,7 @@ fn an_expander_output_too_large_to_divide_is_refused_and_never_delivered() {
     // The parent fits one record; each child that carries it twice (merged and as
     // `original_record`) does not.
     let mut plan = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"] = json!({
+        source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"] = json!({
             "type":"RecordExpander","expand_records_from_field":["children"],
             "remain_original_record":true,"merge_parent":true
         });
@@ -837,12 +837,12 @@ fn an_expander_output_too_large_to_divide_is_refused_and_never_delivered() {
 /// A cursor paginator: `cursor` is the next-page token (sent as `after`), `stop` the optional
 /// stop condition.
 fn fixed_cursor(cursor: &str, stop: Option<&str>) -> Value {
-    let mut strategy = json!({"type":"CursorPagination","cursor_value":cursor});
+    let mut strategy = json!({"type":"CursorPaging","cursor_value":cursor});
     if let Some(stop) = stop {
         strategy["stop_condition"] = json!(stop);
     }
     json!({
-        "type":"DefaultPaginator",
+        "type":"Paginator",
         "pagination_strategy":strategy,
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
     })
@@ -856,7 +856,7 @@ fn run_paged(
     streams: bool,
 ) -> (Result<ExecutionOutcome>, Vec<u64>, Vec<String>) {
     let plan = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["retriever"]["paginator"] = paginator;
+        source["streams"][0]["reader"]["paginator"] = paginator;
     });
     let mut http = Lazy::new(
         pages

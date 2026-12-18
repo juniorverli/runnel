@@ -1,4 +1,4 @@
-//! The polling deadline of an `AsyncRetriever` comes from `polling_job_timeout`, which may read
+//! The polling deadline of a `JobReader` comes from `polling_job_timeout`, which may read
 //! the pipeline's config.
 use super::*;
 
@@ -7,7 +7,7 @@ fn never_finishing_job(
     config: Value,
 ) -> (Result<ExecutionOutcome>, AsyncHttp, Time) {
     let (mut source, mut pipeline) = async_documents();
-    source["streams"][0]["retriever"]["polling_job_timeout"] = timeout;
+    source["streams"][0]["reader"]["polling_job_timeout"] = timeout;
     pipeline["config"] = config;
     let plan = compile(&source, &pipeline).expect("the timeout compiles");
     let mut control = AsyncControl {
@@ -74,7 +74,7 @@ fn a_timeout_template_that_is_not_a_whole_number_of_minutes_is_refused() {
         ("{{ config['job_minutes'] }}", json!({"job_minutes": 1441})),
     ] {
         let (mut source, mut pipeline) = async_documents();
-        source["streams"][0]["retriever"]["polling_job_timeout"] = json!(template);
+        source["streams"][0]["reader"]["polling_job_timeout"] = json!(template);
         pipeline["config"] = config;
         assert!(compile(&source, &pipeline).is_err(), "{template}");
     }

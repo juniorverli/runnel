@@ -18,9 +18,9 @@ fn documents_for(mode: &str, lookback: &str) -> (Value, Value) {
 }
 
 fn paginate(source: &mut Value) {
-    source["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination", "cursor_value":"{{ response.get('next') }}",
+    source["streams"][0]["reader"]["paginator"] = json!({
+        "type":"Paginator",
+        "pagination_strategy":{"type":"CursorPaging", "cursor_value":"{{ response.get('next') }}",
             "stop_condition":"{{ not response.get('next') }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
     });
@@ -34,8 +34,8 @@ fn ids(records: &[Value]) -> Vec<i64> {
 }
 
 fn partition_by_tenant(source: &mut Value, tenants: &[&str]) {
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"ListPartitionRouter", "values":tenants, "cursor_field":"tenant",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ListPartitions", "values":tenants, "cursor_field":"tenant",
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"tenant"}
     });
 }
@@ -144,7 +144,7 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
             "type":"RequestOption","inject_into":"request_parameter","field_name":"start"
         });
         for action in ["RESET", "SPLIT_USING_CURSOR"] {
-            source["streams"][0]["retriever"]["pagination_reset"] = json!({
+            source["streams"][0]["reader"]["pagination_reset"] = json!({
                 "type":"PaginationReset","action":action,
                 "limits":{"type":"PaginationResetLimits","number_of_records":2}
             });
@@ -156,11 +156,10 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
                 "{mode}, {action}: a limit must not count filtered records"
             );
         }
-        source["streams"][0]["retriever"]["pagination_reset"] =
+        source["streams"][0]["reader"]["pagination_reset"] =
             json!({"type":"PaginationReset","action":"RESET"});
         assert!(compile(&source, &pipeline).is_ok(), "{mode}: plain RESET");
-        source["streams"][0]["retriever"]["pagination_reset"]["action"] =
-            json!("SPLIT_USING_CURSOR");
+        source["streams"][0]["reader"]["pagination_reset"]["action"] = json!("SPLIT_USING_CURSOR");
         if mode == "is_data_feed" {
             assert!(matches!(
                 compile(&source, &pipeline),
@@ -173,7 +172,7 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
             .as_object_mut()
             .unwrap()
             .remove(mode);
-        source["streams"][0]["retriever"]["pagination_reset"]["limits"] =
+        source["streams"][0]["reader"]["pagination_reset"]["limits"] =
             json!({"type":"PaginationResetLimits","number_of_records":2});
         assert!(
             compile(&source, &pipeline).is_ok(),
@@ -291,7 +290,7 @@ fn data_feed_future_page_respects_the_paginator_and_page_budget() {
         "no next token ends pagination normally"
     );
 
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] =
         json!("{{ response.get('stop', False) }}");
     let stopped_plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![

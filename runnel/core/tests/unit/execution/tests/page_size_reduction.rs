@@ -3,23 +3,23 @@ use super::*;
 
 fn declared(strategy: Value, reduction: Value, token: Value) -> (Value, Value) {
     let (mut source, pipeline) = documents();
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     retriever["paginator"] = json!({
-        "type":"DefaultPaginator","pagination_strategy":strategy,
+        "type":"Paginator","pagination_strategy":strategy,
         "page_token_option":token,
         "page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"limit"}
     });
     retriever["page_size_reduction"] = reduction;
-    retriever["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[413],"action":"REDUCE_PAGE_SIZE"}]
+    retriever["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[413],"action":"REDUCE_PAGE_SIZE"}]
     });
     (source, pipeline)
 }
 
 fn cursor_source(reduction: Value) -> (Value, Value) {
     declared(
-        json!({"type":"CursorPagination","cursor_value":"{{ response.get('next', '') }}","page_size":8}),
+        json!({"type":"CursorPaging","cursor_value":"{{ response.get('next', '') }}","page_size":8}),
         reduction,
         json!({"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}),
     )
@@ -27,7 +27,7 @@ fn cursor_source(reduction: Value) -> (Value, Value) {
 
 fn offset_source(reduction: Value) -> (Value, Value) {
     declared(
-        json!({"type":"OffsetIncrement","page_size":8,"inject_on_first_request":true}),
+        json!({"type":"OffsetPaging","page_size":8,"inject_on_first_request":true}),
         reduction,
         json!({"type":"RequestOption","inject_into":"request_parameter","field_name":"offset"}),
     )
@@ -216,7 +216,7 @@ fn a_successful_page_restarts_the_reduction_budget() {
 fn a_reduction_that_could_move_the_position_fails_closed_before_any_request() {
     // A page number moves every later boundary when the size changes.
     let (source, pipeline) = declared(
-        json!({"type":"PageIncrement","page_size":8,"start_from_page":1,"inject_on_first_request":true}),
+        json!({"type":"PageNumberPaging","page_size":8,"start_from_page":1,"inject_on_first_request":true}),
         reduction(json!({})),
         json!({"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}),
     );
@@ -226,7 +226,7 @@ fn a_reduction_that_could_move_the_position_fails_closed_before_any_request() {
     ));
     // A `RequestPath` token is a URL the API built with the old size in it.
     let (source, pipeline) = declared(
-        json!({"type":"CursorPagination","cursor_value":"{{ response.get('next', '') }}","page_size":8}),
+        json!({"type":"CursorPaging","cursor_value":"{{ response.get('next', '') }}","page_size":8}),
         reduction(json!({})),
         json!({"type":"RequestPath"}),
     );
@@ -236,7 +236,7 @@ fn a_reduction_that_could_move_the_position_fails_closed_before_any_request() {
     ));
     // The action without the declaration, and the declaration without a paginator.
     let (mut source, pipeline) = cursor_source(reduction(json!({})));
-    source["streams"][0]["retriever"]
+    source["streams"][0]["reader"]
         .as_object_mut()
         .unwrap()
         .remove("page_size_reduction");
@@ -245,7 +245,7 @@ fn a_reduction_that_could_move_the_position_fails_closed_before_any_request() {
         Err(ExecutionError::Unsupported)
     ));
     let (mut source, pipeline) = cursor_source(reduction(json!({})));
-    source["streams"][0]["retriever"]
+    source["streams"][0]["reader"]
         .as_object_mut()
         .unwrap()
         .remove("paginator");

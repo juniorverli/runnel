@@ -20,32 +20,32 @@ fn golden_canonical_config_digest_and_polling_key_are_fixed() {
 #[test]
 fn compile_aux_requester_compiles_with_dynamic_check_and_sibling_definitions() {
     let source = json!({
-        "type": "DeclarativeSource",
+        "type": "ManifestSource",
         "version": "7.45.0",
-        "check": {"type": "CheckDynamicStream", "stream_count": 1},
+        "check": {"type": "DynamicStreamCheck", "stream_count": 1},
         "definitions": {"extra": {"a": [1, 2, 3]}},
         "schemas": {"huge": {"type": "object"}},
         "streams": [
             {
-                "type": "DeclarativeStream",
+                "type": "ManifestStream",
                 "name": "sibling",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {"type": "HttpRequester", "url_base": "https://api.example.com/", "path": "sibling"},
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
+                "reader": {
+                    "type": "PageReader",
+                    "request": {"type": "Request", "url_base": "https://api.example.com/", "path": "sibling"},
+                    "record_selector": {"type": "RecordSelect", "extractor": {"type": "PathExtractor", "field_path": []}}
                 }
             }
         ]
     });
     let declaration = json!({
-        "type": "DeclarativeStream",
+        "type": "ManifestStream",
         "name": "reports",
-        "retriever": {
-            "type": "AsyncRetriever",
-            "creation_requester": {"type": "HttpRequester", "url_base": "https://api.example.com/", "path": "jobs", "http_method": "POST"},
-            "polling_requester": {"type": "HttpRequester", "url_base": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}"},
-            "download_requester": {"type": "HttpRequester", "url_base": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}/download"},
-            "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
+        "reader": {
+            "type": "JobReader",
+            "creation_request": {"type": "Request", "url_base": "https://api.example.com/", "path": "jobs", "http_method": "POST"},
+            "polling_request": {"type": "Request", "url_base": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}"},
+            "download_request": {"type": "Request", "url_base": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}/download"},
+            "record_selector": {"type": "RecordSelect", "extractor": {"type": "PathExtractor", "field_path": []}}
         }
     });
     let pipeline = json!({
@@ -53,7 +53,7 @@ fn compile_aux_requester_compiles_with_dynamic_check_and_sibling_definitions() {
         "config": {},
         "streams": [{"name": "sibling", "sync_mode": "full_refresh"}, {"name": "reports", "sync_mode": "full_refresh"}]
     });
-    let requester = json!({"type": "HttpRequester", "url_base": "https://api.example.com/", "path": "jobs/{{ config['__runnel_async_job_id'] }}"});
+    let requester = json!({"type": "Request", "url_base": "https://api.example.com/", "path": "jobs/{{ config['__runnel_async_job_id'] }}"});
     let mut tokens = Vec::new();
     let stream = compile_aux_requester(
         &source,

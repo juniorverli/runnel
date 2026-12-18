@@ -364,22 +364,22 @@ impl HttpPort for AsyncHttp {
 pub(super) fn async_documents() -> (Value, Value) {
     (
         json!({
-            "type":"DeclarativeSource",
+            "type":"ManifestSource",
             "version":"0.1.0",
-            "check":{"type":"CheckStream","stream_names":["exports"]},
+            "check":{"type":"StreamCheck","stream_names":["exports"]},
             "streams":[{
-                "type":"DeclarativeStream",
+                "type":"ManifestStream",
                 "name":"exports",
-                "retriever":{
-                    "type":"AsyncRetriever",
-                    "creation_requester":{"type":"HttpRequester","url":"https://api.example.invalid/exports","http_method":"POST","request_body_json":{"kind":"daily"}},
-                    "polling_requester":{"type":"HttpRequester","url":"https://api.example.invalid/exports/{{ creation_response.id }}"},
+                "reader":{
+                    "type":"JobReader",
+                    "creation_request":{"type":"Request","url":"https://api.example.invalid/exports","http_method":"POST","request_body_json":{"kind":"daily"}},
+                    "polling_request":{"type":"Request","url":"https://api.example.invalid/exports/{{ creation_response.id }}"},
                     "status_mapping":{"type":"AsyncJobStatusMap","running":["RUNNING"],"completed":["DONE"],"failed":["ERROR"],"timeout":["EXPIRED"],"skipped":["EMPTY"]},
-                    "status_extractor":{"type":"DpathExtractor","field_path":["status"]},
-                    "download_target_extractor":{"type":"DpathExtractor","field_path":["download_url"]},
-                    "download_extractor":{"type":"DpathExtractor","field_path":["records"]},
-                    "download_requester":{"type":"HttpRequester","url":"https://example.invalid/","request_headers":{"x-download-mode":"export-file"}},
-                    "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["records"]}},
+                    "status_extractor":{"type":"PathExtractor","field_path":["status"]},
+                    "download_target_extractor":{"type":"PathExtractor","field_path":["download_url"]},
+                    "download_extractor":{"type":"PathExtractor","field_path":["records"]},
+                    "download_request":{"type":"Request","url":"https://example.invalid/","request_headers":{"x-download-mode":"export-file"}},
+                    "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["records"]}},
                     "download_decoder":{"type":"JsonDecoder"}
                 }
             }]
@@ -450,10 +450,10 @@ fn async_retriever_does_not_evaluate_templates_in_a_provider_supplied_download_t
 fn an_async_job_whose_request_the_manifest_ignores_yields_no_data() {
     // app-store-connect ignores a 404 on every request of a job: no report, no records.
     let (mut source, pipeline) = async_documents();
-    let ignore = json!({"type":"DefaultErrorHandler","response_filters":[
-        {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404]}]});
-    let retriever = &mut source["streams"][0]["retriever"];
-    retriever["creation_requester"]["error_handler"] = ignore;
+    let ignore = json!({"type":"ErrorRules","response_filters":[
+        {"type":"ResponseRule","action":"IGNORE","http_codes":[404]}]});
+    let retriever = &mut source["streams"][0]["reader"];
+    retriever["creation_request"]["error_handler"] = ignore;
     let plan = compile(&source, &pipeline).expect("an ignored status on a job compiles");
     let mut control = AsyncControl {
         run_id: "run-1".into(),
@@ -496,19 +496,19 @@ fn an_async_job_whose_request_the_manifest_ignores_yields_no_data() {
 #[test]
 fn ignored_async_poll_and_download_are_terminal_across_resume() {
     for requester in [
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         let (mut source, pipeline) = async_documents();
-        if requester == "download_target_requester" {
-            source["streams"][0]["retriever"][requester] = json!({
-                "type":"HttpRequester", "url":"https://api.example.invalid/exports/target"
+        if requester == "download_target_request" {
+            source["streams"][0]["reader"][requester] = json!({
+                "type":"Request", "url":"https://api.example.invalid/exports/target"
             });
         }
-        source["streams"][0]["retriever"][requester]["error_handler"] = json!({
-            "type":"DefaultErrorHandler", "response_filters":[
-                {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404]}
+        source["streams"][0]["reader"][requester]["error_handler"] = json!({
+            "type":"ErrorRules", "response_filters":[
+                {"type":"ResponseRule","action":"IGNORE","http_codes":[404]}
             ]
         });
         let plan = compile(&source, &pipeline).unwrap();
@@ -517,7 +517,7 @@ fn ignored_async_poll_and_download_are_terminal_across_resume() {
             ..Default::default()
         };
         let mut replies = vec![(200, br#"{"id":"job-1"}"#.to_vec())];
-        if requester != "polling_requester" {
+        if requester != "polling_request" {
             replies.push((
                 200,
                 br#"{"status":"DONE","download_url":"https://files.example.invalid/f.json"}"#
@@ -665,7 +665,7 @@ fn ambiguous_async_creation_sends_once_and_resume_never_recreates() {
 fn an_ignored_async_job_ends_only_its_own_window() {
     let (mut source, pipeline) = async_documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01",
@@ -674,11 +674,11 @@ fn an_ignored_async_job_ends_only_its_own_window() {
         "cursor_granularity":"P1D"
     });
     // As real reports do, each window's job asks for its own day.
-    source["streams"][0]["retriever"]["creation_requester"]["request_body_json"] =
+    source["streams"][0]["reader"]["creation_request"]["request_body_json"] =
         json!({"kind":"daily","day":"{{ stream_interval.start_time }}"});
-    source["streams"][0]["retriever"]["creation_requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404]}]
+    source["streams"][0]["reader"]["creation_request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","action":"IGNORE","http_codes":[404]}]
     });
     let plan = compile(&source, &pipeline).unwrap();
     let mut control = AsyncControl {
@@ -720,8 +720,8 @@ fn an_ignored_async_job_ends_only_its_own_window() {
 #[test]
 fn an_async_job_needs_no_creation_response_when_its_polling_reads_the_partition() {
     let (mut source, pipeline) = async_documents();
-    let retriever = &mut source["streams"][0]["retriever"];
-    retriever["polling_requester"]["url"] = json!("https://api.example.invalid/exports/fixed");
+    let retriever = &mut source["streams"][0]["reader"];
+    retriever["polling_request"]["url"] = json!("https://api.example.invalid/exports/fixed");
     let plan = compile(&source, &pipeline).expect("a job with no creation id compiles");
     let mut control = AsyncControl {
         run_id: "run-1".into(),
@@ -754,16 +754,16 @@ fn an_async_job_may_authenticate_its_requesters_with_oauth() {
     // authenticator. The tokens are fetched before the job starts and set on each request.
     let (mut source, mut pipeline) = async_documents();
     let oauth = json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}",
         "refresh_token":"{{ config['refresh_token'] }}",
         "grant_type":"refresh_token",
         "token_refresh_endpoint":"https://auth.example.invalid/token"
     });
-    let retriever = &mut source["streams"][0]["retriever"];
-    retriever["creation_requester"]["authenticator"] = oauth.clone();
-    retriever["polling_requester"]["authenticator"] = oauth;
+    let retriever = &mut source["streams"][0]["reader"];
+    retriever["creation_request"]["authenticator"] = oauth.clone();
+    retriever["polling_request"]["authenticator"] = oauth;
     pipeline["secrets"] = json!({
         "client_id":"projects/test/secrets/key/versions/7",
         "client_secret":"projects/test/secrets/key/versions/7",
@@ -831,7 +831,7 @@ fn async_retriever_creates_polls_downloads_decodes_and_resumes_by_logical_run() 
         &mut diagnostics,
     );
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
-    let plan = compile(&source, &pipeline).expect("supported AsyncRetriever compiles");
+    let plan = compile(&source, &pipeline).expect("supported JobReader compiles");
     let mut control = AsyncControl {
         run_id: "run-1".into(),
         ..Default::default()
@@ -978,7 +978,7 @@ fn async_retriever_creates_polls_downloads_decodes_and_resumes_by_logical_run() 
 #[test]
 fn async_retriever_retries_reported_failed_jobs_after_the_configured_cooldown() {
     let (mut source, mut pipeline) = async_documents();
-    source["streams"][0]["retriever"]["failed_retry_wait_time_in_seconds"] =
+    source["streams"][0]["reader"]["failed_retry_wait_time_in_seconds"] =
         json!("{{ config['retry_wait_seconds'] }}");
     pipeline["config"] = json!({"retry_wait_seconds":2});
     let plan = compile(&source, &pipeline).expect("failed-job retry compiles");
@@ -989,8 +989,7 @@ fn async_retriever_retries_reported_failed_jobs_after_the_configured_cooldown() 
         json!("{{ config['retry_wait_seconds'] }} seconds"),
     ] {
         let mut invalid_source = source.clone();
-        invalid_source["streams"][0]["retriever"]["failed_retry_wait_time_in_seconds"] =
-            invalid_wait;
+        invalid_source["streams"][0]["reader"]["failed_retry_wait_time_in_seconds"] = invalid_wait;
         assert!(
             compile(&invalid_source, &pipeline).is_err(),
             "invalid retry cooldown must fail offline"
@@ -1053,15 +1052,15 @@ fn async_retriever_retries_reported_failed_jobs_after_the_configured_cooldown() 
 fn async_retriever_applies_requester_retries_to_polling_and_download() {
     let (mut source, pipeline) = async_documents();
     let handler = json!({
-        "type":"DefaultErrorHandler",
+        "type":"ErrorRules",
         "max_retries":1,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[429,503],"action":"RETRY"}],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]
+        "response_filters":[{"type":"ResponseRule","http_codes":[429,503],"action":"RETRY"}],
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]
     });
-    let retriever = &mut source["streams"][0]["retriever"];
-    retriever["creation_requester"]["error_handler"] = handler.clone();
-    retriever["polling_requester"]["error_handler"] = handler.clone();
-    retriever["download_requester"]["error_handler"] = handler;
+    let retriever = &mut source["streams"][0]["reader"];
+    retriever["creation_request"]["error_handler"] = handler.clone();
+    retriever["polling_request"]["error_handler"] = handler.clone();
+    retriever["download_request"]["error_handler"] = handler;
     let plan = compile(&source, &pipeline).expect("bounded requester error handlers compile");
     let mut control = AsyncControl {
         run_id: "run-async-request-retries".into(),
@@ -1095,8 +1094,8 @@ fn async_retriever_applies_requester_retries_to_polling_and_download() {
     assert_eq!(sink.pages, vec![(0, vec![json!({"id":8})])]);
 
     let (mut unsupported_source, unsupported_pipeline) = async_documents();
-    unsupported_source["streams"][0]["retriever"]["delete_requester"] = json!({
-        "type":"HttpRequester",
+    unsupported_source["streams"][0]["reader"]["delete_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/delete",
         "http_method":"POST",
         "error_handler":handler_for_cleanup_retry()
@@ -1106,17 +1105,17 @@ fn async_retriever_applies_requester_retries_to_polling_and_download() {
 
 fn handler_for_cleanup_retry() -> Value {
     json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]
     })
 }
 
 #[test]
 fn async_retriever_defers_delete_request_until_after_successful_publication_hook() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["delete_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["delete_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
         "http_method":"POST",
         "error_handler":handler_for_cleanup_retry()
@@ -1181,8 +1180,8 @@ fn async_retriever_defers_delete_request_until_after_successful_publication_hook
 #[test]
 fn source_adapter_read_deletes_async_job_after_successful_extraction() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["delete_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["delete_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
         "http_method":"POST",
         "error_handler":handler_for_cleanup_retry()
@@ -1268,8 +1267,8 @@ fn source_adapter_read_deletes_async_job_after_successful_extraction() {
 #[test]
 fn source_adapter_read_failure_keeps_async_job_available_for_recovery() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["delete_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["delete_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
         "http_method":"POST"
     });
@@ -1330,8 +1329,8 @@ fn source_adapter_read_failure_keeps_async_job_available_for_recovery() {
 #[test]
 fn async_retriever_delete_failure_is_best_effort_after_data_is_ready() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["delete_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["delete_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
         "http_method":"POST"
     });
@@ -1383,9 +1382,9 @@ fn async_retriever_delete_failure_is_best_effort_after_data_is_ready() {
 #[test]
 fn async_retriever_uses_xml_decoder_for_creation_and_poll_responses() {
     let (mut source, pipeline) = async_documents();
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     retriever["decoder"] = json!({"type":"XmlDecoder"});
-    retriever["polling_requester"]["url"] =
+    retriever["polling_request"]["url"] =
         json!("https://api.example.invalid/exports/{{ creation_response.job.id }}");
     retriever["status_extractor"]["field_path"] = json!(["response", "status"]);
     retriever["download_target_extractor"]["field_path"] = json!(["response", "download_url"]);
@@ -1433,7 +1432,7 @@ fn async_retriever_uses_gzip_json_decoder_for_management_responses() {
     }
 
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["decoder"] = json!({
+    source["streams"][0]["reader"]["decoder"] = json!({
         "type":"GzipDecoder",
         "decoder":{"type":"JsonDecoder"}
     });
@@ -1475,7 +1474,7 @@ fn async_retriever_uses_gzip_json_decoder_for_management_responses() {
 fn a_download_requester_may_take_its_whole_url_from_the_download_target() {
     for spelling in ["{{download_target}}", "{{ download_target }}"] {
         let (mut source, pipeline) = async_documents();
-        let download = &mut source["streams"][0]["retriever"]["download_requester"];
+        let download = &mut source["streams"][0]["reader"]["download_request"];
         download.as_object_mut().unwrap().remove("url");
         download["url_base"] = json!(spelling);
         let plan = compile(&source, &pipeline).unwrap_or_else(|e| panic!("{spelling}: {e:?}"));
@@ -1510,15 +1509,15 @@ fn a_download_requester_may_take_its_whole_url_from_the_download_target() {
     }
     // Only the download requester may read it.
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["creation_requester"]["url"] = json!("{{ download_target }}");
+    source["streams"][0]["reader"]["creation_request"]["url"] = json!("{{ download_target }}");
     assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn async_retriever_download_requester_supports_post_json_bodies() {
     let (mut source, mut pipeline) = async_documents();
-    source["streams"][0]["retriever"]["download_requester"]["http_method"] = json!("POST");
-    source["streams"][0]["retriever"]["download_requester"]["request_body_json"] =
+    source["streams"][0]["reader"]["download_request"]["http_method"] = json!("POST");
+    source["streams"][0]["reader"]["download_request"]["request_body_json"] =
         json!({"export_id":"{{ config['export_id'] }}","format":"csv"});
     pipeline["config"] = json!({"export_id":"job-post"});
     let plan = compile(&source, &pipeline).expect("POST download requester compiles");
@@ -1559,17 +1558,17 @@ fn async_retriever_download_requester_supports_post_json_bodies() {
 fn async_retriever_uses_download_extractor_before_record_selector_transforms() {
     let (mut source, pipeline) = async_documents();
     source["streams"][0]["schema_loader"] = json!({
-        "type": "InlineSchemaLoader",
+        "type": "InlineSchema",
         "schema": {"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}}
     });
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] =
         json!(["ignored_record_selector_path"]);
-    source["streams"][0]["retriever"]["download_extractor"] = json!({
-        "type":"CombinedExtractor",
+    source["streams"][0]["reader"]["download_extractor"] = json!({
+        "type":"CombinedRecords",
         "mode":"union",
         "extractors":[
-            {"type":"DpathExtractor","field_path":["records"]},
-            {"type":"DpathExtractor","field_path":["extra"]}
+            {"type":"PathExtractor","field_path":["records"]},
+            {"type":"PathExtractor","field_path":["extra"]}
         ]
     });
     let plan = compile(&source, &pipeline).expect("download extractor compiles");
@@ -1619,17 +1618,17 @@ fn async_retriever_uses_download_extractor_before_record_selector_transforms() {
 #[test]
 fn async_retriever_obeys_api_budget_across_create_poll_target_and_download() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["download_target_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["download_target_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/target",
         "http_method":"POST",
         "request_body_json":{"target_id":"{{ polling_response.target_id }}"}
     });
-    source["streams"][0]["retriever"]["download_target_extractor"] = json!({
-        "type":"DpathExtractor","field_path":["url"]
+    source["streams"][0]["reader"]["download_target_extractor"] = json!({
+        "type":"PathExtractor","field_path":["url"]
     });
-    source["streams"][0]["retriever"]["delete_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["delete_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
         "http_method":"POST"
     });
@@ -1756,8 +1755,8 @@ fn async_retriever_terminal_skip_and_invalid_results_never_emit_records() {
 #[test]
 fn async_retriever_aborts_a_provider_timed_out_job_before_failing() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["abort_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["abort_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort",
         "http_method":"POST"
     });
@@ -1796,9 +1795,9 @@ fn async_retriever_aborts_a_provider_timed_out_job_before_failing() {
 #[test]
 fn async_retriever_aborts_after_configured_job_timeout_when_run_time_remains() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["polling_job_timeout"] = json!(1);
-    source["streams"][0]["retriever"]["abort_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["polling_job_timeout"] = json!(1);
+    source["streams"][0]["reader"]["abort_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort",
         "http_method":"POST"
     });
@@ -1844,13 +1843,13 @@ fn async_retriever_aborts_after_configured_job_timeout_when_run_time_remains() {
 #[test]
 fn async_retriever_decodes_csv_downloads_with_the_declared_download_decoder() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["download_decoder"] = json!({
+    source["streams"][0]["reader"]["download_decoder"] = json!({
         "type":"CsvDecoder",
         "delimiter":",",
         "set_values_to_none":[]
     });
-    source["streams"][0]["retriever"]["download_extractor"] =
-        json!({"type":"DpathExtractor","field_path":[]});
+    source["streams"][0]["reader"]["download_extractor"] =
+        json!({"type":"PathExtractor","field_path":[]});
     let plan = compile(&source, &pipeline).expect("CSV async download compiles");
     let mut control = AsyncControl {
         run_id: "run-csv".into(),
@@ -1893,8 +1892,8 @@ fn async_retriever_response_to_file_extractor_parses_csv_and_obeys_na_policy() {
         ),
     ] {
         let (mut source, pipeline) = async_documents();
-        source["streams"][0]["retriever"]["download_extractor"] = json!({
-            "type":"ResponseToFileExtractor",
+        source["streams"][0]["reader"]["download_extractor"] = json!({
+            "type":"FileRecords",
             "preserve_na_values":preserve_na_values
         });
         let plan = compile(&source, &pipeline).expect("bounded response-to-file CSV compiles");
@@ -2008,9 +2007,9 @@ fn native_csv_job_download_obeys_its_missing_value_policy() {
 #[test]
 fn async_retriever_decodes_xml_downloads_with_the_declared_download_decoder() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["download_decoder"] = json!({"type":"XmlDecoder"});
-    source["streams"][0]["retriever"]["download_extractor"] =
-        json!({"type":"DpathExtractor","field_path":["exports", "records", "item"]});
+    source["streams"][0]["reader"]["download_decoder"] = json!({"type":"XmlDecoder"});
+    source["streams"][0]["reader"]["download_extractor"] =
+        json!({"type":"PathExtractor","field_path":["exports", "records", "item"]});
     let plan = compile(&source, &pipeline).expect("XML async download compiles");
     let mut control = AsyncControl {
         run_id: "run-xml".into(),
@@ -2045,14 +2044,14 @@ fn async_retriever_decodes_xml_downloads_with_the_declared_download_decoder() {
 #[test]
 fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["download_target_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["download_target_request"] = json!({
+        "type":"Request",
         "url":"https://api.example.invalid/exports/target",
         "http_method":"POST",
         "request_body_json":{"target_id":"{{ polling_response.target_id }}"}
     });
-    source["streams"][0]["retriever"]["download_target_extractor"] = json!({
-        "type":"DpathExtractor","field_path":["url"]
+    source["streams"][0]["reader"]["download_target_extractor"] = json!({
+        "type":"PathExtractor","field_path":["url"]
     });
     let plan = compile(&source, &pipeline).expect("target requester subset compiles");
     let mut control = AsyncControl {
@@ -2099,7 +2098,7 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
     );
     assert_eq!(sink.pages, vec![(0, vec![json!({"id":7,"name":"Bea"})])]);
 
-    source["streams"][0]["retriever"]
+    source["streams"][0]["reader"]
         .as_object_mut()
         .unwrap()
         .remove("download_target_extractor");
@@ -2110,16 +2109,12 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
 
     // Dynamic token refresh is still unsupported, while response-filter
     // retries are compiled into the async phase's bounded direct sender.
-    for requester in [
-        "creation_requester",
-        "polling_requester",
-        "download_requester",
-    ] {
+    for requester in ["creation_request", "polling_request", "download_request"] {
         let (mut source, pipeline) = async_documents();
-        source["streams"][0]["retriever"][requester]["error_handler"] = json!({
-            "type":"DefaultErrorHandler",
-            "response_filters":[{"type":"HttpResponseFilter","http_codes":[429],"action":"RETRY"}],
-            "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]
+        source["streams"][0]["reader"][requester]["error_handler"] = json!({
+            "type":"ErrorRules",
+            "response_filters":[{"type":"ResponseRule","http_codes":[429],"action":"RETRY"}],
+            "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]
         });
         assert!(
             compile(&source, &pipeline).is_ok(),
@@ -2128,7 +2123,7 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
     }
 
     let (mut source, _) = async_documents();
-    source["streams"][0]["retriever"]["polling_requester"]["url"] =
+    source["streams"][0]["reader"]["polling_request"]["url"] =
         "https://api.example.invalid/exports/{{ polling_response.next }}".into();
     assert!(matches!(
         compile(&source, &pipeline),
@@ -2136,11 +2131,11 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
     ));
 }
 fn stream(name: &str) -> Value {
-    json!({"type":"DeclarativeStream","name":name,"retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url_base":"https://example.invalid/","path":name},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}})
+    json!({"type":"ManifestStream","name":name,"reader":{"type":"PageReader","request":{"type":"Request","url_base":"https://example.invalid/","path":name},"record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},"schema_loader":{"type":"InlineSchema","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}})
 }
 pub(super) fn documents() -> (Value, Value) {
     (
-        json!({"type":"DeclarativeSource","version":"original-version","check":{"type":"CheckStream","stream_names":["items"]},"streams":[stream("items")]}),
+        json!({"type":"ManifestSource","version":"original-version","check":{"type":"StreamCheck","stream_names":["items"]},"streams":[stream("items")]}),
         json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}]}),
     )
 }
@@ -2234,7 +2229,7 @@ fn top_level_schemas_resolve_for_discovery_and_do_not_gate_extracted_records() {
         "properties": {"id": {"type": "integer"}}
     });
     source["streams"][0]["schema_loader"] = json!({
-        "type": "InlineSchemaLoader",
+        "type": "InlineSchema",
         "schema": "#/schemas/items"
     });
 
@@ -2326,7 +2321,7 @@ fn stream_groups_reject_unknown_and_duplicate_memberships_during_compile() {
     source["streams"] = json!([stream("items"), stream("other")]);
     source["stream_groups"] = json!({
         "shared_api": {
-            "streams": [{"type":"DeclarativeStream","name":"missing"}],
+            "streams": [{"type":"ManifestStream","name":"missing"}],
             "action": {"type":"BlockSimultaneousSyncsAction"}
         }
     });
@@ -2336,11 +2331,11 @@ fn stream_groups_reject_unknown_and_duplicate_memberships_during_compile() {
     ));
 
     source["stream_groups"]["shared_api"]["streams"] = json!([
-        {"type":"DeclarativeStream","name":"items"},
-        {"type":"DeclarativeStream","name":"other"}
+        {"type":"ManifestStream","name":"items"},
+        {"type":"ManifestStream","name":"other"}
     ]);
     source["stream_groups"]["another"] = json!({
-        "streams":[{"type":"DeclarativeStream","name":"items"}],
+        "streams":[{"type":"ManifestStream","name":"items"}],
         "action":{"type":"BlockSimultaneousSyncsAction"}
     });
     assert!(matches!(
@@ -2350,7 +2345,7 @@ fn stream_groups_reject_unknown_and_duplicate_memberships_during_compile() {
 
     source["stream_groups"] = json!({
         "shared_api": {
-            "streams": [{"type":"DeclarativeStream","name":"items"}],
+            "streams": [{"type":"ManifestStream","name":"items"}],
             "action": {"type":"UnknownAction"}
         }
     });
@@ -2365,8 +2360,8 @@ fn stream_group_rejects_a_stream_and_its_parent_in_the_same_group() {
     let (mut source, pipeline) = documents();
     let parent = stream("items");
     let mut child = stream("child");
-    child["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    child["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[{
             "type":"ParentStreamConfig",
             "stream":parent,
@@ -2377,7 +2372,7 @@ fn stream_group_rejects_a_stream_and_its_parent_in_the_same_group() {
     source["streams"] = json!([parent.clone(), child]);
     source["stream_groups"] = json!({
         "shared_api": {
-            "streams": [{"type":"DeclarativeStream","name":"items"}, {"type":"DeclarativeStream","name":"child"}],
+            "streams": [{"type":"ManifestStream","name":"items"}, {"type":"ManifestStream","name":"child"}],
             "action": {"type":"BlockSimultaneousSyncsAction"}
         }
     });
@@ -2552,8 +2547,8 @@ fn the_request_budget_is_shared_by_concurrent_streams() {
 
 fn two_parent_source(parents: Value) -> (Value, Value) {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs": parents
     });
     source["streams"]
@@ -2604,10 +2599,10 @@ fn a_child_stream_reads_every_parent_in_order_and_may_declare_an_incremental_dep
 #[test]
 fn a_whole_url_may_read_the_partition_after_a_literal_origin_only() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"ListPartitionRouter","values":["inbox","drafts"],"cursor_field":"folder"
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ListPartitions","values":["inbox","drafts"],"cursor_field":"folder"
     });
-    let requester = &mut source["streams"][0]["retriever"]["requester"];
+    let requester = &mut source["streams"][0]["reader"]["request"];
     requester.as_object_mut().unwrap().remove("url_base");
     requester.as_object_mut().unwrap().remove("path");
     requester["url"] = json!("https://example.invalid/folders/{{ stream_partition['folder'] }}");
@@ -2628,7 +2623,7 @@ fn a_whole_url_may_read_the_partition_after_a_literal_origin_only() {
         "https://example.invalid/folders/drafts"
     );
     // The partition may not choose the host.
-    source["streams"][0]["retriever"]["requester"]["url"] =
+    source["streams"][0]["reader"]["request"]["url"] =
         json!("https://{{ stream_partition['folder'] }}.example.invalid/x");
     assert!(compile(&source, &pipeline).is_err());
 }
@@ -2636,8 +2631,8 @@ fn a_whole_url_may_read_the_partition_after_a_literal_origin_only() {
 #[test]
 fn a_list_router_may_write_its_values_in_the_manifest() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"ListPartitionRouter","values":["inbox","drafts",3],"cursor_field":"folder",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ListPartitions","values":["inbox","drafts",3],"cursor_field":"folder",
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"folder"}
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -2655,17 +2650,17 @@ fn a_list_router_may_write_its_values_in_the_manifest() {
         assert!(url.contains(&format!("folder={value}")), "{url}");
     }
     // A value that is a list or an object is not a partition.
-    source["streams"][0]["retriever"]["partition_router"]["values"] = json!([["a"]]);
+    source["streams"][0]["reader"]["partition_router"]["values"] = json!([["a"]]);
     assert!(compile(&source, &pipeline).is_err());
-    source["streams"][0]["retriever"]["partition_router"]["values"] = json!([{"a":1}]);
+    source["streams"][0]["reader"]["partition_router"]["values"] = json!([{"a":1}]);
     assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn a_request_template_reads_the_page_token_by_its_manifest_name() {
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    s["streams"][0]["retriever"]["requester"]["request_parameters"] =
+    s["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    s["streams"][0]["reader"]["request"]["request_parameters"] =
         json!({"start": "{{ (next_page_token.next_page_token or 0) + 1 }}"});
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![
@@ -2691,7 +2686,7 @@ fn a_request_template_reads_the_page_token_by_its_manifest_name() {
 fn a_record_filter_may_be_a_template_of_statements_ending_in_one_expression() {
     // amazon-ads: `{% set %}` blocks, then `{{ ... }}`, rendered to the text `True` or `False`.
     let (mut s, mut c) = documents();
-    s["streams"][0]["retriever"]["record_selector"]["record_filter"] = json!({
+    s["streams"][0]["reader"]["record_selector"]["record_filter"] = json!({
         "condition": "{%- set wanted = config.get('ids', []) -%} {%- set has = wanted | length > 0 -%} {{ (record['id'] | string) in wanted if has else True }}"
     });
     c["config"] = json!({"ids": ["2"]});
@@ -2733,7 +2728,7 @@ fn an_absent_or_falsy_dpath_value_is_an_empty_page() {
 #[test]
 fn a_dpath_wildcard_walks_every_item_and_a_missing_branch_matches_nothing() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] =
         json!(["data", "*", "data"]);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
@@ -2761,7 +2756,7 @@ fn a_dpath_wildcard_walks_every_item_and_a_missing_branch_matches_nothing() {
         json!(["data", "?"]),
         json!(["data", "[0]"]),
     ] {
-        source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] = path;
+        source["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] = path;
         assert!(compile(&source, &pipeline).is_err());
     }
 }
@@ -2769,9 +2764,9 @@ fn a_dpath_wildcard_walks_every_item_and_a_missing_branch_matches_nothing() {
 #[test]
 fn a_base_url_may_come_whole_from_a_nested_config_value_when_it_is_https() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["url_base"] =
+    source["streams"][0]["reader"]["request"]["url_base"] =
         json!("{{ config['region']['url_base'] }}");
-    source["streams"][0]["retriever"]["requester"]["path"] = json!("items");
+    source["streams"][0]["reader"]["request"]["path"] = json!("items");
     pipeline["config"]["region"] = json!({"url_base":"https://eu.example.invalid/v3/"});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
@@ -2802,7 +2797,7 @@ fn a_base_url_may_come_whole_from_a_nested_config_value_when_it_is_https() {
 #[test]
 fn an_empty_json_body_sends_no_body_on_any_method() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({});
+    source["streams"][0]["reader"]["request"]["request_body_json"] = json!({});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
@@ -2810,7 +2805,7 @@ fn an_empty_json_body_sends_no_body_on_any_method() {
         .unwrap();
     assert!(http.requests[0].body.is_none());
     // A non-empty body on a GET is sent (calendly, close-com, dremio).
-    source["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"a":1});
+    source["streams"][0]["reader"]["request"]["request_body_json"] = json!({"a":1});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
@@ -2825,10 +2820,10 @@ fn an_empty_json_body_sends_no_body_on_any_method() {
 #[test]
 fn a_cursor_paginator_without_a_token_option_reads_one_page_and_never_repeats_a_request() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
+    source["streams"][0]["reader"]["paginator"] = json!({
+        "type":"Paginator",
         "pagination_strategy":{
-            "type":"CursorPagination","page_size":100,
+            "type":"CursorPaging","page_size":100,
             "cursor_value":"{{ response.get('next', {}) }}",
             "stop_condition":"{{ response.get('hasNext', {}) == False }}"
         }
@@ -2859,9 +2854,9 @@ fn a_cursor_paginator_without_a_token_option_reads_one_page_and_never_repeats_a_
     assert_eq!(http.requests.len(), 1, "no repeated request");
     // An increment may leave it out too (see
     // `an_increment_paginator_may_name_no_page_token_option`).
-    source["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"PageIncrement","page_size":10}
+    source["streams"][0]["reader"]["paginator"] = json!({
+        "type":"Paginator",
+        "pagination_strategy":{"type":"PageNumberPaging","page_size":10}
     });
     assert!(compile(&source, &pipeline).is_ok());
 }
@@ -2871,7 +2866,7 @@ fn a_filter_can_shape_a_header_a_query_value_a_url_or_a_path_but_never_with_a_se
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"token":"abc","sub":"acme"});
     fn requester(source: &mut Value) -> &mut Value {
-        &mut source["streams"][0]["retriever"]["requester"]
+        &mut source["streams"][0]["reader"]["request"]
     }
     requester(&mut source)["request_headers"] = json!({"X-Id":"{{ config['sub'] | upper }}"});
     requester(&mut source)["request_parameters"] = json!({"q":"{{ 'v-' ~ config['sub'] }}"});
@@ -2926,10 +2921,10 @@ fn a_filter_can_shape_a_header_a_query_value_a_url_or_a_path_but_never_with_a_se
 fn use_cache_is_a_boolean_that_changes_nothing() {
     let (mut source, pipeline) = documents();
     for flag in [json!(true), json!(false)] {
-        source["streams"][0]["retriever"]["requester"]["use_cache"] = flag;
+        source["streams"][0]["reader"]["request"]["use_cache"] = flag;
         compile(&source, &pipeline).unwrap();
     }
-    source["streams"][0]["retriever"]["requester"]["use_cache"] = json!("yes");
+    source["streams"][0]["reader"]["request"]["use_cache"] = json!("yes");
     assert!(compile(&source, &pipeline).is_err());
 }
 
@@ -2941,14 +2936,14 @@ fn grouped_partitions_collect_the_keys_of_every_parent_before_grouping() {
     for parent in [&mut first, &mut second] {
         parent.as_object_mut().unwrap().remove("request_option");
     }
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"GroupingPartitionRouter","group_size":2,
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"GroupedPartitions","group_size":2,
         "underlying_partition_router":{
-            "type":"SubstreamPartitionRouter",
+            "type":"ParentPartitions",
             "parent_stream_configs":[first, second]
         }
     });
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] =
+    source["streams"][0]["reader"]["request"]["request_parameters"] =
         json!({"ids": "{{ stream_slice['parent_id'] | join(',') }}"});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -2978,11 +2973,11 @@ fn a_parent_extra_field_is_readable_in_the_child_slice_but_is_not_its_identity()
     let mut config = parent_config("parent_a", "id", "parent_id");
     config["extra_fields"] = json!([["name"], ["owner", "id"], ["missing"]]);
     config["stream"] = parent.clone();
-    source["streams"][0]["retriever"]["requester"]["path"] = json!(
+    source["streams"][0]["reader"]["request"]["path"] = json!(
         "child/{{ stream_slice.extra_fields.name }}/{{ stream_slice.extra_fields['owner.id'] }}/{{ stream_partition.parent_id }}"
     );
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[config]
     });
     source["streams"].as_array_mut().unwrap().push(parent);
@@ -3021,13 +3016,13 @@ fn a_parent_is_read_in_full_even_when_it_has_a_committed_cursor() {
     // (without the flag the same holds); a committed cursor of the parent's own,
     // from when it was selected itself, must not narrow what the child's partitions are.
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[parent_config("parent_a", "id", "parent_id")]
     });
     let mut parent = stream("parent_a");
     parent["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
@@ -3035,7 +3030,7 @@ fn a_parent_is_read_in_full_even_when_it_has_a_committed_cursor() {
         .as_array_mut()
         .unwrap()
         .push(parent.clone());
-    source["streams"][0]["retriever"]["partition_router"]["parent_stream_configs"][0]["stream"] =
+    source["streams"][0]["reader"]["partition_router"]["parent_stream_configs"][0]["stream"] =
         parent;
     pipeline["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
     let plan = compile(&source, &pipeline).unwrap();
@@ -3074,7 +3069,7 @@ fn an_incremental_child_reads_a_partition_once_even_when_two_parents_list_it() {
     ]));
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -3109,7 +3104,7 @@ fn an_incremental_child_reads_a_partition_once_even_when_two_parents_list_it() {
 
 fn list_router(field: &str, values: Value) -> Value {
     json!({
-        "type":"ListPartitionRouter","values":values,"cursor_field":field,
+        "type":"ListPartitions","values":values,"cursor_field":field,
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":field}
     })
 }
@@ -3117,10 +3112,10 @@ fn list_router(field: &str, values: Value) -> Value {
 #[test]
 fn a_list_of_partition_routers_is_their_cross_product_in_declaration_order() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["partition_router"] = json!([
+    source["streams"][0]["reader"]["partition_router"] = json!([
         list_router("action", json!(["sent", "opened"])),
         {
-            "type":"SubstreamPartitionRouter",
+            "type":"ParentPartitions",
             "parent_stream_configs":[parent_config("parent_a", "id", "campaign")]
         }
     ]);
@@ -3165,7 +3160,7 @@ fn a_cross_product_refuses_what_would_collide_or_run_away() {
         list_router("action", json!(["a"])),
         list_router("action", json!(["b"]))
     ]);
-    source["streams"][0]["retriever"]["partition_router"] = same_field;
+    source["streams"][0]["reader"]["partition_router"] = same_field;
     assert!(
         compile(&source, &pipeline).is_err(),
         "two routers on one field"
@@ -3173,14 +3168,14 @@ fn a_cross_product_refuses_what_would_collide_or_run_away() {
     let many: Vec<Value> = (0..5)
         .map(|i| list_router(&format!("f{i}"), json!(["x"])))
         .collect();
-    source["streams"][0]["retriever"]["partition_router"] = Value::Array(many);
+    source["streams"][0]["reader"]["partition_router"] = Value::Array(many);
     assert!(
         compile(&source, &pipeline).is_err(),
         "more routers than the bound"
     );
-    source["streams"][0]["retriever"]["partition_router"] = json!([
+    source["streams"][0]["reader"]["partition_router"] = json!([
         list_router("a", json!(["x"])),
-        {"type":"GroupingPartitionRouter","group_size":2,"underlying_partition_router":list_router("b", json!(["x"]))}
+        {"type":"GroupedPartitions","group_size":2,"underlying_partition_router":list_router("b", json!(["x"]))}
     ]);
     assert!(
         compile(&source, &pipeline).is_err(),
@@ -3188,7 +3183,7 @@ fn a_cross_product_refuses_what_would_collide_or_run_away() {
     );
     // The product of two long lists is bounded by the partition limit at run time.
     let big: Vec<Value> = (0..200).map(Value::from).collect();
-    source["streams"][0]["retriever"]["partition_router"] = json!([
+    source["streams"][0]["reader"]["partition_router"] = json!([
         list_router("a", Value::Array(big.clone())),
         list_router("b", Value::Array(big))
     ]);
@@ -3235,8 +3230,8 @@ fn a_parent_cycle_through_several_parents_is_refused() {
     let a = parent_config("parent_a", "id", "parent_id");
     let (mut source, pipeline) = two_parent_source(json!([a]));
     let items = source["streams"][0].clone();
-    source["streams"][1]["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    source["streams"][1]["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[
             {"type":"ParentStreamConfig","stream":items,"parent_key":"id","partition_field":"p"},
             parent_config("parent_b", "id", "p")
@@ -3250,8 +3245,8 @@ fn a_stream_that_cannot_run_as_a_worker_makes_the_run_read_one_stream_at_a_time(
     // `items` reads its parent first, so with a pool the selected streams run in order instead
     // of the run being refused.
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[{
             "type":"ParentStreamConfig","stream":stream("parent"),"parent_key":"id",
             "partition_field":"parent",
@@ -3413,7 +3408,7 @@ fn selected_cursor_checkpoints_use_plan_identity_and_reject_wrong_streams() {
 
     let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
@@ -3454,18 +3449,18 @@ fn selected_cursor_checkpoints_use_plan_identity_and_reject_wrong_streams() {
 }
 
 fn paginator(kind: &str) -> Value {
-    // Only `PageIncrement` declares `start_from_page` in the `runnel/v1` manifest schema.
+    // Only `PageNumberPaging` declares `start_from_page` in the `runnel/v1` manifest schema.
     let mut strategy = json!({"type":kind,"page_size":2,"inject_on_first_request":true});
-    if kind == "PageIncrement" {
+    if kind == "PageNumberPaging" {
         strategy["start_from_page"] = json!(1);
     }
-    json!({"type":"DefaultPaginator","pagination_strategy":strategy,"page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"},"page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"limit"}})
+    json!({"type":"Paginator","pagination_strategy":strategy,"page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"},"page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"limit"}})
 }
 #[test]
 fn a_page_size_option_named_by_an_absent_config_key_sends_no_page_size() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["paginator"]["page_size_option"]["field_name"] =
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paginator"]["page_size_option"]["field_name"] =
         json!("{{ config['nothing'] }}");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -3530,7 +3525,7 @@ fn native_nested_object_promotion_renames_the_emitted_fields() {
 fn record_transformations_emit_the_declared_results() {
     let cases = [
         (
-            json!({"type":"AddFields","fields":[{"type":"AddedFieldDefinition","path":["nested","copy"],"value":"{{ record['id'] }}","value_type":"integer"}]}),
+            json!({"type":"FieldAdd","fields":[{"type":"AddedFieldDefinition","path":["nested","copy"],"value":"{{ record['id'] }}","value_type":"integer"}]}),
             json!({"id":7}),
             json!({"id":7,"nested":{"copy":7}}),
         ),
@@ -3563,12 +3558,12 @@ fn record_transformations_emit_the_declared_results() {
             json!({"first_name":"A"}),
         ),
         (
-            json!({"type":"RemoveFields","field_pointers":[["nested","discard"]]}),
+            json!({"type":"FieldRemove","field_pointers":[["nested","discard"]]}),
             json!({"id":7,"nested":{"keep":true,"discard":"x"}}),
             json!({"id":7,"nested":{"keep":true}}),
         ),
         (
-            json!({"type":"RemoveFields","field_pointers":[["items","0","private"],["items","1"],["items","99"],["items","missing"]]}),
+            json!({"type":"FieldRemove","field_pointers":[["items","0","private"],["items","1"],["items","99"],["items","missing"]]}),
             json!({"items":[{"id":1,"private":"hidden"},{"id":2},{"id":3}]}),
             json!({"items":[{"id":1},null,{"id":3}]}),
         ),
@@ -3609,14 +3604,14 @@ fn the_cursor_is_observed_after_filtering_and_transforming() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
     });
     source["streams"][0]
         .as_object_mut()
         .unwrap()
         .remove("schema_loader");
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"] = json!({
+    source["streams"][0]["reader"]["record_selector"]["record_filter"] = json!({
         "type":"RecordFilter",
         "condition":"{{ record['Keep'] == true }}"
     });
@@ -3657,8 +3652,8 @@ fn the_cursor_is_observed_after_filtering_and_transforming() {
 #[test]
 fn record_expander_emits_bounded_nested_items_with_parent_context() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["record_selector"]["extractor"] = json!({
-        "type":"DpathExtractor",
+    source["streams"][0]["reader"]["record_selector"]["extractor"] = json!({
+        "type":"PathExtractor",
         "field_path":["items"],
         "record_expander":{
             "type":"RecordExpander",
@@ -3696,8 +3691,8 @@ fn record_expander_emits_bounded_nested_items_with_parent_context() {
 #[test]
 fn record_expander_handles_empty_values_and_rejects_unimplemented_forms_offline() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["record_selector"]["extractor"] = json!({
-        "type":"DpathExtractor",
+    source["streams"][0]["reader"]["record_selector"]["extractor"] = json!({
+        "type":"PathExtractor",
         "field_path":["items"],
         "record_expander":{
             "type":"RecordExpander",
@@ -3712,30 +3707,31 @@ fn record_expander_handles_empty_values_and_rejects_unimplemented_forms_offline(
     result.unwrap();
     assert_eq!(sink.pages, vec![(0, vec![parent])]);
 
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"]
         .as_object_mut()
         .unwrap()
         .remove("type");
     assert!(compile(&source, &pipeline).is_ok());
 
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["expand_records_from_field"] =
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"]["expand_records_from_field"] =
         json!(["lines", "*"]);
     assert_eq!(
         compile(&source, &pipeline).err().unwrap(),
         ExecutionError::Unsupported
     );
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["expand_records_from_field"] =
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"]["expand_records_from_field"] =
         json!(["lines"]);
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["parent_fields"] =
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"]["parent_fields"] =
         json!([]);
     assert_eq!(
         compile(&source, &pipeline).err().unwrap(),
         ExecutionError::Unsupported
     );
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["parent_fields"] =
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"]["parent_fields"] =
         json!([{"type":"ParentFieldPath","parent_path":["url"],"record_path":["pull_request_url"]}]);
     assert!(compile(&source, &pipeline).is_ok());
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"]["parent_fields"] = json!([{"type":"ParentFieldPath","parent_path":["url"],"record_path":["x"],"$parameters":{}}]);
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"]["parent_fields"] =
+        json!([{"type":"ParentFieldPath","parent_path":["url"],"record_path":["x"],"$params":{}}]);
     assert_eq!(
         compile(&source, &pipeline).err().unwrap(),
         ExecutionError::Unsupported
@@ -3784,7 +3780,7 @@ fn key_transformations_reject_data_dependent_collisions_before_emitting_records(
 #[test]
 fn a_record_filter_that_is_not_a_boolean_keeps_the_record_unless_it_is_empty_or_null() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"] = json!({
+    source["streams"][0]["reader"]["record_selector"]["record_filter"] = json!({
         "type":"RecordFilter","condition":"{{ record.get('level') }}"
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -3817,12 +3813,12 @@ fn record_filter_runs_before_transformations_and_unsupported_templates_fail_offl
         .as_object_mut()
         .unwrap()
         .remove("schema_loader");
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"] = json!({
+    source["streams"][0]["reader"]["record_selector"]["record_filter"] = json!({
         "type":"RecordFilter",
         "condition":"{{ record['keep'] == true }}"
     });
     source["streams"][0]["transformations"] = json!([{
-        "type":"AddFields",
+        "type":"FieldAdd",
         "fields":[{
             "type":"AddedFieldDefinition",
             "path":["copied_id"],
@@ -3845,9 +3841,8 @@ fn record_filter_runs_before_transformations_and_unsupported_templates_fail_offl
         vec![(0, vec![json!({"id":2,"keep":true,"copied_id":2})])]
     );
 
-    source["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"] =
-        json!(true);
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"]["condition"] =
+    source["streams"][0]["reader"]["record_selector"]["transform_before_filtering"] = json!(true);
+    source["streams"][0]["reader"]["record_selector"]["record_filter"]["condition"] =
         "{{ record['copied_id'] == 2 }}".into();
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
@@ -3864,13 +3859,13 @@ fn record_filter_runs_before_transformations_and_unsupported_templates_fail_offl
         vec![(0, vec![json!({"id":2,"keep":true,"copied_id":2})])]
     );
 
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"]["condition"] =
+    source["streams"][0]["reader"]["record_selector"]["record_filter"]["condition"] =
         "{{ response.items[0].keep }}".into();
     assert!(compile(&source, &pipeline).is_err());
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"]["condition"] =
+    source["streams"][0]["reader"]["record_selector"]["record_filter"]["condition"] =
         "{{ record['keep'] | nosuchfilter }}".into();
     assert!(compile(&source, &pipeline).is_err());
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"]["condition"] =
+    source["streams"][0]["reader"]["record_selector"]["record_filter"]["condition"] =
         "{{ record['keep'] | upper }}".into();
     assert!(compile(&source, &pipeline).is_ok());
 }
@@ -3888,7 +3883,7 @@ fn schema_normalization_recurses_before_validation_and_keeps_failed_or_ambiguous
             "ambiguous":{"type":["integer","string"]}
         }
     });
-    source["streams"][0]["retriever"]["record_selector"]["schema_normalization"] = "Default".into();
+    source["streams"][0]["reader"]["record_selector"]["schema_normalization"] = "Default".into();
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
         200,
@@ -3907,7 +3902,7 @@ fn schema_normalization_recurses_before_validation_and_keeps_failed_or_ambiguous
         })
     );
 
-    source["streams"][0]["retriever"]["record_selector"]["schema_normalization"] = "Nope".into();
+    source["streams"][0]["reader"]["record_selector"]["schema_normalization"] = "Nope".into();
     assert!(compile(&source, &pipeline).is_err());
 
     let mut values = json!({"failed":"not-an-int", "ambiguous":"leave-as-string"});
@@ -3933,22 +3928,20 @@ fn schema_normalization_is_disabled_when_omitted_and_filtering_precedes_transfor
     );
     assert!(!plan.streams[0].transform_before_filtering);
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
+        "type":"DatetimeCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
     });
     pipeline["streams"][0]["sync_mode"] = "incremental".into();
     let plan = compile(&source, &pipeline).unwrap();
     // A server-side incremental stream filters before transforming;
     // only an explicit `true` reorders.
     assert!(!plan.streams[0].transform_before_filtering);
-    source["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"] =
-        true.into();
+    source["streams"][0]["reader"]["record_selector"]["transform_before_filtering"] = true.into();
     let plan = compile(&source, &pipeline).unwrap();
     assert!(plan.streams[0].transform_before_filtering);
-    source["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"] =
-        false.into();
+    source["streams"][0]["reader"]["record_selector"]["transform_before_filtering"] = false.into();
     let plan = compile(&source, &pipeline).unwrap();
     assert!(!plan.streams[0].transform_before_filtering);
-    source["streams"][0]["retriever"]["record_selector"]["schema_normalization"] = "None".into();
+    source["streams"][0]["reader"]["record_selector"]["schema_normalization"] = "None".into();
     source["streams"][0]["schema_loader"]["schema"] = json!({
         "type":"object",
         "properties":{"id":{"type":"integer"}}
@@ -4003,7 +3996,7 @@ fn mapping_is_page_atomic_before_the_sink_receives_records() {
 #[test]
 fn json_rpc_posts_a_typed_envelope_and_selects_result_records() {
     let (mut source, mut pipeline) = documents();
-    let requester = &mut source["streams"][0]["retriever"]["requester"];
+    let requester = &mut source["streams"][0]["reader"]["request"];
     requester["http_method"] = json!("POST");
     requester["request_body"] = json!({
         "type": "RequestBodyJsonObject",
@@ -4014,7 +4007,7 @@ fn json_rpc_posts_a_typed_envelope_and_selects_result_records() {
             "id": 7
         }
     });
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] =
         json!(["result", "items"]);
     pipeline["config"] = json!({"limit": 25});
     let plan = compile(&source, &pipeline).unwrap();
@@ -4059,7 +4052,7 @@ fn typed_graphql_form_and_plain_text_bodies_match_the_offline_conformance_cases(
 
     for (body, expected_body, expected_content_type) in cases {
         let (mut source, mut pipeline) = documents();
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         requester["http_method"] = json!("POST");
         requester["request_body"] = body;
         pipeline["config"] = json!({"name":"world"});
@@ -4088,7 +4081,7 @@ fn a_compact_graphql_query_with_closing_braces_is_sent_as_written() {
         ),
     ] {
         let (mut source, mut pipeline) = documents();
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         requester["http_method"] = json!("POST");
         requester["request_body"] = json!({"type":"RequestBodyGraphQL","value":{"query":query}});
         pipeline["config"] = json!({"page": 5});
@@ -4107,7 +4100,7 @@ fn a_compact_graphql_query_with_closing_braces_is_sent_as_written() {
 fn typed_request_body_conflicts_fail_before_http_effects() {
     let (mut source, pipeline) = documents();
     {
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         requester["http_method"] = json!("POST");
         requester["request_body"] = json!({"type":"RequestBodyPlainText","value":"text"});
         requester["request_body_json"] = json!({"value":"json"});
@@ -4117,11 +4110,11 @@ fn typed_request_body_conflicts_fail_before_http_effects() {
         Some(ExecutionError::Configuration)
     );
 
-    source["streams"][0]["retriever"]["requester"]
+    source["streams"][0]["reader"]["request"]
         .as_object_mut()
         .unwrap()
         .remove("request_body_json");
-    source["streams"][0]["retriever"]["requester"]["request_headers"] =
+    source["streams"][0]["reader"]["request"]["request_headers"] =
         json!({"Content-Type":"application/json"});
     assert_eq!(
         compile(&source, &pipeline).err(),
@@ -4132,7 +4125,7 @@ fn typed_request_body_conflicts_fail_before_http_effects() {
 #[test]
 fn body_content_type_header_is_case_insensitive_and_not_duplicated() {
     let (mut source, pipeline) = documents();
-    let requester = &mut source["streams"][0]["retriever"]["requester"];
+    let requester = &mut source["streams"][0]["reader"]["request"];
     requester["http_method"] = json!("POST");
     requester["request_body"] = json!({
         "type":"RequestBodyPlainText", "value":"plain body"
@@ -4152,15 +4145,15 @@ fn body_content_type_header_is_case_insensitive_and_not_duplicated() {
 #[test]
 fn form_request_bodies_accept_cursor_tokens_before_url_encoding() {
     let (mut source, pipeline) = documents();
-    let retriever = &mut source["streams"][0]["retriever"];
-    retriever["requester"]["http_method"] = json!("POST");
-    retriever["requester"]["request_body"] = json!({
+    let retriever = &mut source["streams"][0]["reader"];
+    retriever["request"]["http_method"] = json!("POST");
+    retriever["request"]["request_body"] = json!({
         "type":"RequestBodyUrlEncodedForm",
         "value":{"query":"all"}
     });
     retriever["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response.meta.next }}"},
+        "type":"Paginator",
+        "pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response.meta.next }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"body_json","field_name":"after"}
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -4190,11 +4183,11 @@ fn json_rpc_errors_and_mismatched_response_ids_never_emit_records() {
         json!({"jsonrpc":"2.0","result":{"items":[{"id":3}]},"id":8}),
     ] {
         let (mut source, mut pipeline) = documents();
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         requester["http_method"] = json!("POST");
         requester["request_body_json"] =
             json!({"jsonrpc":"2.0","method":"listItems","params":{},"id":7});
-        source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
+        source["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] =
             json!(["result", "items"]);
         pipeline["config"] = json!({});
         let plan = compile(&source, &pipeline).unwrap();
@@ -4210,19 +4203,19 @@ fn json_rpc_errors_and_mismatched_response_ids_never_emit_records() {
 #[test]
 fn json_rpc_retry_reuses_request_id_and_secret_bodies_fail_preflight() {
     let (mut source, mut pipeline) = documents();
-    let requester = &mut source["streams"][0]["retriever"]["requester"];
+    let requester = &mut source["streams"][0]["reader"]["request"];
     requester["http_method"] = json!("POST");
     requester["request_body"] = json!({
         "type": "RequestBodyJsonObject",
         "value": {"jsonrpc":"2.0","method":"listItems","params":{},"id":"request-7"}
     });
     requester["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}],
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}],
         "max_retries":1
     });
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] =
         json!(["result", "items"]);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -4239,14 +4232,14 @@ fn json_rpc_retry_reuses_request_id_and_secret_bodies_fail_preflight() {
     assert_eq!(http.requests[0].json_rpc_id, Some(json!("request-7")));
     assert_eq!(http.requests[1].json_rpc_id, Some(json!("request-7")));
 
-    let body = &mut source["streams"][0]["retriever"]["requester"]["request_body"]["value"];
+    let body = &mut source["streams"][0]["reader"]["request"]["request_body"]["value"];
     body["params"] = json!({"token":"{{ config['private_token'] }}"});
     pipeline["secrets"] = json!({"private_token":"projects/p/secrets/t/versions/1"});
     // A secret read into the body goes only to a host the manifest fixes (owner decision
     // 2026-10-13); where the host comes from the config, it is refused.
     assert!(compile(&source, &pipeline).is_ok());
     pipeline["config"] = json!({"host":"api"});
-    source["streams"][0]["retriever"]["requester"]["url_base"] =
+    source["streams"][0]["reader"]["request"]["url_base"] =
         json!("https://{{ config['host'] }}.example.invalid/");
     assert_eq!(
         compile(&source, &pipeline).err(),
@@ -4405,7 +4398,7 @@ fn source_check_does_not_apply_destination_mapping() {
 fn check_dynamic_stream_uses_bounded_stream_count() {
     let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
-    source["check"] = json!({"type":"CheckDynamicStream","stream_count":1});
+    source["check"] = json!({"type":"DynamicStreamCheck","stream_count":1});
     pipeline["streams"] = json!([
         {"name":"items","sync_mode":"full_refresh"},
         {"name":"other","sync_mode":"full_refresh"}
@@ -4424,7 +4417,7 @@ fn check_dynamic_stream_uses_bounded_stream_count() {
 fn check_dynamic_stream_can_skip_availability_requests() {
     let (mut source, pipeline) = documents();
     source["check"] = json!({
-        "type":"CheckDynamicStream",
+        "type":"DynamicStreamCheck",
         "stream_count":1,
         "use_check_availability":false
     });
@@ -4448,8 +4441,7 @@ fn source_check_overrides_apply_only_to_check_and_require_declared_fields() {
         }
     });
     source["check"]["config_overrides"] = json!({"host":"check.example.invalid"});
-    source["streams"][0]["retriever"]["requester"]["url_base"] =
-        "https://{{ config['host'] }}/".into();
+    source["streams"][0]["reader"]["request"]["url_base"] = "https://{{ config['host'] }}/".into();
     pipeline["config"] = json!({"host":"sync.example.invalid"});
     let plan = compile(&source, &pipeline).unwrap();
     let mut check_http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -4472,7 +4464,7 @@ fn source_check_overrides_apply_only_to_check_and_require_declared_fields() {
 #[test]
 fn check_dynamic_stream_empty_slice_succeeds_but_empty_catalog_fails_offline() {
     let (mut source, pipeline) = documents();
-    source["check"] = json!({"type":"CheckDynamicStream","stream_count":0});
+    source["check"] = json!({"type":"DynamicStreamCheck","stream_count":0});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![]);
     let (result, _) = run(&plan, &mut http, Mode::Check, &Limits::default());
@@ -4484,9 +4476,9 @@ fn check_dynamic_stream_empty_slice_succeeds_but_empty_catalog_fails_offline() {
 
 #[test]
 fn abm_page_and_offset_sequences_emit_complete_pages() {
-    for kind in ["PageIncrement", "OffsetIncrement"] {
+    for kind in ["PageNumberPaging", "OffsetPaging"] {
         let (mut s, c) = documents();
-        s["streams"][0]["retriever"]["paginator"] = paginator(kind);
+        s["streams"][0]["reader"]["paginator"] = paginator(kind);
         let plan = compile(&s, &c).unwrap();
         let mut http = Http::new(vec![
             (200, json!({"items":[{"id":1},{"id":2}]})),
@@ -4496,7 +4488,7 @@ fn abm_page_and_offset_sequences_emit_complete_pages() {
         let report = result.unwrap().report;
         assert_eq!((report.requests, report.pages, report.records), (2, 2, 3));
         assert_eq!(sink.pages.len(), 2);
-        let first = if kind == "OffsetIncrement" { "0" } else { "1" };
+        let first = if kind == "OffsetPaging" { "0" } else { "1" };
         assert!(http.requests[0].url.contains(&format!("page={first}")));
         assert!(http.requests[1].url.contains("page=2"));
         assert!(http.requests[0].url.contains("limit=2"));
@@ -4507,7 +4499,7 @@ fn abm_page_and_offset_sequences_emit_complete_pages() {
 fn pagination_reset_restarts_from_the_last_datetime_cursor_without_duplicates() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-25",
@@ -4515,14 +4507,14 @@ fn pagination_reset_restarts_from_the_last_datetime_cursor_without_duplicates() 
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["page_size"] = json!(1);
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["page_size"] = json!(1);
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"RESET_PAGINATION"}]
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"RESET_PAGINATION"}]
     });
-    source["streams"][0]["retriever"]["pagination_reset"] = json!({
+    source["streams"][0]["reader"]["pagination_reset"] = json!({
         "type":"PaginationReset",
         "action":"SPLIT_USING_CURSOR"
     });
@@ -4562,21 +4554,21 @@ fn pagination_reset_restarts_from_the_last_datetime_cursor_without_duplicates() 
 fn pagination_reset_keeps_a_record_at_the_floor_that_was_not_read_before_the_reset() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-25",
         "end_datetime":"{{ today_utc() }}",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["page_size"] = json!(2);
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["page_size"] = json!(2);
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"RESET_PAGINATION"}]
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"RESET_PAGINATION"}]
     });
-    source["streams"][0]["retriever"]["pagination_reset"] = json!({
+    source["streams"][0]["reader"]["pagination_reset"] = json!({
         "type":"PaginationReset",
         "action":"SPLIT_USING_CURSOR"
     });
@@ -4609,21 +4601,21 @@ fn pagination_reset_keeps_a_record_at_the_floor_that_was_not_read_before_the_res
 fn split_reset_source(reset: Value) -> (Value, Value) {
     let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-25",
         "end_datetime":"{{ today_utc() }}",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["page_size"] = json!(2);
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["page_size"] = json!(2);
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"RESET_PAGINATION"}]
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"RESET_PAGINATION"}]
     });
-    source["streams"][0]["retriever"]["pagination_reset"] = reset;
+    source["streams"][0]["reader"]["pagination_reset"] = reset;
     (source, pipeline)
 }
 
@@ -4678,19 +4670,19 @@ fn a_reset_limit_smaller_than_the_records_at_one_cursor_value_fails() {
 fn pagination_reset_restarts_from_the_last_cursor_of_an_epoch_millisecond_cursor() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"sent","datetime_format":"%ms",
+        "type":"DatetimeCursor","cursor_field":"sent","datetime_format":"%ms",
         "cursor_datetime_formats":["%ms"],
         "start_datetime":"2026-09-25T00:00:00Z",
         "end_datetime":"{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["page_size"] = json!(1);
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler","max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"RESET_PAGINATION"}]
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["page_size"] = json!(1);
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules","max_retries":0,
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"RESET_PAGINATION"}]
     });
-    source["streams"][0]["retriever"]["pagination_reset"] =
+    source["streams"][0]["reader"]["pagination_reset"] =
         json!({"type":"PaginationReset","action":"SPLIT_USING_CURSOR"});
     let plan = compile(&source, &pipeline).unwrap();
     let first = 1_790_380_800_000_u64; // 2026-09-26T00:00:00Z
@@ -4726,7 +4718,7 @@ fn a_min_max_datetime_may_not_use_the_epoch_millisecond_format() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"sent","datetime_format":"%ms",
+        "type":"DatetimeCursor","cursor_field":"sent","datetime_format":"%ms",
         "start_datetime":{"type":"MinMaxDatetime","datetime":"1788220800000","datetime_format":"%ms"}
     });
     assert!(compile(&source, &pipeline).is_err());
@@ -4741,7 +4733,7 @@ fn a_min_max_datetime_may_not_use_the_epoch_millisecond_format() {
 fn pagination_reset_without_a_paginator_fails_compilation_and_a_reset_rule_defaults_to_the_first_page()
  {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["pagination_reset"] = json!({
+    source["streams"][0]["reader"]["pagination_reset"] = json!({
         "type":"PaginationReset",
         "action":"RESET"
     });
@@ -4750,19 +4742,19 @@ fn pagination_reset_without_a_paginator_fails_compilation_and_a_reset_rule_defau
         Some(ExecutionError::Unsupported)
     );
 
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"RESET_PAGINATION"}]
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"RESET_PAGINATION"}]
     });
-    source["streams"][0]["retriever"]
+    source["streams"][0]["reader"]
         .as_object_mut()
         .unwrap()
         .remove("pagination_reset");
     // The default pagination reset restarts at the first page, so a `RESET_PAGINATION` rule
     // needs no `pagination_reset` beside it; without a paginator there is nothing to reset.
     assert!(compile(&source, &pipeline).is_ok());
-    source["streams"][0]["retriever"]
+    source["streams"][0]["reader"]
         .as_object_mut()
         .unwrap()
         .remove("paginator");
@@ -4776,16 +4768,16 @@ fn pagination_reset_without_a_paginator_fails_compilation_and_a_reset_rule_defau
 fn pagination_reset_limit_splits_datetime_windows_and_plain_reset_is_bounded() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-25",
         "end_datetime":"{{ today_utc() }}",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["page_size"] = json!(1);
-    source["streams"][0]["retriever"]["pagination_reset"] = json!({
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["page_size"] = json!(1);
+    source["streams"][0]["reader"]["pagination_reset"] = json!({
         "type":"PaginationReset",
         "action":"SPLIT_USING_CURSOR",
         "limits":{"type":"PaginationResetLimits","number_of_records":1}
@@ -4819,13 +4811,13 @@ fn pagination_reset_limit_splits_datetime_windows_and_plain_reset_is_bounded() {
     );
 
     let (mut reset_source, reset_pipeline) = documents();
-    reset_source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    reset_source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    reset_source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    reset_source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"RESET_PAGINATION"}]
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"RESET_PAGINATION"}]
     });
-    reset_source["streams"][0]["retriever"]["pagination_reset"] = json!({
+    reset_source["streams"][0]["reader"]["pagination_reset"] = json!({
         "type":"PaginationReset","action":"RESET"
     });
     let reset_plan = compile(&reset_source, &reset_pipeline).unwrap();
@@ -4849,7 +4841,7 @@ fn pagination_reset_limit_splits_datetime_windows_and_plain_reset_is_bounded() {
 fn request_window_splitting_retries_disjoint_datetime_windows_in_order() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01",
@@ -4859,13 +4851,13 @@ fn request_window_splitting_retries_disjoint_datetime_windows_in_order() {
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    source["streams"][0]["retriever"]["request_window_splitting"] = json!({
+    source["streams"][0]["reader"]["request_window_splitting"] = json!({
         "type":"RequestWindowSplitting"
     });
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -4897,7 +4889,7 @@ fn request_window_splitting_retries_disjoint_datetime_windows_in_order() {
 fn splitting_source(start: &str, end: &str, step: &str) -> (Value, Value) {
     let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":start,
@@ -4907,12 +4899,12 @@ fn splitting_source(start: &str, end: &str, step: &str) -> (Value, Value) {
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    source["streams"][0]["retriever"]["request_window_splitting"] =
+    source["streams"][0]["reader"]["request_window_splitting"] =
         json!({"type":"RequestWindowSplitting"});
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
     (source, pipeline)
 }
@@ -4972,12 +4964,12 @@ fn request_window_splitting_stops_at_depth_ten() {
 fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"locations":["a","b"]});
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"ListPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ListPartitions",
         "values":"{{ config['locations'] }}",
         "cursor_field":"location"
     });
-    source["streams"][0]["retriever"]["requester"]["path"] =
+    source["streams"][0]["reader"]["request"]["path"] =
         json!("/places/{{ stream_partition['location'] }}/items");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -4998,7 +4990,7 @@ fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
     );
 
     // The `stream_slice` spelling builds the same path.
-    source["streams"][0]["retriever"]["requester"]["path"] =
+    source["streams"][0]["reader"]["request"]["path"] =
         json!("/places/{{ stream_slice.location }}/items");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]})), (200, json!({"items":[]}))]);
@@ -5010,7 +5002,7 @@ fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%dT%H:%M:%SZ",
         "start_datetime":"2026-09-26T00:00:00Z",
         "end_datetime":"{{ now_utc().strftime('%Y-%m-%dT%H:%M:%SZ') }}",
@@ -5046,7 +5038,7 @@ fn a_partition_value_can_build_the_request_path_and_now_utc_can_end_a_window() {
 fn a_path_may_read_a_config_key_nobody_set_and_it_renders_empty() {
     // The fixture omits the configured variety, so the query value renders as empty.
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["path"] =
+    source["streams"][0]["reader"]["request"]["path"] =
         json!("/seedlings?variety={{config['unknown_variety']}}");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
@@ -5063,13 +5055,13 @@ fn a_path_may_read_a_config_key_nobody_set_and_it_renders_empty() {
 fn a_list_of_one_partition_router_is_that_router_and_a_longer_list_is_their_product() {
     let router = |key: &str, field: &str| {
         json!({
-            "type":"ListPartitionRouter","values":format!("{{{{ config['{key}'] }}}}"),"cursor_field":field,
+            "type":"ListPartitions","values":format!("{{{{ config['{key}'] }}}}"),"cursor_field":field,
             "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":field}
         })
     };
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"letters":["a","b"],"digits":["x"]});
-    source["streams"][0]["retriever"]["partition_router"] = router("letters", "letter");
+    source["streams"][0]["reader"]["partition_router"] = router("letters", "letter");
     let urls = |source: &Value| {
         let plan = compile(source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[]})), (200, json!({"items":[]}))]);
@@ -5081,13 +5073,13 @@ fn a_list_of_one_partition_router_is_that_router_and_a_longer_list_is_their_prod
             .collect::<Vec<_>>()
     };
     let single = urls(&source);
-    source["streams"][0]["retriever"]["partition_router"] = json!([router("letters", "letter")]);
+    source["streams"][0]["reader"]["partition_router"] = json!([router("letters", "letter")]);
     let listed = urls(&source);
     assert_eq!(single, listed);
     assert!(listed[0].contains("letter=a") && listed[1].contains("letter=b"));
 
     // A longer list is their cross product (see `a_list_of_partition_routers_is_their_cross_product_in_declaration_order`).
-    source["streams"][0]["retriever"]["partition_router"] =
+    source["streams"][0]["reader"]["partition_router"] =
         json!([router("letters", "letter"), router("digits", "digit")]);
     let crossed = urls(&source);
     assert_eq!(crossed.len(), 2);
@@ -5116,7 +5108,7 @@ fn a_datetime_cursor_reads_and_writes_the_formats_real_manifests_use() {
         let (mut source, mut pipeline) = documents();
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor","cursor_field":"date",
+            "type":"DatetimeCursor","cursor_field":"date",
             "datetime_format":format,"cursor_datetime_formats":[format],
             "start_datetime":start,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
@@ -5193,7 +5185,7 @@ fn zoned_and_suffixed_cursor_formats_are_read_as_utc_and_written_back() {
         let (mut source, mut pipeline) = documents();
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor","cursor_field":"date",
+            "type":"DatetimeCursor","cursor_field":"date",
             "datetime_format":format,"cursor_datetime_formats":[format],
             "start_datetime":start,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
@@ -5237,7 +5229,7 @@ fn a_record_cursor_may_carry_a_literal_utc_offset_suffix() {
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let record_date = "2026-09-26 18:15:30.250000+00:00";
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date",
+        "type":"DatetimeCursor","cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "cursor_datetime_formats":["%Y-%m-%d %H:%M:%S","%Y-%m-%d %H:%M:%S.%f+00:00"],
         "start_datetime":"2026-09-26",
@@ -5273,7 +5265,7 @@ fn client_side_source() -> (Value, Value) {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-20","is_client_side_incremental":true
     });
     (source, pipeline)
@@ -5314,12 +5306,12 @@ fn a_data_feed_drops_records_before_its_cursor_and_stops_paging_at_them() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-03","is_data_feed":true
     });
-    source["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination",
+    source["streams"][0]["reader"]["paginator"] = json!({
+        "type":"Paginator",
+        "pagination_strategy":{"type":"CursorPaging",
             "cursor_value":"{{ response.get('next') }}",
             "stop_condition":"{{ not response.get('next') }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
@@ -5548,7 +5540,7 @@ fn a_start_date_is_held_between_its_minimum_and_maximum() {
             start["max_datetime"] = json!(max);
         }
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor","cursor_field":"updated","datetime_format":"%Y-%m-%dT%H:%M:%SZ",
+            "type":"DatetimeCursor","cursor_field":"updated","datetime_format":"%Y-%m-%dT%H:%M:%SZ",
             "start_datetime":start,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"since"}
         });
@@ -5585,7 +5577,7 @@ fn an_epoch_millisecond_cursor_reads_writes_and_filters_in_milliseconds() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"sent","datetime_format":"%ms",
+        "type":"DatetimeCursor","cursor_field":"sent","datetime_format":"%ms",
         "cursor_datetime_formats":["%ms"],
         "start_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-01T00:00:00Z","datetime_format":"%Y-%m-%dT%H:%M:%SZ"},
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sent"}
@@ -5700,7 +5692,7 @@ fn an_epoch_cursor_reads_a_float_the_way_python_truncates_it() {
 fn client_side_incremental_filters_after_the_transformations_by_default() {
     let (mut source, pipeline) = client_side_source();
     source["streams"][0]["transformations"] = json!([{
-        "type":"AddFields",
+        "type":"FieldAdd",
         "fields":[{"type":"AddedFieldDefinition","path":["date"],"value":"{{ record['raw'] }}"}]
     }]);
     let page = json!({"items":[{"id":1,"raw":"2026-09-21"},{"id":2,"raw":"2026-09-26"}]});
@@ -5715,8 +5707,7 @@ fn client_side_incremental_filters_after_the_transformations_by_default() {
         vec![2]
     );
     // Asked to filter first, the cursor field does not exist yet: the record is kept.
-    source["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"] =
-        json!(false);
+    source["streams"][0]["reader"]["record_selector"]["transform_before_filtering"] = json!(false);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, page)]);
     let (records, _) = read_with_state(&plan, &mut http, Some(json!("2026-09-25")));
@@ -5769,7 +5760,7 @@ fn an_added_field_can_hold_the_run_clock() {
         .unwrap()
         .remove("schema_loader");
     source["streams"][0]["transformations"] = json!([{
-        "type":"AddFields",
+        "type":"FieldAdd",
         "fields":[
             {"type":"AddedFieldDefinition","path":["stamp"],"value":"{{ now_utc() }}"},
             {"type":"AddedFieldDefinition","path":["day"],"value":"{{ now_utc().strftime('%Y-%m-%d') }}"}
@@ -5800,11 +5791,11 @@ fn an_added_field_can_hold_the_run_clock() {
 #[test]
 fn a_rate_limited_response_is_retried_and_the_retry_budget_bounds_it() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":2,
         "response_filters":[{
-            "type":"HttpResponseFilter","http_codes":[429],"action":"RATE_LIMITED"
+            "type":"ResponseRule","http_codes":[429],"action":"RATE_LIMITED"
         }]
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -5839,15 +5830,15 @@ fn a_rate_limited_response_is_retried_and_the_retry_budget_bounds_it() {
 fn ignore_is_refused_where_dropping_a_response_would_lose_columns() {
     let (mut source, pipeline) = documents();
     let ignore_404 = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"}]
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}]
     });
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = ignore_404.clone();
+    source["streams"][0]["reader"]["request"]["error_handler"] = ignore_404.clone();
     assert!(compile(&source, &pipeline).is_ok(), "plain IGNORE compiles");
 
     // With the properties split into chunks, ignoring one chunk's response would
     // leave records without that chunk's columns.
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
             "property_list":["first","second"],
@@ -5873,10 +5864,10 @@ fn a_record_filter_tests_membership_in_a_parameter_list() {
         .as_object_mut()
         .unwrap()
         .remove("schema_loader");
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"] = json!({
+    source["streams"][0]["reader"]["record_selector"]["record_filter"] = json!({
         "type":"RecordFilter",
         "condition":"{{ record['kind'] in ['a', 'c'] and record['kind'] in parameters.kinds }}",
-        "$parameters":{"kinds":["a","b"]}
+        "$params":{"kinds":["a","b"]}
     });
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(
@@ -5897,19 +5888,19 @@ fn a_record_filter_tests_membership_in_a_parameter_list() {
 fn a_response_filter_message_is_inert_for_every_action() {
     for action in ["FAIL", "RETRY", "RATE_LIMITED"] {
         let (mut source, pipeline) = documents();
-        source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-            "type":"DefaultErrorHandler",
+        source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+            "type":"ErrorRules",
             "max_retries":1,
             "response_filters":[{
-                "type":"HttpResponseFilter","http_codes":[429],"action":action,
+                "type":"ResponseRule","http_codes":[429],"action":action,
                 "error_message":"Rate limits has been hit"
             }]
         });
         compile(&source, &pipeline).unwrap_or_else(|e| panic!("{action}: {e:?}"));
         // A template is plain text here: it is never rendered, matched or emitted.
         let set = |source: &mut Value, key: &str, value: Value| {
-            source["streams"][0]["retriever"]["requester"]["error_handler"]["response_filters"]
-                [0][key] = value;
+            source["streams"][0]["reader"]["request"]["error_handler"]["response_filters"][0]
+                [key] = value;
         };
         set(
             &mut source,
@@ -5930,8 +5921,8 @@ fn a_response_filter_message_is_inert_for_every_action() {
 
 fn predicate_source(filters: Value) -> (Value, Value) {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler","max_retries":0,"response_filters":filters
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules","max_retries":0,"response_filters":filters
     });
     (source, pipeline)
 }
@@ -5939,8 +5930,8 @@ fn predicate_source(filters: Value) -> (Value, Value) {
 #[test]
 fn a_response_filter_may_match_by_a_predicate_over_the_body_and_headers() {
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","predicate":"{{ 'message' in response }}","action":"IGNORE"},
-        {"type":"HttpResponseFilter","http_codes":[404],
+        {"type":"ResponseRule","predicate":"{{ 'message' in response }}","action":"IGNORE"},
+        {"type":"ResponseRule","http_codes":[404],
             "predicate":"{{ 'gone' in response.detail }}","action":"IGNORE"}
     ]));
     let plan = compile(&source, &pipeline).unwrap();
@@ -5965,7 +5956,7 @@ fn a_response_filter_may_match_by_a_predicate_over_the_body_and_headers() {
     }
     // A header is readable too.
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","predicate":"{{ headers['x-reason'] == 'quota' }}","action":"IGNORE"}
+        {"type":"ResponseRule","predicate":"{{ headers['x-reason'] == 'quota' }}","action":"IGNORE"}
     ]));
     compile(&source, &pipeline).unwrap();
 }
@@ -5975,7 +5966,7 @@ fn an_ignore_rule_never_drops_a_successful_response() {
     // A response whose status is 2xx is parsed whatever the filter says: IGNORE only
     // applies to a failure, so a predicate cannot make a good page disappear.
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","predicate":"{{ response['note'] == 'partial' }}","action":"IGNORE"}
+        {"type":"ResponseRule","predicate":"{{ response['note'] == 'partial' }}","action":"IGNORE"}
     ]));
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}],"note":"partial"}))]);
@@ -5992,7 +5983,7 @@ fn an_ignore_rule_never_drops_a_successful_response() {
 #[test]
 fn a_predicate_reads_a_false_looking_string_as_false() {
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","predicate":"{{ response['flag'] }}","action":"IGNORE"}
+        {"type":"ResponseRule","predicate":"{{ response['flag'] }}","action":"IGNORE"}
     ]));
     let plan = compile(&source, &pipeline).unwrap();
     for (flag, ignored) in [
@@ -6017,7 +6008,7 @@ fn a_predicate_reads_a_false_looking_string_as_false() {
 #[test]
 fn an_unknown_action_is_refused_even_on_a_filter_with_no_condition() {
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","action":"EXPLODE"}
+        {"type":"ResponseRule","action":"EXPLODE"}
     ]));
     assert!(compile(&source, &pipeline).is_err());
 }
@@ -6025,7 +6016,7 @@ fn an_unknown_action_is_refused_even_on_a_filter_with_no_condition() {
 #[test]
 fn an_empty_partition_router_list_is_no_router() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["partition_router"] = json!([]);
+    source["streams"][0]["reader"]["partition_router"] = json!([]);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     run(&plan, &mut http, Mode::Extract, &Limits::default())
@@ -6039,10 +6030,10 @@ fn an_incremental_child_reads_a_repeated_list_value_once() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
-    source["streams"][0]["retriever"]["partition_router"] =
+    source["streams"][0]["reader"]["partition_router"] =
         list_router("folder", json!(["x", "y", "x"]));
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -6070,7 +6061,7 @@ fn an_incremental_child_reads_a_repeated_list_value_once() {
 fn a_response_filter_with_no_condition_never_matches_and_a_bad_predicate_is_refused() {
     // Such a filter is built and it matches nothing.
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","action":"IGNORE","error_message":"{{ response.code == 2401 }}"}
+        {"type":"ResponseRule","action":"IGNORE","error_message":"{{ response.code == 2401 }}"}
     ]));
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(400, json!({"code":2401}))]);
@@ -6089,7 +6080,7 @@ fn a_response_filter_with_no_condition_never_matches_and_a_bad_predicate_is_refu
         json!("x".repeat(1100)),
     ] {
         let (source, pipeline) = predicate_source(json!([
-            {"type":"HttpResponseFilter","predicate":predicate,"action":"IGNORE"}
+            {"type":"ResponseRule","predicate":predicate,"action":"IGNORE"}
         ]));
         assert!(compile(&source, &pipeline).is_err(), "{predicate}");
     }
@@ -6098,15 +6089,15 @@ fn a_response_filter_with_no_condition_never_matches_and_a_bad_predicate_is_refu
 #[test]
 fn an_ignored_response_yields_no_records_and_the_next_window_still_runs() {
     let (mut source, pipeline) = splitting_source("2026-09-01", "2026-09-04", "P2D");
-    source["streams"][0]["retriever"]
+    source["streams"][0]["reader"]
         .as_object_mut()
         .unwrap()
         .remove("request_window_splitting");
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":0,
         "response_filters":[{
-            "type":"HttpResponseFilter",
+            "type":"ResponseRule",
             "http_codes":[404],
             "action":"IGNORE",
             "error_message":"No data for the window."
@@ -6140,16 +6131,16 @@ fn an_ignored_response_yields_no_records_and_the_next_window_still_runs() {
 #[test]
 fn request_window_splitting_rejects_unsupported_cursors_and_orphan_actions() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
     assert_eq!(
         compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
     );
 
-    source["streams"][0]["retriever"]["requester"]
+    source["streams"][0]["reader"]["request"]
         .as_object_mut()
         .unwrap()
         .remove("error_handler");
@@ -6157,7 +6148,7 @@ fn request_window_splitting_rejects_unsupported_cursors_and_orphan_actions() {
         "type":"IncrementingCountCursor",
         "cursor_field":"id"
     });
-    source["streams"][0]["retriever"]["request_window_splitting"] = json!({
+    source["streams"][0]["reader"]["request_window_splitting"] = json!({
         "type":"RequestWindowSplitting"
     });
     assert_eq!(
@@ -6170,7 +6161,7 @@ fn request_window_splitting_rejects_unsupported_cursors_and_orphan_actions() {
 fn request_window_splitting_stops_at_minimum_window_with_declared_message() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01",
@@ -6180,15 +6171,15 @@ fn request_window_splitting_stops_at_minimum_window_with_declared_message() {
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    source["streams"][0]["retriever"]["request_window_splitting"] = json!({
+    source["streams"][0]["reader"]["request_window_splitting"] = json!({
         "type":"RequestWindowSplitting",
         "min_split_window":"P2D",
         "failure_message":"API rejected the minimum window"
     });
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -6209,8 +6200,8 @@ fn request_window_splitting_stops_at_minimum_window_with_declared_message() {
 fn api_key_request_parameter_is_injected_into_the_url() {
     let (mut s, mut c) = documents();
     c["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    s["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"ApiKeyAuthenticator",
+    s["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"ApiKeyAuth",
         "api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","inject_into":"request_parameter","field_name":"api_key"}
     });
@@ -6234,8 +6225,8 @@ fn an_api_key_token_may_hold_literal_text_around_the_secret() {
     ] {
         let (mut s, mut c) = documents();
         c["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-        s["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-            "type":"ApiKeyAuthenticator","api_token":token,"header":"Authorization"
+        s["streams"][0]["reader"]["request"]["authenticator"] = json!({
+            "type":"ApiKeyAuth","api_token":token,"header":"Authorization"
         });
         let plan = compile(&s, &c).unwrap_or_else(|e| panic!("{token}: {e:?}"));
         let mut http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -6259,8 +6250,8 @@ fn an_api_key_token_may_hold_literal_text_around_the_secret() {
     ] {
         let (mut s, mut c) = documents();
         c["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-        s["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-            "type":"ApiKeyAuthenticator","api_token":token,"header":"Authorization"
+        s["streams"][0]["reader"]["request"]["authenticator"] = json!({
+            "type":"ApiKeyAuth","api_token":token,"header":"Authorization"
         });
         assert!(compile(&s, &c).is_err(), "{token}");
     }
@@ -6272,11 +6263,11 @@ fn request_options_may_inject_into_the_json_body() {
         serde_json::from_slice(http.requests[index].body.as_ref().unwrap()).unwrap()
     };
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["requester"]["http_method"] = json!("POST");
-    s["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"q":"x"});
-    s["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"PageIncrement","page_size":2,"start_from_page":1,"inject_on_first_request":true},
+    s["streams"][0]["reader"]["request"]["http_method"] = json!("POST");
+    s["streams"][0]["reader"]["request"]["request_body_json"] = json!({"q":"x"});
+    s["streams"][0]["reader"]["paginator"] = json!({
+        "type":"Paginator",
+        "pagination_strategy":{"type":"PageNumberPaging","page_size":2,"start_from_page":1,"inject_on_first_request":true},
         "page_size_option":{"type":"RequestOption","inject_into":"body_json","field_name":"limit"},
         "page_token_option":{"type":"RequestOption","inject_into":"body_json","field_path":["page","number"]}
     });
@@ -6299,23 +6290,22 @@ fn request_options_may_inject_into_the_json_body() {
 
     // A field the body already has, a body that is not JSON, and a header are refused.
     let (mut clash, c) = documents();
-    clash["streams"][0]["retriever"]["requester"]["http_method"] = json!("POST");
-    clash["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"limit":1});
-    clash["streams"][0]["retriever"]["paginator"] =
-        s["streams"][0]["retriever"]["paginator"].clone();
+    clash["streams"][0]["reader"]["request"]["http_method"] = json!("POST");
+    clash["streams"][0]["reader"]["request"]["request_body_json"] = json!({"limit":1});
+    clash["streams"][0]["reader"]["paginator"] = s["streams"][0]["reader"]["paginator"].clone();
     assert!(compile(&clash, &c).is_err());
     let (mut bad, c) = documents();
-    bad["streams"][0]["retriever"]["paginator"] = s["streams"][0]["retriever"]["paginator"].clone();
-    bad["streams"][0]["retriever"]["paginator"]["page_size_option"]["field_path"] = json!([]);
+    bad["streams"][0]["reader"]["paginator"] = s["streams"][0]["reader"]["paginator"].clone();
+    bad["streams"][0]["reader"]["paginator"]["page_size_option"]["field_path"] = json!([]);
     assert!(compile(&bad, &c).is_err());
 }
 #[test]
 fn request_options_may_inject_into_a_form_body() {
     let (mut s, c) = documents();
     // Sent even for a GET (gutendex, k6-cloud, secoda): a form-encoded body.
-    s["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"PageIncrement","page_size":2,"start_from_page":1,"inject_on_first_request":true},
+    s["streams"][0]["reader"]["paginator"] = json!({
+        "type":"Paginator",
+        "pagination_strategy":{"type":"PageNumberPaging","page_size":2,"start_from_page":1,"inject_on_first_request":true},
         "page_size_option":{"type":"RequestOption","inject_into":"body_data","field_name":"page_size"},
         "page_token_option":{"type":"RequestOption","inject_into":"body_data","field_name":"page"}
     });
@@ -6342,10 +6332,9 @@ fn request_options_may_inject_into_a_form_body() {
 
     // A form field never mixes with a JSON body or a JSON field.
     let (mut json_body, c) = documents();
-    json_body["streams"][0]["retriever"]["requester"]["http_method"] = json!("POST");
-    json_body["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"q":"x"});
-    json_body["streams"][0]["retriever"]["paginator"] =
-        s["streams"][0]["retriever"]["paginator"].clone();
+    json_body["streams"][0]["reader"]["request"]["http_method"] = json!("POST");
+    json_body["streams"][0]["reader"]["request"]["request_body_json"] = json!({"q":"x"});
+    json_body["streams"][0]["reader"]["paginator"] = s["streams"][0]["reader"]["paginator"].clone();
     let refused = |source: &Value, pipeline: &Value| match compile(source, pipeline) {
         Err(_) => true,
         Ok(plan) => {
@@ -6357,26 +6346,24 @@ fn request_options_may_inject_into_a_form_body() {
     };
     assert!(refused(&json_body, &c));
     let (mut mixed, c) = documents();
-    mixed["streams"][0]["retriever"]["paginator"] =
-        s["streams"][0]["retriever"]["paginator"].clone();
-    mixed["streams"][0]["retriever"]["paginator"]["page_token_option"]["inject_into"] =
+    mixed["streams"][0]["reader"]["paginator"] = s["streams"][0]["reader"]["paginator"].clone();
+    mixed["streams"][0]["reader"]["paginator"]["page_token_option"]["inject_into"] =
         json!("body_json");
     assert!(refused(&mixed, &c));
 
     // A form field takes one name, not a path.
     let (mut path, c) = documents();
-    path["streams"][0]["retriever"]["paginator"] =
-        s["streams"][0]["retriever"]["paginator"].clone();
-    path["streams"][0]["retriever"]["paginator"]["page_size_option"]["field_path"] = json!(["a"]);
+    path["streams"][0]["reader"]["paginator"] = s["streams"][0]["reader"]["paginator"].clone();
+    path["streams"][0]["reader"]["paginator"]["page_size_option"]["field_path"] = json!(["a"]);
     assert!(compile(&path, &c).is_err());
 }
 #[test]
 fn a_page_size_pasted_into_a_request_option_is_ignored() {
     let sized = |stray: Value| {
         let (mut s, c) = documents();
-        s["streams"][0]["retriever"]["paginator"] = json!({
-            "type":"DefaultPaginator",
-            "pagination_strategy":{"type":"PageIncrement","page_size":2},
+        s["streams"][0]["reader"]["paginator"] = json!({
+            "type":"Paginator",
+            "pagination_strategy":{"type":"PageNumberPaging","page_size":2},
             "page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"count","page_size":stray},
             "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
         });
@@ -6391,7 +6378,7 @@ fn a_page_size_pasted_into_a_request_option_is_ignored() {
 fn an_initial_token_written_in_a_cursor_strategy_is_ignored() {
     let with = |token: Value| {
         let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-        s["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["initial_token"] = token;
+        s["streams"][0]["reader"]["paginator"]["pagination_strategy"]["initial_token"] = token;
         compile(&s, &c).is_ok()
     };
     assert!(with(json!("0")));
@@ -6402,9 +6389,9 @@ fn an_initial_token_written_in_a_cursor_strategy_is_ignored() {
 #[test]
 fn an_increment_paginator_may_name_no_page_token_option() {
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"PageIncrement","page_size":2},
+    s["streams"][0]["reader"]["paginator"] = json!({
+        "type":"Paginator",
+        "pagination_strategy":{"type":"PageNumberPaging","page_size":2},
         "page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"limit"}
     });
     let plan = compile(&s, &c).unwrap();
@@ -6427,13 +6414,13 @@ fn a_record_filter_may_read_the_interval_start_through_stream_slice() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"updated","cursor_granularity":"P1D",
+        "type":"DatetimeCursor","cursor_field":"updated","cursor_granularity":"P1D",
         "cursor_datetime_formats":["%Y-%m-%d"],"datetime_format":"%Y-%m-%d","step":"P30D",
         "start_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-01","datetime_format":"%Y-%m-%d"},
         "end_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-10","datetime_format":"%Y-%m-%d"}
     });
     // close-com: `stream_slice['start_time']`, the bracket form of `stream_slice.start_time`.
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"] = json!({
+    source["streams"][0]["reader"]["record_selector"]["record_filter"] = json!({
         "type":"RecordFilter",
         "condition":"{{ record['updated'] >= stream_slice['start_time'] }}"
     });
@@ -6470,14 +6457,14 @@ fn a_transformation_may_add_the_interval_start_of_its_slice() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"updated","cursor_granularity":"P1D",
+        "type":"DatetimeCursor","cursor_field":"updated","cursor_granularity":"P1D",
         "cursor_datetime_formats":["%Y-%m-%d"],"datetime_format":"%Y-%m-%d","step":"P30D",
         "start_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-01","datetime_format":"%Y-%m-%d"},
         "end_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-10","datetime_format":"%Y-%m-%d"}
     });
     // acuity-scheduling: `insert_date` is the start of the slice the record came from.
     source["streams"][0]["transformations"] = json!([{
-        "type":"AddFields",
+        "type":"FieldAdd",
         "fields":[{"type":"AddedFieldDefinition","path":["insert_date"],"value":"{{ stream_slice.start_time }}"}]
     }]);
     let plan = compile(&source, &pipeline).unwrap();
@@ -6515,7 +6502,7 @@ fn a_cursor_may_name_its_slice_bounds_by_their_default_or_leave_them_empty() {
         let (mut source, mut pipeline) = documents();
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor","cursor_field":"updated","cursor_granularity":"P1D",
+            "type":"DatetimeCursor","cursor_field":"updated","cursor_granularity":"P1D",
             "cursor_datetime_formats":["%Y-%m-%d"],"datetime_format":"%Y-%m-%d","step":"P1D",
             "start_datetime":"2026-09-01","end_datetime":"2026-09-03",
             "partition_field_start":start,"partition_field_end":end
@@ -6537,13 +6524,13 @@ fn a_header_or_request_parameters_pasted_into_an_authenticator_are_ignored() {
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     pipeline["config"] = json!({"workspace_id":"w1"});
     let build = |source: &mut Value, authenticator: Value| {
-        source["streams"][0]["retriever"]["requester"]["authenticator"] = authenticator;
+        source["streams"][0]["reader"]["request"]["authenticator"] = authenticator;
         compile(source, &pipeline)
     };
     // twitter: `header: apikey` beside a bearer token; the request still carries `Authorization`.
     let plan = build(
         &mut source,
-        json!({"type":"BearerAuthenticator","api_token":"{{ config['api_key'] }}","header":"apikey"}),
+        json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}","header":"apikey"}),
     )
     .unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -6559,7 +6546,7 @@ fn a_header_or_request_parameters_pasted_into_an_authenticator_are_ignored() {
     assert!(
         build(
             &mut source,
-            json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['api_key'] }}",
+            json!({"type":"ApiKeyAuth","api_token":"{{ config['api_key'] }}",
                 "inject_into":{"type":"RequestOption","inject_into":"request_parameter","field_name":"access_token"},
                 "request_parameters":{"limit":100}}),
         )
@@ -6568,7 +6555,7 @@ fn a_header_or_request_parameters_pasted_into_an_authenticator_are_ignored() {
     // clockify: a stream's `path` pasted into the authenticator may read the config; nothing
     // evaluates it, so it sends nothing and names no value.
     let pasted_path = |path: &str| {
-        json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['api_key'] }}",
+        json!({"type":"ApiKeyAuth","api_token":"{{ config['api_key'] }}",
             "inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X-Api-Key"},"path":path})
     };
     let plan = build(
@@ -6597,14 +6584,14 @@ fn a_header_or_request_parameters_pasted_into_an_authenticator_are_ignored() {
     assert!(
         build(
             &mut source,
-            json!({"type":"BearerAuthenticator","api_token":"{{ config['api_key'] }}","header":"{{ config['api_key'] }}"}),
+            json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}","header":"{{ config['api_key'] }}"}),
         )
         .is_err()
     );
     assert!(
         build(
             &mut source,
-            json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['api_key'] }}",
+            json!({"type":"ApiKeyAuth","api_token":"{{ config['api_key'] }}",
                 "inject_into":{"type":"RequestOption","inject_into":"request_parameter","field_name":"access_token"},
                 "request_parameters":{"limit":"{{ config['api_key'] }}"}}),
         )
@@ -6618,7 +6605,7 @@ fn a_request_parameter_that_reads_a_list_repeats_its_key_as_requests_does() {
     let url_with = |config: Value| {
         let (mut source, mut pipeline) = documents();
         pipeline["config"] = config;
-        source["streams"][0]["retriever"]["requester"]["request_parameters"] =
+        source["streams"][0]["reader"]["request"]["request_parameters"] =
             json!({"category":"{{ config['c'] }}"});
         let plan = compile(&source, &pipeline).ok()?;
         let mut http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -6699,7 +6686,7 @@ fn a_schema_that_is_not_valid_json_schema_does_not_stop_the_stream() {
     ] {
         let (mut source, pipeline) = documents();
         source["streams"][0]["schema_loader"] = json!({
-            "type":"InlineSchemaLoader",
+            "type":"InlineSchema",
             "schema":{"type":"object","properties":{"id":{"type":id_type}}}
         });
         let plan = compile(&source, &pipeline).unwrap_or_else(|e| panic!("{label}: {e:?}"));
@@ -6728,7 +6715,7 @@ fn a_secret_may_sit_in_the_path_when_its_value_is_one_url_component() {
     let build = |path: &str, references: Value| {
         let (mut source, mut pipeline) = documents();
         pipeline["secrets"] = references;
-        source["streams"][0]["retriever"]["requester"]["path"] = json!(path);
+        source["streams"][0]["reader"]["request"]["path"] = json!(path);
         compile(&source, &pipeline)
     };
     let run_with = |plan: &ExecutionPlan, value: &'static str| {
@@ -6777,7 +6764,7 @@ fn a_secret_may_sit_in_the_path_when_its_value_is_one_url_component() {
     let url_with = |field: &str, url: &str| {
         let (mut source, mut pipeline) = documents();
         pipeline["secrets"] = key.clone();
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         if field == "url" {
             // The whole URL replaces the base and the path.
             let object = requester.as_object_mut().unwrap();
@@ -6803,13 +6790,13 @@ fn a_secret_may_sit_in_the_path_when_its_value_is_one_url_component() {
         let (mut source, mut pipeline) = documents();
         pipeline["secrets"] = key.clone();
         pipeline["config"] = json!({"host":"https://x.example.invalid"});
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         let object = requester.as_object_mut().unwrap();
         object.remove("url_base");
         object.remove("path");
         requester["url"] = json!("{{ config['host'] }}/api/{{ config['api_key'] }}/rows");
         assert!(compile(&source, &pipeline).is_ok(), "{field}");
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         requester["url"] = json!("{{ config['api_key'] }}/api/");
         assert!(compile(&source, &pipeline).is_err(), "{field}");
         for refused in [
@@ -6831,7 +6818,7 @@ fn a_block_over_plain_config_may_sit_beside_a_plain_secret_read_in_a_path() {
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     pipeline["config"] = json!({"share_type":"email"});
     let build = |source: &mut Value, path: &str| {
-        source["streams"][0]["retriever"]["requester"]["path"] = json!(path);
+        source["streams"][0]["reader"]["request"]["path"] = json!(path);
         compile(source, &pipeline)
     };
     assert!(
@@ -6857,7 +6844,7 @@ fn request_body_data_is_the_older_form_body() {
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"region":"eu"});
     fn requester(source: &mut Value) -> &mut Value {
-        &mut source["streams"][0]["retriever"]["requester"]
+        &mut source["streams"][0]["reader"]["request"]
     }
     requester(&mut source)["http_method"] = json!("POST");
     requester(&mut source)["request_body_data"] =
@@ -6905,7 +6892,7 @@ fn request_body_data_is_the_older_form_body() {
 #[test]
 fn no_auth_sends_no_credentials_and_never_resolves_secrets() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({"type":"NoAuth"});
+    source["streams"][0]["reader"]["request"]["authenticator"] = json!({"type":"NoAuth"});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
     let mut secrets = Secrets::default();
@@ -6933,8 +6920,8 @@ fn basic_auth_uses_only_secret_references_and_emits_standard_authorization() {
         "username":"projects/test/secrets/key/versions/latest",
         "password":"projects/test/secrets/key/versions/latest"
     });
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"BasicHttpAuthenticator",
+    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"BasicAuth",
         "username":"{{ config['username'] }}",
         "password":"{{ config['password'] }}"
     });
@@ -6956,7 +6943,7 @@ fn basic_auth_takes_a_plain_user_name_and_a_one_character_placeholder_password()
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"user":"alice"});
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    let authenticator = |username: &str, password: &str| json!({"type":"BasicHttpAuthenticator","username":username,"password":password});
+    let authenticator = |username: &str, password: &str| json!({"type":"BasicAuth","username":username,"password":password});
     // A plain config value names the user; `x` is the placeholder beside an API key as the user.
     for (username, password, expected) in [
         (
@@ -6967,7 +6954,7 @@ fn basic_auth_takes_a_plain_user_name_and_a_one_character_placeholder_password()
         ("{{ config['api_key'] }}", "x", "SECRET-canary:x"),
         ("{{ config['user'] }}", "x", "alice:x"),
     ] {
-        source["streams"][0]["retriever"]["requester"]["authenticator"] =
+        source["streams"][0]["reader"]["request"]["authenticator"] =
             authenticator(username, password);
         let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -6991,7 +6978,7 @@ fn basic_auth_takes_a_plain_user_name_and_a_one_character_placeholder_password()
         ("{{ config['missing'] }}", "x"),
         ("alice", "x"),
     ] {
-        source["streams"][0]["retriever"]["requester"]["authenticator"] =
+        source["streams"][0]["reader"]["request"]["authenticator"] =
             authenticator(username, password);
         assert!(
             compile(&source, &pipeline).is_err(),
@@ -7008,8 +6995,8 @@ fn basic_auth_reads_a_password_from_an_undefined_key_as_empty() {
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     // A Basic password reading an undeclared key (such as `password: "{{ config['nothing'] }}"`)
     // renders as empty text, so only the API key is sent.
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"BasicHttpAuthenticator",
+    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"BasicAuth",
         "username":"{{ config['api_key'] }}",
         "password":"{{ config['nothing'] }}"
     });
@@ -7026,7 +7013,7 @@ fn basic_auth_reads_a_password_from_an_undefined_key_as_empty() {
         )
     );
     // A key the pipeline sets is a credential: it needs its mapping, as before.
-    source["streams"][0]["retriever"]["requester"]["authenticator"]["password"] =
+    source["streams"][0]["reader"]["request"]["authenticator"]["password"] =
         json!("{{ config['user'] }}");
     assert!(compile(&source, &pipeline).is_err());
 }
@@ -7036,9 +7023,9 @@ fn basic_auth_may_name_the_user_in_the_manifest_beside_a_secret_password() {
     use base64::Engine as _;
     let (mut source, mut pipeline) = documents();
     pipeline["secrets"] = json!({"private_key":"projects/test/secrets/key/versions/latest"});
-    let authenticator = |username: &str, password: &str| json!({"type":"BasicHttpAuthenticator","username":username,"password":password});
+    let authenticator = |username: &str, password: &str| json!({"type":"BasicAuth","username":username,"password":password});
     // A literal username such as `api` may sit beside a secret password.
-    source["streams"][0]["retriever"]["requester"]["authenticator"] =
+    source["streams"][0]["reader"]["request"]["authenticator"] =
         authenticator("api", "{{ config['private_key'] }}");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]}))]);
@@ -7061,7 +7048,7 @@ fn basic_auth_may_name_the_user_in_the_manifest_beside_a_secret_password() {
         ("{{ config['missing'] }}", "{{ config['private_key'] }}"),
         ("", "{{ config['private_key'] }}"),
     ] {
-        source["streams"][0]["retriever"]["requester"]["authenticator"] =
+        source["streams"][0]["reader"]["request"]["authenticator"] =
             authenticator(username, password);
         assert!(
             compile(&source, &pipeline).is_err(),
@@ -7074,9 +7061,8 @@ fn basic_auth_may_name_the_user_in_the_manifest_beside_a_secret_password() {
 fn stream_fields_pasted_into_a_component_are_inert_literals_and_nothing_else_is() {
     let (mut source, mut pipeline) = documents();
     pipeline["secrets"] = json!({"access_token":"projects/test/secrets/key/versions/latest"});
-    let mut bearer =
-        json!({"type":"BearerAuthenticator","api_token":"{{ config['access_token'] }}"});
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = bearer.clone();
+    let mut bearer = json!({"type":"BearerAuth","api_token":"{{ config['access_token'] }}"});
+    source["streams"][0]["reader"]["request"]["authenticator"] = bearer.clone();
     for (field, value) in [
         ("name", json!("jobs")),
         ("primary_key", json!("id")),
@@ -7086,7 +7072,7 @@ fn stream_fields_pasted_into_a_component_are_inert_literals_and_nothing_else_is(
     ] {
         bearer[field] = value;
     }
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = bearer.clone();
+    source["streams"][0]["reader"]["request"]["authenticator"] = bearer.clone();
     assert!(compile(&source, &pipeline).is_ok());
     // A template, a credential-shaped value, a wrong shape or another name is not inert.
     for (field, value) in [
@@ -7099,7 +7085,7 @@ fn stream_fields_pasted_into_a_component_are_inert_literals_and_nothing_else_is(
     ] {
         let mut changed = bearer.clone();
         changed[field] = value;
-        source["streams"][0]["retriever"]["requester"]["authenticator"] = changed;
+        source["streams"][0]["reader"]["request"]["authenticator"] = changed;
         assert!(compile(&source, &pipeline).is_err(), "{field}");
     }
 }
@@ -7110,8 +7096,8 @@ fn bearer_auth_emits_the_standard_authorization_header() {
     pipeline["secrets"] = json!({
         "access_token":"projects/test/secrets/key/versions/latest"
     });
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"BearerAuthenticator",
+    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"BearerAuth",
         "api_token":"{{ config['access_token'] }}"
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -7130,7 +7116,7 @@ fn bearer_auth_emits_the_standard_authorization_header() {
 #[test]
 fn explicit_no_pagination_makes_one_request() {
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["paginator"] = json!({"type":"NoPagination"});
+    s["streams"][0]["reader"]["paginator"] = json!({"type":"NoPaging"});
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let (result, _) = run(&plan, &mut http, Mode::Extract, &Limits::default());
@@ -7143,10 +7129,10 @@ fn explicit_no_pagination_makes_one_request() {
 fn static_request_options_and_dpath_list_indexes_are_applied() {
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"region":"eu"});
-    let requester = &mut source["streams"][0]["retriever"]["requester"];
+    let requester = &mut source["streams"][0]["reader"]["request"];
     requester["request_parameters"] = json!({"region":"{{ config['region'] }}"});
     requester["request_headers"] = json!({"X-Mode":"fixture"});
-    source["streams"][0]["retriever"]["record_selector"]["extractor"]["field_path"] =
+    source["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] =
         json!(["items", "1"]);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1},{"id":2}]}))]);
@@ -7160,9 +7146,9 @@ fn static_request_options_and_dpath_list_indexes_are_applied() {
 #[test]
 fn explicit_success_filters_admit_the_matching_response() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[202],"action":"SUCCESS"}]
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[202],"action":"SUCCESS"}]
     });
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(202, json!({"items":[{"id":1}]}))]);
@@ -7174,11 +7160,11 @@ fn explicit_success_filters_admit_the_matching_response() {
 #[test]
 fn composite_error_handlers_continue_after_a_child_fail() {
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"CompositeErrorHandler",
+    s["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRuleChain",
         "error_handlers":[
-            {"type":"DefaultErrorHandler","response_filters":[{"type":"HttpResponseFilter","http_codes":[429],"action":"FAIL"}],"backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}]},
-            {"type":"DefaultErrorHandler","response_filters":[{"type":"HttpResponseFilter","http_codes":[429],"action":"RETRY"}],"backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}]}
+            {"type":"ErrorRules","response_filters":[{"type":"ResponseRule","http_codes":[429],"action":"FAIL"}],"backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}]},
+            {"type":"ErrorRules","response_filters":[{"type":"ResponseRule","http_codes":[429],"action":"RETRY"}],"backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}]}
         ]
     });
     let plan = compile(&s, &c).unwrap();
@@ -7197,11 +7183,11 @@ fn malformed_max_retries_never_falls_back_to_a_more_permissive_default() {
         serde_json::from_str::<Value>("18446744073709551616").unwrap(),
     ] {
         let (mut source, pipeline) = documents();
-        source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-            "type":"DefaultErrorHandler",
+        source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+            "type":"ErrorRules",
             "max_retries":invalid,
-            "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
-            "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}]
+            "response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
+            "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}]
         });
         assert!(compile(&source, &pipeline).is_err());
     }
@@ -7210,10 +7196,10 @@ fn malformed_max_retries_never_falls_back_to_a_more_permissive_default() {
 #[test]
 fn retry_attempt_and_total_delay_budgets_are_enforced() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler", "max_retries":1,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules", "max_retries":1,
+        "response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]
     });
     let plan = compile(&source, &pipeline).unwrap();
     let mut exhausted = Http::new(vec![(503, json!({})), (503, json!({}))]);
@@ -7785,13 +7771,13 @@ fn incremental_commit_uses_generation_after_secret_version_pin() {
 
     let (mut source, mut full_refresh_pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"ApiKeyAuthenticator",
+    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"ApiKeyAuth",
         "api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X-API-Key"}
     });
@@ -8067,7 +8053,7 @@ fn run_deadline_includes_claim_and_preflight_time() {
 /// A two-stream committed plan whose first stream retries a 503 after an
 /// exponential backoff of `factor * 2` seconds.
 fn backoff_commit_plan(factor: u64) -> ExecutionPlan {
-    strategy_commit_plan(json!({"type":"ExponentialBackoffStrategy","factor":factor}))
+    strategy_commit_plan(json!({"type":"ExponentialBackoff","factor":factor}))
 }
 
 fn strategy_commit_plan(strategy: Value) -> ExecutionPlan {
@@ -8077,9 +8063,9 @@ fn strategy_commit_plan(strategy: Value) -> ExecutionPlan {
         .unwrap()
         .push(stream("other"));
     source["check"]["stream_names"] = json!(["items", "other"]);
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
         "backoff_strategies":[strategy]
     });
     let pipeline = json!({"id":"test","streams":[
@@ -8125,7 +8111,7 @@ fn server_directed_waits_fit_the_deadline_minus_the_commit_tail() {
         for plan in [
             backoff_commit_plan(factor),
             strategy_commit_plan(
-                json!({"type":"WaitTimeFromResponse","wait_time_in_seconds":(factor * 2).to_string()}),
+                json!({"type":"WaitFromResponse","wait_time_in_seconds":(factor * 2).to_string()}),
             ),
         ] {
             let mut control = CommitStore::default();
@@ -8212,8 +8198,8 @@ fn long_waits_renew_the_lease_and_stop_on_cancellation() {
         ..Limits::default()
     };
     for strategy in [
-        json!({"type":"ExponentialBackoffStrategy","factor":13}),
-        json!({"type":"WaitTimeFromResponse","wait_time_in_seconds":"26"}),
+        json!({"type":"ExponentialBackoff","factor":13}),
+        json!({"type":"WaitFromResponse","wait_time_in_seconds":"26"}),
     ] {
         let run = |cancel_at: Duration| {
             let plan = strategy_commit_plan(strategy.clone());
@@ -8511,15 +8497,15 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
     });
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["page_size"] = json!(1);
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler", "max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}]
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["page_size"] = json!(1);
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules", "max_retries":0,
+        "response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}]
     });
     let mapper = crate::mapping::Mapper::compile(
         &json!({"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}),
@@ -8677,12 +8663,12 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
 #[test]
 fn response_directed_retry_delay_is_rejected_during_compilation() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
         // Response-directed waits are supported; a field outside the
         // `runnel/v1` manifest schema's subset still rejects the strategy.
-        "backoff_strategies":[{"type":"WaitTimeFromHeader","header":"Retry-After","jitter_range_in_seconds":1}]
+        "backoff_strategies":[{"type":"WaitFromHeader","header":"Retry-After","jitter_range_in_seconds":1}]
     });
     assert!(matches!(
         compile(&source, &pipeline),
@@ -8693,8 +8679,8 @@ fn response_directed_retry_delay_is_rejected_during_compilation() {
 fn abm_auth_retry_and_recovery_reuse_one_concrete_version() {
     let (mut s, mut c) = documents();
     c["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    s["streams"][0]["retriever"]["requester"]["authenticator"] = json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['api_key'] }}","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X-Key"}});
-    s["streams"][0]["retriever"]["requester"]["error_handler"] = json!({"type":"CompositeErrorHandler","error_handlers":[{"type":"DefaultErrorHandler","response_filters":[{"type":"HttpResponseFilter","http_codes":[429,503],"action":"RETRY"}],"backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":2}]}]});
+    s["streams"][0]["reader"]["request"]["authenticator"] = json!({"type":"ApiKeyAuth","api_token":"{{ config['api_key'] }}","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X-Key"}});
+    s["streams"][0]["reader"]["request"]["error_handler"] = json!({"type":"ErrorRuleChain","error_handlers":[{"type":"ErrorRules","response_filters":[{"type":"ResponseRule","http_codes":[429,503],"action":"RETRY"}],"backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":2}]}]});
     let plan = compile(&s, &c).unwrap();
     let mut pins = BTreeMap::new();
     for expected in ["latest", "7"] {
@@ -8733,7 +8719,7 @@ fn abm_auth_retry_and_recovery_reuse_one_concrete_version() {
 fn abm_list_partitions_and_parent_dependency_order() {
     let (mut s, mut c) = documents();
     c["config"] = json!({"country_ids":["a","b"]});
-    s["streams"][0]["retriever"]["partition_router"] = json!({"type":"ListPartitionRouter","values":"{{ config.country_ids }}","cursor_field":"country","request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}});
+    s["streams"][0]["reader"]["partition_router"] = json!({"type":"ListPartitions","values":"{{ config.country_ids }}","cursor_field":"country","request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}});
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]})), (200, json!({"items":[]}))]);
     assert_eq!(
@@ -8749,7 +8735,7 @@ fn abm_list_partitions_and_parent_dependency_order() {
 
     let (mut s, mut c) = documents();
     let parent = stream("parent");
-    s["streams"][0]["retriever"]["partition_router"] = json!({"type":"SubstreamPartitionRouter","parent_stream_configs":[{"type":"ParentStreamConfig","stream":parent,"parent_key":"id","partition_field":"parent","request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"parent"}}]});
+    s["streams"][0]["reader"]["partition_router"] = json!({"type":"ParentPartitions","parent_stream_configs":[{"type":"ParentStreamConfig","stream":parent,"parent_key":"id","partition_field":"parent","request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"parent"}}]});
     s["streams"].as_array_mut().unwrap().push(parent);
     c["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
     let plan = compile(&s, &c).unwrap();
@@ -8768,11 +8754,11 @@ fn abm_list_partitions_and_parent_dependency_order() {
 fn grouping_partition_router_batches_and_deduplicates_within_each_group() {
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"country_ids":["a","a","b","c"]});
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"GroupingPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"GroupedPartitions",
         "group_size":2,
         "underlying_partition_router":{
-            "type":"ListPartitionRouter",
+            "type":"ListPartitions",
             "values":"{{ config.country_ids }}",
             "cursor_field":"country",
             "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
@@ -8795,11 +8781,11 @@ fn a_grouped_slice_carries_each_extra_field_as_the_list_of_its_values() {
     // gong: a parent's `extra_fields` under a grouping router read as lists over the group.
     let (mut source, mut pipeline) = documents();
     let parent = stream("parent");
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"GroupingPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"GroupedPartitions",
         "group_size":2,
         "underlying_partition_router":{
-            "type":"SubstreamPartitionRouter",
+            "type":"ParentPartitions",
             "parent_stream_configs":[{
                 "type":"ParentStreamConfig",
                 "stream":parent,
@@ -8810,7 +8796,7 @@ fn a_grouped_slice_carries_each_extra_field_as_the_list_of_its_values() {
             }]
         }
     });
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] =
+    source["streams"][0]["reader"]["request"]["request_parameters"] =
         json!({"started":"{{ stream_slice.extra_fields['started'] | join(',') }}"});
     source["streams"].as_array_mut().unwrap().push(parent);
     pipeline["streams"] = json!([{"name":"items","sync_mode":"full_refresh"}]);
@@ -8842,11 +8828,11 @@ fn a_grouped_slice_carries_each_extra_field_as_the_list_of_its_values() {
 fn grouping_partition_router_batches_substream_values() {
     let (mut source, mut pipeline) = documents();
     let parent = stream("parent");
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"GroupingPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"GroupedPartitions",
         "group_size":3,
         "underlying_partition_router":{
-            "type":"SubstreamPartitionRouter",
+            "type":"ParentPartitions",
             "parent_stream_configs":[{
                 "type":"ParentStreamConfig",
                 "stream":parent,
@@ -8879,12 +8865,12 @@ fn grouping_partition_router_batches_substream_values() {
 #[test]
 fn combined_extractor_unions_in_order_and_first_match_skips_empty_records() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["record_selector"]["extractor"] = json!({
-        "type":"CombinedExtractor",
+    source["streams"][0]["reader"]["record_selector"]["extractor"] = json!({
+        "type":"CombinedRecords",
         "mode":"union",
         "extractors":[
-            {"type":"DpathExtractor","field_path":["first"]},
-            {"type":"DpathExtractor","field_path":["second"]}
+            {"type":"PathExtractor","field_path":["first"]},
+            {"type":"PathExtractor","field_path":["second"]}
         ]
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -8899,13 +8885,13 @@ fn combined_extractor_unions_in_order_and_first_match_skips_empty_records() {
     outcome.unwrap();
     assert_eq!(sink.pages[0].1, vec![json!({"id":1}), json!({"id":2})]);
 
-    source["streams"][0]["retriever"]["record_selector"]["extractor"] = json!({
-        "type":"CombinedExtractor",
+    source["streams"][0]["reader"]["record_selector"]["extractor"] = json!({
+        "type":"CombinedRecords",
         "mode":"first_match",
         "skip_empty_records":true,
         "extractors":[
-            {"type":"DpathExtractor","field_path":["empty"]},
-            {"type":"DpathExtractor","field_path":["second"]}
+            {"type":"PathExtractor","field_path":["empty"]},
+            {"type":"PathExtractor","field_path":["second"]}
         ]
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -8924,7 +8910,7 @@ fn combined_extractor_unions_in_order_and_first_match_skips_empty_records() {
 #[test]
 fn static_query_properties_become_repeated_bounded_query_parameters() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
             "property_list":["id","name"],
@@ -8941,7 +8927,7 @@ fn static_query_properties_become_repeated_bounded_query_parameters() {
             .ends_with("fields=updated_at&fields=name&fields=id&fields=name")
     );
 
-    source["streams"][0]["retriever"]["requester"]["request_parameters"]["fields"]["property_chunking"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"]["fields"]["property_chunking"] = json!({
         "type":"PropertyChunking",
         "property_limit_type":"property_count",
         "property_limit":2
@@ -8952,7 +8938,7 @@ fn static_query_properties_become_repeated_bounded_query_parameters() {
 #[test]
 fn query_property_selector_filters_catalog_fields_after_transformations() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"] = json!({
         "fields": {
             "type": "QueryProperties",
             "property_list": ["id", "name", "email"],
@@ -8960,7 +8946,7 @@ fn query_property_selector_filters_catalog_fields_after_transformations() {
                 "type": "JsonSchemaPropertySelector",
                 "transformations": [
                     {"type": "KeysToLower"},
-                    {"type": "RemoveFields", "field_pointers": [["email"]]}
+                    {"type": "FieldRemove", "field_pointers": [["email"]]}
                 ]
             }
         }
@@ -8989,23 +8975,23 @@ fn query_property_selector_filters_catalog_fields_after_transformations() {
 #[test]
 fn endpoint_query_properties_are_fetched_once_and_chunked_before_data_reads() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"] = json!({
         "fields": {
             "type": "QueryProperties",
             "property_list": {
                 "type": "PropertiesFromEndpoint",
                 "property_field_path": ["name"],
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {
-                        "type": "HttpRequester",
+                "reader": {
+                    "type": "PageReader",
+                    "request": {
+                        "type": "Request",
                         "url_base": "https://example.invalid/",
                         "path": "fields"
                     },
                     "record_selector": {
-                        "type": "RecordSelector",
+                        "type": "RecordSelect",
                         "extractor": {
-                            "type": "DpathExtractor",
+                            "type": "PathExtractor",
                             "field_path": ["items"]
                         }
                     }
@@ -9043,11 +9029,11 @@ fn endpoint_query_properties_are_fetched_once_and_chunked_before_data_reads() {
 fn dynamic_schema_loader_uses_one_bounded_sample_before_data_and_validates_rows() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"] = json!({
-        "type":"DynamicSchemaLoader",
-        "retriever":{
-            "type":"SimpleRetriever",
-            "requester":{"type":"HttpRequester","url_base":"https://example.invalid/","path":"schema"},
-            "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
+        "type":"DynamicSchema",
+        "reader":{
+            "type":"PageReader",
+            "request":{"type":"Request","url_base":"https://example.invalid/","path":"schema"},
+            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}
         },
         "schema_type_identifier":{
             "schema_pointer":["fields"],
@@ -9142,11 +9128,11 @@ fn source_schema_observations_precede_destination_field_layout() {
 fn discover_resolves_a_dynamic_schema_with_one_request_and_emits_no_records() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"] = json!({
-        "type":"DynamicSchemaLoader",
-        "retriever":{
-            "type":"SimpleRetriever",
-            "requester":{"type":"HttpRequester","url_base":"https://example.invalid/","path":"schema"},
-            "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
+        "type":"DynamicSchema",
+        "reader":{
+            "type":"PageReader",
+            "request":{"type":"Request","url_base":"https://example.invalid/","path":"schema"},
+            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}
         },
         "schema_type_identifier":{
             "schema_pointer":["fields"],
@@ -9180,11 +9166,11 @@ fn discover_resolves_a_dynamic_schema_with_one_request_and_emits_no_records() {
 fn discover_fails_when_the_schema_request_fails_or_returns_no_fields() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"] = json!({
-        "type":"DynamicSchemaLoader",
-        "retriever":{
-            "type":"SimpleRetriever",
-            "requester":{"type":"HttpRequester","url_base":"https://example.invalid/","path":"schema"},
-            "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
+        "type":"DynamicSchema",
+        "reader":{
+            "type":"PageReader",
+            "request":{"type":"Request","url_base":"https://example.invalid/","path":"schema"},
+            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}
         },
         "schema_type_identifier":{
             "schema_pointer":["fields"], "key_pointer":["name"], "type_pointer":["kind"]
@@ -9216,8 +9202,8 @@ fn discover_fails_when_the_schema_request_fails_or_returns_no_fields() {
 fn dynamic_schema_loader_rejects_unsupported_transformations_and_duplicate_keys() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["schema_loader"] = json!({
-        "type":"DynamicSchemaLoader",
-        "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
+        "type":"DynamicSchema",
+        "reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
         "schema_type_identifier":{"schema_pointer":["fields"],"key_pointer":["name"]},
         "schema_filter":{"type":"RecordFilter","condition":"{{ record.keep }}"}
     });
@@ -9228,8 +9214,8 @@ fn dynamic_schema_loader_rejects_unsupported_transformations_and_duplicate_keys(
 
     let plan = super::compile_properties::dynamic_schema_loader(
         &json!({
-            "type":"DynamicSchemaLoader",
-            "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
+            "type":"DynamicSchema",
+            "reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
             "schema_type_identifier":{"schema_pointer":["fields"],"key_pointer":["name"]}
         }),
         &source,
@@ -9262,8 +9248,8 @@ fn dynamic_schema_loader_builds_bounded_nested_complex_types() {
     let (source, pipeline) = documents();
     let plan = super::compile_properties::dynamic_schema_loader(
         &json!({
-            "type":"DynamicSchemaLoader",
-            "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
+            "type":"DynamicSchema",
+            "reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
             "schema_type_identifier":{"schema_pointer":["fields"],"key_pointer":["name"],"type_pointer":["kind"],"types_mapping":[{"current_type":["tags","labels"],"target_type":{"field_type":"array","items":{"field_type":"array","items":"string"}}}]}
         }),
         &source,
@@ -9286,8 +9272,8 @@ fn dynamic_schema_loader_builds_bounded_nested_complex_types() {
         nested = json!({"field_type":"array","items":nested});
     }
     let too_deep = json!({
-        "type":"DynamicSchemaLoader",
-        "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
+        "type":"DynamicSchema",
+        "reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
         "schema_type_identifier":{"schema_pointer":["fields"],"key_pointer":["name"],"type_pointer":["kind"],"types_mapping":[{"current_type":"tags","target_type":nested}]}
     });
     let plan = super::compile_properties::dynamic_schema_loader(&too_deep, &source, &pipeline, 0);
@@ -9298,8 +9284,8 @@ fn dynamic_schema_loader_builds_bounded_nested_complex_types() {
 fn dynamic_schema_loader_picks_the_first_conditional_type_and_transforms_the_properties() {
     let (source, pipeline) = documents();
     let loader = json!({
-        "type":"DynamicSchemaLoader",
-        "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
+        "type":"DynamicSchema",
+        "reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
         "schema_type_identifier":{
             "schema_pointer":["fields"],"key_pointer":["name"],"type_pointer":["type"],
             "types_mapping":[
@@ -9315,7 +9301,7 @@ fn dynamic_schema_loader_picks_the_first_conditional_type_and_transforms_the_pro
         "schema_transformations":[
             {"type":"KeysToLower"},
             {"type":"KeysReplace","old":" ","new":"_"},
-            {"type":"AddFields","fields":[{"type":"AddedFieldDefinition","path":["_airtable_id"],"value":"{{ {'type': ['null', 'string']} }}"}]}
+            {"type":"FieldAdd","fields":[{"type":"AddedFieldDefinition","path":["_airtable_id"],"value":"{{ {'type': ['null', 'string']} }}"}]}
         ]
     });
     let plan =
@@ -9352,8 +9338,8 @@ fn dynamic_schema_loader_picks_the_first_conditional_type_and_transforms_the_pro
     );
     // An unconditional entry makes a later one for the same type unreachable.
     let shadowed = json!({
-        "type":"DynamicSchemaLoader",
-        "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
+        "type":"DynamicSchema",
+        "reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/schema"},"record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
         "schema_type_identifier":{"schema_pointer":["fields"],"key_pointer":["name"],"type_pointer":["type"],
             "types_mapping":[
                 {"current_type":"a","target_type":"string"},
@@ -9369,7 +9355,7 @@ fn dynamic_schema_loader_picks_the_first_conditional_type_and_transforms_the_pro
 #[test]
 fn static_query_property_chunks_merge_records_before_emission() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
             "property_list":["first","second"],
@@ -9406,16 +9392,16 @@ fn static_query_property_chunks_merge_records_before_emission() {
 #[test]
 fn endpoint_discovered_properties_are_chunked_and_merged_by_key() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"] = json!({
         "fields": {
             "type": "QueryProperties",
             "property_list": {
                 "type": "PropertiesFromEndpoint",
                 "property_field_path": ["name"],
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {"type":"HttpRequester","url_base":"https://example.invalid/","path":"fields"},
-                    "record_selector": {"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
+                "reader": {
+                    "type": "PageReader",
+                    "request": {"type":"Request","url_base":"https://example.invalid/","path":"fields"},
+                    "record_selector": {"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}
                 }
             },
             "always_include_properties": ["id"],
@@ -9451,7 +9437,7 @@ fn endpoint_discovered_properties_are_chunked_and_merged_by_key() {
 #[test]
 fn a_chunk_record_without_the_merge_key_is_not_silently_dropped() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
             "property_list":["first","second"],
@@ -9495,11 +9481,11 @@ fn grouping_partition_router_handles_group_size_boundaries_and_empty_lists() {
     ] {
         let (mut source, mut pipeline) = documents();
         pipeline["config"] = json!({"country_ids": values});
-        source["streams"][0]["retriever"]["partition_router"] = json!({
-            "type":"GroupingPartitionRouter",
+        source["streams"][0]["reader"]["partition_router"] = json!({
+            "type":"GroupedPartitions",
             "group_size":group_size,
             "underlying_partition_router":{
-                "type":"ListPartitionRouter",
+                "type":"ListPartitions",
                 "values":"{{ config.country_ids }}",
                 "cursor_field":"country",
                 "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}
@@ -9525,7 +9511,7 @@ fn grouping_partition_router_handles_group_size_boundaries_and_empty_lists() {
 #[test]
 fn character_limited_property_chunks_repeat_always_fields() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
             "property_list":["x","y"],
@@ -9558,7 +9544,7 @@ fn character_limited_property_chunks_repeat_always_fields() {
 fn query_properties_resolve_config_templates_before_building_requests() {
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"field_name":"display_name"});
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({
+    source["streams"][0]["reader"]["request"]["request_parameters"] = json!({
         "fields":{
             "type":"QueryProperties",
             "property_list":["id", "{{ config['field_name'] }}"],
@@ -9580,8 +9566,8 @@ fn query_properties_resolve_config_templates_before_building_requests() {
 fn abm_date_intervals_are_driven_by_injected_clock() {
     let (mut s, mut c) = documents();
     c["config"] = json!({"start":"2026-09-26"});
-    s["streams"][0]["incremental_sync"] = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":{"type":"MinMaxDatetime","datetime":"{{ config['start'] }}"},"end_datetime":"{{ today_utc() }}","step":"P1D","cursor_granularity":"P1D","start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},"end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}});
-    s["streams"][0]["retriever"]["requester"]["path"] =
+    s["streams"][0]["incremental_sync"] = json!({"type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":{"type":"MinMaxDatetime","datetime":"{{ config['start'] }}"},"end_datetime":"{{ today_utc() }}","step":"P1D","cursor_granularity":"P1D","start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},"end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}});
+    s["streams"][0]["reader"]["request"]["path"] =
         "{{ format_datetime(stream_interval.start_time, '%Y-%m-%d') }}".into();
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[]})), (200, json!({"items":[]}))]);
@@ -9604,7 +9590,7 @@ fn calendar_month_cursor_steps_follow_calendar_boundaries() {
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     pipeline["config"] = json!({"start":"2026-07-01"});
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":{"type":"MinMaxDatetime","datetime":"{{ config['start'] }}"},
         "end_datetime":"{{ today_utc() }}", "step":"P1M",
@@ -9612,8 +9598,7 @@ fn calendar_month_cursor_steps_follow_calendar_boundaries() {
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    source["streams"][0]["retriever"]["requester"]["path"] =
-        "{{ stream_interval.start_time }}".into();
+    source["streams"][0]["reader"]["request"]["path"] = "{{ stream_interval.start_time }}".into();
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[]})),
@@ -9654,7 +9639,7 @@ fn calendar_month_cursor_steps_follow_calendar_boundaries() {
 fn datetime_cursor_aliases_must_match_the_selected_stream_and_requester() {
     let (mut source, pipeline) = documents();
     let cursor = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01",
         "incremental_cursor":"date", "name":"items", "path":"items"
     });
@@ -9722,13 +9707,13 @@ fn state_delegating_stream_selects_full_or_incremental_branch_from_committed_sta
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let cursor = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
     });
     let mut full = stream("items");
     full["incremental_sync"] = cursor.clone();
     let mut incremental = full.clone();
-    incremental["retriever"]["requester"]["path"] = json!("delta");
+    incremental["reader"]["request"]["path"] = json!("delta");
     source["streams"][0] = json!({
         "type":"StateDelegatingStream",
         "name":"items",
@@ -9783,12 +9768,12 @@ fn state_delegating_api_retention_period_falls_back_to_full_refresh_for_old_or_u
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let mut full = stream("items");
     full["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
     let mut incremental = full.clone();
-    incremental["retriever"]["requester"]["path"] = json!("delta");
+    incremental["reader"]["request"]["path"] = json!("delta");
     source["streams"][0] = json!({
         "type":"StateDelegatingStream",
         "name":"items",
@@ -9838,7 +9823,7 @@ fn no_state_lookback_stays_at_configured_start_and_future_end_is_capped() {
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"days":2});
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-26",
         "end_datetime":"2026-10-10", "step":"P1D",
         "cursor_granularity":"P1D", "lookback_window":"P{{ config['days'] }}D",
@@ -9893,7 +9878,7 @@ fn incremental_execution_resumes_with_lookback_and_returns_typed_maximum() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01",
         "end_datetime":"2026-09-28", "lookback_window":"P2D",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
@@ -9928,11 +9913,11 @@ fn incremental_execution_resumes_with_lookback_and_returns_typed_maximum() {
 fn a_global_substream_cursor_keeps_one_value_for_every_partition() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"ListPartitionRouter","values":["a","b"],"cursor_field":"folder"
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ListPartitions","values":["a","b"],"cursor_field":"folder"
     });
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2020-01-01","end_datetime":"2026-09-28",
         "global_substream_cursor":true,
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
@@ -9982,7 +9967,7 @@ fn a_template_may_read_a_slice_key_or_parameter_the_stream_does_not_declare() {
     // `stream_partition.category_id` with no router, flexport's `parameters.path`, insightly's
     // `stream_interval['start_date']`, opsgenie's `stream_partition['id']` beside `user_id`.
     let (mut s, c) = documents();
-    let requester = &mut s["streams"][0]["retriever"]["requester"];
+    let requester = &mut s["streams"][0]["reader"]["request"];
     requester["path"] = json!("items/{{ stream_partition.nope }}{{ parameters.path }}");
     requester["request_parameters"] = json!({"a":"{{ stream_interval['start_date'] }}","b":"x"});
     let plan = compile(&s, &c).expect("undeclared reads compile");
@@ -9998,13 +9983,13 @@ fn a_cursor_token_may_be_assigned_into_a_nested_body_path() {
     // linear and stigg send the cursor inside GraphQL `variables`: a `field_path` option assigns it
     // there, over what the body declares, and a token that is wholly a dict is that object.
     let (mut s, c) = documents();
-    let retriever = &mut s["streams"][0]["retriever"];
-    retriever["requester"]["http_method"] = json!("POST");
-    retriever["requester"]["request_body_json"] =
+    let retriever = &mut s["streams"][0]["reader"];
+    retriever["request"]["http_method"] = json!("POST");
+    retriever["request"]["request_body_json"] =
         json!({"query":"q","variables":{"first":2,"after":null}});
     retriever["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response['next'] }}","stop_condition":"{{ not response['next'] }}"},
+        "type":"Paginator",
+        "pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response['next'] }}","stop_condition":"{{ not response['next'] }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"body_json","field_path":["variables","after"]}
     });
     let plan = compile(&s, &c).expect("a nested token path compiles");
@@ -10025,8 +10010,8 @@ fn a_cursor_token_may_be_assigned_into_a_nested_body_path() {
 fn an_api_key_token_may_read_two_secrets_with_short_text_between() {
     // coassemble: `COASSEMBLE-V1-SHA256 UserId={{ ... }}, UserToken={{ ... }}`.
     let (mut s, mut c) = documents();
-    s["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"ApiKeyAuthenticator",
+    s["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"ApiKeyAuth",
         "api_token":"V1 UserId={{ config['uid'] }}, UserToken={{ config['tok'] }}",
         "inject_into":{"type":"RequestOption","field_name":"Authorization","inject_into":"header"}
     });
@@ -10044,7 +10029,7 @@ fn an_api_key_token_may_read_two_secrets_with_short_text_between() {
         "V1 UserId=SECRET-canary, UserToken=SECRET-canary"
     );
     // A secret-looking run of text around the reads is not accepted.
-    s["streams"][0]["retriever"]["requester"]["authenticator"]["api_token"] =
+    s["streams"][0]["reader"]["request"]["authenticator"]["api_token"] =
         json!("abcdefghijklmnopqrstuvwxyz0123 {{ config['uid'] }}");
     assert!(compile(&s, &c).is_err());
 }
@@ -10054,10 +10039,10 @@ fn an_api_key_may_travel_in_a_form_body() {
     // canny: `inject_into: body_data` puts the key in a form field of a POST, to the API's own
     // fixed host. The key is still the secret the pipeline references.
     let (mut s, mut c) = documents();
-    let requester = &mut s["streams"][0]["retriever"]["requester"];
+    let requester = &mut s["streams"][0]["reader"]["request"];
     requester["http_method"] = json!("POST");
     requester["authenticator"] = json!({
-        "type":"ApiKeyAuthenticator",
+        "type":"ApiKeyAuth",
         "api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","field_name":"apiKey","inject_into":"body_data"}
     });
@@ -10084,7 +10069,7 @@ fn an_api_key_may_travel_in_a_form_body() {
         "application/x-www-form-urlencoded"
     );
     // Beside a JSON body the key has no form to join: refused.
-    s["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"a":"b"});
+    s["streams"][0]["reader"]["request"]["request_body_json"] = json!({"a":"b"});
     assert!(compile(&s, &c).is_err());
 }
 
@@ -10093,7 +10078,7 @@ fn a_string_request_body_data_is_sent_as_written_once_rendered() {
     // senseforce: a JSON-looking text with a stray trailing `/`, sent with the manifest's own
     // Content-Type and no content type added or checked.
     let (mut s, mut c) = documents();
-    let requester = &mut s["streams"][0]["retriever"]["requester"];
+    let requester = &mut s["streams"][0]["reader"]["request"];
     requester["http_method"] = json!("POST");
     requester["request_headers"] = json!({"Content-Type":"application/json"});
     requester["request_body_data"] = json!("[{\"id\": {{ config['n'] | int * 2 }} }]/\n");
@@ -10112,7 +10097,7 @@ fn a_string_request_body_data_is_sent_as_written_once_rendered() {
 #[test]
 fn a_body_text_that_is_a_whole_literal_is_that_object() {
     let (mut s, c) = documents();
-    let requester = &mut s["streams"][0]["retriever"]["requester"];
+    let requester = &mut s["streams"][0]["reader"]["request"];
     requester["http_method"] = json!("POST");
     requester["request_body_json"] = json!({
         "groupBy": "[ 'country' ]",
@@ -10152,7 +10137,7 @@ fn a_cursor_granularity_may_be_zero_or_whole_months() {
         let (mut source, mut pipeline) = documents();
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor", "cursor_field":"date",
+            "type":"DatetimeCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%d", "start_datetime":"2024-01-01",
             "end_datetime":end, "step":step, "cursor_granularity":granularity,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
@@ -10196,7 +10181,7 @@ fn a_step_of_whole_months_or_years_slices_by_the_calendar() {
         let (mut source, mut pipeline) = documents();
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor", "cursor_field":"date",
+            "type":"DatetimeCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%d", "start_datetime":"2024-01-01",
             "end_datetime":"2025-12-31", "step":step, "cursor_granularity":"P1D",
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
@@ -10241,7 +10226,7 @@ fn a_lookback_window_may_be_calendar_months_as_isodate_keeps_them() {
         let (mut source, mut pipeline) = documents();
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor", "cursor_field":"date",
+            "type":"DatetimeCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%d", "start_datetime":"2020-01-01",
             "end_datetime":"2026-09-28", "lookback_window":lookback,
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
@@ -10276,7 +10261,7 @@ fn a_lookback_window_may_be_calendar_months_as_isodate_keeps_them() {
         let (mut source, mut pipeline) = documents();
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor", "cursor_field":"date",
+            "type":"DatetimeCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%d", "start_datetime":"2020-01-01",
             "lookback_window":refused
         });
@@ -10307,7 +10292,7 @@ fn a_cursor_format_may_carry_plain_text_around_a_known_format() {
         let (mut source, mut pipeline) = documents();
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor", "cursor_field":"date",
+            "type":"DatetimeCursor", "cursor_field":"date",
             "cursor_datetime_formats":[format], "datetime_format":format,
             "start_datetime":{"type":"MinMaxDatetime","datetime":start,"datetime_format":format},
             "end_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-28T00:00:00+0000","datetime_format":"%Y-%m-%dT%H:%M:%S%z"},
@@ -10341,7 +10326,7 @@ fn a_cursor_format_may_carry_plain_text_around_a_known_format() {
         let (mut source, mut pipeline) = documents();
         pipeline["streams"][0]["sync_mode"] = json!("incremental");
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor", "cursor_field":"date",
+            "type":"DatetimeCursor", "cursor_field":"date",
             "datetime_format":refused, "start_datetime":"2026-09-01"
         });
         assert!(compile(&source, &pipeline).is_err(), "{refused}");
@@ -10353,7 +10338,7 @@ fn a_record_without_a_cursor_value_is_emitted_and_does_not_move_the_state() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -10392,7 +10377,7 @@ fn a_record_without_a_cursor_value_is_emitted_and_does_not_move_the_state() {
 fn unsupported_min_max_datetime_formats_reject_during_compilation() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":{"type":"MinMaxDatetime","datetime":"2026-09-26","datetime_format":"%c"}
     });
@@ -10404,7 +10389,7 @@ fn unsupported_min_max_datetime_formats_reject_during_compilation() {
 #[test]
 fn dry_run_sampling_and_check_never_call_sink() {
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
+    s["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
     let plan = compile(&s, &c).unwrap();
     for mode in [Mode::Sample { pages: 1 }, Mode::Check] {
         let mut http = Http::new(vec![(200, json!({"items":[{"id":1},{"id":2}]}))]);
@@ -10425,7 +10410,7 @@ fn dry_run_sampling_and_check_never_call_sink() {
 #[test]
 fn budget_exhaustion_and_invalid_pages_never_admit_partial_page() {
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
+    s["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
     let plan = compile(&s, &c).unwrap();
     let limits = Limits {
         records: 1,
@@ -10469,9 +10454,9 @@ fn a_request_that_gets_no_answer_is_retried_under_the_handlers_attempts() {
     // A reset connection or a timeout (the fake's `Http` when it has no reply) is retried as a
     // `RequestException` is, then the page arrives.
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler","max_retries":2,
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]
+    s["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules","max_retries":2,
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]
     });
     let plan = compile(&s, &c).unwrap();
     let mut http = FlakyHttp {
@@ -10588,11 +10573,11 @@ fn an_unfiltered_429_or_5xx_is_retried_by_the_default_mapping_and_the_deadline_b
     }
     // A declared filter wins over the default mapping, and no attempts turn it off.
     for handler in [
-        json!({"type":"DefaultErrorHandler","response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"FAIL"}]}),
-        json!({"type":"DefaultErrorHandler","max_retries":0}),
+        json!({"type":"ErrorRules","response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"FAIL"}]}),
+        json!({"type":"ErrorRules","max_retries":0}),
     ] {
         let mut s = s.clone();
-        s["streams"][0]["retriever"]["requester"]["error_handler"] = handler.clone();
+        s["streams"][0]["reader"]["request"]["error_handler"] = handler.clone();
         let plan = compile(&s, &c).unwrap();
         let mut http = Http::new(vec![(503, json!({})), (200, json!({"items":[]}))]);
         assert!(
@@ -10603,7 +10588,7 @@ fn an_unfiltered_429_or_5xx_is_retried_by_the_default_mapping_and_the_deadline_b
         );
         assert_eq!(http.requests.len(), 1, "{handler}");
     }
-    s["streams"][0]["retriever"]["requester"]["error_handler"] = json!({"type":"DefaultErrorHandler","response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],"backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":60}]});
+    s["streams"][0]["reader"]["request"]["error_handler"] = json!({"type":"ErrorRules","response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],"backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":60}]});
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![(503, json!({}))]);
     let limits = Limits {
@@ -10633,7 +10618,7 @@ fn an_unfiltered_429_or_5xx_is_retried_by_the_default_mapping_and_the_deadline_b
 fn unselected_bad_templates_options_and_config_collisions_fail_compilation() {
     let (mut s, mut c) = documents();
     let mut other = stream("other");
-    other["retriever"]["requester"]["path"] = "{{ arbitrary_code() }}".into();
+    other["reader"]["request"]["path"] = "{{ arbitrary_code() }}".into();
     s["streams"].as_array_mut().unwrap().push(other);
     assert!(compile(&s, &c).is_err());
     s["streams"].as_array_mut().unwrap().pop();
@@ -10641,7 +10626,7 @@ fn unselected_bad_templates_options_and_config_collisions_fail_compilation() {
     c["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     assert!(matches!(compile(&s, &c), Err(ExecutionError::Collision)));
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["requester"]["request_headers"] = json!({"X-Key":"a","x-key":"b"});
+    s["streams"][0]["reader"]["request"]["request_headers"] = json!({"X-Key":"a","x-key":"b"});
     assert!(matches!(compile(&s, &c), Err(ExecutionError::Collision)));
 }
 
@@ -10712,19 +10697,19 @@ fn malformed_secret_schema_is_rejected_while_offline() {
 #[test]
 fn explicit_json_decoder_executes_and_unknown_options_fail_offline() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["decoder"] = json!({"type":"JsonDecoder"});
+    source["streams"][0]["reader"]["decoder"] = json!({"type":"JsonDecoder"});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
     assert_eq!(result.unwrap().report.records, 1);
     assert_eq!(sink.pages, vec![(0, vec![json!({"id":1})])]);
-    source["streams"][0]["retriever"]["decoder"] = json!({"type":"JsonDecoder","extra":true});
+    source["streams"][0]["reader"]["decoder"] = json!({"type":"JsonDecoder","extra":true});
     assert!(matches!(
         compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
     ));
 
-    source["streams"][0]["retriever"]["decoder"] = json!({"type":"JsonlDecoder"});
+    source["streams"][0]["reader"]["decoder"] = json!({"type":"JsonlDecoder"});
     let plan = compile(&source, &pipeline).expect("supported JSON Lines decoder compiles");
     assert!(matches!(
         plan.streams[0].decoder,
@@ -10735,7 +10720,7 @@ fn explicit_json_decoder_executes_and_unknown_options_fail_offline() {
 #[test]
 fn malformed_non_json_page_is_rejected_before_any_records_reach_the_sink() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["decoder"] = json!({"type":"JsonlDecoder"});
+    source["streams"][0]["reader"]["decoder"] = json!({"type":"JsonlDecoder"});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http {
         replies: VecDeque::from([HttpResponse {
@@ -10776,7 +10761,7 @@ fn submicrosecond_cursor_durations_cannot_silently_round_to_zero() {
 fn invalid_header_controls_are_rejected_before_transport() {
     for value in ["bad\0value", "bad\rvalue", "bad\nvalue", "bad\u{7f}value"] {
         let (mut source, pipeline) = documents();
-        source["streams"][0]["retriever"]["requester"]["request_headers"] = json!({"X-Test":value});
+        source["streams"][0]["reader"]["request"]["request_headers"] = json!({"X-Test":value});
         assert!(matches!(
             compile(&source, &pipeline),
             Err(ExecutionError::UnsafeRequest)
@@ -10827,17 +10812,17 @@ fn oversized_operator_limits_fail_before_network_and_sink_effects() {
     assert!(http.requests.is_empty());
 }
 
-// ABM-DEF-018 CursorPagination and ABM-DEF-092 RequestPath conformance.
+// ABM-DEF-018 CursorPaging and ABM-DEF-092 RequestPath conformance.
 
 fn cursor_paginator(cursor_value: &str, token_option: Value) -> Value {
-    json!({"type":"DefaultPaginator","pagination_strategy":{"type":"CursorPagination","cursor_value":cursor_value},"page_token_option":token_option})
+    json!({"type":"Paginator","pagination_strategy":{"type":"CursorPaging","cursor_value":cursor_value},"page_token_option":token_option})
 }
 fn query_token(name: &str) -> Value {
     json!({"type":"RequestOption","inject_into":"request_parameter","field_name":name})
 }
 fn cursor_documents(cursor_value: &str, token_option: Value) -> (Value, Value) {
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["paginator"] = cursor_paginator(cursor_value, token_option);
+    s["streams"][0]["reader"]["paginator"] = cursor_paginator(cursor_value, token_option);
     (s, c)
 }
 fn http_with_headers(replies: Vec<(Value, &[(&str, &str)])>) -> Http {
@@ -10864,7 +10849,7 @@ fn a_cursor_value_may_be_an_expression_followed_by_text() {
         "{{ response['batch'] + 1 or 0 }}/seedlings",
         json!({"type":"RequestPath"}),
     );
-    s["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
+    s["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] =
         json!("{{ not response.get('batch', {}) }}");
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![
@@ -10900,7 +10885,7 @@ fn a_cursor_value_accepts_a_double_quoted_key_before_text() {
         r#"{{ response["tray"] + 1 }}/cuttings"#,
         json!({"type":"RequestPath"}),
     );
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
+    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] =
         json!(r#"{{ not response.get("tray", {}) }}"#);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -10963,11 +10948,10 @@ fn cursor_pagination_reads_a_header_token_and_injects_it_as_a_header() {
 fn request_path_follows_the_link_header_and_keeps_its_encoded_query() {
     let (mut s, mut c) =
         cursor_documents("{{ headers.link.next.url }}", json!({"type":"RequestPath"}));
-    s["streams"][0]["retriever"]["requester"]["request_parameters"] =
-        json!({"limit":"5","fields":"id"});
+    s["streams"][0]["reader"]["request"]["request_parameters"] = json!({"limit":"5","fields":"id"});
     c["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    s["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"ApiKeyAuthenticator",
+    s["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"ApiKeyAuth",
         "api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","inject_into":"request_parameter","field_name":"api_key"}
     });
@@ -11048,7 +11032,7 @@ fn cursor_token_can_be_a_top_level_json_body_field_on_post() {
         "{{ last_record['id'] }}",
         json!({"type":"RequestOption","inject_into":"body_json","field_name":"after"}),
     );
-    let requester = &mut s["streams"][0]["retriever"]["requester"];
+    let requester = &mut s["streams"][0]["reader"]["request"];
     requester["http_method"] = "POST".into();
     requester["request_body_json"] = json!({"query":"all"});
     let plan = compile(&s, &c).unwrap();
@@ -11086,8 +11070,8 @@ fn cursor_token_can_be_a_top_level_json_body_field_on_post() {
         json!({"after":"p2"})
     );
     let mut get = get;
-    get["streams"][0]["retriever"]["requester"]["http_method"] = "POST".into();
-    get["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"after":"x"});
+    get["streams"][0]["reader"]["request"]["http_method"] = "POST".into();
+    get["streams"][0]["reader"]["request"]["request_body_json"] = json!({"after":"x"});
     assert!(matches!(compile(&get, &c), Err(ExecutionError::Collision)));
 }
 
@@ -11113,9 +11097,9 @@ fn cursor_pagination_stops_on_missing_null_or_empty_tokens() {
 
 #[test]
 fn cursor_pagination_follows_a_token_past_a_page_with_no_kept_records() {
-    // A `CursorPaginationStrategy` stops only on a stop condition or an empty token.
+    // A `CursorPaging` stops only on a stop condition or an empty token.
     let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-    s["streams"][0]["retriever"]["record_selector"]["record_filter"] =
+    s["streams"][0]["reader"]["record_selector"]["record_filter"] =
         json!({"type":"RecordFilter","condition":"{{ record['id'] > 1 }}"});
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![
@@ -11136,7 +11120,7 @@ fn cursor_pagination_follows_a_token_past_a_page_with_no_kept_records() {
 #[test]
 fn cursor_pagination_stops_on_the_stop_condition_and_page_size_only_sizes_requests() {
     let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-    s["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
+    s["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] =
         "{{ response.has_more is false or 'done' in headers.link }}".into();
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![
@@ -11157,9 +11141,9 @@ fn cursor_pagination_stops_on_the_stop_condition_and_page_size_only_sizes_reques
     assert_eq!(result.unwrap().report.requests, 1);
 
     let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-    let strategy = &mut s["streams"][0]["retriever"]["paginator"]["pagination_strategy"];
+    let strategy = &mut s["streams"][0]["reader"]["paginator"]["pagination_strategy"];
     strategy["page_size"] = 2.into();
-    s["streams"][0]["retriever"]["paginator"]["page_size_option"] = query_token("limit");
+    s["streams"][0]["reader"]["paginator"]["page_size_option"] = query_token("limit");
     let plan = compile(&s, &c).unwrap();
     // A page shorter than `page_size` with a token is followed.
     let mut http = Http::new(vec![
@@ -11179,7 +11163,7 @@ fn cursor_pagination_stops_on_the_stop_condition_and_page_size_only_sizes_reques
 
     // `page_size` and `last_page_size` compare inside the stop condition.
     let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-    let strategy = &mut s["streams"][0]["retriever"]["paginator"]["pagination_strategy"];
+    let strategy = &mut s["streams"][0]["reader"]["paginator"]["pagination_strategy"];
     strategy["page_size"] = 3.into();
     strategy["stop_condition"] = "{{ last_page_size < page_size }}".into();
     let plan = compile(&s, &c).unwrap();
@@ -11226,7 +11210,7 @@ fn offset_walk(
         "{{ (last_page_token_value or 0) + page_size }}",
         query_token("offset"),
     );
-    let paginator = &mut s["streams"][0]["retriever"]["paginator"];
+    let paginator = &mut s["streams"][0]["reader"]["paginator"];
     paginator["page_size_option"] = query_token("limit");
     paginator["pagination_strategy"]["page_size"] = 2.into();
     if let Some(stop) = stop {
@@ -11296,7 +11280,7 @@ fn cursor_pagination_stops_on_the_total_with_the_last_page_token_value() {
 fn a_native_stop_condition_reads_the_last_page_token_value() {
     // The token that requested the page, in the native grammar: `None` before the first token.
     let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-    s["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
+    s["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] =
         "{{ last_page_token_value == 'p2' }}".into();
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![
@@ -11349,7 +11333,7 @@ fn a_repeated_token_fails_before_its_request_is_issued() {
     // Tokens repeat freely across partitions: each partition starts fresh.
     let (mut s, mut c) = cursor_documents("{{ response.next }}", query_token("cursor"));
     c["config"] = json!({"country_ids":["a","b"]});
-    s["streams"][0]["retriever"]["partition_router"] = json!({"type":"ListPartitionRouter","values":"{{ config.country_ids }}","cursor_field":"country","request_option":query_token("country")});
+    s["streams"][0]["reader"]["partition_router"] = json!({"type":"ListPartitions","values":"{{ config.country_ids }}","cursor_field":"country","request_option":query_token("country")});
     let plan = compile(&s, &c).unwrap();
     let page = |next: Option<&str>| (200, json!({"items":[{"id":1}],"next":next}));
     let mut http = Http::new(vec![
@@ -11412,11 +11396,11 @@ fn unsupported_cursor_expressions_and_token_options_fail_compilation() {
     );
     assert!(compile(&s, &c).is_ok());
     let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-    s["streams"][0]["retriever"]["paginator"]["page_token_option"] = Value::Null;
+    s["streams"][0]["reader"]["paginator"]["page_token_option"] = Value::Null;
     assert!(compile(&s, &c).is_err());
     let (mut s, c) = documents();
-    s["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    s["streams"][0]["retriever"]["paginator"]["page_token_option"] = json!({"type":"RequestPath"});
+    s["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    s["streams"][0]["reader"]["paginator"]["page_token_option"] = json!({"type":"RequestPath"});
     assert!(compile(&s, &c).is_err());
     // Secrets never shape a token or a stop decision.
     let (s, mut c) = cursor_documents("{{ config['api_key'] }}", query_token("cursor"));
@@ -11429,7 +11413,7 @@ fn unsupported_cursor_expressions_and_token_options_fail_compilation() {
 #[test]
 fn a_short_cursor_page_with_a_token_is_followed() {
     let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-    s["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["page_size"] = 3.into();
+    s["streams"][0]["reader"]["paginator"]["pagination_strategy"]["page_size"] = 3.into();
     let plan = compile(&s, &c).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1},{"id":2}],"next":"p2"})),
@@ -11445,9 +11429,8 @@ fn next_url_query_keys_drop_equal_runnel_values_and_reject_conflicts() {
     let partitioned = || {
         let (mut s, mut c) = cursor_documents("{{ response.next }}", json!({"type":"RequestPath"}));
         c["config"] = json!({"country_ids":["a"]});
-        s["streams"][0]["retriever"]["partition_router"] = json!({"type":"ListPartitionRouter","values":"{{ config.country_ids }}","cursor_field":"country","request_option":query_token("country")});
-        s["streams"][0]["retriever"]["requester"]["request_parameters"] =
-            json!({"status":"active"});
+        s["streams"][0]["reader"]["partition_router"] = json!({"type":"ListPartitions","values":"{{ config.country_ids }}","cursor_field":"country","request_option":query_token("country")});
+        s["streams"][0]["reader"]["request"]["request_parameters"] = json!({"status":"active"});
         compile(&s, &c).unwrap()
     };
     for next in [
@@ -11502,7 +11485,7 @@ fn stop_conditions_use_the_boolean_falsy_set_and_missing_membership_is_false() {
         (json!(1), true),
     ] {
         let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-        s["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
+        s["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] =
             "{{ response.done }}".into();
         let plan = compile(&s, &c).unwrap();
         let mut http = Http::new(vec![
@@ -11518,7 +11501,7 @@ fn stop_conditions_use_the_boolean_falsy_set_and_missing_membership_is_false() {
         ("{{ 'cursor' in response.meta }}", 2),
     ] {
         let (mut s, c) = cursor_documents("{{ response.next }}", query_token("cursor"));
-        s["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
+        s["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] =
             stop.into();
         let plan = compile(&s, &c).unwrap();
         let mut http = Http::new(vec![
@@ -11559,8 +11542,8 @@ fn equivalent_next_urls_count_as_one_repeat() {
 fn an_echoed_api_key_is_replaced_without_reencoding_the_next_url_query() {
     let (mut s, mut c) = cursor_documents("{{ response.next }}", json!({"type":"RequestPath"}));
     c["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    s["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"ApiKeyAuthenticator","api_token":"{{ config['api_key'] }}",
+    s["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"ApiKeyAuth","api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","inject_into":"request_parameter","field_name":"api_key"}
     });
     let plan = compile(&s, &c).unwrap();
@@ -11626,8 +11609,8 @@ fn oauth_failures_commit_nothing_and_persist_no_token() {
         "client_secret":"projects/test/secrets/key/versions/latest",
         "refresh_token":"projects/test/secrets/key/versions/latest"
     });
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"OAuthAuthenticator",
+    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"OAuth2Auth",
         "client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}",
         "refresh_token":"{{ config['refresh_token'] }}",
@@ -11832,7 +11815,7 @@ fn oauth_failures_commit_nothing_and_persist_no_token() {
 fn a_predicate_may_read_the_first_item_of_a_nested_list_the_way_gmail_does() {
     let predicate = "{{ ((response.get('error', {}).get('errors', [{}]) | first).get('reason', '')) in ['rateLimitExceeded', 'userRateLimitExceeded'] }}";
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","predicate":predicate,"action":"IGNORE"}
+        {"type":"ResponseRule","predicate":predicate,"action":"IGNORE"}
     ]));
     let plan = compile(&source, &pipeline).unwrap();
     for (body, ignored) in [
@@ -11860,17 +11843,17 @@ fn a_predicate_may_read_the_first_item_of_a_nested_list_the_way_gmail_does() {
 fn a_grandchild_path_reads_the_partition_of_its_parent_as_parent_slice() {
     let (mut source, pipeline) = documents();
     let mut pages = stream("pages");
-    pages["retriever"]["requester"]["path"] = json!("docs/{{ stream_partition.doc_id }}/pages");
-    pages["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    pages["reader"]["request"]["path"] = json!("docs/{{ stream_partition.doc_id }}/pages");
+    pages["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[{"type":"ParentStreamConfig","stream":stream("docs"),
             "parent_key":"id","partition_field":"doc_id"}]
     });
-    source["streams"][0]["retriever"]["requester"]["path"] = json!(
+    source["streams"][0]["reader"]["request"]["path"] = json!(
         "docs/{{ stream_partition.parent_slice.doc_id }}/pages/{{ stream_partition.page_id }}"
     );
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[{"type":"ParentStreamConfig","stream":pages.clone(),
             "parent_key":"id","partition_field":"page_id"}]
     });
@@ -11907,10 +11890,10 @@ fn a_grandchild_path_reads_the_partition_of_its_parent_as_parent_slice() {
 #[test]
 fn a_path_reads_a_field_of_an_object_partition_value() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["path"] =
+    source["streams"][0]["reader"]["request"]["path"] =
         json!("projects/{{ stream_partition.parent.project_id }}/entries");
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[{"type":"ParentStreamConfig","stream":stream("parent_a"),
             "parent_key":"data","partition_field":"parent"}]
     });
@@ -11934,9 +11917,9 @@ fn a_path_reads_a_field_of_an_object_partition_value() {
 #[test]
 fn a_response_filter_may_match_by_text_in_the_body_with_no_status_listed() {
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","http_codes":[],"action":"IGNORE",
+        {"type":"ResponseRule","http_codes":[],"action":"IGNORE",
             "error_message_contains":"no_active_subscription"},
-        {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404]}
+        {"type":"ResponseRule","action":"IGNORE","http_codes":[404]}
     ]));
     let plan = compile(&source, &pipeline).unwrap();
     for (status, body, ignored) in [
@@ -11951,7 +11934,7 @@ fn a_response_filter_may_match_by_text_in_the_body_with_no_status_listed() {
     }
     for bad in [json!(3), json!("a\u{7}b")] {
         let (source, pipeline) = predicate_source(json!([
-            {"type":"HttpResponseFilter","action":"IGNORE","error_message_contains":bad}
+            {"type":"ResponseRule","action":"IGNORE","error_message_contains":bad}
         ]));
         assert!(compile(&source, &pipeline).is_err());
     }
@@ -11961,11 +11944,11 @@ fn a_response_filter_may_match_by_text_in_the_body_with_no_status_listed() {
 fn an_empty_error_message_text_never_matches_and_a_pasted_backoff_is_ignored() {
     // An empty `error_message_contains` never matches; a filter with a status still applies.
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404],"error_message_contains":""},
-        {"type":"HttpResponseFilter","action":"IGNORE","error_message_contains":""},
-        {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[405],
-            "backoff_strategies":[{"type":"ExponentialBackoffStrategy","factor":2}],
-            "backoff_strategy":{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":60}}
+        {"type":"ResponseRule","action":"IGNORE","http_codes":[404],"error_message_contains":""},
+        {"type":"ResponseRule","action":"IGNORE","error_message_contains":""},
+        {"type":"ResponseRule","action":"IGNORE","http_codes":[405],
+            "backoff_strategies":[{"type":"ExponentialBackoff","factor":2}],
+            "backoff_strategy":{"type":"ConstantBackoff","backoff_time_in_seconds":60}}
     ]));
     let plan = compile(&source, &pipeline).unwrap();
     for (status, ignored) in [(404, true), (405, true), (400, false)] {
@@ -11975,8 +11958,8 @@ fn an_empty_error_message_text_never_matches_and_a_pasted_backoff_is_ignored() {
     }
     // A pasted backoff is read as nothing, so it may not carry a template.
     let (source, pipeline) = predicate_source(json!([
-        {"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404],
-            "backoff_strategy":{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":"{{ config['x'] }}"}}
+        {"type":"ResponseRule","action":"IGNORE","http_codes":[404],
+            "backoff_strategy":{"type":"ConstantBackoff","backoff_time_in_seconds":"{{ config['x'] }}"}}
     ]));
     assert!(compile(&source, &pipeline).is_err());
 }
@@ -11988,7 +11971,7 @@ fn a_cursor_bound_may_choose_between_a_config_key_and_the_clock_with_an_if_block
     pipeline["config"] = json!({"sales_start":"2026-09-01"});
     let bound = "{%- if 'sales_start' in config and config['sales_start'] and config['sales_start'] != 'None' -%} {{- config['sales_start'] -}} {%- else -%} {{- (today_utc() - duration('P365D')).strftime('%Y-%m-%d') -}} {%- endif -%}";
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","cursor_granularity":"P1D",
+        "type":"DatetimeCursor","cursor_field":"date","cursor_granularity":"P1D",
         "cursor_datetime_formats":["%Y-%m-%d"],"datetime_format":"%Y-%m-%d",
         "step":"P30D",
         "start_datetime":{"type":"MinMaxDatetime","datetime":bound,"datetime_format":"%Y-%m-%d",
@@ -12024,7 +12007,7 @@ fn a_cursor_step_may_be_weeks_or_a_mix_of_days_and_hours() {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1W",
         "start_datetime":"2026-09-01","end_datetime":"2026-09-30"
     });
@@ -12037,7 +12020,7 @@ fn a_page_size_may_travel_in_a_header() {
         "{{ response.next }}",
         json!({"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}),
     );
-    let paginator = &mut source["streams"][0]["retriever"]["paginator"];
+    let paginator = &mut source["streams"][0]["reader"]["paginator"];
     paginator["pagination_strategy"]["page_size"] = json!(10);
     paginator["page_size_option"] = json!({"type":"RequestOption","inject_into":"header","field_name":"X-Pagination-Page-Size"});
     let plan = compile(&source, &pipeline).unwrap();
@@ -12064,9 +12047,9 @@ fn a_parent_written_inline_needs_no_entry_in_streams() {
     for same_name_declared_differently in [false, true] {
         let (mut source, pipeline) = documents();
         let mut parent = stream("parent_a");
-        parent["retriever"]["requester"]["path"] = json!("parents");
-        source["streams"][0]["retriever"]["partition_router"] = json!({
-            "type":"SubstreamPartitionRouter",
+        parent["reader"]["request"]["path"] = json!("parents");
+        source["streams"][0]["reader"]["partition_router"] = json!({
+            "type":"ParentPartitions",
             "parent_stream_configs":[{"type":"ParentStreamConfig","stream":parent,
                 "parent_key":"id","partition_field":"parent_id",
                 "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"parent"}}]
@@ -12102,7 +12085,7 @@ fn an_absent_or_empty_request_option_is_left_out() {
     ] {
         let (mut source, mut pipeline) = documents();
         pipeline["config"] = config;
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         requester["request_parameters"] = json!({
             "q":"{{ config['q'] }}",
             "enc":"{{ config['q'] | urlencode }}",
@@ -12187,11 +12170,11 @@ fn daily_windows_in(
     mapped: bool,
 ) -> (Result<ExecutionOutcome>, Sink, DailyWindows) {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["path"] = json!("items");
+    source["streams"][0]["reader"]["request"]["path"] = json!("items");
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D",
         "start_datetime":"2026-09-01","end_datetime":"2026-09-06",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
@@ -12397,10 +12380,10 @@ fn a_parent_shared_by_two_children_is_read_once_per_run() {
     let (mut source, mut pipeline) = documents();
     let child = |name: &str| {
         let mut child = stream(name);
-        child["retriever"]["requester"]["path"] =
+        child["reader"]["request"]["path"] =
             json!(format!("{name}/{{{{ stream_partition.item_id }}}}"));
-        child["retriever"]["partition_router"] = json!({
-            "type":"SubstreamPartitionRouter",
+        child["reader"]["partition_router"] = json!({
+            "type":"ParentPartitions",
             "parent_stream_configs":[{
                 "type":"ParentStreamConfig","stream":stream("items"),
                 "parent_key":"id","partition_field":"item_id"
@@ -12495,7 +12478,7 @@ fn an_incremental_dependency_reads_the_parent_from_the_cursor_the_child_committe
     let (mut source, mut pipeline) = documents();
     let cursor = |field: &str, option: &str| {
         json!({
-            "type":"DatetimeBasedCursor","cursor_field":field,"datetime_format":"%Y-%m-%d",
+            "type":"DatetimeCursor","cursor_field":field,"datetime_format":"%Y-%m-%d",
             "start_datetime":"2024-01-01",
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":option}
         })
@@ -12504,11 +12487,11 @@ fn an_incremental_dependency_reads_the_parent_from_the_cursor_the_child_committe
     parent["incremental_sync"] = cursor("updated", "since");
     parent["schema_loader"]["schema"]["properties"]["updated"] = json!({"type":"string"});
     let mut child = stream("child");
-    child["retriever"]["requester"]["path"] = json!("child/{{ stream_partition.item_id }}");
+    child["reader"]["request"]["path"] = json!("child/{{ stream_partition.item_id }}");
     child["incremental_sync"] = cursor("date", "after");
     child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-    child["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    child["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[{
             "type":"ParentStreamConfig","stream":parent.clone(),"parent_key":"id",
             "partition_field":"item_id","incremental_dependency":true
@@ -12575,7 +12558,7 @@ fn incremental_dependency_plan(child_mode: &str) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
     let cursor = |field: &str, option: &str| {
         json!({
-            "type":"DatetimeBasedCursor","cursor_field":field,"datetime_format":"%Y-%m-%d",
+            "type":"DatetimeCursor","cursor_field":field,"datetime_format":"%Y-%m-%d",
             "start_datetime":"2024-01-01",
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":option}
         })
@@ -12584,11 +12567,11 @@ fn incremental_dependency_plan(child_mode: &str) -> ExecutionPlan {
     parent["incremental_sync"] = cursor("updated", "since");
     parent["schema_loader"]["schema"]["properties"]["updated"] = json!({"type":"string"});
     let mut child = stream("child");
-    child["retriever"]["requester"]["path"] = json!("child/{{ stream_partition.item_id }}");
+    child["reader"]["request"]["path"] = json!("child/{{ stream_partition.item_id }}");
     child["incremental_sync"] = cursor("date", "after");
     child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-    child["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    child["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[{
             "type":"ParentStreamConfig","stream":parent.clone(),"parent_key":"id",
             "partition_field":"item_id","incremental_dependency":true
@@ -12666,10 +12649,10 @@ fn a_views_runs_are_counted_from_the_end_of_each_object_path() {
 #[test]
 fn every_async_http_phase_preserves_safe_source_failure_evidence() {
     for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "creation_request",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         for (status, category, action) in [
             (
@@ -12689,19 +12672,15 @@ fn every_async_http_phase_preserves_safe_source_failure_evidence() {
             ),
         ] {
             let (mut source, pipeline) = async_documents();
-            for requester in [
-                "creation_requester",
-                "polling_requester",
-                "download_requester",
-            ] {
-                source["streams"][0]["retriever"][requester]["error_handler"] = json!({
-                    "type":"DefaultErrorHandler","max_retries":0,
-                    "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}]
+            for requester in ["creation_request", "polling_request", "download_request"] {
+                source["streams"][0]["reader"][requester]["error_handler"] = json!({
+                    "type":"ErrorRules","max_retries":0,
+                    "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}]
                 });
             }
-            if phase == "download_target_requester" {
+            if phase == "download_target_request" {
                 let handler =
-                    source["streams"][0]["retriever"]["polling_requester"]["error_handler"].clone();
+                    source["streams"][0]["reader"]["polling_request"]["error_handler"].clone();
                 async_http_phase_requester(&mut source, phase)["error_handler"] = handler;
             }
             let plan = compile(&source, &pipeline).unwrap();
@@ -12735,7 +12714,7 @@ fn every_async_http_phase_preserves_safe_source_failure_evidence() {
                     category,
                     action,
                     attempts: 1,
-                    retry_exhausted: phase != "creation_requester"
+                    retry_exhausted: phase != "creation_request"
                         && action != SourceHttpAction::Fail,
                     stop_reason: None,
                     request_id: None,
@@ -12743,7 +12722,7 @@ fn every_async_http_phase_preserves_safe_source_failure_evidence() {
                 "{phase} {status}: {error}"
             );
             assert_eq!(http.requests.len(), expected_requests);
-            if phase == "creation_requester" {
+            if phase == "creation_request" {
                 assert_async_creation_single_attempt(
                     &control,
                     http.requests.len(),
@@ -12838,16 +12817,12 @@ fn async_cleanup_retries_unmapped_responses_and_transport_failures() {
 
 #[test]
 fn async_http_pagination_actions_are_rejected_by_auxiliary_compiler_guards() {
-    for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_requester",
-    ] {
+    for phase in ["creation_request", "polling_request", "download_request"] {
         for action in ["RESET_PAGINATION", "SPLIT_REQUEST_WINDOW"] {
             let (mut source, pipeline) = async_documents();
-            source["streams"][0]["retriever"][phase]["error_handler"] = json!({
-                "type":"DefaultErrorHandler","response_filters":[
-                    {"type":"HttpResponseFilter","http_codes":[400],"action":action}
+            source["streams"][0]["reader"][phase]["error_handler"] = json!({
+                "type":"ErrorRules","response_filters":[
+                    {"type":"ResponseRule","http_codes":[400],"action":action}
                 ]
             });
             // compile_aux_requester supplies neither a paginator nor a splitting policy.
@@ -12863,10 +12838,10 @@ fn async_http_pagination_actions_are_rejected_by_auxiliary_compiler_guards() {
 
 fn async_http_phase_prefix(phase: &str) -> Vec<(u16, Vec<u8>)> {
     let mut replies = Vec::new();
-    if phase != "creation_requester" {
+    if phase != "creation_request" {
         replies.push((200, br#"{"id":"job-phase"}"#.to_vec()));
     }
-    if matches!(phase, "download_target_requester" | "download_requester") {
+    if matches!(phase, "download_target_request" | "download_request") {
         replies.push((
             200,
             br#"{"status":"DONE","download_url":"https://files.example.invalid/job.json"}"#
@@ -12877,10 +12852,10 @@ fn async_http_phase_prefix(phase: &str) -> Vec<(u16, Vec<u8>)> {
 }
 
 fn async_http_phase_requester<'a>(source: &'a mut Value, phase: &str) -> &'a mut Value {
-    let retriever = &mut source["streams"][0]["retriever"];
-    if phase == "download_target_requester" {
+    let retriever = &mut source["streams"][0]["reader"];
+    if phase == "download_target_request" {
         retriever[phase] = json!({
-            "type":"HttpRequester", "url":"https://api.example.invalid/exports/target"
+            "type":"Request", "url":"https://api.example.invalid/exports/target"
         });
     }
     &mut retriever[phase]
@@ -12900,19 +12875,15 @@ fn assert_async_creation_single_attempt(control: &AsyncControl, sends: usize, el
 
 #[test]
 fn async_http_ignore_on_success_preserves_each_phase_response() {
-    for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_requester",
-    ] {
+    for phase in ["creation_request", "polling_request", "download_request"] {
         let (mut source, pipeline) = async_documents();
-        source["streams"][0]["retriever"][phase]["error_handler"] = json!({
-            "type":"DefaultErrorHandler","response_filters":[
-                {"type":"HttpResponseFilter","http_codes":[200],"action":"IGNORE"}
+        source["streams"][0]["reader"][phase]["error_handler"] = json!({
+            "type":"ErrorRules","response_filters":[
+                {"type":"ResponseRule","http_codes":[200],"action":"IGNORE"}
             ]
         });
         let plan = compile(&source, &pipeline).unwrap();
-        let mut replies = async_http_phase_prefix("download_requester");
+        let mut replies = async_http_phase_prefix("download_request");
         replies.push((200, br#"{"records":[{"id":9}]}"#.to_vec()));
         let mut http = AsyncHttp::new(replies);
         let mut control = AsyncControl {
@@ -12938,19 +12909,19 @@ fn async_http_ignore_on_success_preserves_each_phase_response() {
 #[test]
 fn async_http_no_response_exhaustion_preserves_valid_transport_evidence() {
     for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "creation_request",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         let (mut source, pipeline) = async_documents();
         async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
-            "type":"DefaultErrorHandler","max_retries":1,
-            "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}]
+            "type":"ErrorRules","max_retries":1,
+            "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}]
         });
         let plan = compile(&source, &pipeline).unwrap();
         let prefix = async_http_phase_prefix(phase);
-        let attempts = if phase == "creation_requester" { 1 } else { 2 };
+        let attempts = if phase == "creation_request" { 1 } else { 2 };
         let expected_requests = prefix.len() + attempts;
         // Empty replies report transport failure: creation sends once; other phases retry.
         let mut http = AsyncHttp::new(prefix);
@@ -12978,14 +12949,14 @@ fn async_http_no_response_exhaustion_preserves_valid_transport_evidence() {
                 category: SourceHttpFailureCategory::TransientError,
                 action: SourceHttpAction::Retry,
                 attempts: attempts as u32,
-                retry_exhausted: phase != "creation_requester",
+                retry_exhausted: phase != "creation_request",
                 stop_reason: None,
                 request_id: None,
             }
         );
         assert!(diagnostic.is_valid());
         assert_eq!(http.requests.len(), expected_requests);
-        if phase == "creation_requester" {
+        if phase == "creation_request" {
             assert_async_creation_single_attempt(&control, http.requests.len(), clock.elapsed());
         }
         assert!(sink.pages.is_empty());
@@ -12995,14 +12966,14 @@ fn async_http_no_response_exhaustion_preserves_valid_transport_evidence() {
 #[test]
 fn async_http_refresh_action_keeps_valid_failure_evidence() {
     let (mut source, mut pipeline) = async_documents();
-    let creation = &mut source["streams"][0]["retriever"]["creation_requester"];
+    let creation = &mut source["streams"][0]["reader"]["creation_request"];
     creation["authenticator"] = json!({
-        "type":"OAuthAuthenticator","client_id":"{{ config['client_id'] }}",
+        "type":"OAuth2Auth","client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}","refresh_token":"{{ config['refresh_token'] }}",
         "grant_type":"refresh_token","token_refresh_endpoint":"https://auth.example.invalid/token"
     });
-    creation["error_handler"] = json!({"type":"DefaultErrorHandler","response_filters":[
-        {"type":"HttpResponseFilter","http_codes":[401],"action":"REFRESH_TOKEN_THEN_RETRY"}
+    creation["error_handler"] = json!({"type":"ErrorRules","response_filters":[
+        {"type":"ResponseRule","http_codes":[401],"action":"REFRESH_TOKEN_THEN_RETRY"}
     ]});
     pipeline["secrets"] = json!({
         "client_id":"projects/test/secrets/key/versions/7",
@@ -13055,14 +13026,14 @@ fn async_http_refresh_action_keeps_valid_failure_evidence() {
 #[test]
 fn async_http_retry_stops_keep_phase_context_without_extra_effects() {
     for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "creation_request",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         for (strategy, mut limits, primary, stop) in [
             (
-                json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3}),
+                json!({"type":"ConstantBackoff","backoff_time_in_seconds":3}),
                 Limits {
                     retry_delay: Duration::from_secs(2),
                     ..Limits::default()
@@ -13071,7 +13042,7 @@ fn async_http_retry_stops_keep_phase_context_without_extra_effects() {
                 SourceHttpStopReason::Budget,
             ),
             (
-                json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3}),
+                json!({"type":"ConstantBackoff","backoff_time_in_seconds":3}),
                 Limits {
                     elapsed: Duration::from_secs(2),
                     ..Limits::default()
@@ -13080,7 +13051,7 @@ fn async_http_retry_stops_keep_phase_context_without_extra_effects() {
                 SourceHttpStopReason::Deadline,
             ),
             (
-                json!({"type":"WaitTimeFromHeader","header":"Retry-After"}),
+                json!({"type":"WaitFromHeader","header":"Retry-After"}),
                 Limits {
                     retry_delay: Duration::from_secs(2),
                     ..Limits::default()
@@ -13089,13 +13060,13 @@ fn async_http_retry_stops_keep_phase_context_without_extra_effects() {
                 SourceHttpStopReason::WaitExceedsBudget,
             ),
             (
-                json!({"type":"WaitTimeFromHeader","header":"Retry-After","max_waiting_time_in_seconds":2}),
+                json!({"type":"WaitFromHeader","header":"Retry-After","max_waiting_time_in_seconds":2}),
                 Limits::default(),
                 ExecutionError::WaitExceedsMaximum,
                 SourceHttpStopReason::WaitExceedsMaximum,
             ),
             (
-                json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}),
+                json!({"type":"ConstantBackoff","backoff_time_in_seconds":1}),
                 Limits {
                     requests: 1,
                     ..Limits::default()
@@ -13106,7 +13077,7 @@ fn async_http_retry_stops_keep_phase_context_without_extra_effects() {
         ] {
             let (mut source, pipeline) = async_documents();
             async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
-                "type":"DefaultErrorHandler", "backoff_strategies":[strategy]
+                "type":"ErrorRules", "backoff_strategies":[strategy]
             });
             let plan = compile(&source, &pipeline).unwrap();
             let mut replies = async_http_phase_prefix(phase);
@@ -13139,7 +13110,7 @@ fn async_http_retry_stops_keep_phase_context_without_extra_effects() {
             .err()
             .unwrap();
             let diagnostic = error.source_http_diagnostic().unwrap();
-            if phase == "creation_requester" {
+            if phase == "creation_request" {
                 assert_eq!(
                     error.primary_error(),
                     &ExecutionError::SourceHttp(diagnostic.clone())
@@ -13158,13 +13129,13 @@ fn async_http_retry_stops_keep_phase_context_without_extra_effects() {
             assert!(!diagnostic.retry_exhausted);
             assert_eq!(
                 diagnostic.stop_reason,
-                (phase != "creation_requester").then_some(stop)
+                (phase != "creation_request").then_some(stop)
             );
             assert!(diagnostic.is_valid());
             assert_eq!(http.requests.len(), prefix_len + 1);
             assert_eq!(
                 clock.elapsed(),
-                Duration::from_secs(u64::from(waited && phase != "creation_requester"))
+                Duration::from_secs(u64::from(waited && phase != "creation_request"))
             );
             assert!(sink.pages.is_empty());
             assert!(!format!("{error:?} {error}").contains("CANARY"));
@@ -13175,15 +13146,15 @@ fn async_http_retry_stops_keep_phase_context_without_extra_effects() {
 #[test]
 fn async_http_byte_bound_after_retry_wait_keeps_the_failed_attempt() {
     for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "creation_request",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         let (mut source, pipeline) = async_documents();
         async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
-            "type":"DefaultErrorHandler", "backoff_strategies":[
-                {"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":1}
+            "type":"ErrorRules", "backoff_strategies":[
+                {"type":"ConstantBackoff", "backoff_time_in_seconds":1}
             ]
         });
         let plan = compile(&source, &pipeline).unwrap();
@@ -13211,7 +13182,7 @@ fn async_http_byte_bound_after_retry_wait_keeps_the_failed_attempt() {
         .err()
         .unwrap();
         let diagnostic = error.source_http_diagnostic().unwrap();
-        if phase == "creation_requester" {
+        if phase == "creation_request" {
             assert_eq!(
                 error.primary_error(),
                 &ExecutionError::SourceHttp(diagnostic.clone())
@@ -13225,12 +13196,12 @@ fn async_http_byte_bound_after_retry_wait_keeps_the_failed_attempt() {
         assert!(!diagnostic.retry_exhausted);
         assert_eq!(
             diagnostic.stop_reason,
-            (phase != "creation_requester").then_some(SourceHttpStopReason::Budget)
+            (phase != "creation_request").then_some(SourceHttpStopReason::Budget)
         );
         assert_eq!(http.requests.len(), expected_requests);
         assert_eq!(
             clock.elapsed(),
-            Duration::from_secs(u64::from(phase != "creation_requester"))
+            Duration::from_secs(u64::from(phase != "creation_request"))
         );
     }
 }
@@ -13238,15 +13209,15 @@ fn async_http_byte_bound_after_retry_wait_keeps_the_failed_attempt() {
 #[test]
 fn async_http_success_clears_context_before_the_next_phase_budget_stop() {
     for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "creation_request",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         let (mut source, pipeline) = async_documents();
         async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
-            "type":"DefaultErrorHandler", "backoff_strategies":[
-                {"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":1}
+            "type":"ErrorRules", "backoff_strategies":[
+                {"type":"ConstantBackoff", "backoff_time_in_seconds":1}
             ]
         });
         let plan = compile(&source, &pipeline).unwrap();
@@ -13254,11 +13225,11 @@ fn async_http_success_clears_context_before_the_next_phase_budget_stop() {
         let request_limit = replies.len() + 2;
         replies.push((503, b"{}".to_vec()));
         let success = match phase {
-            "creation_requester" => json!({"id":"job-recovered"}),
-            "polling_requester" => {
+            "creation_request" => json!({"id":"job-recovered"}),
+            "polling_request" => {
                 json!({"status":"DONE","download_url":"https://files.example.invalid/job.json"})
             }
-            "download_target_requester" => {
+            "download_target_request" => {
                 json!({"download_url":"https://files.example.invalid/job.json"})
             }
             // The download succeeds, then decoding exceeds the record budget.
@@ -13285,7 +13256,7 @@ fn async_http_success_clears_context_before_the_next_phase_budget_stop() {
         )
         .err()
         .unwrap();
-        if phase == "creation_requester" {
+        if phase == "creation_request" {
             let diagnostic = error.source_http_diagnostic().unwrap();
             assert_eq!(
                 error.primary_error(),
@@ -13313,15 +13284,15 @@ fn async_http_success_clears_context_before_the_next_phase_budget_stop() {
 #[test]
 fn async_http_retry_deadline_keeps_context_and_preserves_job_abort() {
     let (mut source, pipeline) = async_documents();
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     retriever["polling_job_timeout"] = json!(1);
-    retriever["polling_requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler", "backoff_strategies":[
-            {"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":61}
+    retriever["polling_request"]["error_handler"] = json!({
+        "type":"ErrorRules", "backoff_strategies":[
+            {"type":"ConstantBackoff", "backoff_time_in_seconds":61}
         ]
     });
-    retriever["abort_requester"] = json!({
-        "type":"HttpRequester", "http_method":"POST",
+    retriever["abort_request"] = json!({
+        "type":"Request", "http_method":"POST",
         "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort"
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -13381,15 +13352,15 @@ fn async_http_completed_wait_keeps_context_when_the_clock_reaches_the_deadline()
         }
     }
     for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "creation_request",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         let (mut source, pipeline) = async_documents();
         async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
-            "type":"DefaultErrorHandler", "backoff_strategies":[
-                {"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":1}
+            "type":"ErrorRules", "backoff_strategies":[
+                {"type":"ConstantBackoff", "backoff_time_in_seconds":1}
             ]
         });
         let plan = compile(&source, &pipeline).unwrap();
@@ -13416,7 +13387,7 @@ fn async_http_completed_wait_keeps_context_when_the_clock_reaches_the_deadline()
         .err()
         .unwrap();
         let diagnostic = error.source_http_diagnostic().unwrap();
-        if phase == "creation_requester" {
+        if phase == "creation_request" {
             assert_eq!(
                 error.primary_error(),
                 &ExecutionError::SourceHttp(diagnostic.clone())
@@ -13431,7 +13402,7 @@ fn async_http_completed_wait_keeps_context_when_the_clock_reaches_the_deadline()
         assert!(!diagnostic.retry_exhausted);
         assert_eq!(
             diagnostic.stop_reason,
-            (phase != "creation_requester").then_some(SourceHttpStopReason::Deadline)
+            (phase != "creation_request").then_some(SourceHttpStopReason::Deadline)
         );
         assert_eq!(http.requests.len(), expected_requests);
     }
@@ -13440,14 +13411,14 @@ fn async_http_completed_wait_keeps_context_when_the_clock_reaches_the_deadline()
 #[test]
 fn async_http_transport_stops_keep_absent_status_across_all_phases() {
     for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "creation_request",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         for (strategy, mut limits, primary, stop, waited) in [
             (
-                json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3}),
+                json!({"type":"ConstantBackoff","backoff_time_in_seconds":3}),
                 Limits {
                     retry_delay: Duration::from_secs(2),
                     ..Limits::default()
@@ -13457,7 +13428,7 @@ fn async_http_transport_stops_keep_absent_status_across_all_phases() {
                 0,
             ),
             (
-                json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3}),
+                json!({"type":"ConstantBackoff","backoff_time_in_seconds":3}),
                 Limits {
                     elapsed: Duration::from_secs(2),
                     ..Limits::default()
@@ -13467,7 +13438,7 @@ fn async_http_transport_stops_keep_absent_status_across_all_phases() {
                 0,
             ),
             (
-                json!({"type":"ExponentialBackoffStrategy","factor":2}),
+                json!({"type":"ExponentialBackoff","factor":2}),
                 Limits {
                     retry_delay: Duration::from_secs(2),
                     ..Limits::default()
@@ -13477,7 +13448,7 @@ fn async_http_transport_stops_keep_absent_status_across_all_phases() {
                 0,
             ),
             (
-                json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}),
+                json!({"type":"ConstantBackoff","backoff_time_in_seconds":1}),
                 Limits {
                     requests: 1,
                     ..Limits::default()
@@ -13489,7 +13460,7 @@ fn async_http_transport_stops_keep_absent_status_across_all_phases() {
         ] {
             let (mut source, pipeline) = async_documents();
             async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
-                "type":"DefaultErrorHandler", "backoff_strategies":[strategy]
+                "type":"ErrorRules", "backoff_strategies":[strategy]
             });
             let plan = compile(&source, &pipeline).unwrap();
             let prefix = async_http_phase_prefix(phase);
@@ -13515,7 +13486,7 @@ fn async_http_transport_stops_keep_absent_status_across_all_phases() {
             .err()
             .unwrap();
             let diagnostic = error.source_http_diagnostic().unwrap();
-            if phase == "creation_requester" {
+            if phase == "creation_request" {
                 assert_eq!(
                     error.primary_error(),
                     &ExecutionError::SourceHttp(diagnostic.clone())
@@ -13533,14 +13504,14 @@ fn async_http_transport_stops_keep_absent_status_across_all_phases() {
             assert_eq!(diagnostic.attempts, 1);
             assert_eq!(
                 diagnostic.stop_reason,
-                (phase != "creation_requester").then_some(stop)
+                (phase != "creation_request").then_some(stop)
             );
             assert!(!diagnostic.retry_exhausted);
             assert!(diagnostic.is_valid());
             assert_eq!(http.requests.len(), expected_requests);
             assert_eq!(
                 clock.elapsed(),
-                Duration::from_secs(if phase == "creation_requester" {
+                Duration::from_secs(if phase == "creation_request" {
                     0
                 } else {
                     waited
@@ -13570,22 +13541,22 @@ fn async_http_response_budget_metadata_replaces_previous_failure_in_each_phase()
         }
     }
     for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "creation_request",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         for current_status in [200, 503] {
             for previous_failure in [false, true] {
                 let (mut source, pipeline) = async_documents();
                 async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
-                    "type":"DefaultErrorHandler", "backoff_strategies":[
-                        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+                    "type":"ErrorRules", "backoff_strategies":[
+                        {"type":"ConstantBackoff","backoff_time_in_seconds":0}
                     ]
                 });
                 let plan = compile(&source, &pipeline).unwrap();
                 let mut replies = async_http_phase_prefix(phase);
-                let creation_stops = phase == "creation_requester" && previous_failure;
+                let creation_stops = phase == "creation_request" && previous_failure;
                 let attempts = 1 + usize::from(previous_failure && !creation_stops);
                 let expected_requests = replies.len() + attempts;
                 if previous_failure {
@@ -13638,7 +13609,7 @@ fn async_http_response_budget_metadata_replaces_previous_failure_in_each_phase()
                 assert!(diagnostic.is_valid());
                 assert_eq!(http.0.requests.len(), expected_requests);
                 assert_eq!(clock.elapsed(), Duration::ZERO);
-                if phase == "creation_requester" {
+                if phase == "creation_request" {
                     assert_async_creation_single_attempt(
                         &control,
                         http.0.requests.len(),
@@ -13654,24 +13625,24 @@ fn async_http_response_budget_metadata_replaces_previous_failure_in_each_phase()
 #[test]
 fn async_http_oversized_success_uses_status_before_predicates_in_each_phase() {
     for phase in [
-        "creation_requester",
-        "polling_requester",
-        "download_target_requester",
-        "download_requester",
+        "creation_request",
+        "polling_request",
+        "download_target_request",
+        "download_request",
     ] {
         for previous_failure in [false, true] {
             let (mut source, pipeline) = async_documents();
             async_http_phase_requester(&mut source, phase)["error_handler"] = json!({
-                "type":"DefaultErrorHandler", "backoff_strategies":[
-                    {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+                "type":"ErrorRules", "backoff_strategies":[
+                    {"type":"ConstantBackoff","backoff_time_in_seconds":0}
                 ], "response_filters":[
-                    {"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"},
-                    {"type":"HttpResponseFilter","predicate":"{{ response.get('marker') }}","action":"FAIL"}
+                    {"type":"ResponseRule","http_codes":[503],"action":"RETRY"},
+                    {"type":"ResponseRule","predicate":"{{ response.get('marker') }}","action":"FAIL"}
                 ]
             });
             let plan = compile(&source, &pipeline).unwrap();
             let mut replies = async_http_phase_prefix(phase);
-            let creation_stops = phase == "creation_requester" && previous_failure;
+            let creation_stops = phase == "creation_request" && previous_failure;
             let attempts = 1 + usize::from(previous_failure && !creation_stops);
             let expected_requests = replies.len() + attempts;
             if previous_failure {
@@ -13736,7 +13707,7 @@ fn async_http_oversized_success_uses_status_before_predicates_in_each_phase() {
             assert!(!diagnostic.retry_exhausted);
             assert!(diagnostic.is_valid());
             assert_eq!(http.requests.len(), expected_requests);
-            if phase == "creation_requester" {
+            if phase == "creation_request" {
                 assert_async_creation_single_attempt(
                     &control,
                     http.requests.len(),
@@ -13753,15 +13724,15 @@ fn async_http_oversized_success_uses_status_before_predicates_in_each_phase() {
 fn async_http_header_wait_aborts_only_for_a_job_time_stop() {
     for time_bound in [false, true] {
         let (mut source, pipeline) = async_documents();
-        let retriever = &mut source["streams"][0]["retriever"];
+        let retriever = &mut source["streams"][0]["reader"];
         retriever["polling_job_timeout"] = json!(1);
-        retriever["polling_requester"]["error_handler"] = json!({
-            "type":"DefaultErrorHandler", "backoff_strategies":[
-                {"type":"WaitTimeFromHeader","header":"Retry-After"}
+        retriever["polling_request"]["error_handler"] = json!({
+            "type":"ErrorRules", "backoff_strategies":[
+                {"type":"WaitFromHeader","header":"Retry-After"}
             ]
         });
-        retriever["abort_requester"] = json!({
-            "type":"HttpRequester", "http_method":"POST",
+        retriever["abort_request"] = json!({
+            "type":"Request", "http_method":"POST",
             "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort"
         });
         let plan = compile(&source, &pipeline).unwrap();
@@ -13826,18 +13797,18 @@ fn async_http_header_wait_aborts_only_for_a_job_time_stop() {
 fn async_http_lease_bound_retry_wait_does_not_expire_or_abort_the_job() {
     for constant in [false, true] {
         let (mut source, pipeline) = async_documents();
-        let retriever = &mut source["streams"][0]["retriever"];
+        let retriever = &mut source["streams"][0]["reader"];
         retriever["polling_job_timeout"] = json!(1);
         let strategy = if constant {
-            json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":10})
+            json!({"type":"ConstantBackoff","backoff_time_in_seconds":10})
         } else {
-            json!({"type":"WaitTimeFromHeader","header":"Retry-After"})
+            json!({"type":"WaitFromHeader","header":"Retry-After"})
         };
-        retriever["polling_requester"]["error_handler"] = json!({
-            "type":"DefaultErrorHandler", "backoff_strategies":[strategy]
+        retriever["polling_request"]["error_handler"] = json!({
+            "type":"ErrorRules", "backoff_strategies":[strategy]
         });
-        retriever["abort_requester"] = json!({
-            "type":"HttpRequester", "http_method":"POST",
+        retriever["abort_request"] = json!({
+            "type":"Request", "http_method":"POST",
             "url":"https://api.example.invalid/exports/{{ creation_response.id }}/abort"
         });
         let plan = compile(&source, &pipeline).unwrap();
@@ -13926,10 +13897,10 @@ mod secret_reference_aliases;
 #[test]
 fn data_integrity_ignored_later_page_fails_the_read() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"}]
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}]
     });
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -13947,10 +13918,10 @@ fn data_integrity_ignored_later_page_fails_the_read() {
 #[test]
 fn data_integrity_unsafe_reset_fails_instead_of_appending_a_page_twice() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[404],"action":"RESET_PAGINATION"}]
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
+        "response_filters":[{"type":"ResponseRule","http_codes":[404],"action":"RESET_PAGINATION"}]
     });
     let plan = compile(&source, &pipeline).unwrap();
     let full_page = json!({"items":[{"id":1},{"id":2}]});
@@ -13972,11 +13943,11 @@ fn data_integrity_unsafe_reset_fails_instead_of_appending_a_page_twice() {
 #[test]
 fn r6_7_record_limit_reset_at_exact_eof_succeeds_without_restarting() {
     let (mut source, pipeline) = documents();
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     retriever["paginator"] = json!({
-        "type": "DefaultPaginator",
+        "type": "Paginator",
         "pagination_strategy": {
-            "type": "CursorPagination",
+            "type": "CursorPaging",
             "cursor_value": "{{ response.next }}"
         },
         "page_token_option": {
@@ -14008,11 +13979,11 @@ fn r6_7_record_limit_reset_at_exact_eof_succeeds_without_restarting() {
 /// A cursor-paginated stream whose plain reset is bounded to two records.
 fn record_limit_reset_source() -> (Value, Value) {
     let (mut source, pipeline) = documents();
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     retriever["paginator"] = json!({
-        "type": "DefaultPaginator",
+        "type": "Paginator",
         "pagination_strategy": {
-            "type": "CursorPagination",
+            "type": "CursorPaging",
             "cursor_value": "{{ response.next }}"
         },
         "page_token_option": {
@@ -14078,14 +14049,14 @@ fn r6_7_record_limit_reset_with_a_further_page_still_fails() {
 fn r10_record_limit_splits_without_using_the_repeated_token() {
     let (mut source, pipeline) = record_limit_reset_source();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-24",
         "end_datetime":"{{ today_utc() }}",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
-    source["streams"][0]["retriever"]["pagination_reset"]["action"] = json!("SPLIT_USING_CURSOR");
+    source["streams"][0]["reader"]["pagination_reset"]["action"] = json!("SPLIT_USING_CURSOR");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (
@@ -14113,7 +14084,7 @@ fn resumed_state_documents(partitioned: bool) -> (Value, Value) {
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     pipeline["config"] = json!({"country_ids":["a","b"]});
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"updated_at",
         "datetime_format":"%Y-%m-%d",
         "cursor_datetime_formats":["%Y-%m-%d"],
@@ -14123,8 +14094,8 @@ fn resumed_state_documents(partitioned: bool) -> (Value, Value) {
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
     if partitioned {
-        source["streams"][0]["retriever"]["partition_router"] = json!({
-            "type":"ListPartitionRouter",
+        source["streams"][0]["reader"]["partition_router"] = json!({
+            "type":"ListPartitions",
             "values":"{{ config.country_ids }}",
             "cursor_field":"country",
             "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"country"}

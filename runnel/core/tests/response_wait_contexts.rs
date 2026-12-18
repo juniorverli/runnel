@@ -139,7 +139,7 @@ fn native_with_predicate(predicate: &str) -> Value {
 
 /// The path under which a native stream's `retry` is reported: the loader lowers a Runnel manifest
 /// to its internal graph first, and a diagnostic names the lowered location.
-const RETRY_PATH: &str = "/streams/0/retriever/requester/error_handler";
+const RETRY_PATH: &str = "/streams/0/reader/request/error_handler";
 
 /// A Runnel manifest the loader refuses: a precise `RNL-MANIFEST-COMPONENT-UNSUPPORTED` or
 /// `RNL-RETRY-BACKOFF-TEMPLATE-UNSUPPORTED` refusal at `expected_path` (or under it), and no

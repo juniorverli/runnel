@@ -209,10 +209,10 @@ impl RecordSink for Sink {
 }
 
 fn requester(auth: &Value) -> Value {
-    json!({"type":"HttpRequester","url_base":"https://api.example.invalid/v1/","path":"items","authenticator":auth})
+    json!({"type":"Request","url_base":"https://api.example.invalid/v1/","path":"items","authenticator":auth})
 }
 
-/// One `items` stream whose requester is `requester`, and a pipeline with
+/// One `items` stream whose requester is `request`, and a pipeline with
 /// `config` and Secret Manager references for `secrets`.
 fn documents(requester: Value, secrets: &[&str], config: Value) -> (Value, Value) {
     let references: Map<String, Value> = secrets
@@ -225,18 +225,18 @@ fn documents(requester: Value, secrets: &[&str], config: Value) -> (Value, Value
         })
         .collect();
     (
-        json!({"type":"DeclarativeSource","version":"0.1.0","check":{"type":"CheckStream","stream_names":["items"]},
-            "streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":requester,
-            "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}}}]}),
+        json!({"type":"ManifestSource","version":"0.1.0","check":{"type":"StreamCheck","stream_names":["items"]},
+            "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader","request":requester,
+            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}}}]}),
         json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}],
             "config":config,"secrets":references}),
     )
 }
 
-/// `documents` with one page per record (`PageIncrement`, page size 1).
+/// `documents` with one page per record (`PageNumberPaging`, page size 1).
 fn paged(mut source: Value) -> Value {
-    source["streams"][0]["retriever"]["paginator"] = json!({"type":"DefaultPaginator",
-        "pagination_strategy":{"type":"PageIncrement","page_size":1,"start_from_page":1},
+    source["streams"][0]["reader"]["paginator"] = json!({"type":"Paginator",
+        "pagination_strategy":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
     source
 }
@@ -267,7 +267,7 @@ fn assert_clean(text: &str) {
     assert!(!text.contains("CANARY"), "{text}");
 }
 
-/// The validation codes for `requester`.
+/// The validation codes for `request`.
 fn validate(requester: &Value, pipeline: &Value) -> Vec<&'static str> {
     let references = pipeline["secrets"]
         .as_object()
@@ -343,7 +343,7 @@ fn verify(token: &str, key: &DecodingKey, algorithm: Algorithm) -> (Value, Value
 }
 
 fn jwt(algorithm: &str) -> Value {
-    json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":algorithm,
+    json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":algorithm,
         "token_duration":600,"header_prefix":"Bearer",
         "jwt_headers":{"kid":"{{ config['key_id'] }}","cty":"JWT"},
         "additional_jwt_headers":{"x-tenant":"{{ config['tenant'] }}"},
@@ -407,7 +407,7 @@ fn jwt_signs_with_the_declared_algorithm_claims_and_expiry() {
 
 #[test]
 fn jwt_base64_secret_and_request_parameter_follow_the_manifest() {
-    let mut auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
+    let mut auth = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
         "base64_encode_secret_key":true,
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"jwt"}});
     let (source, pipeline) = documents(requester(&auth), &["signing_key"], json!({}));
@@ -438,7 +438,7 @@ fn jwt_base64_secret_and_request_parameter_follow_the_manifest() {
 
 #[test]
 fn jwt_is_signed_again_before_it_expires() {
-    let auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256","token_duration":120});
+    let auth = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256","token_duration":120});
     let (source, pipeline) = documents(requester(&auth), &["signing_key"], json!({}));
     let plan = compile(&paged(source), &pipeline).unwrap();
     let clock = TestClock::default();
@@ -471,7 +471,7 @@ fn jwt_unusable_keys_fail_without_values() {
         ("ES256", "-----BEGIN ENCRYPTED PRIVATE KEY-----\nQ0FOQVJZ\n-----END ENCRYPTED PRIVATE KEY-----\n".to_owned()),
         ("HS256", String::new()),
     ] {
-        let auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":algorithm});
+        let auth = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":algorithm});
         let (source, pipeline) = documents(requester(&auth), &["signing_key"], json!({}));
         let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
@@ -509,7 +509,7 @@ fn jwt_signs_with_an_encrypted_key() {
         ("ES256", EC_ENCRYPTED, EC_PLAIN, Algorithm::ES256),
         ("RS256", RSA_ENCRYPTED, RSA_PLAIN, Algorithm::RS256),
     ] {
-        let auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}",
+        let auth = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}",
             "passphrase":"{{ config['passphrase_key'] }}","algorithm":name});
         let (source, pipeline) = documents(
             requester(&auth),
@@ -561,7 +561,7 @@ fn jwt_wrong_passphrase_fails_without_values() {
         }
     };
     let signed = |algorithm: &str, passphrase: bool| {
-        let mut auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}",
+        let mut auth = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}",
             "algorithm":algorithm});
         if passphrase {
             auth["passphrase"] = json!("{{ config['passphrase_key'] }}");
@@ -599,7 +599,7 @@ fn jwt_wrong_passphrase_fails_without_values() {
 #[test]
 fn jwt_validation_and_compilation_share_one_verdict() {
     let with = |field: &str, value: Value| {
-        let mut auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"RS256"});
+        let mut auth = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"RS256"});
         auth[field] = value;
         requester(&auth)
     };
@@ -714,13 +714,13 @@ fn jwt_validation_and_compilation_share_one_verdict() {
 // --- Session tokens ----------------------------------------------------
 
 fn login_requester() -> Value {
-    json!({"type":"HttpRequester","url_base":"https://auth.example.invalid/{{ config['tenant'] }}/","path":"session",
+    json!({"type":"Request","url_base":"https://auth.example.invalid/{{ config['tenant'] }}/","path":"session",
         "http_method":"POST","request_headers":{"X-Client":"runnel"},
         "request_body_json":{"username":"{{ config['username'] }}","password":"{{ config['password'] }}"}})
 }
 
 fn session(authentication: Value) -> Value {
-    json!({"type":"SessionTokenAuthenticator","login_requester":login_requester(),
+    json!({"type":"SessionTokenAuth","login_request":login_requester(),
         "session_token_path":["data","token"],"expiration_duration":"PT2M",
         "request_authentication":authentication})
 }
@@ -737,7 +737,7 @@ fn a_session_login_may_send_a_form_body() {
     // login is a credential place, so its fields may read secrets.
     let with_body = |field: &str, body: Value| {
         let mut auth = session(json!({"type":"Bearer"}));
-        let login = auth["login_requester"].as_object_mut().unwrap();
+        let login = auth["login_request"].as_object_mut().unwrap();
         login.remove("request_body_json");
         login.remove("request_headers");
         login.insert(field.to_owned(), body);
@@ -790,11 +790,11 @@ fn a_session_login_may_send_a_form_body() {
     );
     assert!(compile(&paged(source), &pipeline).is_ok());
     let mut two = with_body("request_body_data", form_fields.clone());
-    two["login_requester"]["request_body_json"] = json!({"a":"b"});
+    two["login_request"]["request_body_json"] = json!({"a":"b"});
     let mut nested = with_body("request_body_data", json!({"a":{"b":"c"}}));
-    nested["login_requester"]["http_method"] = json!("POST");
+    nested["login_request"]["http_method"] = json!("POST");
     let mut wrong_type = with_body("request_body_data", form_fields.clone());
-    wrong_type["login_requester"]["request_headers"] = json!({"Content-Type":"application/json"});
+    wrong_type["login_request"]["request_headers"] = json!({"Content-Type":"application/json"});
     for refused in [
         with_body("request_body_data", json!("a=b")),
         two,
@@ -998,7 +998,7 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(
-                &|a| a["login_requester"]["authenticator"] = json!({"type":"BasicHttpAuthenticator","username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
+                &|a| a["login_request"]["authenticator"] = json!({"type":"BasicAuth","username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
             ),
             s,
             config(),
@@ -1027,8 +1027,8 @@ fn session_validation_and_compilation_share_one_verdict() {
         // A handler with response filters would change what counts as a login failure.
         (
             with(&|a| {
-                a["login_requester"]["error_handler"] = json!({"type":"DefaultErrorHandler",
-                    "response_filters":[{"type":"HttpResponseFilter","http_codes":[401],"action":"FAIL"}]})
+                a["login_request"]["error_handler"] = json!({"type":"ErrorRules",
+                    "response_filters":[{"type":"ResponseRule","http_codes":[401],"action":"FAIL"}]})
             }),
             s,
             config(),
@@ -1037,23 +1037,23 @@ fn session_validation_and_compilation_share_one_verdict() {
         // A plain handler (a retry count) asks for what the login send already does.
         (
             with(&|a| {
-                a["login_requester"]["error_handler"] =
-                    json!({"type":"DefaultErrorHandler","max_retries":5})
+                a["login_request"]["error_handler"] = json!({"type":"ErrorRules","max_retries":5})
             }),
             s,
             config(),
             None,
         ),
         (
-            with(
-                &|a| a["login_requester"]["authenticator"] = json!({"type":"OAuthAuthenticator","access_token_value":"{{ config['username'] }}"}),
-            ),
+            with(&|a| {
+                a["login_request"]["authenticator"] =
+                    json!({"type":"OAuth2Auth","access_token_value":"{{ config['username'] }}"})
+            }),
             s,
             config(),
             Some("RNL-AUTH-SESSION-UNSUPPORTED"),
         ),
         (
-            with(&|a| a["login_requester"]["http_method"] = json!("GET")),
+            with(&|a| a["login_request"]["http_method"] = json!("GET")),
             s,
             config(),
             Some("RNL-AUTH-SESSION-UNSUPPORTED"),
@@ -1067,26 +1067,26 @@ fn session_validation_and_compilation_share_one_verdict() {
             Some("RNL-AUTH-SESSION-UNSUPPORTED"),
         ),
         (
-            with(&|a| a["login_requester"]["url_base"] = json!("ftp://auth.example.invalid/")),
+            with(&|a| a["login_request"]["url_base"] = json!("ftp://auth.example.invalid/")),
             s,
             config(),
             Some("RNL-AUTH-SESSION-ENDPOINT-UNSAFE"),
         ),
         (
-            with(&|a| a["login_requester"]["path"] = json!("https://elsewhere.invalid/session")),
+            with(&|a| a["login_request"]["path"] = json!("https://elsewhere.invalid/session")),
             s,
             config(),
             Some("RNL-AUTH-SESSION-ENDPOINT-UNSAFE"),
         ),
         (
-            with(&|a| a["login_requester"]["path"] = json!("session?user=x")),
+            with(&|a| a["login_request"]["path"] = json!("session?user=x")),
             s,
             config(),
             Some("RNL-AUTH-SESSION-ENDPOINT-UNSAFE"),
         ),
         (
             with(&|a| {
-                a["login_requester"]["url_base"] =
+                a["login_request"]["url_base"] =
                     json!("https://{{ config['username'] }}.example.invalid/")
             }),
             s,
@@ -1095,7 +1095,7 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(&|a| {
-                a["login_requester"]["url_base"] = json!("{{ config['url'] }}");
+                a["login_request"]["url_base"] = json!("{{ config['url'] }}");
             }),
             s,
             config(),
@@ -1103,8 +1103,8 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(&|a| {
-                a["login_requester"]["authenticator"] =
-                    json!({"type":"BearerAuthenticator","api_token":"{{ config['username'] }}"})
+                a["login_request"]["authenticator"] =
+                    json!({"type":"BearerAuth","api_token":"{{ config['username'] }}"})
             }),
             s,
             config(),
@@ -1115,8 +1115,8 @@ fn session_validation_and_compilation_share_one_verdict() {
         // stay out, as for an OAuth token endpoint.
         (
             with(&|a| {
-                a["login_requester"]["url_base"] = json!("{{ config['token_url'] }}");
-                a["login_requester"].as_object_mut().unwrap().remove("path");
+                a["login_request"]["url_base"] = json!("{{ config['token_url'] }}");
+                a["login_request"].as_object_mut().unwrap().remove("path");
             }),
             s,
             json!({"tenant":"acme","token_url":"https://auth.example.invalid/identity/v1/token"}),
@@ -1124,8 +1124,8 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(&|a| {
-                a["login_requester"]["url_base"] = json!("{{ config['token_url'] }}");
-                a["login_requester"].as_object_mut().unwrap().remove("path");
+                a["login_request"]["url_base"] = json!("{{ config['token_url'] }}");
+                a["login_request"].as_object_mut().unwrap().remove("path");
             }),
             s,
             json!({"tenant":"acme","token_url":"https://u:p@auth.example.invalid/token"}),
@@ -1135,8 +1135,8 @@ fn session_validation_and_compilation_share_one_verdict() {
         // greythr, jamf-pro); a key it neither sets nor maps is no credential at all.
         (
             with(&|a| {
-                a["login_requester"]["authenticator"] =
-                    json!({"type":"BasicHttpAuthenticator","username":"{{ config['tenant'] }}"})
+                a["login_request"]["authenticator"] =
+                    json!({"type":"BasicAuth","username":"{{ config['tenant'] }}"})
             }),
             s,
             config(),
@@ -1144,8 +1144,8 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(&|a| {
-                a["login_requester"]["authenticator"] =
-                    json!({"type":"BasicHttpAuthenticator","username":"{{ config['unset'] }}"})
+                a["login_request"]["authenticator"] =
+                    json!({"type":"BasicAuth","username":"{{ config['unset'] }}"})
             }),
             s,
             config(),
@@ -1153,9 +1153,9 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(&|a| {
-                a["login_requester"]["authenticator"] =
-                    json!({"type":"BasicHttpAuthenticator","username":"{{ config['username'] }}"});
-                a["login_requester"]["request_headers"] = json!({"Authorization":"x"});
+                a["login_request"]["authenticator"] =
+                    json!({"type":"BasicAuth","username":"{{ config['username'] }}"});
+                a["login_request"]["request_headers"] = json!({"Authorization":"x"});
             }),
             s,
             config(),
@@ -1167,7 +1167,7 @@ fn session_validation_and_compilation_share_one_verdict() {
 // --- Legacy session tokens ---------------------------------------------
 
 fn legacy(fields: Value) -> Value {
-    let mut auth = json!({"type":"LegacySessionTokenAuthenticator","header":"X-Session",
+    let mut auth = json!({"type":"LegacySessionTokenAuth","header":"X-Session",
         "login_url":"session","session_token_response_key":"id","validate_session_url":"user/current"});
     auth.as_object_mut()
         .unwrap()
@@ -1454,12 +1454,12 @@ fn legacy_plain_username_login_never_leaks_the_password() {
 // --- Selective ---------------------------------------------------------
 
 fn selective(path: Value) -> Value {
-    json!({"type":"SelectiveAuthenticator","authenticator_selection_path":path,"authenticators":{
-        "token":{"type":"BearerAuthenticator","api_token":"{{ config['token'] }}"},
-        "oauth":{"type":"OAuthAuthenticator","client_id":"{{ config['client_id'] }}","client_secret":"{{ config['client_secret'] }}",
+    json!({"type":"SelectiveAuth","authenticator_selection_path":path,"authenticators":{
+        "token":{"type":"BearerAuth","api_token":"{{ config['token'] }}"},
+        "oauth":{"type":"OAuth2Auth","client_id":"{{ config['client_id'] }}","client_secret":"{{ config['client_secret'] }}",
             "refresh_token":"{{ config['refresh_token'] }}","token_refresh_endpoint":"https://auth.example.invalid/token"},
-        "jwt":{"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256"},
-        "custom":{"type":"CustomAuthenticator","class_name":"source.Custom"}}})
+        "jwt":{"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256"},
+        "custom":{"type":"CustomAuth","class_name":"source.Custom"}}})
 }
 
 fn without_custom(path: Value) -> Value {
@@ -1585,7 +1585,7 @@ fn selective_selection_failures_are_named_before_effects() {
 // --- API-key body injection --------------------------------------------
 
 fn body_key() -> Value {
-    json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['api_key'] }}",
+    json!({"type":"ApiKeyAuth","api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","inject_into":"body_json","field_name":"api_key"}})
 }
 
@@ -1665,9 +1665,9 @@ fn api_key_body_injection_conflicts_and_forms_are_rejected() {
     ]);
     // A cursor token in the same body field collides before any effect.
     let (mut source, pipeline) = documents(post(None), &["api_key"], json!({}));
-    let retriever = &mut source["streams"][0]["retriever"];
-    retriever["paginator"] = json!({"type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response.next }}"},
+    let retriever = &mut source["streams"][0]["reader"];
+    retriever["paginator"] = json!({"type":"Paginator",
+        "pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response.next }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"body_json","field_name":"api_key"}});
     assert_eq!(
         compile(&source, &pipeline).err(),
@@ -1698,13 +1698,13 @@ fn token_authenticator_structure_is_not_an_inline_secret_but_credentials_are() {
     };
     let structured = [
         jwt("HS256"),
-        json!({"type":"JwtAuthenticator","secret_key":"{{ config['k'] }}","algorithm":"HS256","token_duration":60,"base64_encode_secret_key":true}),
+        json!({"type":"JwtAuth","secret_key":"{{ config['k'] }}","algorithm":"HS256","token_duration":60,"base64_encode_secret_key":true}),
         session(
             json!({"type":"ApiKey","api_token":"Token {{ session_token }}","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X"}}),
         ),
         legacy(json!({"session_token":"{{ config['session_token'] }}"})),
         without_custom(json!(["auth"])),
-        json!({"type":"SelectiveAuthenticator","authenticator_selection_path":["auth"],"authenticators":{"api_key":body_key(),"token":{"type":"NoAuth"}}}),
+        json!({"type":"SelectiveAuth","authenticator_selection_path":["auth"],"authenticators":{"api_key":body_key(),"token":{"type":"NoAuth"}}}),
     ];
     for auth in structured {
         assert!(
@@ -1714,7 +1714,7 @@ fn token_authenticator_structure_is_not_an_inline_secret_but_credentials_are() {
         );
     }
     let mut literal_login = session(json!({"type":"Bearer"}));
-    literal_login["login_requester"]["request_body_json"]["password"] = json!("CANARY-literal");
+    literal_login["login_request"]["request_body_json"]["password"] = json!("CANARY-literal");
     let mut literal_child = without_custom(json!(["auth"]));
     literal_child["authenticators"]["token"]["api_token"] = json!("CANARY-literal");
     for (auth, path) in [
@@ -1726,7 +1726,7 @@ fn token_authenticator_structure_is_not_an_inline_secret_but_credentials_are() {
         ),
         (
             literal_login,
-            "/authenticator/login_requester/request_body_json/password",
+            "/authenticator/login_request/request_body_json/password",
         ),
         (
             legacy(json!({"session_token":"CANARY-literal"})),
@@ -1737,7 +1737,7 @@ fn token_authenticator_structure_is_not_an_inline_secret_but_credentials_are() {
             "/authenticator/authenticators/token/api_token",
         ),
         (
-            json!({"type":"JwtAuthenticator","secret_key":"CANARY-literal","algorithm":"HS256"}),
+            json!({"type":"JwtAuth","secret_key":"CANARY-literal","algorithm":"HS256"}),
             "/authenticator/secret_key",
         ),
     ] {
@@ -1836,17 +1836,19 @@ fn every_auth_injection_path_checks_its_header_name() {
         "Connection",
         "Bad Header:",
     ] {
-        let jwt = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
+        let jwt = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
             "request_option":option(name)});
         let session = session(json!({"type":"ApiKey","inject_into":option(name)}));
         let mut login = session.clone();
         login["request_authentication"] = json!({"type":"Bearer"});
-        login["login_requester"]["authenticator"] = json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['signing_key'] }}","header":name});
+        login["login_request"]["authenticator"] =
+            json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","header":name});
         let mut login_option = login.clone();
-        login_option["login_requester"]["authenticator"] = json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['signing_key'] }}","inject_into":option(name)});
+        login_option["login_request"]["authenticator"] = json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","inject_into":option(name)});
         let legacy = legacy(json!({"session_token":"{{ config['session_token'] }}","header":name}));
-        let static_key = json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['signing_key'] }}","inject_into":option(name)});
-        let static_header = json!({"type":"ApiKeyAuthenticator","api_token":"{{ config['signing_key'] }}","header":name});
+        let static_key = json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","inject_into":option(name)});
+        let static_header =
+            json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","header":name});
         let secrets: &[&str] = &["signing_key", "session_token", "username", "password"];
         let config = || json!({"tenant":"acme"});
         assert_agreement(
@@ -1870,9 +1872,9 @@ fn every_auth_injection_path_checks_its_header_name() {
 fn selective_identical_siblings_keep_the_selected_child_checked() {
     // The selected child reads a missing key; an identical unselected
     // sibling must not exempt it.
-    let jwt = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
+    let jwt = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
         "jwt_headers":{"kid":"{{ config['missing_kid'] }}"}});
-    let twins = json!({"type":"SelectiveAuthenticator","authenticator_selection_path":["auth"],
+    let twins = json!({"type":"SelectiveAuth","authenticator_selection_path":["auth"],
         "authenticators":{"a":jwt.clone(),"b":jwt.clone()}});
     let (source, pipeline) = documents(requester(&twins), &["signing_key"], json!({"auth":"a"}));
     let secrets = BTreeSet::from(["signing_key".to_owned()]);
@@ -1881,7 +1883,7 @@ fn selective_identical_siblings_keep_the_selected_child_checked() {
     assert!(compile(&source, &pipeline).is_err());
     // With a distinct unselected sibling, the same missing key only fails
     // when it is the selected child that reads it.
-    let alone = json!({"type":"SelectiveAuthenticator","authenticator_selection_path":["auth"],
+    let alone = json!({"type":"SelectiveAuth","authenticator_selection_path":["auth"],
         "authenticators":{"a":{"type":"NoAuth"},"b":jwt}});
     let (source, pipeline) = documents(requester(&alone), &["signing_key"], json!({"auth":"a"}));
     let config = pipeline["config"].as_object().unwrap();
@@ -1918,9 +1920,7 @@ fn session_token_template_exemption_allows_only_a_bare_scheme() {
 #[test]
 fn a_basic_user_name_is_one_plain_config_read_in_validation_and_compilation_alike() {
     let with = |username: &str| {
-        requester(
-            &json!({"type":"BasicHttpAuthenticator","username":username,"password":"{{ config['pw'] }}"}),
-        )
+        requester(&json!({"type":"BasicAuth","username":username,"password":"{{ config['pw'] }}"}))
     };
     let secrets: &[&str] = &["pw"];
     let config = json!({"user":"alice"});
@@ -1952,7 +1952,7 @@ fn a_basic_user_name_is_one_plain_config_read_in_validation_and_compilation_alik
 fn a_jwt_identifier_may_be_one_secret_of_its_own() {
     // `kid`, `iss`, `sub` and `aud` are identifiers some specs mark secret (app-store-connect).
     let with = |change: &dyn Fn(&mut Value)| {
-        let mut auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
+        let mut auth = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
             "jwt_headers":{"kid":"{{ config['kid'] }}"},"jwt_payload":{"iss":"{{ config['issuer'] }}"}});
         change(&mut auth);
         requester(&auth)
@@ -1999,7 +1999,7 @@ fn a_jwt_identifier_may_be_one_secret_of_its_own() {
 #[test]
 fn jwt_templates_may_not_read_secrets() {
     let with = |field: &str, value: Value| {
-        let mut auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256"});
+        let mut auth = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256"});
         auth[field] = value;
         requester(&auth)
     };
@@ -2065,7 +2065,7 @@ fn jwt_templates_may_not_read_secrets() {
 #[test]
 fn hmac_secrets_never_take_pem_key_material() {
     for secret in [RSA_PKCS8, RSA_PKCS1, EC_PKCS8, "prefix -----BEGIN anything"] {
-        let auth = json!({"type":"JwtAuthenticator","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256"});
+        let auth = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256"});
         let (source, pipeline) = documents(requester(&auth), &["signing_key"], json!({}));
         let plan = compile(&source, &pipeline).unwrap();
         let clock = TestClock::default();
@@ -2192,8 +2192,8 @@ fn legacy_session_token_reads_a_leaf_of_an_object_field() {
 fn a_login_url_may_carry_a_literal_plain_query_and_nothing_else() {
     let with_base = |base: &str| {
         let mut auth = session(json!({"type":"Bearer"}));
-        auth["login_requester"]["url_base"] = json!(base);
-        auth["login_requester"]["path"] = json!("");
+        auth["login_request"]["url_base"] = json!(base);
+        auth["login_request"]["path"] = json!("");
         let (source, pipeline) =
             documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
         compile(&source, &pipeline).map(|plan| (plan, ()))
@@ -2232,7 +2232,7 @@ fn a_login_url_may_carry_a_literal_plain_query_and_nothing_else() {
 fn a_login_url_may_open_with_a_whole_https_origin_from_config_and_only_there() {
     let compile_with = |base: &str, config: Value| {
         let mut auth = session(json!({"type":"Bearer"}));
-        auth["login_requester"]["url_base"] = json!(base);
+        auth["login_request"]["url_base"] = json!(base);
         let (source, pipeline) = documents(requester(&auth), SESSION_SECRETS, config);
         compile(&source, &pipeline)
     };
@@ -2282,7 +2282,7 @@ fn a_login_url_may_open_with_a_whole_https_origin_from_config_and_only_there() {
 fn the_origin_exemption_needs_the_config_read_to_be_the_first_thing_in_the_template() {
     let compile_with = |base: &str, host: &str| {
         let mut auth = session(json!({"type":"Bearer"}));
-        auth["login_requester"]["url_base"] = json!(base);
+        auth["login_request"]["url_base"] = json!(base);
         let (source, pipeline) = documents(
             requester(&auth),
             SESSION_SECRETS,
@@ -2308,9 +2308,9 @@ fn the_origin_exemption_needs_the_config_read_to_be_the_first_thing_in_the_templ
 fn a_literal_login_query_refuses_credential_looking_names_and_duplicates() {
     let compile_with = |base: &str, parameters: Value| {
         let mut auth = session(json!({"type":"Bearer"}));
-        auth["login_requester"]["url_base"] = json!(base);
-        auth["login_requester"]["path"] = json!("");
-        auth["login_requester"]["request_parameters"] = parameters;
+        auth["login_request"]["url_base"] = json!(base);
+        auth["login_request"]["path"] = json!("");
+        auth["login_request"]["request_parameters"] = parameters;
         let (source, pipeline) =
             documents(requester(&auth), SESSION_SECRETS, json!({"tenant":"acme"}));
         compile(&source, &pipeline)
@@ -2354,7 +2354,7 @@ fn service_account(key: &str) -> String {
 }
 
 fn sa_jwt() -> Value {
-    json!({"type":"JwtAuthenticator",
+    json!({"type":"JwtAuth",
         "secret_key":"{{ json_loads(config['credentials']['service_account_info'])['private_key'] }}",
         "algorithm":"RS256","token_duration":600,"header_prefix":"Bearer",
         "jwt_payload":{
@@ -2490,7 +2490,7 @@ fn a_secret_json_that_is_not_json_or_lacks_the_field_fails_without_a_value() {
 
 fn assertion_oauth() -> Value {
     json!({
-        "type":"OAuthAuthenticator","use_profile_assertion":true,
+        "type":"OAuth2Auth","use_profile_assertion":true,
         "token_refresh_endpoint":"https://oauth.example.invalid/token",
         "refresh_request_headers":{"Content-Type":"application/x-www-form-urlencoded"},
         "profile_assertion": sa_jwt()
@@ -2558,9 +2558,7 @@ fn an_oauth_profile_assertion_needs_a_jwt_and_takes_no_client_credentials() {
         })
         .is_err()
     );
-    assert!(
-        compile_with(&|a| a["profile_assertion"] = json!({"type":"BearerAuthenticator"})).is_err()
-    );
+    assert!(compile_with(&|a| a["profile_assertion"] = json!({"type":"BearerAuth"})).is_err());
     // The JWT inside obeys every JWT rule: its key must come from a secret.
     assert!(
         compile_with(&|a| a["profile_assertion"]["secret_key"] = json!("literal-key")).is_err()
@@ -2770,7 +2768,7 @@ fn every_auth_response_reservation_is_refunded_and_settled_once() {
 /// The overlay-only SigV4 declaration; each field of `over` replaces the default, and `null`
 /// removes it.
 fn sigv4(over: Value) -> Value {
-    let mut node = json!({"type":"CustomAuthenticator","class_name":"runnel.ext.sigv4",
+    let mut node = json!({"type":"CustomAuth","class_name":"runnel.ext.sigv4",
         "access_key_id":"{{ config['aws_key_id'] }}",
         "secret_access_key":"{{ config['aws_secret_key'] }}",
         "region":"us-east-1","service":"cloudtrail"});
@@ -2786,26 +2784,26 @@ fn sigv4(over: Value) -> Value {
 
 const SIGV4_SECRETS: &[&str] = &["aws_secret_key"];
 
-/// One `exports` stream whose retriever is an `AsyncRetriever` (creation, polling, download).
+/// One `exports` stream whose retriever is a `JobReader` (creation, polling, download).
 fn async_documents() -> (Value, Value) {
     (
         json!({
-            "type":"DeclarativeSource",
+            "type":"ManifestSource",
             "version":"0.1.0",
-            "check":{"type":"CheckStream","stream_names":["exports"]},
+            "check":{"type":"StreamCheck","stream_names":["exports"]},
             "streams":[{
-                "type":"DeclarativeStream",
+                "type":"ManifestStream",
                 "name":"exports",
-                "retriever":{
-                    "type":"AsyncRetriever",
-                    "creation_requester":{"type":"HttpRequester","url":"https://api.example.invalid/exports","http_method":"POST","request_body_json":{"kind":"daily"}},
-                    "polling_requester":{"type":"HttpRequester","url":"https://api.example.invalid/exports/{{ creation_response.id }}"},
+                "reader":{
+                    "type":"JobReader",
+                    "creation_request":{"type":"Request","url":"https://api.example.invalid/exports","http_method":"POST","request_body_json":{"kind":"daily"}},
+                    "polling_request":{"type":"Request","url":"https://api.example.invalid/exports/{{ creation_response.id }}"},
                     "status_mapping":{"type":"AsyncJobStatusMap","running":["RUNNING"],"completed":["DONE"],"failed":["ERROR"],"timeout":["EXPIRED"],"skipped":["EMPTY"]},
-                    "status_extractor":{"type":"DpathExtractor","field_path":["status"]},
-                    "download_target_extractor":{"type":"DpathExtractor","field_path":["download_url"]},
-                    "download_extractor":{"type":"DpathExtractor","field_path":["records"]},
-                    "download_requester":{"type":"HttpRequester","url":"https://example.invalid/","request_headers":{"x-download-mode":"export-file"}},
-                    "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["records"]}},
+                    "status_extractor":{"type":"PathExtractor","field_path":["status"]},
+                    "download_target_extractor":{"type":"PathExtractor","field_path":["download_url"]},
+                    "download_extractor":{"type":"PathExtractor","field_path":["records"]},
+                    "download_request":{"type":"Request","url":"https://example.invalid/","request_headers":{"x-download-mode":"export-file"}},
+                    "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["records"]}},
                     "download_decoder":{"type":"JsonDecoder"}
                 }
             }]
@@ -2872,7 +2870,7 @@ fn sigv4_fail_closed_positions() {
     // A selective child is refused, as every other authenticator the selection cannot run.
     let mut selected_config = config.clone();
     selected_config["auth"] = json!("sig");
-    let selective = json!({"type":"SelectiveAuthenticator","authenticator_selection_path":["auth"],
+    let selective = json!({"type":"SelectiveAuth","authenticator_selection_path":["auth"],
         "authenticators":{"sig": sigv4(json!({}))}});
     let (source, pipeline) = documents(requester(&selective), SIGV4_SECRETS, selected_config);
     assert!(compile(&source, &pipeline).is_err());
@@ -2887,7 +2885,7 @@ fn sigv4_fail_closed_positions() {
         "inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X-Session"}});
     let control = session(request_auth.clone());
     let mut login_signed = session(request_auth);
-    login_signed["login_requester"]["authenticator"] = sigv4(json!({}));
+    login_signed["login_request"]["authenticator"] = sigv4(json!({}));
     let login_config = json!({"tenant":"acme","aws_key_id":"AKIDEXAMPLE"});
     let secrets = ["username", "password", "aws_secret_key"];
     let (source, pipeline) = documents(requester(&control), &secrets, login_config.clone());
@@ -2906,10 +2904,10 @@ fn sigv4_fail_closed_positions() {
     assert!(compile(&source, &pipeline).is_ok(), "async control");
     // The same job with a supported authenticator on its creation requester compiles, so the
     // refusal below is the signer's alone.
-    source["streams"][0]["retriever"]["creation_requester"]["authenticator"] =
-        json!({"type":"BearerAuthenticator","api_token":"{{ config['aws_secret_key'] }}"});
+    source["streams"][0]["reader"]["creation_request"]["authenticator"] =
+        json!({"type":"BearerAuth","api_token":"{{ config['aws_secret_key'] }}"});
     assert!(compile(&source, &pipeline).is_ok(), "async bearer control");
-    source["streams"][0]["retriever"]["creation_requester"]["authenticator"] = sigv4(json!({}));
+    source["streams"][0]["reader"]["creation_request"]["authenticator"] = sigv4(json!({}));
     assert!(matches!(
         compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
@@ -3025,7 +3023,7 @@ fn reference_authorization(
 fn sigv4_run_signs_every_page() {
     let auth = sigv4(json!({"session_token":"{{ config['aws_session_token'] }}"}));
     let mut source = documents(
-        json!({"type":"HttpRequester","url_base":"https://cloudtrail.us-east-1.amazonaws.com/",
+        json!({"type":"Request","url_base":"https://cloudtrail.us-east-1.amazonaws.com/",
             "path":"","http_method":"POST",
             "request_headers":{"x-amz-target":"CloudTrail_20131101.LookupEvents"},
             "request_body_json":{"MaxResults":1},"authenticator":auth}),
@@ -3033,8 +3031,8 @@ fn sigv4_run_signs_every_page() {
         json!({"aws_key_id":"AKIDEXAMPLE"}),
     );
     // A JSON body field carries the page token, one record per page.
-    source.0["streams"][0]["retriever"]["paginator"] = json!({"type":"DefaultPaginator",
-        "pagination_strategy":{"type":"PageIncrement","page_size":1,"start_from_page":1},
+    source.0["streams"][0]["reader"]["paginator"] = json!({"type":"Paginator",
+        "pagination_strategy":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
         "page_token_option":{"type":"RequestOption","inject_into":"body_json","field_name":"NextPage"}});
     let plan = compile(&source.0, &source.1).unwrap();
     let clock = TestClock::default();
@@ -3102,7 +3100,7 @@ fn sigv4_run_signs_every_page() {
 
 /// The HMAC declaration; each field of `over` replaces the default, and `null` removes it.
 fn hmac_declaration(over: Value) -> Value {
-    let mut node = json!({"type":"CustomAuthenticator","class_name":"runnel.ext.hmac",
+    let mut node = json!({"type":"CustomAuth","class_name":"runnel.ext.hmac",
         "secret":"{{ config['hmac_secret'] }}",
         "signature_header":"X-Signature","timestamp_header":"X-Timestamp",
         "string_to_sign":"{{ request.method }}\n{{ request.path_and_query }}\n{{ timestamp }}\n{{ request.body_sha256 }}"});
@@ -3168,7 +3166,7 @@ fn hmac_fail_closed_positions() {
     let (mut source, mut pipeline) = async_documents();
     pipeline["config"] = config;
     pipeline["secrets"] = json!({"hmac_secret": "projects/test/secrets/hmac_secret/versions/1"});
-    source["streams"][0]["retriever"]["creation_requester"]["authenticator"] = declaration.clone();
+    source["streams"][0]["reader"]["creation_request"]["authenticator"] = declaration.clone();
     assert!(matches!(
         compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)

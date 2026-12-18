@@ -32,8 +32,8 @@ impl RequestObserver for Observer {
 
 fn observe(replies: Vec<(u16, Value)>, retry_after: Option<&str>) -> Vec<Event> {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["path"] = json!("private?token=query-canary");
-    source["streams"][0]["retriever"]["requester"]["request_headers"] =
+    source["streams"][0]["reader"]["request"]["path"] = json!("private?token=query-canary");
+    source["streams"][0]["reader"]["request"]["request_headers"] =
         json!({"X-Private":"header-canary"});
     let mut plan = compile(&source, &pipeline).unwrap();
     let observer = Arc::new(Observer::default());

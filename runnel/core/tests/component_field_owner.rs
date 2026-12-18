@@ -8,10 +8,10 @@ use std::path::Path;
 /// `compile.rs` both open with `"type"`, so the comparison keeps duplicates.
 const KEEP: &[(&str, &str)] = &[
     ("compile.rs", "type"),                      // StateDelegatingStream
-    ("compile.rs", "type"),                      // CheckStream
-    ("compile_async.rs", "field_path"),          // DpathExtractor, the async helper
-    ("compile_async.rs", "record_selector"),     // AsyncRetriever
-    ("compile_properties.rs", "retriever"),      // DynamicSchemaLoader
+    ("compile.rs", "type"),                      // StreamCheck
+    ("compile_async.rs", "field_path"),          // PathExtractor, the async helper
+    ("compile_async.rs", "record_selector"),     // JobReader
+    ("compile_properties.rs", "reader"),         // DynamicSchema
     ("compile_properties.rs", "schema_pointer"), // SchemaTypeIdentifier
 ];
 

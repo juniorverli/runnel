@@ -2,10 +2,10 @@ use super::*;
 
 fn authenticated_async_documents(session: bool) -> (Value, Value) {
     let (mut source, mut pipeline) = async_documents();
-    source["streams"][0]["retriever"]["creation_requester"]["authenticator"] = if session {
+    source["streams"][0]["reader"]["creation_request"]["authenticator"] = if session {
         json!({
-            "type":"SessionTokenAuthenticator",
-            "login_requester":{"type":"HttpRequester","url":"https://auth.example.invalid/login"},
+            "type":"SessionTokenAuth",
+            "login_request":{"type":"Request","url":"https://auth.example.invalid/login"},
             "session_token_path":["token"],"expiration_duration":"PT2M",
             "request_authentication":{"type":"Bearer"}
         })
@@ -16,7 +16,7 @@ fn authenticated_async_documents(session: bool) -> (Value, Value) {
             "refresh_token":"projects/test/secrets/key/versions/7"
         });
         json!({
-            "type":"OAuthAuthenticator","client_id":"{{ config['client_id'] }}",
+            "type":"OAuth2Auth","client_id":"{{ config['client_id'] }}",
             "client_secret":"{{ config['client_secret'] }}","refresh_token":"{{ config['refresh_token'] }}",
             "grant_type":"refresh_token","token_refresh_endpoint":"https://auth.example.invalid/token"
         })
@@ -28,22 +28,22 @@ fn authenticated_async_documents(session: bool) -> (Value, Value) {
 fn async_durable_outcomes_precede_oauth_and_session_network_effects() {
     for session in [false, true] {
         for phase in [
-            "creation_requester",
-            "polling_requester",
-            "download_target_requester",
-            "download_requester",
+            "creation_request",
+            "polling_request",
+            "download_target_request",
+            "download_request",
             "ambiguous",
         ] {
             let (mut source, pipeline) = authenticated_async_documents(session);
-            if phase == "download_target_requester" {
-                source["streams"][0]["retriever"][phase] = json!({
-                    "type":"HttpRequester","url":"https://api.example.invalid/exports/target"
+            if phase == "download_target_request" {
+                source["streams"][0]["reader"][phase] = json!({
+                    "type":"Request","url":"https://api.example.invalid/exports/target"
                 });
             }
             if phase != "ambiguous" {
-                source["streams"][0]["retriever"][phase]["error_handler"] = json!({
-                    "type":"DefaultErrorHandler","response_filters":[{
-                        "type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"
+                source["streams"][0]["reader"][phase]["error_handler"] = json!({
+                    "type":"ErrorRules","response_filters":[{
+                        "type":"ResponseRule","http_codes":[404],"action":"IGNORE"
                     }]
                 });
             }
@@ -52,9 +52,9 @@ fn async_durable_outcomes_precede_oauth_and_session_network_effects() {
                 200,
                 br#"{"access_token":"TOKEN","expires_in":3600,"token":"TOKEN"}"#.to_vec(),
             )];
-            if phase != "ambiguous" && phase != "creation_requester" {
+            if phase != "ambiguous" && phase != "creation_request" {
                 replies.push((200, br#"{"id":"job-1"}"#.to_vec()));
-                if matches!(phase, "download_target_requester" | "download_requester") {
+                if matches!(phase, "download_target_request" | "download_request") {
                     replies.push((200, br#"{"status":"DONE","download_url":"https://files.example.invalid/report"}"#.to_vec()));
                 }
             }
@@ -113,7 +113,7 @@ fn async_durable_outcomes_precede_oauth_and_session_network_effects() {
 fn unsafe_async_numeric_identity_precedes_oauth_or_session_token_effects() {
     for session in [false, true] {
         let (mut source, pipeline) = authenticated_async_documents(session);
-        source["streams"][0]["retriever"]["creation_requester"]["request_body_json"] = json!({
+        source["streams"][0]["reader"]["creation_request"]["request_body_json"] = json!({
             "jsonrpc":"2.0","method":"startExport","id":9_007_199_254_740_995_u64
         });
         let plan = compile(&source, &pipeline).unwrap();
@@ -269,19 +269,19 @@ impl LeaseSupervisor for PinnedAsyncControl {
 
 fn rotating_creation_documents() -> (Value, Value) {
     let (mut source, mut pipeline) = async_documents();
-    let retriever = &mut source["streams"][0]["retriever"];
-    retriever["creation_requester"]["authenticator"] = json!({
-        "type":"BearerAuthenticator","api_token":"{{ config['refresh_token'] }}"
+    let retriever = &mut source["streams"][0]["reader"];
+    retriever["creation_request"]["authenticator"] = json!({
+        "type":"BearerAuth","api_token":"{{ config['refresh_token'] }}"
     });
-    retriever["polling_requester"]["authenticator"] = json!({
-        "type":"OAuthAuthenticator","client_id":"{{ config['client_id'] }}",
+    retriever["polling_request"]["authenticator"] = json!({
+        "type":"OAuth2Auth","client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}","refresh_token":"{{ config['refresh_token'] }}",
         "grant_type":"refresh_token","token_refresh_endpoint":"https://auth.example.invalid/token",
-        "refresh_token_updater":{"refresh_token_config_path":["refresh_token"]}
+        "token_rotation":{"refresh_token_config_path":["refresh_token"]}
     });
-    retriever["creation_requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler","response_filters":[{
-            "type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"
+    retriever["creation_request"]["error_handler"] = json!({
+        "type":"ErrorRules","response_filters":[{
+            "type":"ResponseRule","http_codes":[404],"action":"IGNORE"
         }]
     });
     pipeline["secrets"] = json!({
@@ -686,7 +686,7 @@ fn corrupted_or_cross_namespace_rotating_locators_fail_before_grants() {
 #[test]
 fn an_ordinary_numbered_static_auth_alias_does_not_need_a_rotation_locator() {
     let (mut source, mut pipeline) = rotating_creation_documents();
-    source["streams"][0]["retriever"]["creation_requester"]["authenticator"]["api_token"] =
+    source["streams"][0]["reader"]["creation_request"]["authenticator"]["api_token"] =
         json!("{{ config['ordinary_alias'] }}");
     pipeline["secrets"]["ordinary_alias"] = json!(format!("{ROTATING_SECRET}/versions/1"));
     let plan = compile(&source, &pipeline).unwrap();

@@ -103,13 +103,13 @@ fn execute(
 #[test]
 fn pagination_retry_retains_policy_and_separate_total_budget() {
     let (mut source, pipeline) = documents();
-    let retriever = &mut source["streams"][0]["retriever"];
-    set_options(&mut retriever["requester"], 3, 9, false);
-    retriever["requester"]["error_handler"] = json!({"type":"DefaultErrorHandler","max_retries":1,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]});
-    retriever["paginator"] = json!({"type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response.get('next') }}","stop_condition":"{{ not response.get('next') }}"},
+    let retriever = &mut source["streams"][0]["reader"];
+    set_options(&mut retriever["request"], 3, 9, false);
+    retriever["request"]["error_handler"] = json!({"type":"ErrorRules","max_retries":1,
+        "response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]});
+    retriever["paginator"] = json!({"type":"Paginator",
+        "pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response.get('next') }}","stop_condition":"{{ not response.get('next') }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = RecordingPort::new(vec![
@@ -129,12 +129,7 @@ fn pagination_retry_retains_policy_and_separate_total_budget() {
 #[test]
 fn lazy_streaming_receives_the_same_requester_policy() {
     let (mut source, pipeline) = documents();
-    set_options(
-        &mut source["streams"][0]["retriever"]["requester"],
-        2,
-        4,
-        true,
-    );
+    set_options(&mut source["streams"][0]["reader"]["request"], 2, 4, true);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = RecordingPort::new(vec![(200, json!({"items":[{"id":1}]}))]);
     http.streaming = true;
@@ -146,10 +141,10 @@ fn lazy_streaming_receives_the_same_requester_policy() {
 #[test]
 fn unsupported_nested_requester_refuses_before_secrets_and_any_http() {
     let (mut source, mut pipeline) = async_documents();
-    let retriever = &mut source["streams"][0]["retriever"];
-    set_options(&mut retriever["polling_requester"], 2, 4, true);
-    retriever["creation_requester"]["authenticator"] =
-        json!({"type":"BearerAuthenticator","api_token":"{{ config['api_key'] }}"});
+    let retriever = &mut source["streams"][0]["reader"];
+    set_options(&mut retriever["polling_request"], 2, 4, true);
+    retriever["creation_request"]["authenticator"] =
+        json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}"});
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = RecordingPort::new(vec![]);
@@ -178,16 +173,16 @@ fn unsupported_nested_requester_refuses_before_secrets_and_any_http() {
 #[test]
 fn async_phases_and_deferred_cleanup_keep_their_own_policies() {
     let (mut source, pipeline) = async_documents();
-    let r = &mut source["streams"][0]["retriever"];
-    set_options(&mut r["creation_requester"], 1, 11, true);
-    set_options(&mut r["polling_requester"], 2, 12, false);
-    set_options(&mut r["download_requester"], 4, 14, false);
-    r["download_target_requester"] =
-        json!({"type":"HttpRequester","url":"https://api.example.invalid/target"});
-    set_options(&mut r["download_target_requester"], 3, 13, true);
-    r["download_target_extractor"] = json!({"type":"DpathExtractor","field_path":["url"]});
-    r["delete_requester"] = json!({"type":"HttpRequester","url":"https://api.example.invalid/delete","http_method":"POST","error_handler":handler_for_cleanup_retry()});
-    set_options(&mut r["delete_requester"], 5, 15, true);
+    let r = &mut source["streams"][0]["reader"];
+    set_options(&mut r["creation_request"], 1, 11, true);
+    set_options(&mut r["polling_request"], 2, 12, false);
+    set_options(&mut r["download_request"], 4, 14, false);
+    r["download_target_request"] =
+        json!({"type":"Request","url":"https://api.example.invalid/target"});
+    set_options(&mut r["download_target_request"], 3, 13, true);
+    r["download_target_extractor"] = json!({"type":"PathExtractor","field_path":["url"]});
+    r["delete_request"] = json!({"type":"Request","url":"https://api.example.invalid/delete","http_method":"POST","error_handler":handler_for_cleanup_retry()});
+    set_options(&mut r["delete_request"], 5, 15, true);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = RecordingPort::new(vec![
         (200, json!({"id":"job"})),
@@ -243,9 +238,10 @@ fn async_phases_and_deferred_cleanup_keep_their_own_policies() {
 #[test]
 fn async_abort_uses_its_own_requester_policy() {
     let (mut source, pipeline) = async_documents();
-    let r = &mut source["streams"][0]["retriever"];
-    r["abort_requester"] = json!({"type":"HttpRequester","url":"https://api.example.invalid/abort","http_method":"POST"});
-    set_options(&mut r["abort_requester"], 6, 16, false);
+    let r = &mut source["streams"][0]["reader"];
+    r["abort_request"] =
+        json!({"type":"Request","url":"https://api.example.invalid/abort","http_method":"POST"});
+    set_options(&mut r["abort_request"], 6, 16, false);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = RecordingPort::new(vec![
         (200, json!({"id":"job"})),
@@ -271,10 +267,10 @@ fn async_abort_uses_its_own_requester_policy() {
 #[test]
 fn session_login_uses_its_requester_policy_and_oauth_uses_defaults() {
     let (mut source, mut pipeline) = documents();
-    let requester = &mut source["streams"][0]["retriever"]["requester"];
+    let requester = &mut source["streams"][0]["reader"]["request"];
     set_options(requester, 1, 2, false);
-    requester["authenticator"] = json!({"type":"SessionTokenAuthenticator",
-        "login_requester":{"type":"HttpRequester","url":"https://auth.example.invalid/login",
+    requester["authenticator"] = json!({"type":"SessionTokenAuth",
+        "login_request":{"type":"Request","url":"https://auth.example.invalid/login",
             "connect_timeout_in_seconds":3,"read_timeout_in_seconds":4,"use_tcp_keepalive":true},
         "session_token_path":["token"],"expiration_duration":"PT2M","request_authentication":{"type":"Bearer"}});
     let plan = compile(&source, &pipeline).unwrap();
@@ -288,7 +284,7 @@ fn session_login_uses_its_requester_policy_and_oauth_uses_defaults() {
         [options(3, 4, true), options(1, 2, false)]
     );
 
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({"type":"OAuthAuthenticator",
+    source["streams"][0]["reader"]["request"]["authenticator"] = json!({"type":"OAuth2Auth",
         "grant_type":"client_credentials","client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}","token_refresh_endpoint":"https://auth.example.invalid/token"});
     pipeline["secrets"] = json!({"client_id":"projects/test/secrets/key/versions/7","client_secret":"projects/test/secrets/key/versions/7"});
@@ -318,13 +314,13 @@ fn transport_compile_rejects_invalid_literals_before_effects() {
             json!(1e-20),
         ] {
             let mut candidate = source.clone();
-            candidate["streams"][0]["retriever"]["requester"][field] = value.clone();
+            candidate["streams"][0]["reader"]["request"][field] = value.clone();
             assert!(compile(&candidate, &pipeline).is_err(), "{field}: {value}");
         }
     }
     for value in [json!(null), json!(1), json!("false")] {
         let mut candidate = source.clone();
-        candidate["streams"][0]["retriever"]["requester"]["use_tcp_keepalive"] = value.clone();
+        candidate["streams"][0]["reader"]["request"]["use_tcp_keepalive"] = value.clone();
         assert!(compile(&candidate, &pipeline).is_err(), "{value}");
     }
 }
@@ -332,8 +328,8 @@ fn transport_compile_rejects_invalid_literals_before_effects() {
 #[test]
 fn unsupported_session_login_refuses_before_source_secret_or_http() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({"type":"SessionTokenAuthenticator",
-        "login_requester":{"type":"HttpRequester","url":"https://auth.example.invalid/login","read_timeout_in_seconds":2},
+    source["streams"][0]["reader"]["request"]["authenticator"] = json!({"type":"SessionTokenAuth",
+        "login_request":{"type":"Request","url":"https://auth.example.invalid/login","read_timeout_in_seconds":2},
         "session_token_path":["token"],"expiration_duration":"PT2M","request_authentication":{"type":"Bearer"}});
     // Source authentication may require a secret even though login policy alone is unsupported.
     pipeline["secrets"] = json!({"unused":"projects/test/secrets/key/versions/7"});
@@ -355,15 +351,10 @@ fn read_failure_does_not_publish_new_sync_token_or_output() {
     source["version"] = json!("7.45.0");
     source["streams"][0]["incremental_sync"] = json!({"type":"SyncTokenCursor","token_path":["meta","sync"],"initial_token":"*",
         "token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sync"}});
-    source["streams"][0]["retriever"]["paginator"] = json!({"type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response.get('next') }}","stop_condition":"{{ not response.get('next') }}"},
+    source["streams"][0]["reader"]["paginator"] = json!({"type":"Paginator",
+        "pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response.get('next') }}","stop_condition":"{{ not response.get('next') }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
-    set_options(
-        &mut source["streams"][0]["retriever"]["requester"],
-        3,
-        5,
-        true,
-    );
+    set_options(&mut source["streams"][0]["reader"]["request"], 3, 5, true);
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let template = two_stream_plan();
     let mut plan =
@@ -448,18 +439,13 @@ fn read_failure_does_not_publish_new_sync_token_or_output() {
 #[test]
 fn dynamic_schema_requester_preserves_its_own_policy() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["schema_loader"] = json!({"type":"DynamicSchemaLoader",
-        "retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/schema",
+    source["streams"][0]["schema_loader"] = json!({"type":"DynamicSchema",
+        "reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/schema",
             "read_timeout_in_seconds":7,"use_tcp_keepalive":false},
-            "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
+            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
         "schema_type_identifier":{"schema_pointer":["fields"],"key_pointer":["name"],"type_pointer":["kind"],
             "types_mapping":[{"current_type":"whole","target_type":"integer"}]}});
-    set_options(
-        &mut source["streams"][0]["retriever"]["requester"],
-        2,
-        3,
-        true,
-    );
+    set_options(&mut source["streams"][0]["reader"]["request"], 2, 3, true);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = RecordingPort::new(vec![
         (
@@ -494,7 +480,7 @@ fn dynamic_schema_requester_preserves_its_own_policy() {
 #[test]
 fn a_declared_total_timeout_bounds_each_attempt() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["total_timeout_in_seconds"] = json!(20);
+    source["streams"][0]["reader"]["request"]["total_timeout_in_seconds"] = json!(20);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = RecordingPort::new(vec![(200, json!({"items":[{"id":1}]}))]);
     execute(&plan, &mut http, &mut Secrets::default()).unwrap();
@@ -517,7 +503,7 @@ fn a_declared_total_timeout_bounds_each_attempt() {
 #[test]
 fn a_total_timeout_above_the_engine_ceiling_is_refused_before_source_effects() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["total_timeout_in_seconds"] = json!(301);
+    source["streams"][0]["reader"]["request"]["total_timeout_in_seconds"] = json!(301);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = RecordingPort::new(vec![(200, json!({"items":[{"id":1}]}))]);
     assert!(execute(&plan, &mut http, &mut Secrets::default()).is_err());
@@ -552,14 +538,9 @@ fn unsupported_fork_is_refused_before_source_effects() {
     let (mut source, mut pipeline) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
-    set_options(
-        &mut source["streams"][0]["retriever"]["requester"],
-        1,
-        2,
-        true,
-    );
-    source["streams"][0]["retriever"]["requester"]["authenticator"] =
-        json!({"type":"BearerAuthenticator","api_token":"{{ config['api_key'] }}"});
+    set_options(&mut source["streams"][0]["reader"]["request"], 1, 2, true);
+    source["streams"][0]["reader"]["request"]["authenticator"] =
+        json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}"});
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
     pipeline["streams"] = json!([{"name":"items","sync_mode":"full_refresh"},{"name":"other","sync_mode":"full_refresh"}]);
     let plan = compile(&source, &pipeline).unwrap();
@@ -617,17 +598,16 @@ fn unsupported_datetime_window_fork_is_refused_before_source_effects() {
     let (mut source, mut pipeline) = documents();
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01","end_datetime":"2026-09-06",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    let requester = &mut source["streams"][0]["retriever"]["requester"];
+    let requester = &mut source["streams"][0]["reader"]["request"];
     set_options(requester, 1, 2, true);
-    requester["authenticator"] =
-        json!({"type":"BearerAuthenticator","api_token":"{{ config['api_key'] }}"});
+    requester["authenticator"] = json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}"});
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let plan = compile(&source, &pipeline).unwrap();
@@ -689,19 +669,14 @@ fn datetime_windows_reuse_preflighted_workers_across_batches() {
     let (mut source, mut pipeline) = documents();
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01","end_datetime":"2026-09-06",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    set_options(
-        &mut source["streams"][0]["retriever"]["requester"],
-        1,
-        2,
-        true,
-    );
+    set_options(&mut source["streams"][0]["reader"]["request"], 1, 2, true);
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let plan = compile(&source, &pipeline).unwrap();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -739,7 +714,7 @@ fn omitted_controls_and_fractional_seconds_reach_the_port() {
     )
     .unwrap();
     assert_eq!(http.seen[0].transport, HttpTransportOptions::default());
-    let requester = &mut source["streams"][0]["retriever"]["requester"];
+    let requester = &mut source["streams"][0]["reader"]["request"];
     requester["connect_timeout_in_seconds"] = json!(1.5);
     requester["read_timeout_in_seconds"] = json!(0.125);
     requester["use_tcp_keepalive"] = json!(false);

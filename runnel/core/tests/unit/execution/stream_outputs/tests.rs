@@ -57,7 +57,7 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
     // A record-only transformation is composed without scope binding (policy v1).
     let (mut source, pipeline) = super::super::tests::documents();
     source["streams"][0]["transformations"] = json!([{
-        "type":"AddFields",
+        "type":"FieldAdd",
         "fields":[{"type":"AddedFieldDefinition", "path":["original"], "value":"{{ record }}"}]
     }]);
     let mut record_plan = super::super::compile::compile_with_mapper(
@@ -74,9 +74,9 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
     let (mut source, mut pipeline) = super::super::tests::documents();
     let mut parent = source["streams"][0].clone();
     parent["name"] = json!("parents");
-    parent["retriever"]["requester"]["path"] = json!("parents");
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter",
+    parent["reader"]["request"]["path"] = json!("parents");
+    source["streams"][0]["reader"]["partition_router"] = json!({
+        "type":"ParentPartitions",
         "parent_stream_configs":[{
             "type":"ParentStreamConfig", "stream":parent,
             "parent_key":"id", "partition_field":"parent_id",
@@ -84,7 +84,7 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
         }]
     });
     source["streams"][0]["transformations"] = json!([{
-        "type":"AddFields", "fields":[
+        "type":"FieldAdd", "fields":[
             {"type":"AddedFieldDefinition", "path":["original"], "value":"{{ record }}"},
             {"type":"AddedFieldDefinition", "path":["scope"], "value":"{{ {'version': 1} }}"},
             {"type":"AddedFieldDefinition", "path":["scope", "parent"], "value":"{{ stream_partition['parent_id'] }}"},

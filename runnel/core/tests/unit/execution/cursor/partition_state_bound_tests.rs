@@ -82,7 +82,7 @@ fn datetime_cursors_age_by_their_instant_and_unreadable_ones_go_first() {
         now: chrono::DateTime::UNIX_EPOCH,
     };
     let cursor = super::cursor(
-        &json!({"type":"DatetimeBasedCursor","cursor_field":"at","datetime_format":"%Y-%m-%d","start_datetime":"2020-01-01"}),
+        &json!({"type":"DatetimeCursor","cursor_field":"at","datetime_format":"%Y-%m-%d","start_datetime":"2020-01-01"}),
         &context,
     )
     .unwrap();

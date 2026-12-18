@@ -421,7 +421,7 @@ fn validate_names_the_streams_it_ignores_for_a_blocked_secret_with_the_cause() {
         .unwrap();
     let text = String::from_utf8_lossy(&plain.stdout);
     assert!(
-        text.contains("Ignored 1 stream(s): leaky (secret_placement: RNL-INLINE-SECRET at /streams/1/retriever/requester/authenticator/api_token)"),
+        text.contains("Ignored 1 stream(s): leaky (secret_placement: RNL-INLINE-SECRET at /streams/1/reader/request/authenticator/api_token)"),
         "{text}"
     );
     // Selecting it is refused with the registered code that names the stream and the cause.
@@ -1615,7 +1615,7 @@ fn request_map_object_values_remain_unsupported_before_effects() {
     let dir = FixtureDir::new();
     let mut source = native_source();
     source["streams"][0]["params"] =
-        serde_json::json!({"type": {"type": "CustomRequester", "class_name": "canary"}});
+        serde_json::json!({"type": {"type": "CustomRequest", "class_name": "canary"}});
     let bytes = serde_json::to_vec(&source).unwrap();
     let paths = inputs(
         &dir,
@@ -1746,7 +1746,7 @@ fn token_authenticators_validate_and_rejected_forms_fail_offline() {
     literal_key["secret_key"] = json!("canary-signing-key");
     let mut custom = selective.clone();
     custom["authenticators"]["custom"] =
-        json!({"type":"custom","raw":{"type":"CustomAuthenticator","class_name":"canary.Custom"}});
+        json!({"type":"custom","raw":{"type":"CustomAuth","class_name":"canary.Custom"}});
     let secrets = [
         "signing_key",
         "username",

@@ -2,9 +2,9 @@ use super::*;
 
 fn ignore_url(url: &str) -> Value {
     json!({
-        "type":"DefaultErrorHandler", "max_retries":0,
+        "type":"ErrorRules", "max_retries":0,
         "response_filters":[{
-            "type":"HttpResponseFilter", "action":"IGNORE",
+            "type":"ResponseRule", "action":"IGNORE",
             "predicate":format!("{{{{ request_url == '{url}' }}}}"),
             "error_message":"inert CANARY-message {{ request_url }}"
         }]
@@ -17,9 +17,9 @@ fn pagination_predicate_uses_the_sent_path_without_auth_query_or_diagnostics() {
         let (mut source, mut pipeline) =
             cursor_documents("{{ response.next }}", json!({"type":"RequestPath"}));
         pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         requester["authenticator"] = json!({
-            "type":"ApiKeyAuthenticator", "api_token":"{{ config['api_key'] }}",
+            "type":"ApiKeyAuth", "api_token":"{{ config['api_key'] }}",
             "inject_into":{"type":"RequestOption","inject_into":"request_parameter","field_name":"api_key"}
         });
         requester["error_handler"] = ignore_url(if matches {
@@ -64,19 +64,16 @@ fn pagination_predicate_uses_the_sent_path_without_auth_query_or_diagnostics() {
 #[test]
 fn async_predicates_use_the_url_of_each_actual_request() {
     for (phase, url) in [
-        ("creation_requester", "https://api.example.invalid/exports"),
+        ("creation_request", "https://api.example.invalid/exports"),
         (
-            "polling_requester",
+            "polling_request",
             "https://api.example.invalid/exports/job-phase",
         ),
         (
-            "download_target_requester",
+            "download_target_request",
             "https://api.example.invalid/exports/target",
         ),
-        (
-            "download_requester",
-            "https://files.example.invalid/job.json",
-        ),
+        ("download_request", "https://files.example.invalid/job.json"),
     ] {
         for matches in [true, false] {
             let (mut source, pipeline) = async_documents();
@@ -127,17 +124,17 @@ fn cleanup_retry_predicate_uses_the_delete_url() {
         } else {
             "https://other.invalid/"
         };
-        source["streams"][0]["retriever"]["delete_requester"] = json!({
-            "type":"HttpRequester", "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
+        source["streams"][0]["reader"]["delete_request"] = json!({
+            "type":"Request", "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
             "error_handler":{
-                "type":"DefaultErrorHandler", "max_retries":1,
-                "response_filters":[{"type":"HttpResponseFilter", "action":"RETRY",
+                "type":"ErrorRules", "max_retries":1,
+                "response_filters":[{"type":"ResponseRule", "action":"RETRY",
                     "predicate":format!("{{{{ request_url == '{predicate_url}' and response.get('retry') == true }}}}")}],
-                "backoff_strategies":[{"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":1}]
+                "backoff_strategies":[{"type":"ConstantBackoff", "backoff_time_in_seconds":1}]
             }
         });
         let plan = compile(&source, &pipeline).unwrap();
-        let mut replies = async_http_phase_prefix("download_requester");
+        let mut replies = async_http_phase_prefix("download_request");
         replies.extend([
             (200, br#"{"records":[{"id":1}]}"#.to_vec()),
             (400, br#"{"error":"CANARY-response","retry":true}"#.to_vec()),
@@ -187,7 +184,7 @@ fn cleanup_retry_predicate_uses_the_delete_url() {
 fn source_retry_predicate_matches_the_sent_request_url() {
     for matches in [true, false] {
         let (mut source, pipeline) = documents();
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         requester["request_parameters"] = json!({"page":"1"});
         let expected_url = if matches {
             "https://example.invalid/items"
@@ -195,10 +192,10 @@ fn source_retry_predicate_matches_the_sent_request_url() {
             "https://example.invalid/other"
         };
         requester["error_handler"] = json!({
-            "type":"DefaultErrorHandler", "max_retries":1,
-            "response_filters":[{"type":"HttpResponseFilter", "action":"RETRY",
+            "type":"ErrorRules", "max_retries":1,
+            "response_filters":[{"type":"ResponseRule", "action":"RETRY",
                 "predicate":format!("{{{{ request_url == '{expected_url}' and response.get('retry') == true }}}}")}],
-            "backoff_strategies":[{"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":0}]
+            "backoff_strategies":[{"type":"ConstantBackoff", "backoff_time_in_seconds":0}]
         });
         let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![
@@ -222,10 +219,10 @@ fn source_retry_predicate_matches_the_sent_request_url() {
 fn refresh_predicate_matches_source_url_and_retries_it_once() {
     for (matches, second_rejection) in [(true, false), (true, true), (false, false)] {
         let (mut source, mut pipeline) = documents();
-        let requester = &mut source["streams"][0]["retriever"]["requester"];
+        let requester = &mut source["streams"][0]["reader"]["request"];
         requester["request_parameters"] = json!({"page":"1"});
         requester["authenticator"] = json!({
-            "type":"OAuthAuthenticator", "client_id":"{{ config['client_id'] }}",
+            "type":"OAuth2Auth", "client_id":"{{ config['client_id'] }}",
             "client_secret":"{{ config['client_secret'] }}", "refresh_token":"{{ config['refresh_token'] }}",
             "token_refresh_endpoint":"https://auth.example.invalid/token"
         });
@@ -240,8 +237,8 @@ fn refresh_predicate_matches_source_url_and_retries_it_once() {
             "https://auth.example.invalid/token"
         };
         requester["error_handler"] = json!({
-            "type":"DefaultErrorHandler", "max_retries":2,
-            "response_filters":[{"type":"HttpResponseFilter", "action":"REFRESH_TOKEN_THEN_RETRY",
+            "type":"ErrorRules", "max_retries":2,
+            "response_filters":[{"type":"ResponseRule", "action":"REFRESH_TOKEN_THEN_RETRY",
                 "predicate":format!("{{{{ request_url == '{predicate_url}' and response.get('retry') == true }}}}")}]
         });
         let plan = compile(&source, &pipeline).unwrap();

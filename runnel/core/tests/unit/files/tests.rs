@@ -17,8 +17,8 @@ fn files() -> Value {
 fn uploader() -> Value {
     json!({
         "type": "FileUploader",
-        "requester": {"type": "HttpRequester", "url_base": "{{ download_target }}", "http_method": "GET"},
-        "download_target_extractor": {"type": "DpathExtractor", "field_path": ["memoUris", "S", "memoUri"]},
+        "request": {"type": "Request", "url_base": "{{ download_target }}", "http_method": "GET"},
+        "download_target_extractor": {"type": "PathExtractor", "field_path": ["memoUris", "S", "memoUri"]},
         "filename_extractor": "{{ record.surveyId }}/{{ record.id }}.opus"
     })
 }
@@ -114,8 +114,8 @@ fn the_design_uploader_parses() {
     assert_eq!(parsed.url_template, None);
     assert!(!parsed.authenticated());
     let mut with_auth = uploader();
-    with_auth["requester"]["authenticator"] =
-        json!({"type": "BearerAuthenticator", "api_token": "{{ config['t'] }}"});
+    with_auth["request"]["authenticator"] =
+        json!({"type": "BearerAuth", "api_token": "{{ config['t'] }}"});
     assert!(
         FileUploader::parse(&with_auth, "/u")
             .unwrap()
@@ -127,8 +127,8 @@ fn the_design_uploader_parses() {
 fn templated() -> Value {
     json!({
         "type": "FileUploader",
-        "requester": {
-            "type": "HttpRequester",
+        "request": {
+            "type": "Request",
             "url_base": "https://media.example.com/files/{{ record.id }}.opus",
             "http_method": "GET",
             "request_parameters": {"tenant": "{{ config['tenant'] }}", "fmt": "opus"},
@@ -155,7 +155,7 @@ fn a_templated_url_parses_with_its_parameters_and_headers() {
 fn a_templated_url_is_refused_unless_its_host_is_literal_and_it_reads_the_record() {
     let edit = |url: &str| {
         let mut value = templated();
-        value["requester"]["url_base"] = json!(url);
+        value["request"]["url_base"] = json!(url);
         codes(FileUploader::parse(&value, "/u"))
     };
     for url in [
@@ -168,7 +168,7 @@ fn a_templated_url_is_refused_unless_its_host_is_literal_and_it_reads_the_record
     ] {
         assert_eq!(
             edit(url),
-            [(CODE_UPLOADER, "/u/requester/url_base".to_owned())],
+            [(CODE_UPLOADER, "/u/request/url_base".to_owned())],
             "{url}"
         );
     }
@@ -178,38 +178,32 @@ fn a_templated_url_is_refused_unless_its_host_is_literal_and_it_reads_the_record
 fn a_request_value_reads_only_record_and_config_and_no_secret() {
     let edit = |field: &str, value: Value| {
         let mut file = templated();
-        file["requester"][field] = value;
+        file["request"][field] = value;
         codes(FileUploader::parse(&file, "/u"))
     };
     assert_eq!(
         edit("request_parameters", json!({"k": "{{ stream_slice.id }}"})),
-        [(
-            CODE_UPLOADER,
-            "/u/requester/request_parameters/k".to_owned()
-        )]
+        [(CODE_UPLOADER, "/u/request/request_parameters/k".to_owned())]
     );
     assert_eq!(
         edit(
             "request_headers",
             json!({"X-Key": "{{ config['api_token'] }}"})
         ),
-        [(
-            CODE_UPLOADER,
-            "/u/requester/request_headers/X-Key".to_owned()
-        )]
+        [(CODE_UPLOADER, "/u/request/request_headers/X-Key".to_owned())]
     );
     assert_eq!(
         edit("request_headers", json!({"Authorization": "Bearer x"})),
         [(
             CODE_UPLOADER,
-            "/u/requester/request_headers/Authorization".to_owned()
+            "/u/request/request_headers/Authorization".to_owned()
         )]
     );
     assert_eq!(
         edit("request_headers", json!({"Bad Name": "x"})),
         [(
             CODE_UPLOADER,
-            "/u/requester/request_headers/Bad Name".to_owned()
+            "/u/request/request_headers/Bad Name".to_owned()
         )]
     );
 }
@@ -217,7 +211,7 @@ fn a_request_value_reads_only_record_and_config_and_no_secret() {
 #[test]
 fn a_url_template_and_a_download_target_extractor_are_not_both_given() {
     let mut both = templated();
-    both["download_target_extractor"] = json!({"type": "DpathExtractor", "field_path": ["url"]});
+    both["download_target_extractor"] = json!({"type": "PathExtractor", "field_path": ["url"]});
     assert_eq!(
         codes(FileUploader::parse(&both, "/u")),
         [(CODE_UPLOADER, "/u/download_target_extractor".to_owned())]
@@ -228,29 +222,29 @@ fn a_url_template_and_a_download_target_extractor_are_not_both_given() {
 fn an_authenticator_is_a_static_credential_or_it_is_refused_by_name() {
     let with = |auth: Value| {
         let mut file = templated();
-        file["requester"]["authenticator"] = auth;
+        file["request"]["authenticator"] = auth;
         FileUploader::parse(&file, "/u")
     };
-    let bearer = json!({"type": "BearerAuthenticator", "api_token": "{{ config['t'] }}"});
+    let bearer = json!({"type": "BearerAuth", "api_token": "{{ config['t'] }}"});
     assert_eq!(with(bearer.clone()).unwrap().authenticator, Some(bearer));
     let header_key =
-        json!({"type": "ApiKeyAuthenticator", "api_token": "{{ config['k'] }}", "header": "X-Key"});
+        json!({"type": "ApiKeyAuth", "api_token": "{{ config['k'] }}", "header": "X-Key"});
     assert!(with(header_key).unwrap().authenticated());
     // The native manifest writes the canonical option, and a header is the only place it may go.
-    let canonical = json!({"type": "ApiKeyAuthenticator", "api_token": "{{ config['k'] }}", "inject_into": {"type": "RequestOption", "inject_into": "header", "field_name": "X-Key"}});
+    let canonical = json!({"type": "ApiKeyAuth", "api_token": "{{ config['k'] }}", "inject_into": {"type": "RequestOption", "inject_into": "header", "field_name": "X-Key"}});
     assert_eq!(
         with(canonical.clone()).unwrap().authenticator,
         Some(canonical)
     );
     assert!(!with(json!({"type": "NoAuth"})).unwrap().authenticated());
     for refused in [
-        json!({"type": "OAuthAuthenticator", "client_id": "a"}),
-        json!({"type": "SessionTokenAuthenticator"}),
-        json!({"type": "ApiKeyAuthenticator", "api_token": "{{ config['k'] }}", "inject_into": {"type": "RequestOption", "inject_into": "request_parameter", "field_name": "k"}}),
+        json!({"type": "OAuth2Auth", "client_id": "a"}),
+        json!({"type": "SessionTokenAuth"}),
+        json!({"type": "ApiKeyAuth", "api_token": "{{ config['k'] }}", "inject_into": {"type": "RequestOption", "inject_into": "request_parameter", "field_name": "k"}}),
     ] {
         assert_eq!(
             codes(with(refused.clone())),
-            [(CODE_UPLOADER, "/u/requester/authenticator".to_owned())],
+            [(CODE_UPLOADER, "/u/request/authenticator".to_owned())],
             "{refused}"
         );
     }
@@ -264,22 +258,22 @@ fn an_uploader_is_refused_for_each_rule() {
         codes(FileUploader::parse(&value, "/u"))
     };
     assert_eq!(
-        edit(&|v| v["requester"]["http_method"] = json!("POST")),
-        [(CODE_UPLOADER, "/u/requester/http_method".to_owned())]
+        edit(&|v| v["request"]["http_method"] = json!("POST")),
+        [(CODE_UPLOADER, "/u/request/http_method".to_owned())]
     );
     assert_eq!(
         edit(&|v| {
             // A requester that builds its URL takes no download_target_extractor, so the extractor
             // goes too and the URL is the only thing refused.
-            v["requester"]["url_base"] = json!("https://fixed.example.com/");
+            v["request"]["url_base"] = json!("https://fixed.example.com/");
             v.as_object_mut()
                 .unwrap()
                 .remove("download_target_extractor");
         }),
-        [(CODE_UPLOADER, "/u/requester/url_base".to_owned())]
+        [(CODE_UPLOADER, "/u/request/url_base".to_owned())]
     );
     assert_eq!(
-        edit(&|v| v["file_extractor"] = json!({"type": "DpathExtractor", "field_path": ["file"]})),
+        edit(&|v| v["file_extractor"] = json!({"type": "PathExtractor", "field_path": ["file"]})),
         [(CODE_UPLOADER, "/u/file_extractor".to_owned())]
     );
     assert_eq!(
@@ -289,12 +283,12 @@ fn an_uploader_is_refused_for_each_rule() {
         [(CODE_FILENAME, "/u/filename_extractor".to_owned())]
     );
     assert_eq!(
-        edit(&|v| v["download_target_extractor"]["type"] = json!("CustomRecordExtractor")),
+        edit(&|v| v["download_target_extractor"]["type"] = json!("CustomRecords")),
         [(CODE_UPLOADER, "/u/download_target_extractor".to_owned())]
     );
     assert_eq!(
-        edit(&|v| v["requester"]["request_body_json"] = json!({"a": 1})),
-        [(CODE_UPLOADER, "/u/requester".to_owned())]
+        edit(&|v| v["request"]["request_body_json"] = json!({"a": 1})),
+        [(CODE_UPLOADER, "/u/request".to_owned())]
     );
 }
 

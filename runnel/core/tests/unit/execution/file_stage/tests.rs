@@ -321,8 +321,8 @@ fn uploader(name_template: &str) -> FileUploader {
     FileUploader::parse(
         &json!({
             "type": "FileUploader",
-            "requester": {"type": "HttpRequester", "url_base": "{{ download_target }}", "http_method": "GET"},
-            "download_target_extractor": {"type": "DpathExtractor", "field_path": ["memoUris", "S", "memoUri"]},
+            "request": {"type": "Request", "url_base": "{{ download_target }}", "http_method": "GET"},
+            "download_target_extractor": {"type": "PathExtractor", "field_path": ["memoUris", "S", "memoUri"]},
             "filename_extractor": name_template
         }),
         "/streams/0/file_uploader",
@@ -1192,7 +1192,7 @@ fn landing_with(
     authenticator: Option<Value>,
     pipeline: Value,
 ) -> FileLanding {
-    let mut requester = json!({"type": "HttpRequester", "url_base": url, "http_method": "GET"});
+    let mut requester = json!({"type": "Request", "url_base": url, "http_method": "GET"});
     for (key, value) in extra.as_object().unwrap() {
         requester[key] = value.clone();
     }
@@ -1201,12 +1201,12 @@ fn landing_with(
     }
     let mut uploader = json!({
         "type": "FileUploader",
-        "requester": requester,
+        "request": requester,
         "filename_extractor": NAME_TEMPLATE
     });
     if url == "{{ download_target }}" {
         uploader["download_target_extractor"] =
-            json!({"type": "DpathExtractor", "field_path": ["url"]});
+            json!({"type": "PathExtractor", "field_path": ["url"]});
     }
     let uploader = FileUploader::parse(&uploader, "/streams/0/file_uploader").unwrap();
     let credential = uploader
@@ -1275,7 +1275,7 @@ fn query_parameters_from_the_record_are_encoded_into_the_url() {
 fn a_static_credential_goes_only_to_the_allowed_origin_and_never_into_a_row() {
     // The token is a secret of the pipeline; its value reaches the run through the run's config.
     let pipeline = json!({"secrets": {"token": "projects/p/secrets/t/versions/1"}});
-    let bearer = json!({"type": "BearerAuthenticator", "api_token": "{{ config['token'] }}"});
+    let bearer = json!({"type": "BearerAuth", "api_token": "{{ config['token'] }}"});
     let host = Host::new(false);
     let memory = Memory::default();
     let run = Run::with_landing(landing_with(
@@ -1316,9 +1316,9 @@ fn listed_landing(edits: Value) -> FileLanding {
     let uploader = FileUploader::parse(
         &json!({
             "type": "FileUploader",
-            "requester": {"type": "HttpRequester", "url_base": "{{ download_target }}", "http_method": "GET"},
-            "list_extractor": {"type": "DpathExtractor", "field_path": ["files"]},
-            "download_target_extractor": {"type": "DpathExtractor", "field_path": ["url"]},
+            "request": {"type": "Request", "url_base": "{{ download_target }}", "http_method": "GET"},
+            "list_extractor": {"type": "PathExtractor", "field_path": ["files"]},
+            "download_target_extractor": {"type": "PathExtractor", "field_path": ["url"]},
             "filename_extractor": "{{ record.id }}.opus"
         }),
         "/streams/0/file_uploader",

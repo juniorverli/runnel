@@ -201,7 +201,7 @@ impl CancellationPort for Flag {
 
 fn plan_with(decoder: Value, path: Value, extra: impl FnOnce(&mut Value)) -> ExecutionPlan {
     let (mut source, pipeline) = documents();
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     retriever["decoder"] = decoder;
     retriever["record_selector"]["extractor"]["field_path"] = path;
     extra(&mut source);
@@ -254,12 +254,12 @@ fn data_feed_streamed_pages_continue_through_future_records_to_the_clock_bound()
     cursor.remove("is_client_side_incremental");
     cursor.insert("is_data_feed".into(), json!(true));
     cursor.insert("lookback_window".into(), json!("P2D"));
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     retriever["decoder"] = json!({"type":"JsonlDecoder"});
     retriever["record_selector"]["extractor"]["field_path"] = json!([]);
     retriever["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"OffsetIncrement","page_size":2,"inject_on_first_request":true},
+        "type":"Paginator",
+        "pagination_strategy":{"type":"OffsetPaging","page_size":2,"inject_on_first_request":true},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"offset"}
     });
     let mut plan = compile(&source, &pipeline).unwrap();
@@ -518,9 +518,9 @@ fn a_page_whose_templates_read_the_response_falls_back_to_the_budgeted_buffer() 
 /// A paginator that reads the response document through an index, which no fixed path can
 /// follow: the page is decoded whole.
 fn response_cursor_paginator(source: &mut Value) {
-    source["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response['pages'][0].get('next', '') }}"},
+    source["streams"][0]["reader"]["paginator"] = json!({
+        "type":"Paginator",
+        "pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response['pages'][0].get('next', '') }}"},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
     });
 }
@@ -608,7 +608,7 @@ fn oversized_buffered_response_is_rejected_without_increasing_the_shared_estimat
 #[test]
 fn an_expander_hands_children_on_one_at_a_time() {
     let plan = plan_with(json!({"type":"JsonlDecoder"}), json!([]), |source| {
-        source["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"] = json!({
+        source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"] = json!({
             "type":"RecordExpander","expand_records_from_field":["children"],
             "remain_original_record":true,"merge_parent":false
         });
@@ -643,14 +643,14 @@ fn an_expander_hands_children_on_one_at_a_time() {
 #[test]
 fn a_streamed_page_is_counted_in_items_before_the_expander() {
     let plan = plan_with(json!({"type":"JsonlDecoder"}), json!([]), |source| {
-        let retriever = &mut source["streams"][0]["retriever"];
+        let retriever = &mut source["streams"][0]["reader"];
         retriever["record_selector"]["extractor"]["record_expander"] = json!({
             "type":"RecordExpander","expand_records_from_field":["children"],
             "remain_original_record":false,"merge_parent":false
         });
         retriever["paginator"] = json!({
-            "type":"DefaultPaginator",
-            "pagination_strategy":{"type":"PageIncrement","page_size":2,"start_from_page":1,
+            "type":"Paginator",
+            "pagination_strategy":{"type":"PageNumberPaging","page_size":2,"start_from_page":1,
                 "inject_on_first_request":true},
             "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
         });
@@ -766,7 +766,7 @@ fn incremental_checkpoint_plan() -> ExecutionPlan {
 /// The windowed incremental stream; `decoder` is the manifest's own, or none for the default.
 fn incremental_checkpoint_plan_of(decoder: Option<Value>, path: Value) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     if let Some(decoder) = decoder {
         retriever["decoder"] = decoder;
     }
@@ -774,7 +774,7 @@ fn incremental_checkpoint_plan_of(decoder: Option<Value>, path: Value) -> Execut
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01","end_datetime":"2026-09-02",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
@@ -1171,12 +1171,12 @@ mod partition_memory;
 #[test]
 fn r6_6_ignored_later_streamed_page_fails_the_read() {
     let plan = plan_with(json!({"type": "JsonlDecoder"}), json!([]), |source| {
-        let retriever = &mut source["streams"][0]["retriever"];
-        retriever["paginator"] = paginator("PageIncrement");
-        retriever["requester"]["error_handler"] = json!({
-            "type": "DefaultErrorHandler",
+        let retriever = &mut source["streams"][0]["reader"];
+        retriever["paginator"] = paginator("PageNumberPaging");
+        retriever["request"]["error_handler"] = json!({
+            "type": "ErrorRules",
             "response_filters": [
-                {"type": "HttpResponseFilter", "http_codes": [404], "action": "IGNORE"}
+                {"type": "ResponseRule", "http_codes": [404], "action": "IGNORE"}
             ]
         });
     });

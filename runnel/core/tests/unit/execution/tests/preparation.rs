@@ -19,13 +19,13 @@ fn plan(incremental: bool, delegating: bool) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
     let mut full = stream("items");
     full["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
     source["streams"][0] = if delegating {
         let mut delta = full.clone();
-        delta["retriever"]["requester"]["path"] = json!("delta");
+        delta["reader"]["request"]["path"] = json!("delta");
         json!({"type":"StateDelegatingStream", "name":"items", "full_refresh_stream":full,
             "incremental_stream":delta, "api_retention_period":"P7D"})
     } else {

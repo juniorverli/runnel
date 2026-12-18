@@ -55,7 +55,7 @@ fn explicit_source_identity_is_stable_scoped_and_never_echoed_on_error() {
 #[test]
 fn stream_resolved_definition_and_config_keys_isolate_unrelated_entries() {
     let source = json!({
-        "type": "DeclarativeSource",
+        "type": "ManifestSource",
         "version": "1.0.0",
         "spec": {"connection_specification": {"properties": {"unused": {"type": "string"}}}},
         "definitions": {
@@ -64,7 +64,7 @@ fn stream_resolved_definition_and_config_keys_isolate_unrelated_entries() {
                 "authenticator": {"$ref": "#/definitions/auth"}
             },
             "auth": {
-                "type": "ApiKeyAuthenticator",
+                "type": "ApiKeyAuth",
                 "api_token": "Bearer {{ config['api_key'] }}"
             },
             "other_def": {"note": "{{ config['other_secret'] }}"}
@@ -73,18 +73,18 @@ fn stream_resolved_definition_and_config_keys_isolate_unrelated_entries() {
             {
                 "name": "a",
                 "description": "{{ config['ignored_doc'] }}",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": {"$ref": "#/definitions/base", "path": "/a"}
+                "reader": {
+                    "type": "PageReader",
+                    "request": {"$ref": "#/definitions/base", "path": "/a"}
                 },
                 "schema_loader": {
-                    "type": "InlineSchemaLoader",
+                    "type": "InlineSchema",
                     "schema": {"description": "{{ config['ignored_schema'] }}"}
                 }
             },
             {
                 "name": "b",
-                "retriever": {"requester": {"$ref": "#/definitions/other_def"}}
+                "reader": {"request": {"$ref": "#/definitions/other_def"}}
             }
         ]
     });
@@ -105,21 +105,21 @@ fn stream_resolved_definition_and_config_keys_isolate_unrelated_entries() {
 #[test]
 fn execution_tuning_is_excluded_only_where_it_is_used_as_tuning() {
     let definition = serde_json::json!({
-        "type": "DeclarativeSource",
+        "type": "ManifestSource",
         "api_budget": {"policies": [{"limit": "{{ config['requests_per_minute'] }}"}]},
         "streams": [{
             "incremental_sync": {
-                "type": "DatetimeBasedCursor",
+                "type": "DatetimeCursor",
                 "start_datetime": {"datetime": "{{ config['start_date'] }}"},
                 "end_datetime": {"datetime": "{{ config['end_date'] }}"},
                 "lookback_window": "{{ config['lookback'] }}",
                 "step": "{{ config['window'] }}"
             },
-            "retriever": {
+            "reader": {
                 "paginator": {"pagination_strategy": {
-                    "type": "PageIncrement", "page_size": "{{ config['page_size'] }}"
+                    "type": "PageNumberPaging", "page_size": "{{ config['page_size'] }}"
                 }},
-                "requester": {"request_headers": {"X-Scope": "{{ config['page_size'] }}"}}
+                "request": {"request_headers": {"X-Scope": "{{ config['page_size'] }}"}}
             }
         }]
     });

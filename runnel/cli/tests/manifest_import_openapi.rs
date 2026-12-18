@@ -176,7 +176,7 @@ fn openapi_json_with_bearer_auth_and_wrapper_array_validates_and_is_deterministi
     assert!(manifest_text.contains("api_version: runnel/v1"));
     assert!(manifest_text.contains("kind: manifest"));
     assert!(manifest_text.contains("type: bearer"));
-    assert!(!manifest_text.contains("DeclarativeSource"));
+    assert!(!manifest_text.contains("ManifestSource"));
 
     let validate = runnel()
         .args([
@@ -250,7 +250,7 @@ paths:
     assert!(manifest.contains("api_version: runnel/v1"));
     assert!(manifest.contains("kind: manifest"));
     assert!(manifest.contains("type: api_key"));
-    assert!(!manifest.contains("DeclarativeSource"));
+    assert!(!manifest.contains("ManifestSource"));
     assert!(manifest.contains("X-Api-Key"));
 
     let validate = runnel()

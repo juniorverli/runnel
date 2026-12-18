@@ -100,7 +100,7 @@ fn an_http_url_is_refused_without_the_list_and_accepted_with_it() {
         [(
             NOT_LISTED,
             "source",
-            "/streams/0/retriever/requester/url_base".to_owned()
+            "/streams/0/reader/request/url_base".to_owned()
         )],
         "{refused}"
     );

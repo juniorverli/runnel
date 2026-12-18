@@ -8,7 +8,7 @@ use crate::commit::WriteMode;
 fn plan_with(mode: WriteMode, mutate: impl FnOnce(&mut Value, &mut Value)) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor",
+        "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01",
@@ -20,13 +20,13 @@ fn plan_with(mode: WriteMode, mutate: impl FnOnce(&mut Value, &mut Value)) -> Ex
     });
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    source["streams"][0]["retriever"]["paginator"] = paginator("PageIncrement");
-    source["streams"][0]["retriever"]["request_window_splitting"] =
+    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["request_window_splitting"] =
         json!({"type":"RequestWindowSplitting"});
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
+    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        "type":"ErrorRules",
         "max_retries":0,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
+        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
     mutate(&mut source, &mut pipeline);
     let schema = json!({
@@ -165,11 +165,11 @@ fn parent_split_plan(mode: WriteMode) -> ExecutionPlan {
     plan_with(mode, |source, pipeline| {
         let mut parent = source["streams"][0].clone();
         parent["name"] = json!("parents");
-        parent["retriever"]["requester"]["path"] = json!("parents");
+        parent["reader"]["request"]["path"] = json!("parents");
         let mut child = stream("child");
-        child["retriever"]["requester"]["path"] = json!("child/{{ stream_partition['item_id'] }}");
-        child["retriever"]["partition_router"] = json!({
-            "type":"SubstreamPartitionRouter",
+        child["reader"]["request"]["path"] = json!("child/{{ stream_partition['item_id'] }}");
+        child["reader"]["partition_router"] = json!({
+            "type":"ParentPartitions",
             "parent_stream_configs":[{
                 "type":"ParentStreamConfig",
                 "stream":parent,
@@ -245,13 +245,13 @@ fn a_checkpointed_childs_parent_window_split_after_a_delivered_page_gives_each_p
     let mut plan = plan_with(WriteMode::Append, |source, pipeline| {
         let mut parent = source["streams"][0].clone();
         parent["name"] = json!("parents");
-        parent["retriever"]["requester"]["path"] = json!("parents");
+        parent["reader"]["request"]["path"] = json!("parents");
         let mut child = stream("child");
-        child["retriever"]["requester"]["path"] = json!("child/{{ stream_partition['item_id'] }}");
+        child["reader"]["request"]["path"] = json!("child/{{ stream_partition['item_id'] }}");
         child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
         child["incremental_sync"] = parent["incremental_sync"].clone();
-        child["retriever"]["partition_router"] = json!({
-            "type":"SubstreamPartitionRouter",
+        child["reader"]["partition_router"] = json!({
+            "type":"ParentPartitions",
             "parent_stream_configs":[{
                 "type":"ParentStreamConfig",
                 "stream":parent,

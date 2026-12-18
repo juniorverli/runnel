@@ -6,7 +6,7 @@ use super::*;
 
 fn http_documents(url_base: &str, hosts: Option<Value>) -> (Value, Value) {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["url_base"] = json!(url_base);
+    source["streams"][0]["reader"]["request"]["url_base"] = json!(url_base);
     if let Some(hosts) = hosts {
         pipeline["network"]["insecure_http_hosts"] = hosts;
     }
@@ -65,8 +65,8 @@ fn the_credentials_of_the_authenticator_travel_to_a_listed_host_and_no_error_sho
     let authenticated = |hosts: Option<Value>| {
         let (mut source, mut pipeline) =
             http_documents("http://assets.example.internal/api/v1/", hosts);
-        source["streams"][0]["retriever"]["requester"]["authenticator"] =
-            json!({"type":"BearerAuthenticator","api_token":"{{ config['api_key'] }}"});
+        source["streams"][0]["reader"]["request"]["authenticator"] =
+            json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}"});
         pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
         (source, pipeline)
     };
@@ -184,16 +184,16 @@ fn an_oauth_token_request_over_http_is_sent_only_to_a_listed_host() {
     let documents = |hosts: Option<Value>| {
         let (mut source, mut pipeline) = async_documents();
         let oauth = json!({
-            "type":"OAuthAuthenticator",
+            "type":"OAuth2Auth",
             "client_id":"{{ config['client_id'] }}",
             "client_secret":"{{ config['client_secret'] }}",
             "refresh_token":"{{ config['refresh_token'] }}",
             "grant_type":"refresh_token",
             "token_refresh_endpoint":"http://auth.internal/token"
         });
-        let retriever = &mut source["streams"][0]["retriever"];
-        retriever["creation_requester"]["authenticator"] = oauth.clone();
-        retriever["polling_requester"]["authenticator"] = oauth;
+        let retriever = &mut source["streams"][0]["reader"];
+        retriever["creation_request"]["authenticator"] = oauth.clone();
+        retriever["polling_request"]["authenticator"] = oauth;
         pipeline["secrets"] = json!({
             "client_id":"projects/test/secrets/key/versions/7",
             "client_secret":"projects/test/secrets/key/versions/7",
@@ -347,9 +347,9 @@ fn an_http_next_page_from_a_body_or_a_link_header_is_refused_on_an_https_base() 
 #[test]
 fn a_session_login_over_http_to_an_unlisted_host_is_refused_before_it_is_sent() {
     let (mut source, mut pipeline) = http_documents("https://example.invalid/", None);
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"SessionTokenAuthenticator",
-        "login_requester":{"type":"HttpRequester","url":"http://auth.internal/login",
+    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+        "type":"SessionTokenAuth",
+        "login_request":{"type":"Request","url":"http://auth.internal/login",
             "http_method":"POST","request_body_json":{"user":"{{ config['username'] }}"}},
         "session_token_path":["token"],"expiration_duration":"PT2M",
         "request_authentication":{"type":"Bearer"}

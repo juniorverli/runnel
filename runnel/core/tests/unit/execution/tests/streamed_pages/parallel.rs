@@ -91,7 +91,7 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
         source["streams"] = json!(names.map(stream));
         source["check"]["stream_names"] = json!(["items0"]);
         for (index, name) in names.iter().enumerate() {
-            let retriever = &mut source["streams"][index]["retriever"];
+            let retriever = &mut source["streams"][index]["reader"];
             retriever["decoder"] = json!({"type":"JsonlDecoder"});
             retriever["record_selector"]["extractor"]["field_path"] = json!([]);
             let _ = name;
@@ -216,7 +216,7 @@ fn two_stream_overwrite_jsonl_plan() -> ExecutionPlan {
         .push(stream("other"));
     source["check"]["stream_names"] = json!(["items", "other"]);
     for index in 0..2 {
-        let retriever = &mut source["streams"][index]["retriever"];
+        let retriever = &mut source["streams"][index]["reader"];
         retriever["decoder"] = json!({"type":"JsonlDecoder"});
         retriever["record_selector"]["extractor"]["field_path"] = json!([]);
     }
@@ -449,9 +449,9 @@ fn jsonl_from(first: u64, count: u64) -> Parts {
 }
 
 pub(super) fn offset_paginator(source: &mut Value) {
-    source["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"OffsetIncrement","page_size":100,"inject_on_first_request":true},
+    source["streams"][0]["reader"]["paginator"] = json!({
+        "type":"Paginator",
+        "pagination_strategy":{"type":"OffsetPaging","page_size":100,"inject_on_first_request":true},
         "page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"limit"},
         "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"offset"}
     });
@@ -483,12 +483,12 @@ fn a_count_paginator_follows_streamed_pages_until_a_short_one() {
 fn a_refused_streamed_page_is_asked_for_again_smaller_at_the_same_offset() {
     let plan = plan_with(json!({"type":"JsonlDecoder"}), json!([]), |source| {
         offset_paginator(source);
-        let retriever = &mut source["streams"][0]["retriever"];
+        let retriever = &mut source["streams"][0]["reader"];
         retriever["page_size_reduction"] =
             json!({"type":"PageSizeReduction","backoff_seconds":0,"minimum_page_size":25});
-        retriever["requester"]["error_handler"] = json!({
-            "type":"DefaultErrorHandler",
-            "response_filters":[{"type":"HttpResponseFilter","http_codes":[413],"action":"REDUCE_PAGE_SIZE"}]
+        retriever["request"]["error_handler"] = json!({
+            "type":"ErrorRules",
+            "response_filters":[{"type":"ResponseRule","http_codes":[413],"action":"REDUCE_PAGE_SIZE"}]
         });
     });
     let mut http = Lazy::new(vec![

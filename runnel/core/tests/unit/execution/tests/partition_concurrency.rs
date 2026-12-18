@@ -62,15 +62,15 @@ fn fan_out(
     limits: &Limits,
 ) -> (Result<ExecutionOutcome>, Sink, FanOut) {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["path"] = json!("items");
+    source["streams"][0]["reader"]["request"]["path"] = json!("items");
     source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    source["streams"][0]["retriever"]["partition_router"] =
+    source["streams"][0]["reader"]["partition_router"] =
         list_router("item", json!(["a", "b", "c", "d", "e", "f"]));
-    source["streams"][0]["retriever"]["partition_concurrency"] = json!(pool);
+    source["streams"][0]["reader"]["partition_concurrency"] = json!(pool);
     if incremental {
         source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+            "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
             "cursor_granularity":"P1D","start_datetime":"2026-08-01",
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         });
@@ -154,18 +154,18 @@ fn partitions_past_the_ceiling_are_refused_before_the_first_is_read_and_say_so()
 #[test]
 fn concurrency_needs_a_partition_router_and_a_level_the_run_can_give() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["partition_concurrency"] = json!(2);
+    source["streams"][0]["reader"]["partition_concurrency"] = json!(2);
     assert!(compile(&source, &pipeline).is_err(), "no partitions");
-    source["streams"][0]["retriever"]["partition_router"] = list_router("item", json!(["a", "b"]));
+    source["streams"][0]["reader"]["partition_router"] = list_router("item", json!(["a", "b"]));
     assert_eq!(
         compile(&source, &pipeline).unwrap().streams[0].partition_concurrency,
         2
     );
     for level in [json!(0), json!(33), json!("2"), json!(1.5)] {
-        source["streams"][0]["retriever"]["partition_concurrency"] = level;
+        source["streams"][0]["reader"]["partition_concurrency"] = level;
         assert!(compile(&source, &pipeline).is_err());
     }
-    source["streams"][0]["retriever"]
+    source["streams"][0]["reader"]
         .as_object_mut()
         .unwrap()
         .remove("partition_concurrency");

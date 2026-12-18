@@ -1087,7 +1087,7 @@ fn print_dry_run(name: &str, report: &Value, rss_kib: u64) {
     );
 }
 
-/// The unchanged dense ordinary-JSON manifest (`JsonDecoder`, `DpathExtractor`) through the
+/// The unchanged dense ordinary-JSON manifest (`JsonDecoder`, `PathExtractor`) through the
 /// shipped binary: one selected record beside a 4 MiB array nothing selects.
 #[test]
 #[ignore = "cgroup gate workload: dev/scripts/memory-cgroup-gate.sh"]

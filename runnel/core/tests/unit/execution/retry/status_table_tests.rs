@@ -119,25 +119,25 @@ impl Run {
 
 /// The error handler most cases use: two retries, one second apart.
 pub(super) fn fast() -> Value {
-    json!({"type":"DefaultErrorHandler","max_retries":2,
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]})
+    json!({"type":"ErrorRules","max_retries":2,
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]})
 }
 
 pub(super) fn manifest(handler: Option<Value>, authenticated: bool) -> (Value, Value) {
-    let mut requester = json!({"type":"HttpRequester",
+    let mut requester = json!({"type":"Request",
         "url_base":"https://api.example.invalid/v1/","path":"items"});
     if let Some(handler) = handler {
         requester["error_handler"] = handler;
     }
     if authenticated {
         requester["authenticator"] =
-            json!({"type":"BearerAuthenticator","api_token":"{{ config['api_key'] }}"});
+            json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}"});
     }
-    let source = json!({"type":"DeclarativeSource","version":"0.1.0",
-        "check":{"type":"CheckStream","stream_names":["items"]},
-        "streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever",
-            "requester":requester,
-            "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}}}]});
+    let source = json!({"type":"ManifestSource","version":"0.1.0",
+        "check":{"type":"StreamCheck","stream_names":["items"]},
+        "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader",
+            "request":requester,
+            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}}}]});
     let pipeline = json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}],
         "config":{},"secrets":{"api_key":"projects/test/secrets/key/versions/1"}});
     (source, pipeline)
@@ -370,8 +370,8 @@ fn h43_nonstandard_status_codes_follow_the_unmapped_rules() {
 const ENVELOPE: &str = r#"{"error":{"code":"RATE_LIMIT","message":"slow down"},"items":[]}"#;
 
 fn filtered(filter: Value) -> Value {
-    json!({"type":"DefaultErrorHandler","max_retries":2,"response_filters":[filter],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]})
+    json!({"type":"ErrorRules","max_retries":2,"response_filters":[filter],
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]})
 }
 
 #[test]
@@ -382,7 +382,7 @@ fn h04_a_200_error_envelope_is_a_normal_page_unless_a_filter_says_otherwise() {
 
 #[test]
 fn h04_a_predicate_filter_turns_a_200_error_envelope_into_a_failure() {
-    let handler = filtered(json!({"type":"HttpResponseFilter",
+    let handler = filtered(json!({"type":"ResponseRule",
         "predicate":"{{ 'error' in response }}","action":"FAIL","failure_type":"config_error"}));
     let run = drive(
         Some(handler.clone()),
@@ -405,7 +405,7 @@ fn h04_a_predicate_filter_turns_a_200_error_envelope_into_a_failure() {
 
 #[test]
 fn h04_a_predicate_filter_can_retry_a_200_error_envelope_and_recover() {
-    let handler = filtered(json!({"type":"HttpResponseFilter",
+    let handler = filtered(json!({"type":"ResponseRule",
         "predicate":"{{ response.error.code == 'RATE_LIMIT' }}","action":"RETRY"}));
     let run = drive(
         Some(handler.clone()),
@@ -428,7 +428,7 @@ fn h04_a_predicate_filter_can_retry_a_200_error_envelope_and_recover() {
 
 #[test]
 fn h04_error_message_contains_matches_the_body_of_a_200() {
-    let handler = filtered(json!({"type":"HttpResponseFilter",
+    let handler = filtered(json!({"type":"ResponseRule",
         "error_message_contains":"slow down","action":"RATE_LIMITED"}));
     let run = drive(
         Some(handler.clone()),
@@ -603,10 +603,10 @@ fn h45_h46_h47_h49_a_request_with_no_answer_retries_and_reports_no_status() {
 
 #[test]
 fn h19_a_403_naming_a_secondary_rate_limit_waits_for_retry_after_and_any_other_403_fails() {
-    let handler = json!({"type":"DefaultErrorHandler","max_retries":2,
-        "response_filters":[{"type":"HttpResponseFilter",
+    let handler = json!({"type":"ErrorRules","max_retries":2,
+        "response_filters":[{"type":"ResponseRule",
             "error_message_contains":"secondary rate limit","action":"RATE_LIMITED"}],
-        "backoff_strategies":[{"type":"WaitTimeFromHeader","header":"Retry-After"}]});
+        "backoff_strategies":[{"type":"WaitFromHeader","header":"Retry-After"}]});
     let limited = || {
         reply(
             403,
@@ -644,7 +644,7 @@ fn h19_a_403_naming_a_secondary_rate_limit_waits_for_retry_after_and_any_other_4
 #[test]
 fn h57_a_post_request_is_retried_like_a_get_and_sends_its_body_again() {
     let (mut source, pipeline) = manifest(Some(fast()), false);
-    let requester = &mut source["streams"][0]["retriever"]["requester"];
+    let requester = &mut source["streams"][0]["reader"]["request"];
     requester["http_method"] = json!("POST");
     requester["request_body_json"] = json!({"q": 1});
     let run = drive_with(
@@ -670,10 +670,10 @@ fn h66_error_message_contains_matches_the_raw_body_not_a_parsed_message() {
     // A parsed message from known JSON keys would match narrower. Runnel matches the text anywhere in
     // the body: in another field, in a body that is not JSON, in text a server echoes back. This
     // is documented in `docs/compatibility/http-error-conformance.md` and is wider than a parsed message.
-    let handler = json!({"type":"DefaultErrorHandler","max_retries":2,
-        "response_filters":[{"type":"HttpResponseFilter","error_message_contains":"rate limit",
+    let handler = json!({"type":"ErrorRules","max_retries":2,
+        "response_filters":[{"type":"ResponseRule","error_message_contains":"rate limit",
             "action":"RATE_LIMITED"}],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]});
+        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]});
     for (body, matched) in [
         (r#"{"message":"rate limit reached"}"#, true),
         // Not in a message field: a parsed message would not match this.

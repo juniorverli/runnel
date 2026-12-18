@@ -1879,7 +1879,7 @@ impl PageCase {
     }
 
     /// Whether the executor reads the page incrementally in this configuration: the transport
-    /// streams and nothing reads the response. Ordinary JSON with a static `DpathExtractor`
+    /// streams and nothing reads the response. Ordinary JSON with a static `PathExtractor`
     /// streams too, with the audit's manifests unchanged.
     fn streams(self) -> bool {
         !self.reads_response()

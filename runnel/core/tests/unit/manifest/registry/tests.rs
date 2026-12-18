@@ -24,24 +24,24 @@ fn triage_reddit_ads_json_schema_property_fragments_in_definitions() {
 }
 
 /// apify-dataset writes `request_options_provider: {request_headers: {User-Agent: Example}}` on
-/// its `HttpRequester`. The requester has no such field in the manifest (the Python
+/// its `Request`. The requester has no such field in the manifest (the Python
 /// dataclass has one that the factory never fills), so it sends no such header. A plain
 /// literal is dropped; a template in it is still audited.
 #[test]
 fn a_request_options_provider_written_on_a_requester_is_inert_as_a_plain_literal() {
     let (config, secrets) = (Map::new(), BTreeSet::new());
     let requester = |provider: serde_json::Value| {
-        json!({"type":"HttpRequester","url_base":"https://api.example.invalid/",
+        json!({"type":"Request","url_base":"https://api.example.invalid/",
             "http_method":"GET","request_options_provider": provider})
     };
     let plain = requester(json!({"request_headers": {"User-Agent": "Example"}}));
-    assert!(crate::manifest::audit(&plain, "/definitions/requester", &config, &secrets).is_ok());
+    assert!(crate::manifest::audit(&plain, "/definitions/request", &config, &secrets).is_ok());
     for refused in [
         requester(json!({"request_headers": {"X-Tenant": "{{ config['tenant'] }}"}})),
         requester(json!("{{ config['x'] }}")),
     ] {
         assert!(
-            crate::manifest::audit(&refused, "/definitions/requester", &config, &secrets).is_err(),
+            crate::manifest::audit(&refused, "/definitions/request", &config, &secrets).is_err(),
             "{refused}"
         );
     }
@@ -73,16 +73,16 @@ fn an_api_budget_matcher_is_text_to_the_audit() {
 
 #[test]
 fn a_paginator_strategy_pasted_into_another_component_is_inert_only_when_it_is_one() {
-    let strategy = json!({"type":"CursorPagination","cursor_value":"{{ response.next }}"});
+    let strategy = json!({"type":"CursorPaging","cursor_value":"{{ response.next }}"});
     assert!(inert_stray_field("pagination_strategy", &strategy));
     assert!(inert_stray_field(
         "pagination_strategy",
-        &json!({"type":"PageIncrement","page_size":10})
+        &json!({"type":"PageNumberPaging","page_size":10})
     ));
     for refused in [
-        json!({"type":"CustomPaginationStrategy","class_name":"x.Y"}),
+        json!({"type":"CustomPaging","class_name":"x.Y"}),
         json!({"cursor_value":"{{ response.next }}"}),
-        json!("CursorPagination"),
+        json!("CursorPaging"),
         json!(null),
     ] {
         assert!(

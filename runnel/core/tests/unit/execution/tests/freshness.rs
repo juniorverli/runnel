@@ -25,7 +25,7 @@ fn fixture(
 ) {
     let (mut source, mut pipeline) = documents();
     source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
+        "type":"DatetimeCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
     pipeline["streams"][0]["sync_mode"] = json!(mode);
