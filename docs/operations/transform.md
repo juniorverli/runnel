@@ -288,7 +288,7 @@ stage outputs yet (`RNL-DESTINATION-OPERATION-UNSUPPORTED`).
 The result and the exit codes are `runnel run`'s. The JSON result has the same keys (`run_id`, `status`, `reused`,
 `manifest`, `outputs`, `error_code`, and the optional ones). The run is the *input run*, which commits no object of
 its own, so `outputs` is empty; each output table is committed by its own run of the pipeline
-`<pipeline>--<table>`, reported on standard error as `transform output <table>: committed by run <id>`. A failed
+`<stage>--<table>`, reported on standard error as `transform output <table>: committed by run <id>`. A failed
 run also prints where it stopped, in text and JSON modes, as `Failure: <component> step=<step> code=<code>`: the
 component is the source type (`view`, `files`) or the `derived` stage, the step a closed label (for
 example `origin_schema`, `object_read`, `query`, `output_run`) and the code the error's (`RNL-EXECUTION-SINK`), never
@@ -543,7 +543,7 @@ deduplication keeps the newest row per key and does not retract rows.
 ## Post-commit publications and build features
 
 When built with `--features "events,iceberg"`, `runnel-transform run` publishes Iceberg table snapshots (for a transform with one
-output) and domain events (an `events` block on the destination) after each output run commits:
+output) and domain events (`events` in the stage's `output`) after each output run commits:
 
 - **Iceberg tables (`iceberg` feature):** Catalogs and credentials are checked before the input run starts. Each output
   writes Parquet with the table's pre-run Iceberg field IDs and commits its snapshot after the GCS commit succeeds. If
@@ -577,7 +577,7 @@ another type). Changing an output's `order_by` changes its definition, and so it
 read as a relation named by the stream (or by `as`). The core checks the stage offline, with transform diagnostic codes listed
 in the diagnostic reference. `runnel-transform run` runs the SQL through the
 [Runnel Transform library](../../transform/engine/README.md), which reads no file and opens no connection, and checks every
-output against its destination table schema: names, types and nullability. Outputs may carry the known `_runnel_file_*` reference columns for downstream audio processing and the `_runnel_enrich_*` row columns of an enriched view; other `_runnel_*` output columns remain reserved for the writer.
+output against the `schema` of its table: names, types and nullability. Outputs may carry the known `_runnel_file_*` reference columns for downstream audio processing and the `_runnel_enrich_*` row columns of an enriched view; other `_runnel_*` output columns remain reserved for the writer.
 Either every output passes or none does, so a failure leaves nothing for a commit.
 
 What `runnel-transform run` accepts:
@@ -643,10 +643,10 @@ registered code and a pointer that names the output (and column):
   already succeeded.
 
 Then each output table is written, in table order, by a nested run of its
-own. The nested run is a normal run of a synthetic pipeline `<pipeline>--<table>` (checked against the
+own. The nested run is a normal run of a synthetic pipeline `<stage>--<table>` (checked against the
 pipeline ID pattern, `RNL-TRANSFORM-OUTPUT-PIPELINE-INVALID`): one stream named for the table, from a
 source family that reads the table's rows from the run's spool a page at a time, written with `append_deduped` on the output's `primary_key`, to the pipeline's own
-destination and control store, with the table's `output.stream_schemas` entry as its schema. The input run commits
+destination and control store, with the output's `schema` as its schema. The input run commits
 last, with no object of its own, and its commit advances the source cursor (the origin cursor of a `runnel-view`
 source, the consumed objects of a `files` source).
 
@@ -675,7 +675,7 @@ nanoseconds without a zone, so write `arrow_cast(x, 'Timestamp(Microsecond, Some
   ([Orchestrators](orchestrators.md#keys-and-retries)). A succeeded output is not run again under its key: the
   run finds it and moves on, so it is not committed twice while the window and definition are unchanged. A run
   whose instance was killed keeps its key, as for any run.
-- The output pipeline ID `<pipeline>--<table>` belongs to the transform. Before anything commits, the input run
+- The output pipeline ID `<stage>--<table>` belongs to the transform. Before anything commits, the input run
   marks each ID in the control store (`derived-outputs/<id>.json`, which names the input pipeline). An ID whose
   pointer exists with no mark, because a plain pipeline already has that name, or that another transform marked,
   is refused with `RNL-TRANSFORM-OUTPUT-PIPELINE-IN-USE`. Outputs written before the mark existed are refused the

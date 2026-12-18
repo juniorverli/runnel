@@ -88,7 +88,7 @@
           }
         },
         "output": {
-          "description": "The stage's pipeline-owned destination fields for its outputs. Its outputs are always written append_deduped, so write_mode is not accepted. schema_drift is the policy of the stage's tables. The Pipeline's own output block applies to the raw streams only.",
+          "description": "The stage's pipeline-owned destination fields for its outputs. Its outputs are always written append_deduped, so write_mode is not accepted. schema_drift is the policy of the stage's tables. The Pipeline's own output applies to the raw streams only.",
           "type": "object",
           "additionalProperties": false,
           "properties": {
