@@ -1276,8 +1276,8 @@ fn the_wait_ends_when_the_request_is_satisfied_at_its_deadline_or_when_cancelled
 }
 
 use crate::commit::{
-    SettledSuperseded, SupersededRecord, commit_repair_replacement, repair_superseded_path,
-    settle_superseded, write_superseded,
+    OrphanParts, SettledSuperseded, SupersededRecord, commit_repair_replacement,
+    repair_superseded_path, settle_superseded, write_superseded,
 };
 
 /// The window of day `n` as a replacement: the view becomes `kept` followed by the window's parts.
@@ -1548,4 +1548,61 @@ fn abandon_deletes_the_objects_a_crashed_window_superseded() {
     assert!(record.objects.is_empty());
     // The committed view keeps what the replacement put in it.
     assert_eq!(pointer(&store).streams[KEY].objects.len(), 2);
+}
+
+/// An unfinished window's part, staged under the repair's run and in no view.
+fn orphan_part(store: &mut MemoryStore, run: &str, n: u32) -> String {
+    let path = format!("staging/conn/{run}/attempt/stream-00000/part-{n:05}.avro");
+    store.objects.insert(
+        path.clone(),
+        VersionedObject {
+            bytes: vec![1],
+            generation: 40 + u64::from(n),
+        },
+    );
+    path
+}
+
+#[test]
+fn abandon_deletes_the_parts_of_windows_that_never_committed_and_no_other() {
+    let (mut store, run, fence, _, live, first) = repaired_once();
+    let orphan = orphan_part(&mut store, &run, 9);
+    // The staged part of another repair's run and a live attempt's: not this repair's.
+    let other = orphan_part(&mut store, "repair-r2-1", 3);
+    let live_orphan = orphan_part(&mut store, "live", 4);
+    end_run(&mut store, &run, fence);
+    let abandoned = abandon_repair_cleaning(&mut store, "conn", "r1", TIMEOUT).unwrap();
+    assert_eq!(
+        abandoned.orphans,
+        OrphanParts {
+            deleted: 1,
+            failed: 0
+        }
+    );
+    assert_eq!(abandoned.superseded, SettledSuperseded::default());
+    assert_eq!(store.deleted, [orphan.clone()]);
+    assert!(!store.objects.contains_key(&orphan));
+    // The committed parts, and the parts of other runs, stay.
+    for kept in [&live.path, &first.path, &other, &live_orphan] {
+        assert!(store.objects.contains_key(kept), "{kept}");
+    }
+    assert!(pointer(&store).repairs.unwrap().entries.is_empty());
+}
+
+#[test]
+fn a_cleanup_that_cannot_list_does_not_stop_the_abandon() {
+    let (mut store, run, fence, _, _, _) = repaired_once();
+    let orphan = orphan_part(&mut store, &run, 9);
+    end_run(&mut store, &run, fence);
+    store.fail_listing = true;
+    let abandoned = abandon_repair_cleaning(&mut store, "conn", "r1", TIMEOUT).unwrap();
+    assert_eq!(
+        abandoned.orphans,
+        OrphanParts {
+            deleted: 0,
+            failed: 1
+        }
+    );
+    assert!(store.objects.contains_key(&orphan), "nothing was deleted");
+    assert!(pointer(&store).repairs.unwrap().entries.is_empty());
 }

@@ -560,6 +560,7 @@ fn repair_pointer_with_an_open_repair_is_pinned() {
             rows_skipped_unchanged: 0,
             rows_outside_range: 12,
             existing_rows_without_key: 0,
+            rows_removed: 0,
         },
         runs: 2,
         created_at: at("2026-11-27T06:02:10Z"),

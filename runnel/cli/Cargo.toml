@@ -26,6 +26,9 @@ aws-secrets = ["runnel-runtime/aws-secrets"]
 cloud-control = ["dep:runnel-gcs", "dep:runnel-gcs-client", "runnel-destinations/cloud-control"]
 # The cloud secret and control backend: both of the above.
 gcp = ["cloud-control", "secrets"]
+# Test builds only: the crash points of `runnel-core` (`runnel-core/crash-points`) that the emulator
+# proofs of `runnel repair` use. Never part of a shipped build.
+crash-points = ["runnel-core/crash-points"]
 # Cloud-free when used with --no-default-features.
 local = ["http", "duckdb", "localfs"]
 # Declarative HTTP API sources.

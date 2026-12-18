@@ -13,8 +13,9 @@
 //! 6. Deduplication with `--dedup skip_existing` and `--dedup when_changed` writes only missing or
 //!    changed rows against committed Parquet objects in the emulator.
 //! 7. `--dedup replace` replaces the period of each window (no duplicate, empty windows keep their
-//!    period), deletes the superseded objects only after the commit, settles a crash between the commit
-//!    and the delete on the next run, and leaves a window whose source failed as it was.
+//!    period), deletes the superseded objects only after the commit, and leaves a window whose source
+//!    failed as it was. With `--features crash-points` (a test build, never shipped) a crash between
+//!    the commit and the delete is settled by the next run.
 #![cfg(any(feature = "gcs", feature = "s3", feature = "azure"))]
 
 use std::collections::BTreeSet;
@@ -713,6 +714,7 @@ output:
     }
 
     /// `exec_json` with extra environment variables for the child.
+    #[cfg(feature = "crash-points")]
     fn exec_env_json(&self, env: &[(&str, &str)], args: &[&str]) -> (Option<i32>, Value, String) {
         let child = self
             .command()
@@ -748,6 +750,7 @@ output:
     }
 
     /// Gives the pipeline the shortest run deadline, so the lease of a killed run ends soon.
+    #[cfg(feature = "crash-points")]
     fn use_short_deadline(&self) {
         let path = self.dir.join("pipelines/emu-repair/pipeline.yaml");
         let text = fs::read_to_string(&path).expect("read pipeline");
@@ -1634,9 +1637,10 @@ fn run_replace_proof(kind: StoreKind, endpoint: &str, flat_parts: bool) {
     ws.assert_no_unreferenced_staging();
 }
 
-/// A process that dies after the commit that replaced a period and before the delete of what the
+/// With the `crash-points` feature (a test build): a process that dies after the commit that replaced a period and before the delete of what the
 /// commit superseded leaves the objects in the record, out of the view; the next run deletes them
 /// and the repair completes without a duplicate.
+#[cfg(feature = "crash-points")]
 fn run_replace_crash_proof(kind: StoreKind, endpoint: &str) {
     const PIPELINE: &str = "pipelines/emu-repair/pipeline.yaml";
     let api = MockApi::start();
@@ -1766,6 +1770,7 @@ fn gcs_emulator_repair_replace_flat_parts() {
 }
 
 #[cfg(feature = "gcs")]
+#[cfg(feature = "crash-points")]
 #[test]
 #[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
 fn gcs_emulator_repair_replace_crash_before_delete() {
@@ -1784,6 +1789,7 @@ fn s3_emulator_repair_replace() {
 }
 
 #[cfg(feature = "s3")]
+#[cfg(feature = "crash-points")]
 #[test]
 #[ignore = "needs the floci AWS S3 emulator (RUNNEL_TEST_FLOCI_AWS=1)"]
 fn s3_emulator_repair_replace_crash_before_delete() {
@@ -1802,6 +1808,7 @@ fn azure_blob_emulator_repair_replace() {
 }
 
 #[cfg(feature = "azure")]
+#[cfg(feature = "crash-points")]
 #[test]
 #[ignore = "needs the floci-az Azure Blob emulator (RUNNEL_TEST_FLOCI_AZ=http://127.0.0.1:4577)"]
 fn azure_blob_emulator_repair_replace_crash_before_delete() {

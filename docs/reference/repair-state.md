@@ -81,7 +81,7 @@ every binary that runs, inspects or collects that pipeline must know version 11.
 | `done_through` | string | RFC 3339 in UTC. Every window that ends at or before this instant is committed. It equals `from` before the first window commits and `to` when the repair is complete. For a stream with partitions it is the same instant for every partition: a window is read through all of them and committed once. |
 | `windows_committed` | integer | Windows committed so far, in all runs. |
 | `last_step` | string | The `--step` of the latest run, an ISO 8601 duration such as `P1D`. Informational: the step is not part of the identity. |
-| `counts` | object | Totals over all runs: `rows_written`, `rows_skipped_existing`, `rows_skipped_unchanged`, `rows_outside_range`, `existing_rows_without_key`. Each a non-negative integer. |
+| `counts` | object | Totals over all runs: `rows_written`, `rows_skipped_existing`, `rows_skipped_unchanged`, `rows_outside_range`, `existing_rows_without_key`, and `rows_removed` (the rows of a replaced period that the source no longer returned; left out while zero). Each a non-negative integer. |
 | `runs` | integer | The runs this repair has claimed. The next run of the repair is `repair-<id>-<runs + 1>`. |
 | `created_at` | string | RFC 3339, when the first claim wrote the entry. |
 | `updated_at` | string | RFC 3339, the latest write of the entry. |
@@ -232,7 +232,8 @@ defines:
         "rows_skipped_existing": { "type": "integer", "minimum": 0 },
         "rows_skipped_unchanged": { "type": "integer", "minimum": 0 },
         "rows_outside_range": { "type": "integer", "minimum": 0 },
-        "existing_rows_without_key": { "type": "integer", "minimum": 0 }
+        "existing_rows_without_key": { "type": "integer", "minimum": 0 },
+        "rows_removed": { "type": "integer", "minimum": 0 }
       }
     },
     "runs": { "type": "integer", "minimum": 1 },
@@ -355,7 +356,7 @@ A record that cannot be read or does not match the pipeline fails the settle wit
 | `runnel repair plan` | The pointer (`repairs`, `cursor_states`, the stream's view and its segments). With `--count data`, the cursor column of the view's objects. | Nothing. |
 | `runnel repair run` | The pointer, `repair-yield.json`, the superseded record, and for `replace` the objects of the view that hold rows of a window's period. | The claim (`active_run`, the entry, `runs`), one compare-and-swap per committed window, the terminal record; for `replace` also the superseded record, and the delete of the objects it names. |
 | `runnel repair list` | The pointer. | Nothing. |
-| `runnel repair abandon` | The pointer, and the superseded record. | One compare-and-swap that removes the entry, on a pointer no run holds, and the delete of the objects the superseded record names that the view does not hold. It takes no lease: while any run holds the pipeline it is refused (`RNL-REPAIR-RUNNING` for the repair's own run, `pipeline_active` for another). |
+| `runnel repair abandon` | The pointer, and the superseded record. | One compare-and-swap that removes the entry, on a pointer no run holds. Before it: the delete of the objects the superseded record names that the view does not hold, and of the staged parts `repair-<id>-<n>` that no view holds (best effort). It takes no lease: while any run holds the pipeline it is refused (`RNL-REPAIR-RUNNING` for the repair's own run, `pipeline_active` for another). |
 | `runnel status --run-id repair-r7-2` | The run as for any run, with `repair_id`. | Nothing. |
 | `runnel state reset` | Unchanged. It clears the live cursor and may release the view identity; it leaves `repairs` as they are. The next repair run then refuses with `RNL-REPAIR-NO-LIVE-CURSOR` or `RNL-REPAIR-IDENTITY-MISMATCH`, and the operator abandons the repair. | Unchanged. |
 | `runnel run` | It sees `active_run.repair_id` when its claim finds a repair holding the lease. | `repair-yield.json` in that case only. Never `repairs`. |

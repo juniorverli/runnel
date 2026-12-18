@@ -45,6 +45,9 @@ proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 default = []
 # Phase spans under a caller-provided run context; no SDK or exporter.
 otel = ["dep:opentelemetry"]
+# Test builds only: named crash points that stop the process dead where a crash would (read from
+# `RUNNEL_TEST_ABORT_AT`). Off in every shipped build, so the release binary reads no such variable.
+crash-points = []
 # Domain events after a committed run: the `events` block, its row templates and the publish
 # port. Off, the block is refused as an unknown field and no event code is compiled.
 events = []
