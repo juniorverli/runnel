@@ -30,7 +30,6 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_transform_serve_rejected",
         "runnel_transform_serve_receive_failed",
         "runnel_stream_definition_changed",
-        "runnel_state_identity_migrated",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -953,7 +952,7 @@ fn the_definition_change_event_is_forwarded_with_its_closed_fields_only() {
     }
     // No other event carries the fields.
     let other = forwarded(&json!({
-        "message": "runnel_state_identity_migrated",
+        "message": "runnel_run_progress",
         "stream": "orders",
         "cursor": "compatible",
     }))

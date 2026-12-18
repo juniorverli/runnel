@@ -22,7 +22,7 @@ pub(super) fn retire_below_first<D: PublishedObjectPort + ?Sized>(
     let mut retired = 0;
     for listed in data.list_published(stream_prefix, MAX_LISTED_OBJECTS, timeout)? {
         if published_name(stream_prefix, &listed.path)
-            .is_some_and(|name| name.last < list.superseded_below(&name.folder()))
+            .is_some_and(|name| name.number < list.superseded_below(&name.folder()))
             && data.delete_published(&listed.path, listed.generation, timeout)?
         {
             retired += 1;
@@ -80,7 +80,7 @@ pub(super) fn sweep_at_risk<D: PublishedObjectPort + ?Sized>(
                 let prefix = format!("{stream_prefix}{day}part-{number:0SEQUENCE_DIGITS$}.");
                 for listed in data.list_published(&prefix, 4, timeout)? {
                     if published_name(stream_prefix, &listed.path)
-                        .is_some_and(|name| name.first == number && name.last == number)
+                        .is_some_and(|name| name.number == number)
                         && data.delete_published(&listed.path, listed.generation, timeout)?
                     {
                         deleted += 1;

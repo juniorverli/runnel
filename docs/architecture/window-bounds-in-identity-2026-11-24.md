@@ -110,8 +110,6 @@ current release (A) replays the stream.
 The v3 digest hashed the stream's whole resolved definition, so editing authentication, pagination or headers of
 a partitioned stream changed its output identity and stopped extraction. Under the rule that editing a manifest
 never stops extraction, v4 hashes only what gives the partitions their meaning (the table above), from the
-native form and never from the internal component graph. A view written under v3 is accepted once: the
-current definition is written back in the 0.1.5 form (`state_identity_legacy::scope_compositions`), its v3
-identity is a predecessor of the v4 identity, and the first commit continues the view and writes v4. The
-record composition v1 has the same predecessor for the renamed transformations. A stream that stays idle
-keeps the old form until it commits.
+native form and never from the internal component graph. 0.1.6 accepted a view written under v3 once, and
+0.1.7 does not: an append onto a view written under v3 (0.1.5 and earlier) is refused with
+`RNL-COMMIT-APPEND-IDENTITY-MISMATCH`.

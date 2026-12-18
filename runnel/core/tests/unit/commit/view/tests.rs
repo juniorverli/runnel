@@ -152,53 +152,6 @@ fn a_stored_checkpoint_keeps_the_source_identity_it_was_written_with_until_a_res
 }
 
 #[test]
-fn incremental_preflight_migrates_a_legacy_datetime_checkpoint_to_schema_v2() {
-    let mut store = MemoryStore::default();
-    commit_for_test(
-        &mut store,
-        prepared(
-            "base",
-            "items",
-            WriteMode::Append,
-            "staging/conn/base/attempt/base.avro",
-        ),
-        std::time::Duration::from_secs(1),
-    )
-    .unwrap();
-
-    let path = "pipelines/conn/commit-pointer.json";
-    let pointer = store.objects.get_mut(path).unwrap();
-    let mut value: serde_json::Value = serde_json::from_slice(&pointer.bytes).unwrap();
-    value["cursor_states"] = serde_json::json!({
-        "items": {
-            "schema_version": LEGACY_CURSOR_STATE_SCHEMA_VERSION,
-            "identity": {
-                "manifest_version": "v1",
-                "manifest_sha256": "b".repeat(64),
-                "cursor_definition_sha256": "cursor-a"
-            },
-            "sync_mode": "incremental",
-            "value": "2026-09-27"
-        }
-    });
-    pointer.bytes = serde_json::to_vec(&value).unwrap();
-
-    let preflight = preflight_incremental(
-        &mut store,
-        "conn",
-        "items",
-        &identity("schema", "avro"),
-        &checkpoint("cursor-a").identity,
-        std::time::Duration::from_secs(1),
-    )
-    .unwrap();
-    let migrated = preflight.checkpoint.unwrap();
-    assert_eq!(migrated.schema_version, CURSOR_STATE_SCHEMA_VERSION);
-    assert_eq!(migrated.kind, CursorStateKind::Datetime);
-    assert_eq!(migrated.value, serde_json::json!("2026-09-27"));
-}
-
-#[test]
 fn incremental_preflight_preserves_partitioned_cursor_envelope() {
     let mut store = MemoryStore::default();
     commit_for_test(

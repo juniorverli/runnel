@@ -918,16 +918,7 @@ impl ExecutionPlan {
 
         let repairs = pointer.and_then(|pointer| pointer.repairs.as_ref());
         let current = repairs.and_then(|repairs| repairs.entry_by_key(&key));
-        // An open or complete repair written by 0.1.5 holds the old form of the key: accepted
-        // once, here, and rewritten by the claim.
-        let legacy = current.is_none().then(|| {
-            repairs.and_then(|repairs| {
-                crate::state_identity_legacy::repair_entry(request.pipeline_id, repairs, &wanted)
-            })
-        });
-        let legacy = legacy.flatten();
-        let replaces = legacy.map(|entry| entry.key.clone());
-        let existing = current.or(legacy);
+        let existing = current;
         let checkpoint = pointer.and_then(|pointer| pointer.cursor_states.get(&stream));
         let live = checkpoint.and_then(|checkpoint| {
             parse_cursor_datetime(cursor, &checkpoint.value)
@@ -957,7 +948,6 @@ impl ExecutionPlan {
                 },
                 (cursor.clone(), span),
             );
-            resolution.replaces = replaces;
             return Ok(resolution);
         }
 
@@ -1029,7 +1019,6 @@ impl ExecutionPlan {
             (cursor.clone(), span),
         );
         resolution.run_id = run_id;
-        resolution.replaces = replaces;
         Ok(resolution)
     }
 

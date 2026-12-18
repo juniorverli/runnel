@@ -2301,46 +2301,6 @@ fn a_retried_attempt_writes_the_raw_ids_of_a_run_that_was_not_retried() {
 }
 
 #[test]
-fn a_table_written_before_the_output_contract_is_refused_with_the_identity_diagnostic() {
-    let workspace = Workspace::new("outdated-layout");
-    let database = workspace.dir.join("out.duckdb");
-    let loaded = load(&workspace, &database);
-    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
-    let requests = Arc::new(AtomicUsize::new(0));
-    // The layout of the earlier release: one JSON document per row and a position.
-    control
-        .connection()
-        .lock()
-        .unwrap()
-        .execute_batch(
-            "CREATE TABLE runnel_items (data JSON NOT NULL, row_ordinal BIGINT NOT NULL DEFAULT 0); INSERT INTO runnel_items VALUES ('{\"id\":9,\"name\":\"old\"}', 0);",
-        )
-        .unwrap();
-    // The same refusal as an append whose identity changed: the run stops with `commit_failed`.
-    let code = match run(&loaded, &mut control, &requests, "attempt-1") {
-        Err(failure) => failure.safe_code().to_owned(),
-        Ok((manifest, _)) => {
-            assert_eq!(manifest.status, TerminalStatus::Failed);
-            manifest.safe_error_code.clone().unwrap()
-        }
-    };
-    assert_eq!(code, "commit_failed");
-    // The table is as it was.
-    assert_eq!(count(&control, "runnel_items"), 1);
-    let columns: i64 = control
-        .connection()
-        .lock()
-        .unwrap()
-        .query_row(
-            "SELECT COUNT(*) FROM duckdb_columns() WHERE table_name = 'runnel_items'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    assert_eq!(columns, 2);
-}
-
-#[test]
 fn the_rows_of_every_checkpointed_unit_carry_their_own_contract_values() {
     let workspace = Workspace::new("checkpoint-contract");
     let database = workspace.dir.join("out.duckdb");

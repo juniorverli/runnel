@@ -13,7 +13,7 @@ use tiberius::{ColumnData, TokenRow};
 use crate::DestinationConfig;
 use crate::control::{CONTROL_TABLE, Connector, OWNERS_TABLE, Session, TIMEOUT};
 use crate::refusal;
-use crate::sql::{Column, RETIRED_KEY, columns, move_rows, quote};
+use crate::sql::{Column, columns, move_rows, quote};
 
 #[cfg(test)]
 #[path = "staging_tests.rs"]
@@ -702,14 +702,6 @@ impl Stage {
                     )?;
                 }
             }
-            // The column an earlier release kept for its own matching is not part of the table.
-            session.batch(
-                &format!(
-                    "IF COL_LENGTH(N'{}', N'{RETIRED_KEY}') IS NOT NULL ALTER TABLE {target} DROP COLUMN [{RETIRED_KEY}]",
-                    target.replace('\'', "''")
-                ),
-                TIMEOUT,
-            )?;
             session.query(
                 &format!("UPDATE {owners} SET [layout] = @P1 WHERE [object_id] = @P2"),
                 &[&layout, &object],

@@ -4250,7 +4250,6 @@ const SPLIT_INTERPRETER: &[&str] = &[
     "manifest",
     "partial",
     "runnel_template",
-    "state_identity_legacy",
     "stream_refusal",
     "streaming",
     "validation",
@@ -4287,8 +4286,6 @@ const CONTRACT_TO_INTERPRETER: &[(&str, &str, usize)] = &[
     ("execution::stream_outputs", "execution::cursor", 1),
     ("execution::stream_outputs", "execution::hidden_parents", 1),
     ("execution::stream_outputs", "execution::plan", 7),
-    // The one-time acceptance of the identity 0.1.5 wrote; removed in the release after 0.1.6.
-    ("execution::stream_outputs", "state_identity_legacy", 3),
     ("interval", "validation", 2),
     ("load::object_destination", "load", 1),
     ("load::source_family", "load", 3),

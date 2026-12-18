@@ -105,77 +105,10 @@ pub fn read_schema_document<S: CommitControlPort + ?Sized>(
     Ok(Some(document))
 }
 
-// A one-time transition between the two fingerprints derived from the same configuration.
-// The paths bind the full old and new output schemas. Both documents must still match their
-// hashes and have identical physical output policy before the transition can be used.
-const SCOPE_TUNING_TRANSITION: &[u8] = b"partition-scope-tuning-v1";
-
-fn scope_tuning_transition_path(
-    pipeline_id: &str,
-    previous: &OutputIdentity,
-    current: &OutputIdentity,
-) -> Result<String, CommitError> {
-    schema_document_path(pipeline_id, &previous.schema)?;
-    let current = schema_document_path(pipeline_id, &current.schema)?;
-    Ok(format!("{current}.from-{}", previous.schema))
-}
-
-fn record_scope_tuning_transition(
-    store: &mut impl CommitControlPort,
-    pipeline_id: &str,
-    previous: &OutputIdentity,
-    current: &OutputIdentity,
-    timeout: std::time::Duration,
-) -> Result<(), CommitError> {
-    let path = scope_tuning_transition_path(pipeline_id, previous, current)?;
-    match store.create_immutable(&path, SCOPE_TUNING_TRANSITION.to_vec(), timeout) {
-        Ok(_) => Ok(()),
-        Err(_) => match store.read(&path, timeout)? {
-            Some(existing) if existing.bytes == SCOPE_TUNING_TRANSITION => Ok(()),
-            _ => Err(CommitError::StoreFailure),
-        },
-    }
-}
-
-/// `preflight` under `identity`; when the committed view was written under one of `predecessors`
-/// (the forms of the same composition an earlier release wrote), the transition is recorded once
-/// and `preflight` runs again under `identity`.
-pub(crate) fn preflight_with_scope_tuning<S: CommitControlPort, T>(
-    store: &mut S,
-    pipeline_id: &str,
-    identity: &OutputIdentity,
-    predecessors: &[OutputIdentity],
-    timeout: std::time::Duration,
-    preflight: impl Fn(&mut S, &OutputIdentity) -> Result<T, CommitError>,
-) -> Result<T, CommitError> {
-    match preflight(store, identity) {
-        Err(CommitError::AppendIdentityMismatch) if !predecessors.is_empty() => {
-            for predecessor in predecessors {
-                match preflight(store, predecessor) {
-                    Ok(_) => {
-                        record_scope_tuning_transition(
-                            store,
-                            pipeline_id,
-                            predecessor,
-                            identity,
-                            timeout,
-                        )?;
-                        return preflight(store, identity);
-                    }
-                    Err(CommitError::AppendIdentityMismatch) => {}
-                    Err(error) => return Err(error),
-                }
-            }
-            Err(CommitError::AppendIdentityMismatch)
-        }
-        result => result,
-    }
-}
-
 /// Whether a GCS view written under `previous` may be continued under `current`: the same
 /// output format, both schema documents recorded, and either `current` only adds optional columns
-/// ([`crate::mapping::additive_schema_change`]) or the store holds a verified tuning transition.
-/// A missing document keeps the pipeline strict.
+/// ([`crate::mapping::additive_schema_change`]) or the drift policy approved the change. A missing
+/// document keeps the pipeline strict.
 pub fn evolution_allowed<S: CommitControlPort + ?Sized>(
     store: &mut S,
     pipeline_id: &str,
@@ -201,7 +134,7 @@ pub fn evolution_allowed<S: CommitControlPort + ?Sized>(
     if crate::mapping::additive_schema_change(&old, &new) {
         return Ok(true);
     }
-    if super::drift::drift_transition_approved(
+    super::drift::drift_transition_approved(
         store,
         pipeline_id,
         previous,
@@ -209,28 +142,6 @@ pub fn evolution_allowed<S: CommitControlPort + ?Sized>(
         &old,
         &new,
         timeout,
-    )? {
-        return Ok(true);
-    }
-    if !same_columns_under_composition(&old, &new) || !tuning_policy(&old) || !tuning_policy(&new) {
-        return Ok(false);
-    }
-    let path = scope_tuning_transition_path(pipeline_id, previous, current)?;
-    Ok(store
-        .read(&path, timeout)?
-        .is_some_and(|proof| proof.bytes == SCOPE_TUNING_TRANSITION))
-}
-
-/// Whether the schema document is a partition composition whose identity an earlier release
-/// computed another way: the policies a one-time transition may join.
-fn tuning_policy(document: &Value) -> bool {
-    matches!(
-        document["composition"]["policy"].as_str(),
-        Some(
-            "partition-scope-composition-v3"
-                | "partition-scope-composition-v4"
-                | "partition-record-composition-v1"
-        )
     )
 }
 

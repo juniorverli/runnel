@@ -16,7 +16,6 @@ const RUN_SCOPED_EVENTS: [&str; 26] = [
     "runnel_schema_undeclared",
     "runnel_schema_coerced",
     "runnel_stream_definition_changed",
-    "runnel_state_identity_migrated",
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
     "runnel_run_soft_stop",

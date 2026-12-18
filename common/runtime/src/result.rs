@@ -432,7 +432,7 @@ pub fn describe_outputs(manifest: &RunManifest) -> RunOutputs {
 
 /// The `--json` keys every destination type carries. A runtime fills the ones it owns; the rest
 /// stay empty.
-const LEGACY_RESULT_KEYS: [&str; 2] = ["bigquery_outputs", "duckdb_outputs"];
+const RESULT_KEYS: [&str; 2] = ["bigquery_outputs", "duckdb_outputs"];
 
 /// The manifest URI of the manifest's destination, `null` when its runtime keeps none. Uses
 /// `fallback` if no runtime is registered in the process.
@@ -498,7 +498,7 @@ pub fn run_result_value_with(
     {
         result["code"] = serde_json::json!(code);
     }
-    for key in LEGACY_RESULT_KEYS {
+    for key in RESULT_KEYS {
         result[key] = serde_json::json!([]);
     }
     if manifest.idle.is_some() {

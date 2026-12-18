@@ -1,8 +1,7 @@
 //! Committed stream views: pointer-only reads and the preflight checks that
 //! run before any source request or output write.
 use super::{
-    CURSOR_STATE_SCHEMA_VERSION, CommitControlPort, CommitError, CursorCheckpoint, CursorIdentity,
-    CursorStateKind, LEGACY_CURSOR_STATE_SCHEMA_VERSION, ObjectRef, WriteMode,
+    CommitControlPort, CommitError, CursorCheckpoint, CursorIdentity, ObjectRef, WriteMode,
     check_pointer_object, decode_pointer, pointer_path, valid_identity, valid_segment,
 };
 use crate::mapping::OutputIdentity;
@@ -204,13 +203,8 @@ pub fn preflight_incremental(
     )? {
         return Err(CommitError::AppendIdentityMismatch);
     }
-    let mut checkpoint = pointer.cursor_states.get(stream).cloned();
-    if let Some(checkpoint) = &mut checkpoint {
-        if checkpoint.schema_version == LEGACY_CURSOR_STATE_SCHEMA_VERSION
-            && checkpoint.kind == CursorStateKind::Datetime
-        {
-            checkpoint.schema_version = CURSOR_STATE_SCHEMA_VERSION;
-        }
+    let checkpoint = pointer.cursor_states.get(stream).cloned();
+    if let Some(checkpoint) = &checkpoint {
         // Another cursor identity is not refused here: whether the stored value is continued from
         // or the stream starts again is decided by the plan that knows the current cursor
         // (`ExecutionPlan::continue_from`), and the run's publication replaces the checkpoint.

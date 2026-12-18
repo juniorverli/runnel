@@ -12,7 +12,6 @@ pub const MAX_POINTER_BYTES: usize = 1_048_576;
 pub const CURSOR_STATE_SCHEMA_VERSION: u32 = 2;
 /// Per-partition cursor maps are a versioned extension of scalar checkpoints.
 pub const PARTITIONED_CURSOR_STATE_SCHEMA_VERSION: u32 = 3;
-pub const LEGACY_CURSOR_STATE_SCHEMA_VERSION: u32 = 1;
 pub const MAX_CURSOR_STATE_BYTES: usize = 65_536;
 pub const MAX_SELECTED_STREAMS: usize = 256;
 /// Longest control-store path segment, such as a pipeline or run ID.
@@ -29,8 +28,7 @@ pub struct CommitPointer {
     #[serde(default)]
     pub streams: BTreeMap<String, StreamView>,
     /// Streams published to an external table destination: first-class
-    /// outputs, never GCS objects. Written as `external_streams`; pointers
-    /// the previous release wrote under its old key still read.
+    /// outputs, never GCS objects.
     #[serde(default)]
     pub external_streams: BTreeMap<String, ExternalStreamView>,
     #[serde(default)]
@@ -170,24 +168,14 @@ pub struct CursorIdentity {
     /// Absent on state written before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor_meaning: Option<serde_json::Value>,
-    /// A digest of an earlier form that this definition is the same cursor as: the one-time
-    /// acceptance of state written by 0.1.5 and earlier (see `state_identity_legacy`). Never
-    /// stored: the next commit writes the current form only.
-    #[serde(skip)]
-    pub accepts: Option<String>,
 }
 
 impl CursorIdentity {
-    /// The same cursor meaning: equal digests, an accepted earlier digest, or two meanings that
+    /// The same cursor meaning: equal digests, or two meanings that
     /// differ only in the format of the stored value (whether the stored value still reads under
     /// the new format is checked before the run starts).
     pub fn same_cursor(&self, other: &Self) -> bool {
         if self.cursor_definition_sha256 == other.cursor_definition_sha256 {
-            return true;
-        }
-        if self.accepts.as_deref() == Some(other.cursor_definition_sha256.as_str())
-            || other.accepts.as_deref() == Some(self.cursor_definition_sha256.as_str())
-        {
             return true;
         }
         match (&self.cursor_meaning, &other.cursor_meaning) {
@@ -210,8 +198,6 @@ impl Eq for CursorIdentity {}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CursorCheckpoint {
     pub schema_version: u32,
-    /// Missing on v1 checkpoints; those states were datetime cursors.
-    #[serde(default)]
     pub kind: CursorStateKind,
     pub identity: CursorIdentity,
     pub sync_mode: SourceSyncMode,

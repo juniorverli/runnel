@@ -5,8 +5,6 @@ use runnel_core::output_contract::{CONTROL_COLUMNS, ContractColumn, LogicalType,
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The column an earlier release added to every final table; it is dropped from a table that has it.
-pub(crate) const RETIRED_KEY: &str = "_runnel_key";
 pub(crate) const ORDINAL: &str = "_runnel_ordinal";
 
 pub(crate) fn quote(name: &str) -> Result<String, CommitError> {

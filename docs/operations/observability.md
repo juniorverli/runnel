@@ -56,9 +56,6 @@
   `source_identity` under `cursor=refused` (it emits no event); the span
   `runnel.stream.definition_change` marks each. See
   [cursor identity](../reference/schema-drift.md#cursor-identity).
-- A stream whose state was written by 0.1.5 or earlier and accepted once by 0.1.6 emits an INFO
-  `runnel_state_identity_migrated` event, with `run_id`, `pipeline_id` and `stream`. The run's
-  commit writes the state in the current form; the acceptance is removed in the release after 0.1.6.
 
 ## Configuration
 
@@ -248,7 +245,7 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_run_terminal`, `runnel_serve_backoff_skipped`, `runnel_insecure_transport`,
 `runnel_run_progress`, `runnel_partition_retries`, `runnel_quality_checks`,
 `runnel_schema_validation`, `runnel_schema_undeclared`, `runnel_schema_coerced`,
-`runnel_stream_definition_changed`, `runnel_state_identity_migrated`,
+`runnel_stream_definition_changed`,
 `runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_run_soft_stop`,
 `runnel_iceberg_full_listing`,
 `runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,

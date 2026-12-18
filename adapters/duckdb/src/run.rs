@@ -279,16 +279,6 @@ fn run_unnoted(
                 .map_err(CommittedExecutionError::Commit)?;
             // The publication retypes the columns of a widening the policy approved.
             let staged = staged.with_evolutions(proofs.clone());
-            // A table written before the output contract has another layout and another
-            // identity: it is refused with the same diagnostic as a changed identity.
-            if staged.has_outdated_table(&config).map_err(|error| {
-                crate::refusal::note(&error);
-                CommittedExecutionError::Execution(ExecutionError::Sink)
-            })? {
-                return Err(CommittedExecutionError::Commit(
-                    CommitError::AppendIdentityMismatch,
-                ));
-            }
             if !checkpointed {
                 staged.discard_other_staging(&run_id).map_err(|error| {
                     crate::refusal::note(&error);

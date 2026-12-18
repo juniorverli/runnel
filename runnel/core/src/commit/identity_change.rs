@@ -9,9 +9,8 @@
 //! changed and what the operator can do, and no row already written is touched.
 //!
 //! The notes below reach the tool that started the run on the thread that ran it, as the schema
-//! drift notes do: the warning is a diagnostic printed with the others, and the two events
-//! (`runnel_stream_definition_changed`, `runnel_state_identity_migrated`) are written once the run
-//! ends.
+//! drift notes do: the warning is a diagnostic printed with the others, and the event
+//! (`runnel_stream_definition_changed`) is written once the run ends.
 use super::CursorIdentity;
 use crate::schema_drift::DriftDiagnostic;
 use serde_json::Value;
@@ -266,12 +265,11 @@ pub struct DefinitionChange {
 }
 
 thread_local! {
-    static NOTED: RefCell<Noted> = const { RefCell::new(Noted { changed: Vec::new(), migrated: Vec::new() }) };
+    static NOTED: RefCell<Noted> = const { RefCell::new(Noted { changed: Vec::new() }) };
 }
 
 struct Noted {
     changed: Vec<DefinitionChange>,
-    migrated: Vec<String>,
 }
 
 fn prefix(digest: &str) -> String {
@@ -310,19 +308,9 @@ fn push_changed(
     });
 }
 
-/// Note that `stream`'s state was written in the form of 0.1.5 and earlier and was accepted once.
-pub fn note_migrated(stream: &str) {
-    NOTED.with(|noted| noted.borrow_mut().migrated.push(stream.to_owned()));
-}
-
 /// The streams that went on from another definition since the last take, taken.
 pub fn take_changed() -> Vec<DefinitionChange> {
     NOTED.with(|noted| std::mem::take(&mut noted.borrow_mut().changed))
-}
-
-/// The streams whose old-form state was accepted since the last take, taken.
-pub fn take_migrated() -> Vec<String> {
-    NOTED.with(|noted| std::mem::take(&mut noted.borrow_mut().migrated))
 }
 
 #[cfg(test)]

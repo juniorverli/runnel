@@ -79,8 +79,7 @@ columns of the [output contract](../output-contract.md) (`_runnel_raw_id`, `_run
 no other column: the deduplicating modes match on the typed key columns. A primary-key path must
 be one declared top-level scalar field (a nested path or a JSON-typed field is refused with
 `RNL-PRIMARY-KEY-SCHEMA-MISMATCH`). Text keys match exactly, by binary collation and length, so
-`A`, `a` and `a ` are three keys. A table an earlier release made has a `_runnel_key` column; the
-next run drops it. Nested values use `nvarchar(max)` with an
+`A`, `a` and `a ` are three keys. Nested values use `nvarchar(max)` with an
 `ISJSON` check. Integers use `bigint`, decimals use `decimal(38,9)` by
 default, date-times use `datetimeoffset(6)`, local date-times use
 `datetime2(6)`, dates use `date`, booleans use `bit`, and base64 binary

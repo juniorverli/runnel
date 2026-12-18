@@ -1123,7 +1123,6 @@ pub(super) fn compile_with_declarations(
         mapper,
         destination,
         destination_identity,
-        scope_tuning_predecessors: BTreeMap::new(),
         schema_drift: crate::schema_drift::DriftPolicies::default(),
         stream_outputs: BTreeMap::new(),
         destination_write_modes,

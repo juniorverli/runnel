@@ -7,7 +7,7 @@ use runnel_runtime::log::HTTP_ERROR_FIELDS;
 
 /// The structured events a `run` child writes that the service forwards to its own log. Every other
 /// event of the child is dropped, so a child's free text never reaches the service log.
-pub(super) const FORWARDED_EVENTS: [&str; 41] = [
+pub(super) const FORWARDED_EVENTS: [&str; 40] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_serve_backoff_skipped",
@@ -19,7 +19,6 @@ pub(super) const FORWARDED_EVENTS: [&str; 41] = [
     "runnel_schema_undeclared",
     "runnel_schema_coerced",
     "runnel_stream_definition_changed",
-    "runnel_state_identity_migrated",
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
     "runnel_run_soft_stop",

@@ -432,7 +432,7 @@ impl ExecutionPlan {
             });
             let canonical = crate::mapping::lossless_json(&fragment)
                 .map_err(|_| super::ExecutionError::Configuration)?;
-            let (composition, predecessors) = if scope_bound {
+            let composition = if scope_bound {
                 // What the scoped output depends on is the partitions (their routers, the values
                 // of a list, the fields a parent copies into the slice, the cursor scope), the
                 // config and secret references its transformations read, and the composition
@@ -469,48 +469,17 @@ impl ExecutionPlan {
                     "policy": "partition-scope-composition-v4",
                     "declarations_sha256": sha256_hex(context.as_bytes()),
                 });
-                // The forms 0.1.5 and earlier wrote: a view committed under one continues once.
-                let stream_definition =
-                    crate::source_identity::stream_resolved_definition(source, declaration);
-                let predecessors = crate::state_identity_legacy::scope_compositions(
-                    &crate::state_identity_legacy::ScopeInputs {
-                        stream_definition: &stream_definition,
-                        config: pipeline.get("config"),
-                        secrets,
-                        name: declaration.get("name"),
-                        namespace: declaration.get("namespace"),
-                        fragment: &fragment,
-                    },
-                );
-                (composition, predecessors)
+                composition
             } else {
-                let composition = json!({
+                json!({
                     "policy": "partition-record-composition-v1",
                     "declarations_sha256": sha256_hex(canonical.as_bytes()),
-                });
-                let predecessors =
-                    crate::state_identity_legacy::record_composition(&fragment, &composition)
-                        .into_iter()
-                        .collect();
-                (composition, predecessors)
+                })
             };
             let mapper = self
                 .mapper_of(index)
                 .ok_or(super::ExecutionError::Configuration)?
                 .clone();
-            let mut identities = Vec::new();
-            for predecessor in &predecessors {
-                identities.push(
-                    mapper
-                        .clone()
-                        .with_partition_composition(predecessor)
-                        .map_err(|_| super::ExecutionError::Configuration)?
-                        .identity(),
-                );
-            }
-            if !identities.is_empty() {
-                self.scope_tuning_predecessors.insert(index, identities);
-            }
             let mapper = mapper
                 .with_partition_composition(&composition)
                 .map_err(|_| super::ExecutionError::Configuration)?;

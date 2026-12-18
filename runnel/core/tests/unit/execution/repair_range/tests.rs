@@ -80,8 +80,6 @@ fn plan_for(source: &Value, pipeline: &Value, destination: DestinationConfig) ->
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        // The digest 0.1.5 computed for the same cursor, as the loader sets it.
-        accepts: Some("d".repeat(64)),
     });
     plan
 }
@@ -420,103 +418,6 @@ fn a_changed_step_continues_the_same_repair_at_its_last_boundary() {
     assert_eq!(windows.len(), 6);
     assert_eq!(windows[0].request_start, "2026-03-03");
     assert_eq!(windows[5].end, at("2026-03-09"));
-}
-
-/// A repair as 0.1.5 wrote it: the cursor identity without a meaning document, under the key
-/// that form computed, on a pointer whose live cursor is in that form too.
-fn written_by_0_1_5(
-    plan: &ExecutionPlan,
-    mut pointer: CommitPointer,
-    first: &RepairResolution,
-) -> (CommitPointer, String) {
-    let current = plan.cursor_identity_of(0).unwrap();
-    let old = crate::commit::CursorIdentity {
-        manifest_version: current.manifest_version.clone(),
-        manifest_sha256: current.manifest_sha256.clone(),
-        cursor_definition_sha256: current
-            .accepts
-            .clone()
-            .expect("the plan computes the digest 0.1.5 wrote"),
-        cursor_meaning: None,
-        accepts: None,
-    };
-    let mut entry = entry_of(first, 1);
-    entry.cursor_identity = old.clone();
-    entry.key = crate::state_identity_legacy::repair_key("conn", &entry).expect("the old form");
-    entry.done_through = at("2026-03-03");
-    entry.windows_committed = 1;
-    let key = entry.key.clone();
-    for checkpoint in pointer.cursor_states.values_mut() {
-        checkpoint.identity = old.clone();
-    }
-    (with_entries(pointer, vec![entry]), key)
-}
-
-#[test]
-fn an_open_repair_written_by_0_1_5_continues_once_under_the_new_key() {
-    let (plan, pointer) = day_plan_and_pointer();
-    let first = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-09", "P2D"), Some(&pointer))
-        .unwrap();
-    let (pointer, old_key) = written_by_0_1_5(&plan, pointer, &first);
-    let again = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-09", "P1D"), Some(&pointer))
-        .unwrap();
-    assert_eq!(again.replaces.as_deref(), Some(old_key.as_str()));
-    assert_ne!(
-        again.key, old_key,
-        "the claim rewrites the key in the new form"
-    );
-    let RepairDisposition::Continue { id, done_through } = &again.disposition else {
-        panic!("{:?}", again.disposition)
-    };
-    assert_eq!((id.as_str(), *done_through), ("r1", at("2026-03-03")));
-    assert_eq!(again.run_id.as_deref(), Some("repair-r1-2"));
-}
-
-#[test]
-fn a_complete_repair_written_by_0_1_5_still_answers_complete() {
-    let (plan, pointer) = day_plan_and_pointer();
-    let first = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
-        .unwrap();
-    let (mut pointer, _) = written_by_0_1_5(&plan, pointer, &first);
-    let entry = pointer
-        .repairs
-        .as_mut()
-        .unwrap()
-        .entries
-        .get_mut("r1")
-        .unwrap();
-    entry.status = RepairStatus::Complete;
-    entry.done_through = entry.to;
-    entry.completed_at = Some(at("2026-05-03T00:00:00Z"));
-    let done = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
-        .unwrap();
-    assert_eq!(
-        done.disposition,
-        RepairDisposition::Complete { id: "r1".into() }
-    );
-}
-
-#[test]
-fn an_entry_whose_key_is_not_the_one_0_1_5_computed_is_not_taken_for_it() {
-    let (plan, pointer) = day_plan_and_pointer();
-    let first = plan
-        .resolve_repair(&request("2026-03-01", "2026-03-09", "P2D"), Some(&pointer))
-        .unwrap();
-    let (mut pointer, _) = written_by_0_1_5(&plan, pointer, &first);
-    pointer
-        .repairs
-        .as_mut()
-        .unwrap()
-        .entries
-        .get_mut("r1")
-        .unwrap()
-        .key = "e".repeat(64);
-    let refused = plan.resolve_repair(&request("2026-03-01", "2026-03-09", "P2D"), Some(&pointer));
-    assert_eq!(code_of(refused), RepairRefusalCode::Overlap);
 }
 
 #[test]

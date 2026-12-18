@@ -3421,7 +3421,6 @@ fn selected_cursor_checkpoints_use_plan_identity_and_reject_wrong_streams() {
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     });
     let value = json!({"date":"2026-09-29"});
     let mut outcome = ExecutionOutcome::new();
@@ -7508,7 +7507,6 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     });
     plan.set_source_type("test-family-commit".into());
     let inputs = crate::commit::ManifestInputs {
@@ -7829,7 +7827,6 @@ fn incremental_commit_uses_generation_after_secret_version_pin() {
         manifest_sha256: "d".repeat(64),
         cursor_definition_sha256: "e".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     });
 
     let mut control = CommitStore::default();
@@ -8539,7 +8536,6 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
         manifest_sha256: "d".repeat(64),
         cursor_definition_sha256: "e".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     };
     plan.set_cursor_identity(cursor_identity.clone());
     let stream_key = serde_json::to_string(&(None::<String>, &"items".to_owned())).unwrap();
@@ -14133,7 +14129,6 @@ fn resumed_plan(source: &Value, pipeline: &Value) -> ExecutionPlan {
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     });
     plan
 }

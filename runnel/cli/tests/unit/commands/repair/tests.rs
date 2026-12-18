@@ -45,7 +45,6 @@ fn entry(
             manifest_sha256: "a".repeat(64),
             cursor_definition_sha256: "b".repeat(64),
             cursor_meaning: None,
-            accepts: None,
         },
         output_identity: OutputIdentity {
             schema: "s".into(),

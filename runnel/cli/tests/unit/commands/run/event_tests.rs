@@ -115,10 +115,6 @@ fn every_run_scoped_event_carries_run_id() {
         "runnel_stream_definition_changed",
     );
     assert_run_id(
-        &crate::commands::telemetry::state_identity_migrated_event("run-1", "conn", "memos"),
-        "runnel_state_identity_migrated",
-    );
-    assert_run_id(
         &crate::commands::schema_validation::event(
             "run-1",
             "conn",

@@ -873,7 +873,6 @@ pub(crate) fn stream_cursor_identity(
         manifest_sha256: semantic_sha256(&resolved)?,
         cursor_definition_sha256: bind_source_identity(pipeline, cursor_digest)?,
         cursor_meaning: Some(meaning),
-        accepts: crate::state_identity_legacy::accepted_digest(source, descriptor, pipeline),
     })
 }
 

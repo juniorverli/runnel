@@ -312,10 +312,7 @@ The contract is version 2. Runnel does not read, continue or migrate data writte
 version: it does not recognise one. A folder or table that holds such data is not rewritten, and the
 destination refuses to append to it.
 
-A database table whose columns Runnel's destination cannot fill is refused rather than changed. A
-DuckDB table written by an earlier release (one `data` column and a row position) is refused with
-`RNL-COMMIT-APPEND-IDENTITY-MISMATCH`, and is left as it was; drop the table, or use a new table
-prefix. The format identity of a MySQL, PostgreSQL or Databricks target includes the contract
+A database table whose columns Runnel's destination cannot fill is refused rather than changed. The format identity of a MySQL, PostgreSQL or Databricks target includes the contract
 version, so an append onto a table written under another version is refused with the same code
 before any statement changes the table. A file destination does not continue a view written under
 another version: the commit protocol compares the identity of the output (the schema document and

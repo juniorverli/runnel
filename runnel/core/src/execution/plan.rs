@@ -261,9 +261,6 @@ pub struct ExecutionPlan {
     pub(super) mapper: Option<Mapper>,
     pub(super) destination: Option<DestinationConfig>,
     pub(super) destination_identity: Option<crate::mapping::OutputIdentity>,
-    /// The streams the destination gives a schema of their own: mapper and output identity.
-    /// Earlier output identities computed with this same configuration, including tuning keys.
-    pub(super) scope_tuning_predecessors: BTreeMap<usize, Vec<crate::mapping::OutputIdentity>>,
     /// What the pipeline does about a change of a stream's schema, and each stream's own policy.
     pub(super) schema_drift: crate::schema_drift::DriftPolicies,
     pub(super) stream_outputs: BTreeMap<usize, (Mapper, crate::mapping::OutputIdentity)>,
@@ -458,7 +455,6 @@ impl ExecutionPlan {
             mapper,
             destination,
             destination_identity,
-            scope_tuning_predecessors: BTreeMap::new(),
             schema_drift: crate::schema_drift::DriftPolicies::default(),
             stream_outputs: BTreeMap::new(),
             destination_write_modes,

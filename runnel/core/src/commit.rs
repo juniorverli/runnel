@@ -102,7 +102,6 @@ mod run;
 mod run_index;
 mod run_manifest;
 mod schema_docs;
-pub(crate) use schema_docs::preflight_with_scope_tuning;
 pub mod store_contract;
 mod validation;
 mod view;
@@ -192,8 +191,8 @@ pub(crate) use pointer::default_destination_type;
 pub use pointer::{
     ActiveRun, CURSOR_STATE_SCHEMA_VERSION, CommitPointer, CommittedRun, CursorCheckpoint,
     CursorIdentity, CursorStateKind, ExternalStreamView, ExternalTableRef, HttpValidators,
-    LEGACY_CURSOR_STATE_SCHEMA_VERSION, MANIFEST_INPUTS_SCHEMA_VERSION, MAX_CONTROL_SEGMENT_BYTES,
-    MAX_CURSOR_STATE_BYTES, MAX_POINTER_BYTES, MAX_SELECTED_STREAMS, ManifestInputs, ObjectRef,
+    MANIFEST_INPUTS_SCHEMA_VERSION, MAX_CONTROL_SEGMENT_BYTES, MAX_CURSOR_STATE_BYTES,
+    MAX_POINTER_BYTES, MAX_SELECTED_STREAMS, ManifestInputs, ObjectRef,
     PARTITIONED_CURSOR_STATE_SCHEMA_VERSION, POINTER_SCHEMA_VERSION, PreparedCommitRecord,
     PreparedStream, PreviousCursor, SourceSyncMode, StateResetAudit, StreamView, TerminalOutcome,
     TerminalStatus, WriteMode, check_pointer_object, is_pointer_path, parse_pointer_object,

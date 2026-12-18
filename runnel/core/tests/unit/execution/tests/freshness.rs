@@ -42,7 +42,6 @@ fn fixture(
             manifest_sha256: "test".into(),
             cursor_definition_sha256: "test".into(),
             cursor_meaning: None,
-            accepts: None,
         },
         sync_mode: SyncMode::Incremental,
         value,

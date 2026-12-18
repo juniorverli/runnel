@@ -1366,35 +1366,6 @@ fn a_text_key_matches_exactly_by_case_and_trailing_space() {
     );
 }
 
-#[test]
-#[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
-fn a_table_of_the_earlier_release_loses_its_internal_key_column_and_keeps_its_rows() {
-    let world = World::new("retiredkey");
-    let loaded = world.load("append_deduped", &cursor_properties(), &["id"], true);
-    let source = records(vec![dated(1, "one", "2024-01-02")]);
-    run(&loaded, "run-1", &source).unwrap();
-    // The earlier release's shape: the key column, filled for the row it holds.
-    admin().run(&format!(
-        "ALTER TABLE {} ADD [_runnel_key] varbinary(max) NULL",
-        world.table("runnel_items")
-    ));
-    *source.lock().unwrap() = vec![
-        dated(1, "one-newer", "2024-01-03"),
-        dated(2, "two", "2024-01-03"),
-    ];
-    run(&loaded, "run-2", &source).unwrap();
-    assert_eq!(
-        id_name(&world, "id"),
-        pairs(&[(1, "one-newer"), (2, "two")])
-    );
-    let left = world.rows(&format!(
-        "SELECT CAST(COUNT(*) AS varchar(10)) FROM [{}].sys.columns WHERE [object_id] = OBJECT_ID('{}') AND [name] = N'_runnel_key'",
-        world.database,
-        world.table("runnel_items").replace('\'', "''")
-    ));
-    assert_eq!(left[0][0].as_deref(), Some("0"));
-}
-
 // ---- window commits --------------------------------------------------------------------------
 
 /// One record per day: the record of `2024-01-0N` has id N. It answers the window a request

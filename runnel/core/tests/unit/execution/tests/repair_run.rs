@@ -81,7 +81,6 @@ fn plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     });
     plan
 }
@@ -1018,7 +1017,6 @@ fn parquet_plan_over(mutate: impl FnOnce(&mut Value), schema: Value) -> Executio
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
         cursor_meaning: None,
-        accepts: None,
     });
     plan
 }
