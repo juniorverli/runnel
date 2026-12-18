@@ -1338,11 +1338,12 @@ fn a_replacement_swaps_the_view_in_one_commit_and_deletes_nothing() {
     let (mut store, run, fence, id, live, first) = repaired_once();
     let before = pointer(&store);
     // Window 2 supersedes part 1 and keeps the live part: the view is the kept part and the new one.
+    // The progress adds one window, so the entry holds two.
     let generation = replace_commit(
         &mut store,
         window(&run, 2, 3),
         std::slice::from_ref(&live),
-        &progress(&id, day(2), 2, 5),
+        &progress(&id, day(2), 1, 3),
         fence,
     )
     .unwrap()

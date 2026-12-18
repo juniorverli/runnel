@@ -837,7 +837,7 @@ output:
     type: object
     properties:
       id: {{ type: integer }}
-      updated_at: {{ type: string }}
+      updated_at: {{ type: string, format: date }}
       val: {{ type: string }}
     required: [id, updated_at, val]
 "#
@@ -1820,12 +1820,12 @@ fn run_replace_proof(kind: StoreKind, endpoint: &str, flat_parts: bool) {
         "no row lost, none added"
     );
     assert_eq!(
-        ws.rows_of_day("2026-01-14"),
+        ws.view_rows_of_day("2026-01-14"),
         1,
         "the first window replaced day 14"
     );
     assert_eq!(
-        ws.rows_of_day("2026-01-16"),
+        ws.view_rows_of_day("2026-01-16"),
         1,
         "the failed window kept day 16"
     );
@@ -2123,6 +2123,12 @@ const PROOF_PIPELINE: &str = "pipelines/emu-repair/pipeline.yaml";
 type Row = (i64, String, String);
 
 impl Workspace {
+    /// The committed rows of the stream whose cursor is `day`, read from its view. Unlike
+    /// `rows_of_day` it plans nothing, so it answers while a repair is open.
+    fn view_rows_of_day(&self, day: &str) -> u64 {
+        self.rows().iter().filter(|row| row.1 == day).count() as u64
+    }
+
     /// Every committed row of the stream, decoded from the Parquet objects of its view, sorted.
     fn rows(&self) -> Vec<Row> {
         let pointer = self.pointer();
@@ -3148,7 +3154,9 @@ mod gcs_emulator_repair_flat_parts_proof {
         let view = p.ws.rows();
         let mut raw: Vec<Row> = Vec::new();
         for name in list_objects(StoreKind::Gcs, &endpoint, &p.ws.bucket) {
-            if !name.contains("/raw/") || !name.contains("part-") {
+            // The bucket has no prefix, so the raw folder is at its root.
+            let in_raw = name.starts_with("raw/") || name.contains("/raw/");
+            if !in_raw || !name.contains("part-") {
                 continue;
             }
             let bytes = get_object(StoreKind::Gcs, &endpoint, &p.ws.bucket, &name);
