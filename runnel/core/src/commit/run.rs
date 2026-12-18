@@ -160,6 +160,11 @@ pub fn safe_execution_error(error: &crate::execution::CommittedExecutionError) -
                 {
                     crate::dedup::PRIMARY_KEY_MISSING_CODE
                 }
+                ExecutionError::Mapping(mapping)
+                    if mapping.code() == crate::schema_drift::CODE_UNDECLARED =>
+                {
+                    crate::schema_drift::CODE_UNDECLARED
+                }
                 ExecutionError::EmptyOverwriteRejected => "empty_overwrite_rejected",
                 ExecutionError::QualityCheckFailed => crate::quality::CODE_CHECK_FAILED,
                 _ => "execution_failed",

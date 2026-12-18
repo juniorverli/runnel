@@ -53,11 +53,35 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         crate::sources::failure::set_step("normalize");
+        // The raw payload column says the record "as the source sent it": a record the
+        // normalization converted keeps its text from before, which rides to the mapper in the
+        // record under `AS_SENT_FIELD` and is taken off again before anything else sees it.
+        let keeps_as_sent = !parent
+            && matches!(self.mode, Mode::Extract)
+            && self
+                .plan
+                .mapper_of(index)
+                .is_some_and(|mapper| mapper.has_metadata());
+        let mut as_sent: Vec<Option<String>> = Vec::new();
         if stream.schema_normalization == execution::plan::SchemaNormalization::Default
             && let Some(schema) = &stream.schema_document
         {
+            let mut coerced = 0_usize;
             for record in &mut records {
-                execution::transform::normalize_record(record, schema);
+                let before = keeps_as_sent.then(|| record.clone());
+                let converted = execution::transform::normalize_record(record, schema);
+                coerced = coerced.saturating_add(converted);
+                if keeps_as_sent {
+                    as_sent.push(
+                        before
+                            .filter(|_| converted > 0)
+                            .and_then(|before| crate::mapping::lossless_json(&before).ok()),
+                    );
+                }
+            }
+            if coerced > 0 {
+                let total = self.report.coerced_values.entry(index).or_default();
+                *total = total.saturating_add(coerced);
             }
         }
         // Observe source output after source transformations/normalization, before
@@ -79,6 +103,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .page_cursor_candidate(index, parent, stream, partition, &records, carried)
             .map_err(|error| error.into_execution_error(&mut *self.sink, index))?;
         self.report.record_partition_evictions(index, evictions);
+        // The as-sent text of each converted record rides in the record itself, so it reaches
+        // the mapper wherever the mapping happens (here, or in the run for a worker's pages).
+        for (record, text) in records.iter_mut().zip(as_sent) {
+            if let (Some(text), Some(object)) = (text, record.as_object_mut()) {
+                object.insert(crate::mapping::AS_SENT_FIELD.into(), Value::String(text));
+            }
+        }
         // The source and kept-sidecar vector allocations can outlive individual
         // rows while filtering/mapping. Keep all their charges until both are gone.
         let sidecar_anchor = originals.anchor.take();

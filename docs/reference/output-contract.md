@@ -28,7 +28,7 @@ a reader takes both from the stream's schema.
 
 | Column | Present | Logical type | Meaning |
 | --- | --- | --- | --- |
-| `_runnel_data_json` | always | JSON | The whole record, as the source sent it, lossless. A native JSON type in a database where that type keeps the value, text where it does not and in files. |
+| `_runnel_data_json` | always | JSON | The whole record, as the source sent it, lossless: with `schema_normalization: default` too, the payload keeps the record from before the values were converted to the declared types. A native JSON type in a database where that type keeps the value, text where it does not and in files. |
 | `_runnel_raw_id` | always | text | The identity of the row: a UUID, derived, the same on a retry. |
 | `_runnel_extracted_at` | always | timestamp | The instant the run reserved for the stream's rows, the same for every row of the stream in the run. |
 | `_runnel_loaded_at` | always | timestamp | The load timestamp of the run in a database, the instant the commit unit began in an object store. See [`_runnel_loaded_at`](#_runnel_loaded_at). |

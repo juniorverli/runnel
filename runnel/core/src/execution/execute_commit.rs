@@ -428,6 +428,14 @@ impl ExecutionPlan {
                         crate::commit::TerminalStatus::Failed,
                         crate::quality::CODE_CHECK_FAILED,
                     ),
+                    ExecutionError::Mapping(mapping)
+                        if mapping.code() == crate::schema_drift::CODE_UNDECLARED =>
+                    {
+                        (
+                            crate::commit::TerminalStatus::Failed,
+                            crate::schema_drift::CODE_UNDECLARED,
+                        )
+                    }
                     _ => (crate::commit::TerminalStatus::Failed, "execution_failed"),
                 };
                 crate::commit::finish_failed_run_with_diagnostic(

@@ -367,6 +367,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .repair_of(index)
             .map(|repair| repair.dedup)
             .ok_or(ExecutionError::Configuration)?;
+        self.settle_undeclared(index)?;
         self.sink
             .source_schema_observations(&self.report.source_schema_observations);
         let expected = self

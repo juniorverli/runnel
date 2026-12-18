@@ -344,6 +344,7 @@ pub(super) fn valid_terminal_error_code(code: &str) -> bool {
             | "cancelled"
             | "empty_overwrite_rejected"
             | crate::quality::CODE_CHECK_FAILED
+            | crate::schema_drift::CODE_UNDECLARED
     ) || crate::schema_drift::DriftClass::ALL
         .iter()
         .any(|class| class.code() == code)

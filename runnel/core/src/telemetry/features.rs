@@ -16,6 +16,7 @@ pub struct FeatureMetrics {
     repair_rows: Counter<u64>,
     quality: Counter<u64>,
     drift: Counter<u64>,
+    coerced: Counter<u64>,
     cdc_records: Counter<u64>,
     cdc_lag: Histogram<f64>,
     commit_conflicts: Counter<u64>,
@@ -42,6 +43,7 @@ impl FeatureMetrics {
             repair_rows: counter("runnel.repair.rows", "{row}"),
             quality: counter("runnel.quality.checks", "{check}"),
             drift: counter("runnel.schema.drift", "{change}"),
+            coerced: counter("runnel.schema.coerced", "{value}"),
             cdc_records: counter("runnel.cdc.records", "{record}"),
             cdc_lag: seconds("runnel.cdc.lag"),
             commit_conflicts: meter
@@ -177,6 +179,30 @@ pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
         }
     });
     phase.finish(!decision.refused.is_empty());
+}
+
+/// Counts the values a stream's normalization converted to the declared type in a run.
+pub(crate) fn schema_coerced(count: u64) {
+    observe(|m, run| m.coerced.add(count, run));
+}
+
+/// Counts one report of fields the records carried and the stream's schema does not declare:
+/// `refused` when the run ended on it, `reported` when it went on.
+pub(crate) fn schema_undeclared(refused: bool) {
+    let phase = Phase::start("runnel.schema.drift");
+    observe(|m, run| {
+        m.drift.add(
+            1,
+            &labelled(
+                run,
+                [
+                    KeyValue::new("classification", "undeclared"),
+                    KeyValue::new("decision", if refused { "refused" } else { "reported" }),
+                ],
+            ),
+        );
+    });
+    phase.finish(refused);
 }
 
 /// Counts one lost control-pointer write. `stage` is one of the closed names of

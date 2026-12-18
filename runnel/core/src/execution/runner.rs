@@ -392,9 +392,7 @@ impl ExecutionPlan {
                             report.incomplete_sampling |= output.report.incomplete_sampling;
                             report.checked_streams += output.report.checked_streams;
                             report.schemas_validated += output.report.schemas_validated;
-                            report.merge_schema_observations(
-                                &output.report.source_schema_observations,
-                            );
+                            report.merge_schema_observations(&output.report);
                             for (stream, evictions) in output.report.partition_evictions_by_stream {
                                 report.record_partition_evictions(stream, evictions);
                             }
@@ -1150,6 +1148,14 @@ impl ExecutionPlan {
             let mut report = report;
             super::conditional_get::note_not_modified(&report.not_modified);
             report.memory = usage.memory().metrics();
+            // The last commit unit of each stream ends here: `schema_drift.undeclared` judges it
+            // before anything is published.
+            for (index, fields) in std::mem::take(&mut report.undeclared_fields) {
+                self.settle_undeclared_unit(index, &fields)?;
+            }
+            for (&index, &count) in &report.coerced_values {
+                self.note_coerced_values(index, count);
+            }
             sink.source_schema_observations(&report.source_schema_observations);
             for (index, evictions) in &report.partition_evictions_by_stream {
                 sink.partition_states_evicted(*index, evictions.total());

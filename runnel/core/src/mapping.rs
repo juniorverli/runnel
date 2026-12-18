@@ -13,6 +13,19 @@ mod metadata;
 pub mod record_metadata;
 mod stream_mode;
 pub(crate) use lossless::{lossless_json, lossless_json_entries, write_lossless_json};
+
+/// The field a record carries from the normalization to the mapper when the normalization
+/// converted a value: the record's text as the source sent it, which is what the raw payload
+/// column holds. Never reaches a destination: [`take_as_sent`] takes it off before the mapping.
+pub(crate) const AS_SENT_FIELD: &str = "__runnel_as_sent";
+
+/// Take the as-sent text off `record`, if the normalization left one.
+pub(crate) fn take_as_sent(record: &mut Value) -> Option<String> {
+    match record.as_object_mut()?.remove(AS_SENT_FIELD)? {
+        Value::String(text) => Some(text),
+        _ => None,
+    }
+}
 use metadata::METADATA_POLICY;
 pub use metadata::{
     MetadataNames, RUNNEL_COLUMN_PREFIX, RUNNEL_EXTRACTED_AT_COLUMN, RUNNEL_GENERATION_ID_COLUMN,
@@ -697,6 +710,24 @@ impl Mapper {
         generated: Map<String, Value>,
     ) -> Result<Value, MappingError> {
         self.map_record_leniently(stream_index, record_index, record, generated, None)
+    }
+
+    /// The top-level fields of `record` that no declared column holds: the ones that go to the raw
+    /// payload column only. Names, never values. A record that is not an object has none.
+    pub fn undeclared_fields<'a>(
+        &'a self,
+        record: &'a Value,
+    ) -> impl Iterator<Item = &'a str> + 'a {
+        record
+            .as_object()
+            .into_iter()
+            .flat_map(|object| object.keys())
+            .map(String::as_str)
+            .filter(move |name| {
+                *name != crate::expression::PARENT_SLICE_TAG
+                    && *name != AS_SENT_FIELD
+                    && !self.fields.iter().any(|field| field.name == *name)
+            })
     }
 
     fn map_record_leniently(

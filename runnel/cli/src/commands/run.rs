@@ -327,6 +327,8 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         let _ = runnel_core::sources::failure::take_failure();
         let _ = runnel_core::schema_drift::take_applied();
         let _ = runnel_core::schema_drift::take_refused();
+        let _ = runnel_core::schema_drift::take_undeclared();
+        let _ = runnel_core::schema_drift::take_coerced();
         let result = (|| {
             // Validation rejects a destination this build left out, so this fails closed only if
             // that guarantee is ever broken.
@@ -355,6 +357,19 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         // What the schema drift check decided for this run: a refusal is printed with the field
         // and the types it names, and an applied change goes into the run's status output.
         let drift_applied = runnel_core::schema_drift::take_applied();
+        // The fields the records carried that no column holds (`schema_drift.undeclared`): each
+        // report is an event, and the ones the run went on from are warnings in its output.
+        let drift_undeclared = runnel_core::schema_drift::take_undeclared();
+        super::telemetry::emit_schema_undeclared(&run_id, &loaded.pipeline_id, &drift_undeclared);
+        super::telemetry::emit_schema_coerced(
+            &run_id,
+            &loaded.pipeline_id,
+            &runnel_core::schema_drift::take_coerced(),
+        );
+        let undeclared_warnings = drift_undeclared
+            .into_iter()
+            .filter(|report| report.outcome == "reported")
+            .collect::<Vec<_>>();
         // The streams that answered `304 Not Modified`: the run read nothing of them.
         let not_modified = runnel_core::execution::take_not_modified();
         print_schema_drift_refusals(console, args.json);
@@ -462,6 +477,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                             ResultNotes {
                                 quality: quality.as_ref(),
                                 schema_changes: &drift_applied,
+                                schema_undeclared: &undeclared_warnings,
                                 not_modified: &not_modified,
                             },
                         );
@@ -486,6 +502,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                         ResultNotes {
                             quality: quality.as_ref(),
                             schema_changes: &drift_applied,
+                            schema_undeclared: &undeclared_warnings,
                             not_modified: &not_modified,
                         },
                     );
@@ -540,6 +557,8 @@ fn start_failed(
 struct ResultNotes<'a> {
     quality: Option<&'a runnel_core::quality::QualityReport>,
     schema_changes: &'a [runnel_core::schema_drift::DriftDiagnostic],
+    /// The fields the records carried that the schema does not declare, under `warn`.
+    schema_undeclared: &'a [runnel_core::schema_drift::DriftDiagnostic],
     not_modified: &'a [String],
 }
 
@@ -568,6 +587,7 @@ fn print_run_result(
     let ResultNotes {
         quality,
         schema_changes,
+        schema_undeclared,
         not_modified,
     } = notes;
     result::print_run_result_with(
@@ -586,6 +606,11 @@ fn print_run_result(
                     change.code, change.message
                 )
             }));
+            lines.extend(
+                schema_undeclared
+                    .iter()
+                    .map(|report| format!("Schema warning ({}): {}", report.code, report.message)),
+            );
             lines
         },
         |value| {
@@ -596,6 +621,11 @@ fn print_run_result(
                 && !schema_changes.is_empty()
             {
                 value["schema_changes"] = serde_json::json!(schema_changes);
+            }
+            if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
+                && !schema_undeclared.is_empty()
+            {
+                value["schema_undeclared"] = serde_json::json!(schema_undeclared);
             }
         },
     );

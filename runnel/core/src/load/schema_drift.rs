@@ -7,7 +7,7 @@
 use super::*;
 use crate::schema_drift::{
     ADDITIVE_VALUES, CODE_POLICY_INVALID, CODE_POLICY_UNSUPPORTED, DriftPolicies, DriftPolicy,
-    POLICY_FIELD, REMOVAL_VALUES, WIDENING_VALUES,
+    POLICY_FIELD, REMOVAL_VALUES, UNDECLARED_VALUES, WIDENING_VALUES,
 };
 
 /// The policy values of a pipeline, taken out of the merged destination.
@@ -42,7 +42,7 @@ fn invalid(path: String) -> ValidationFailure {
         CODE_POLICY_INVALID,
         "pipeline",
         path,
-        "schema_drift is a mapping of additive (apply or refuse), removal (keep or refuse) and widening (refuse or apply). A change of a primary key, a cursor or a type that loses data is always refused and has no setting.",
+        "schema_drift is a mapping of additive (apply or refuse), removal (keep or refuse), widening (refuse or apply) and undeclared (ignore, warn or refuse). A change of a primary key, a cursor or a type that loses data is always refused and has no setting.",
     )])
 }
 
@@ -77,15 +77,32 @@ fn check(value: &Value, path: &str, support: Option<&Value>) -> Result<(), Valid
             .and_then(Value::as_array)
             .is_some_and(|values| values.iter().any(|value| value.as_str() == Some(requested)));
         if !honoured {
-            return Err(ValidationFailure(vec![diagnostic(
-                CODE_POLICY_UNSUPPORTED,
-                "pipeline",
-                format!("{path}/{key}"),
-                "The destination type does not support this schema_drift value. docs/reference/schema-drift.md lists the values each destination supports.",
-            )]));
+            return Err(unsupported(format!("{path}/{key}")));
+        }
+    }
+    // The core judges the records the source sent, so the destination takes no part in
+    // `undeclared`; only one that writes no typed columns has no column a field could be missing
+    // from, and refuses a value that asks for the check.
+    if let Some(requested) = value.get("undeclared").and_then(Value::as_str) {
+        debug_assert!(UNDECLARED_VALUES.contains(&requested));
+        let typed = support
+            .and_then(|support| support.get("typed_columns"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        if requested != "ignore" && !typed {
+            return Err(unsupported(format!("{path}/undeclared")));
         }
     }
     Ok(())
+}
+
+fn unsupported(path: String) -> ValidationFailure {
+    ValidationFailure(vec![diagnostic(
+        CODE_POLICY_UNSUPPORTED,
+        "pipeline",
+        path,
+        "The destination type does not support this schema_drift value. docs/reference/schema-drift.md lists the values each destination supports.",
+    )])
 }
 
 /// Check the policy and bind it to the plan: the pipeline's policy for every stream, and each

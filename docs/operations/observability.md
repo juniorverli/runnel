@@ -25,6 +25,18 @@
   `pending` and drops by reason. Replaying a stored outcome emits no new retry summary. The stream
   digest matches lifecycle logs; no conversation ID or media URL enters this event. The optional
   OTel counter below exports increments, while `pending` is a set size available in logs/results.
+- A stream whose records carry top-level fields its schema does not declare emits a
+  `runnel_schema_undeclared` event for each commit unit when `schema_drift.undeclared` is `warn`
+  (`WARNING`) or `refuse` (`ERROR`, and the run ends). It holds `run_id`, `pipeline_id` and a
+  `schema_undeclared` object with `code`, `stream`, `field` (at most 64 names, each cut to 128 bytes,
+  joined by `, `), `outcome` (`reported` or `refused`) and `message`. It never holds a value. The
+  counter `runnel.schema.drift` counts it with `classification=undeclared`. See
+  [Schema drift](../reference/schema-drift.md#undeclared-fields).
+- A stream with `schema_normalization: default` whose normalization converted values to their
+  declared type emits an INFO `runnel_schema_coerced` event at the end of the run, with `run_id`,
+  `pipeline_id`, `stream` and `coerced_values` (a count, never a value), and the counter
+  `runnel.schema.coerced` counts them. The raw payload column keeps the record as the source sent
+  it, so a converted value is recoverable there.
 
 ## Configuration
 
@@ -201,7 +213,8 @@ yet: its routes answer through the same code, but the project's own telemetry is
 **Relayed events.** The service forwards these events of a child: `runnel_run_lifecycle`,
 `runnel_run_terminal`, `runnel_serve_backoff_skipped`, `runnel_insecure_transport`,
 `runnel_run_progress`, `runnel_partition_retries`, `runnel_quality_checks`,
-`runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_iceberg_full_listing`,
+`runnel_schema_undeclared`, `runnel_schema_coerced`, `runnel_run_budget_refused`,
+`runnel_run_dedup_refused`, `runnel_iceberg_full_listing`,
 `runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
 `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
@@ -350,7 +363,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.repair.plan`, `runnel.repair.run` | none | one repair command | `outcome` |
 | `runnel.repair.window` | `runnel.repair.run` | read a repair window and commit its progress when due | none |
 | `runnel.quality.check` | `runnel.run` | collect the quality decisions for a commit unit | none |
-| `runnel.schema.drift` | `runnel.run` | record the drift policy decision | none |
+| `runnel.schema.drift` | `runnel.run` | record the drift policy decision, or the report of undeclared fields (`schema_drift.undeclared`) | none |
 | `runnel.cdc.read` | `runnel.run` | read a change position range or initial snapshot | none |
 
 `runnel.outcome` is `succeeded`, `failed`, `cancelled`, `reused`, `idle` or `unknown` (see
@@ -445,7 +458,8 @@ Meter `runnel`.
 | `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
 | `runnel.quality.checks` | counter | `{check}` | `pipeline_id`, `check` (`min_records`, `not_null`, `freshness`), `result` (`passed`, `warned`, `failed`) |
-| `runnel.schema.drift` | counter | `{change}` | `pipeline_id`, `classification` (`additive`, `removal`, `widening`, `breaking`), `decision` (`applied`, `refused`) |
+| `runnel.schema.drift` | counter | `{change}` | `pipeline_id`, `classification` (`additive`, `removal`, `widening`, `breaking`, `undeclared`), `decision` (`applied`, `refused`, `reported`) |
+| `runnel.schema.coerced` | counter | `{value}` | `pipeline_id` |
 | `runnel.cdc.records` | counter | `{record}` | `pipeline_id`, `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
 | `runnel.cdc.lag` | histogram | `s` | `pipeline_id`, `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
 | `runnel.start_failures` | counter | `{failure}` | `class` (`validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment`, `other`) |

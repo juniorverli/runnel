@@ -7,6 +7,19 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **`schema_drift.undeclared`: a field the records carry that the schema does not declare.** The key joins `additive`, `removal` and `widening` in the `schema_drift` block of `output` and of a stream (a stream's value wins), with the values `ignore` (default: nothing changes), `warn` and `refuse`. Until now such a field went to `_runnel_data_json` and no column held it, with no sign. Under `warn` the run reports the top-level field names the records of each commit unit carried (at most 64 names, each cut to 128 bytes, the rest counted; never a value) as the `runnel_schema_undeclared` event, a `Schema warning (RNL-SCHEMA-DRIFT-UNDECLARED)` line, a `schema_undeclared` array in the JSON result and the `runnel.schema.drift` counter with `classification=undeclared`, `decision=reported`. Under `refuse` the run ends before the unit is committed with the registered `RNL-SCHEMA-DRIFT-UNDECLARED` (the persisted outcome code too), so the cursor does not move. `runnel validate` refuses `warn` and `refuse` for `sheets`, `pubsub` and `devnull` with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`. A stage's tables are not checked. Written without a build or a test run.
+- **The values `schema_normalization: default` converts are counted.** The `runnel_schema_coerced` event and the `runnel.schema.coerced` counter carry the count per stream and run; `coerced_values` is in the execution report. The conversion of one row is not recorded in `_runnel_metadata_json` (the set of `change_type` values stays closed). Written without a build or a test run.
+
+### Changed
+
+- **`schema_normalization: default` no longer rewrites `_runnel_data_json`.** The raw payload keeps the record as the source sent it (`"007"` stays `"007"`), as `output-contract.md` says; only the typed column holds the converted value. The control values (the row identity) still derive from the converted record, so no `_runnel_raw_id` changes. Written without a build or a test run.
+
+### Fixed
+
+- **Text becomes a `number` only when a binary64 holds it exactly.** `schema_normalization: default` turned `"0.1234567890123456789"` into another number and lost the text. A text with more than 15 significant digits, or one a binary64 reads as zero or subnormal, now stays text for the mapper to null visibly (`field_changes`) or refuse. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added
