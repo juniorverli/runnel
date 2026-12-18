@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel-mcp",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "global_arguments": [
     {
       "long": "--json",

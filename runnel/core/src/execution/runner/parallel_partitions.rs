@@ -216,6 +216,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             inner,
             run_id: lease_run_id.clone(),
         });
+        // A stream that lands files has each worker land those of its own pages.
+        let file_sinks = if matches!(mode, Mode::Extract) && plan.file_landing.of(index).is_some() {
+            self.sink.file_sinks()
+        } else {
+            None
+        };
         let mut coordinator = Runner {
             plan,
             http: self.http,
@@ -260,12 +266,6 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             repair_source_count: None,
         };
         let memory = Arc::clone(self.usage.memory());
-        // A stream that lands files has each worker land those of its own pages.
-        let file_sinks = if matches!(mode, Mode::Extract) && plan.file_landing.of(index).is_some() {
-            self.sink.file_sinks()
-        } else {
-            None
-        };
         let mut replayed_records = 0;
         let result = buffer::ordered(
             tasks,

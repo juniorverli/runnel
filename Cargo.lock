@@ -5008,7 +5008,7 @@ dependencies = [
 
 [[package]]
 name = "runnel"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "apache-avro",
  "base64 0.23.1",
@@ -5073,7 +5073,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-aws-secrets"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "reqwest",
@@ -5087,7 +5087,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-azure-blob"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -5102,7 +5102,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-azure-blob-client"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5118,7 +5118,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-bigquery"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "hex",
@@ -5140,7 +5140,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-ci"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "clap",
  "hex",
@@ -5155,7 +5155,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-clickhouse"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "hex",
@@ -5172,7 +5172,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-cloud-run-benchmark"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "clap",
@@ -5184,7 +5184,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -5216,7 +5216,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-databricks"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5236,7 +5236,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-destinations"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -5268,7 +5268,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-duckdb"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5286,7 +5286,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-enrich-cli"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "arrow 59.3.3",
  "base64 0.23.1",
@@ -5329,7 +5329,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-enrich-engine"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "hex",
@@ -5344,7 +5344,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-files"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "apache-avro",
  "arrow 59.3.3",
@@ -5363,7 +5363,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-formats"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "apache-avro",
  "arrow-array 59.3.3",
@@ -5384,7 +5384,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-gcp-auth"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "google-cloud-auth",
  "rustls",
@@ -5394,7 +5394,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-gcs"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5421,7 +5421,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-gcs-client"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -5444,7 +5444,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-http"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -5470,7 +5470,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-iceberg"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "reqwest",
@@ -5487,7 +5487,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-kafka"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -5502,7 +5502,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-local"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "hex",
@@ -5514,7 +5514,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-mcp"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "clap",
@@ -5529,7 +5529,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-memory-benchmark"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5559,7 +5559,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-mssql"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5579,7 +5579,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-mysql"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5595,7 +5595,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-object-store"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "hex",
@@ -5605,7 +5605,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-ops"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5643,7 +5643,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-postgres"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "fallible-iterator 0.2.0",
@@ -5666,7 +5666,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-pubsub"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5683,7 +5683,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-redshift"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5701,7 +5701,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-reference-reconcile"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "apache-avro",
  "clap",
@@ -5711,7 +5711,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-runtime"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "arrow 59.3.3",
  "base64 0.23.1",
@@ -5747,7 +5747,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-s3"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -5762,7 +5762,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-s3-client"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5779,7 +5779,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-secret-manager"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "crc32c",
@@ -5798,7 +5798,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-sheets"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "chrono",
  "jsonschema",
@@ -5811,7 +5811,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-snowflake"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64 0.23.1",
  "chrono",
@@ -5829,11 +5829,11 @@ dependencies = [
 
 [[package]]
 name = "runnel-test-fixtures"
-version = "0.1.7"
+version = "0.1.8"
 
 [[package]]
 name = "runnel-transform"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "arrow 59.3.3",
  "datafusion",
@@ -5845,7 +5845,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-transform-cli"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "arrow 59.3.3",
  "base64 0.23.1",
@@ -5876,7 +5876,7 @@ dependencies = [
 
 [[package]]
 name = "runnel-view"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "runnel-core",
  "runnel-formats",
