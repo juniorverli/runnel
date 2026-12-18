@@ -7,7 +7,7 @@
     "parcel_stream": {
       "type": "ManifestStream",
       "name": "parcels",
-      "schema_loader": {
+      "schema_source": {
         "type": "InlineSchema",
         "schema": {
           "type": "object",
@@ -22,7 +22,7 @@
           "path": "parcels",
           "http_method": "GET"
         },
-        "record_selector": {
+        "record_select": {
           "type": "RecordSelect",
           "extractor": {"type": "PathExtractor", "field_path": ["data"]}
         }

@@ -11,7 +11,7 @@ fn dpath_config_validation_checks_json_schema_and_skips_missing_paths() {
             "config_normalization_rules":{
                 "type":"ConfigNormalizationRules",
                 "validations":[{
-                    "type":"DpathValidator",
+                    "type":"PathValidator",
                     "field_path":["options","schema"],
                     "validation_strategy":{
                         "type":"ValidateAdheresToSchema",
@@ -83,13 +83,13 @@ fn a_response_filter_message_and_failure_type_are_bounded_when_validated() {
     let check = |filter: Value| {
         let source = json!({"type":"ManifestSource","streams":[{
             "type":"ManifestStream","reader":{"type":"PageReader",
-                "request":{"type":"Request","error_handler":{
-                    "type":"ErrorRules","response_filters":[filter]}}}}]});
+                "request":{"type":"Request","error_rules":{
+                    "type":"ErrorRules","response_rules":[filter]}}}}]});
         let mut errors = Vec::new();
         validate_component_semantics(&source, "", &BTreeSet::new(), &Map::new(), &mut errors);
         errors
             .iter()
-            .all(|e| !e.path.ends_with("/response_filters/0"))
+            .all(|e| !e.path.ends_with("/response_rules/0"))
     };
     let filter = |extra: Value| {
         let mut filter = json!({"type":"ResponseRule","http_codes":[429],"action":"FAIL"});
@@ -118,7 +118,7 @@ fn dpath_config_validation_supports_wildcard_values_and_rejects_templates() {
             "config_normalization_rules":{
                 "type":"ConfigNormalizationRules",
                 "validations":[{
-                    "type":"DpathValidator",
+                    "type":"PathValidator",
                     "field_path":["schemas","*"],
                     "validation_strategy":{
                         "type":"ValidateAdheresToSchema",
@@ -181,11 +181,11 @@ fn stream_group_components_are_accepted_by_the_runtime_allowlist() {
         "type":"ManifestSource",
         "version":"7.32.0",
         "check":{"type":"StreamCheck","stream_names":["items"]},
-        "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid"},"record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}}}],
+        "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid"},"record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}}}],
         "stream_groups":{
             "shared_api":{
-                "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid"},"record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}}}],
-                "action":{"type":"BlockSimultaneousSyncsAction"}
+                "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid"},"record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}}}],
+                "action":{"type":"BlockParallelRuns"}
             }
         }
     });
@@ -204,7 +204,7 @@ fn api_key_reference_and_case_insensitive_header_collisions_are_checked() {
     let requester = json!({
         "type":"Request", "url":"https://example.invalid/items", "http_method":"GET",
         "request_headers":{"x-api-key":"duplicate"},
-        "authenticator":{"type":"ApiKeyAuth", "api_token":"{{ config['api_key'] }}",
+        "request_auth":{"type":"ApiKeyAuth", "api_token":"{{ config['api_key'] }}",
             "inject_into":{"type":"RequestOption", "inject_into":"header", "field_name":"X-Api-Key"}}
     });
     let mut errors = Vec::new();
@@ -245,7 +245,7 @@ fn basic_and_bearer_require_secret_references_and_reserve_authorization() {
             "type":"Request",
             "url":"https://example.invalid/items",
             "http_method":"GET",
-            "authenticator":auth
+            "request_auth":auth
         });
         let mut errors = Vec::new();
         validate_component_semantics(&requester, "", &references, &Map::new(), &mut errors);
@@ -274,7 +274,7 @@ fn basic_and_bearer_require_secret_references_and_reserve_authorization() {
 }
 
 fn oauth_requester(auth: Value) -> Value {
-    json!({"type":"Request","url":"https://example.invalid/items","http_method":"GET","authenticator":auth})
+    json!({"type":"Request","url":"https://example.invalid/items","http_method":"GET","request_auth":auth})
 }
 
 fn oauth_codes(auth: Value, references: &[&str]) -> Vec<&'static str> {
@@ -387,7 +387,7 @@ fn a_token_rotation_is_checked_by_the_rule_the_compiler_uses() {
         let errors = with(updater.clone());
         assert_eq!(errors.len(), 1, "{updater}: {errors:?}");
         assert_eq!(errors[0].code, "RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER");
-        assert_eq!(errors[0].path, "/authenticator/token_rotation");
+        assert_eq!(errors[0].path, "/request_auth/token_rotation");
         assert!(errors[0].message.contains("AD-7"));
     }
     // Only the refresh-token grant rotates.
@@ -553,7 +553,7 @@ fn oauth_validation_requires_secret_references_for_every_credential() {
 
 #[test]
 fn cursor_pagination_token_options_are_classified_by_strategy() {
-    let paginator = |strategy: &str, token: Value| json!({"type":"Paginator","pagination_strategy":{"type":strategy,"cursor_value":"{{ response.next }}"},"page_token_option":token});
+    let paginator = |strategy: &str, token: Value| json!({"type":"Paginator","paging_mode":{"type":strategy,"cursor_value":"{{ response.next }}"},"paging_token":token});
     let option =
         |inject: &str| json!({"type":"RequestOption","inject_into":inject,"field_name":"cursor"});
     for (strategy, token, approved) in [
@@ -630,7 +630,7 @@ fn a_base_url_may_fall_back_with_or_when_its_config_key_is_absent() {
 fn a_basic_password_read_from_an_undefined_key_needs_no_secret_reference() {
     let requester = |password: &str| {
         json!({"type":"Request","url_base":"https://api.example.invalid","path":"/x","http_method":"GET",
-        "authenticator":{"type":"BasicAuth","username":"{{ config['api_key'] }}","password":password}})
+        "request_auth":{"type":"BasicAuth","username":"{{ config['api_key'] }}","password":password}})
     };
     let refused = |password: &str, config: Value| {
         let mut errors = Vec::new();
@@ -654,7 +654,7 @@ fn a_basic_password_read_from_an_undefined_key_needs_no_secret_reference() {
 #[test]
 fn extension_nodes_pass_inspection_only_when_registered() {
     let extractor = |class_name: &str| {
-        json!({"streams":[{"reader":{"record_selector":{"extractor":{
+        json!({"streams":[{"reader":{"record_select":{"extractor":{
             "type":"CustomRecords","class_name":class_name,"field_path":["items"]
         }}}}]})
     };
@@ -676,7 +676,7 @@ fn config_templates_in_a_field_path_are_checked_against_the_config_and_secrets()
     let mut secrets = BTreeSet::new();
     secrets.insert("api_key".to_owned());
     let source = |part: &str| {
-        json!({"streams":[{"reader":{"record_selector":{"extractor":{
+        json!({"streams":[{"reader":{"record_select":{"extractor":{
             "type":"PathExtractor","field_path":[part]
         }}}}]})
     };

@@ -1,4 +1,4 @@
-//! The value a `ComponentMappingDefinition` gives a generated stream field: a plain value, a
+//! The value a `ComponentMapping` gives a generated stream field: a plain value, a
 //! `components_values` or config read, or a template over the record, its slice and the config.
 use super::*;
 

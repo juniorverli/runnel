@@ -421,7 +421,7 @@ fn validate_names_the_streams_it_ignores_for_a_blocked_secret_with_the_cause() {
         .unwrap();
     let text = String::from_utf8_lossy(&plain.stdout);
     assert!(
-        text.contains("Ignored 1 stream(s): leaky (secret_placement: RNL-INLINE-SECRET at /streams/1/reader/request/authenticator/api_token)"),
+        text.contains("Ignored 1 stream(s): leaky (secret_placement: RNL-INLINE-SECRET at /streams/1/reader/request/request_auth/api_token)"),
         "{text}"
     );
     // Selecting it is refused with the registered code that names the stream and the cause.

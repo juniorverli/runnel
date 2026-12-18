@@ -196,7 +196,7 @@ fn messages_are_opaque_strings_not_templates_or_nested_components() {
         "type":"{{ config['missing_secret'] }}",
         "$ref":"CANARY {{ config['missing_secret'] }}",
         "$params":"CANARY {{ undefined_function() }}",
-        "authenticator":"{{ config['client_secret'] }}",
+        "request_auth":"{{ config['client_secret'] }}",
         "api_token":"CANARY message"
     });
     let (source, pipeline) = documents(auth.clone(), GRANT_SECRETS);

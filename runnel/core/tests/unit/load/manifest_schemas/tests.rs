@@ -83,7 +83,7 @@ fn a_stream_without_any_schema_leaves_the_destination_to_report_it() {
 #[test]
 fn a_manifest_schema_is_a_default_only_when_a_destination_can_compile_it() {
     let stream =
-        |schema: Value| json!({"schema_loader": {"type": "InlineSchema", "schema": schema}});
+        |schema: Value| json!({"schema_source": {"type": "InlineSchema", "schema": schema}});
     assert_eq!(manifest_schema(&stream(integer())), Some(integer()));
     assert_eq!(manifest_schema(&stream(json!({"type": "array"}))), None);
     assert_eq!(
@@ -94,7 +94,7 @@ fn a_manifest_schema_is_a_default_only_when_a_destination_can_compile_it() {
     );
     assert_eq!(manifest_schema(&json!({"name": "items"})), None);
     assert_eq!(
-        manifest_schema(&json!({"schema_loader": {"type": "DynamicSchema"}})),
+        manifest_schema(&json!({"schema_source": {"type": "DynamicSchema"}})),
         None
     );
 }

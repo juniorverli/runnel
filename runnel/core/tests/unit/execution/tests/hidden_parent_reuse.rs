@@ -10,8 +10,8 @@ fn same_named_intermediates_keep_distinct_grandparents_during_execution() {
         parent["reader"]["request"]["path"] = json!("middle/{{ stream_partition['grand_id'] }}");
         let mut link = parent_config("grandparent", "id", "grand_id");
         link["stream"] = grandparent;
-        parent["reader"]["partition_router"] = json!({
-            "type":"ParentPartitions", "parent_stream_configs":[link]
+        parent["reader"]["partition_by"] = json!({
+            "type":"ParentPartitions", "parent_links":[link]
         });
         parent
     }
@@ -22,8 +22,8 @@ fn same_named_intermediates_keep_distinct_grandparents_during_execution() {
             json!(format!("{name}/{{{{ stream_partition['middle_id'] }}}}"));
         let mut link = parent_config("middle", "id", "middle_id");
         link["stream"] = parent;
-        leaf["reader"]["partition_router"] = json!({
-            "type":"ParentPartitions", "parent_stream_configs":[link]
+        leaf["reader"]["partition_by"] = json!({
+            "type":"ParentPartitions", "parent_links":[link]
         });
         leaf
     }
@@ -114,26 +114,26 @@ fn same_named_intermediates_keep_distinct_grandparents_during_execution() {
 #[test]
 fn incremental_dependency_resumes_the_legacy_parent_alias_with_its_own_datetime_format() {
     let mut parent = stream("parent");
-    parent["incremental_sync"] = json!({
+    parent["cursor_sync"] = json!({
         "type":"DatetimeCursor", "cursor_field":"updated", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2024-01-01",
         "start_time_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"since"}
     });
-    parent["schema_loader"]["schema"]["properties"]["updated"] = json!({"type":"string"});
+    parent["schema_source"]["schema"]["properties"]["updated"] = json!({"type":"string"});
     let make_child = |name: &str, dependency: bool| {
         let mut child = stream(name);
         child["reader"]["request"]["path"] = json!("child/{{ stream_partition.item_id }}");
-        child["incremental_sync"] = json!({
+        child["cursor_sync"] = json!({
             "type":"DatetimeCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%dT%H:%M:%S.%fZ",
             "cursor_datetime_formats":["%Y-%m-%dT%H:%M:%S%z"],
             "start_datetime":"2024-01-01T00:00:00Z",
             "start_time_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"after"}
         });
-        child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-        child["reader"]["partition_router"] = json!({
-            "type":"ParentPartitions", "parent_stream_configs":[{
-                "type":"ParentStreamConfig", "stream":parent.clone(), "parent_key":"id",
+        child["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
+        child["reader"]["partition_by"] = json!({
+            "type":"ParentPartitions", "parent_links":[{
+                "type":"ParentLink", "stream":parent.clone(), "parent_key":"id",
                 "partition_field":"item_id", "incremental_dependency":dependency
             }]
         });
@@ -179,22 +179,22 @@ fn incremental_dependency_resumes_the_legacy_parent_alias_with_its_own_datetime_
 #[test]
 fn incremental_dependency_rejects_unreadable_parent_cursors_before_reading_children() {
     let mut parent = stream("parent");
-    parent["incremental_sync"] = json!({
+    parent["cursor_sync"] = json!({
         "type":"DatetimeCursor", "cursor_field":"updated", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2024-01-01",
         "start_time_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"since"}
     });
-    parent["schema_loader"]["schema"]["properties"]["updated"] = json!({"type":"string"});
+    parent["schema_source"]["schema"]["properties"]["updated"] = json!({"type":"string"});
     let mut child = stream("child");
     child["reader"]["request"]["path"] = json!("child/{{ stream_partition.item_id }}");
-    child["incremental_sync"] = json!({
+    child["cursor_sync"] = json!({
         "type":"DatetimeCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2024-01-01", "global_substream_cursor":false
     });
-    child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-    child["reader"]["partition_router"] = json!({
-        "type":"ParentPartitions", "parent_stream_configs":[{
-            "type":"ParentStreamConfig", "stream":parent.clone(), "parent_key":"id",
+    child["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
+    child["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions", "parent_links":[{
+            "type":"ParentLink", "stream":parent.clone(), "parent_key":"id",
             "partition_field":"item_id", "incremental_dependency":true
         }]
     });
@@ -231,7 +231,7 @@ fn incremental_dependency_rejects_unreadable_parent_cursors_before_reading_child
     // The same parent rows remain readable when the dependency is off or when the child is a
     // full refresh: neither mode advances a parent floor in the child's checkpoint.
     for (dependency, mode) in [(false, "incremental"), (true, "full_refresh")] {
-        source["streams"][1]["reader"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
+        source["streams"][1]["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] =
             json!(dependency);
         pipeline["streams"][0]["sync_mode"] = json!(mode);
         let plan = compile(&source, &pipeline).unwrap();
@@ -261,24 +261,24 @@ fn incremental_dependency_rejects_unreadable_parent_cursors_before_reading_child
 #[test]
 fn over_bound_reuse_keeps_incremental_parent_floors_and_full_parent_cache_separate() {
     let mut parent = stream("parent");
-    parent["incremental_sync"] = json!({
+    parent["cursor_sync"] = json!({
         "type":"DatetimeCursor", "cursor_field":"updated", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2024-01-01",
         "start_time_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"since"}
     });
-    parent["schema_loader"]["schema"]["properties"]["updated"] = json!({"type":"string"});
+    parent["schema_source"]["schema"]["properties"]["updated"] = json!({"type":"string"});
     let child = |name: &str, dependency: bool| {
         let mut child = stream(name);
         child["reader"]["request"]["path"] =
             json!(format!("{name}/{{{{ stream_partition.item_id }}}}"));
-        child["incremental_sync"] = json!({
+        child["cursor_sync"] = json!({
             "type":"DatetimeCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
             "start_datetime":"2024-01-01", "global_substream_cursor":false
         });
-        child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-        child["reader"]["partition_router"] = json!({
-            "type":"ParentPartitions", "parent_stream_configs":[{
-                "type":"ParentStreamConfig", "stream":parent.clone(), "parent_key":"id",
+        child["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
+        child["reader"]["partition_by"] = json!({
+            "type":"ParentPartitions", "parent_links":[{
+                "type":"ParentLink", "stream":parent.clone(), "parent_key":"id",
                 "partition_field":"item_id", "incremental_dependency":dependency
             }]
         });

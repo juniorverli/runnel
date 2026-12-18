@@ -193,7 +193,7 @@ Earlier checkpoints of the run stay committed. Tests
 `data_integrity_ignored_later_page_cannot_checkpoint_a_window` and
 `data_integrity_ignored_child_page_cannot_advance_parent_floor`.
 
-A `RESET_PAGINATION` action whose `pagination_reset` uses `action: RESET`
+A `RESET_PAGINATION` action whose `paging_reset` uses `action: RESET`
 fails the read with `RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS` when it fires
 after the first page, after records of the window were written, or a second
 time in the same window. Reading from the first page again would stage the
@@ -566,14 +566,14 @@ call with the registry's not-compiled diagnostic (`RNL-TYPE-NOT-COMPILED`), nami
   into the binary (`local`, `duckdb`, `gcs`, `s3`, `azure_blob`, `bigquery`, `databricks`,
   `postgres`, `mysql`, `mssql`, `snowflake`, and `redshift`).
 - **An empty suffix answered with 404 fails.** A source with an ascending
-  datetime cursor and a `pagination_reset` with `action: SPLIT_USING_CURSOR`
+  datetime cursor and a `paging_reset` with `action: SPLIT_USING_CURSOR`
   restarts its window at the last cursor value it read. If the source answers
   that request with an error that an `IGNORE` rule matches, such as a 404 for
   an empty range, the read fails with `RNL-EXECUTION-INCOMPLETE-PAGINATION`
   and nothing of that window is committed. A source that answers an empty range
   with 404 cannot use `SPLIT_USING_CURSOR` in this release.
 - **A record-limited reset fails when the window goes on past the limit.** A
-  `pagination_reset` with `action: RESET` and `limits.number_of_records` fails the
+  `paging_reset` with `action: RESET` and `limits.number_of_records` fails the
   read with `RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS` when the window reaches that
   number of records and another page follows, because a plain reset would read the
   same records again. A window that reaches the number of records on its last page
@@ -657,7 +657,7 @@ and `an_unreachable_store_ends_the_publication_at_its_budget_as_pending`.
   `commit_outcome_unknown` in the same way.
 - No test on this branch shows what a BigQuery reader sees between the
   committed table change and Runnel's control state.
-- An `IGNORE` rule that matches the first request after a `pagination_reset`
+- An `IGNORE` rule that matches the first request after a `paging_reset`
   with `action: SPLIT_USING_CURSOR` restarted the window fails the read. No test
   covers that case. An `IGNORE` rule that matches the first request of a half
   that `SPLIT_REQUEST_WINDOW` produced counts as an empty response, like any

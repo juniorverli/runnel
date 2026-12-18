@@ -5,9 +5,9 @@ fn page_and_offset_header_tokens_fetch_two_complete_pages() {
     for (kind, first) in [("PageNumberPaging", "1"), ("OffsetPaging", "0")] {
         let (mut source, pipeline) = documents();
         let mut pagination = paginator(kind);
-        pagination["page_token_option"] =
+        pagination["paging_token"] =
             json!({"type":"RequestOption","inject_into":"header","field_name":"X-Page"});
-        source["streams"][0]["reader"]["paginator"] = pagination;
+        source["streams"][0]["reader"]["paging_rule"] = pagination;
         let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![
             (200, json!({"items":[{"id":1},{"id":2}]})),
@@ -39,7 +39,7 @@ fn increment_header_tokens_refuse_case_insensitive_collisions_before_http() {
         for other in ["static", "auth", "size"] {
             let (mut source, mut pipeline) = documents();
             let mut pagination = paginator(kind);
-            pagination["page_token_option"] =
+            pagination["paging_token"] =
                 json!({"type":"RequestOption","inject_into":"header","field_name":"X-Page"});
             let requester = &mut source["streams"][0]["reader"]["request"];
             match other {
@@ -47,14 +47,14 @@ fn increment_header_tokens_refuse_case_insensitive_collisions_before_http() {
                 "auth" => {
                     pipeline["secrets"] =
                         json!({"api_key":"projects/test/secrets/key/versions/latest"});
-                    requester["authenticator"] = json!({"type":"ApiKeyAuth","api_token":"{{ config['api_key'] }}","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"x-PAGE"}})
+                    requester["request_auth"] = json!({"type":"ApiKeyAuth","api_token":"{{ config['api_key'] }}","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"x-PAGE"}})
                 }
                 _ => {
-                    pagination["page_size_option"] =
+                    pagination["paging_size"] =
                         json!({"type":"RequestOption","inject_into":"header","field_name":"x-PAGE"})
                 }
             }
-            source["streams"][0]["reader"]["paginator"] = pagination;
+            source["streams"][0]["reader"]["paging_rule"] = pagination;
             assert!(
                 matches!(compile(&source, &pipeline), Err(ExecutionError::Collision)),
                 "{kind}: {other}"
@@ -66,7 +66,7 @@ fn increment_header_tokens_refuse_case_insensitive_collisions_before_http() {
 #[test]
 fn source_schema_counts_observe_normalized_rows_without_dropping_mismatches() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["reader"]["record_selector"]["schema_normalization"] = json!("Default");
+    source["streams"][0]["reader"]["record_select"]["schema_normalization"] = json!("Default");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":"7"},{"id":"wrong"}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
@@ -92,9 +92,9 @@ fn streams_without_usable_validators_are_unobserved() {
                 source["streams"][0]
                     .as_object_mut()
                     .unwrap()
-                    .remove("schema_loader");
+                    .remove("schema_source");
             }
-            Some(schema) => source["streams"][0]["schema_loader"]["schema"] = schema,
+            Some(schema) => source["streams"][0]["schema_source"]["schema"] = schema,
         }
         let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![(200, json!({"items":[{"id":"wrong"}]}))]);
@@ -174,7 +174,7 @@ fn undeclared_run(
     source["streams"][0]
         .as_object_mut()
         .unwrap()
-        .remove("schema_loader");
+        .remove("schema_source");
     let mapper = crate::mapping::Mapper::compile(
         &json!({"type":"object","properties":{"id":{"type":"integer"}}}),
         "avro",
@@ -236,7 +236,7 @@ fn undeclared_fields_end_the_run_under_refuse_naming_the_record_and_field_never_
 #[test]
 fn the_raw_payload_keeps_the_record_as_the_source_sent_it_after_normalization() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["reader"]["record_selector"]["schema_normalization"] = json!("Default");
+    source["streams"][0]["reader"]["record_select"]["schema_normalization"] = json!("Default");
     let mapper = crate::mapping::Mapper::compile_with_metadata(
         &json!({"type":"object","properties":{"id":{"type":"integer"}}}),
         "avro",

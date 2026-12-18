@@ -136,7 +136,7 @@ impl Drop for MockServer {
 }
 
 /// A native manifest of one `items` stream that `method` requests at `stream_path` under
-/// `base_url`, with `paginator` when there is one, and a Pipeline that selects the stream and
+/// `base_url`, with `paging_rule` when there is one, and a Pipeline that selects the stream and
 /// lets plain HTTP reach the loopback test server. The third path is a local destination.
 fn write_source_and_pipeline(
     dir: &Path,

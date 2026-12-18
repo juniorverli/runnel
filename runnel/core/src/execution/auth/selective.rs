@@ -1,5 +1,5 @@
 //! `SelectiveAuth`: the pipeline's non-secret config chooses one
-//! child by name at `authenticator_selection_path`, while compiling. Only
+//! child by name at `auth_selection_path`, while compiling. Only
 //! the selected child runs, and only it must have its credentials; the
 //! others are still validated structurally (schema, component allowlist,
 //! and fields). A missing path, an unknown name, or a selected child Runnel
@@ -9,7 +9,7 @@ use super::AuthIssue;
 use serde_json::{Map, Value};
 
 /// The `SelectiveAuth` fields of the `runnel/v1` manifest schema.
-pub(crate) const SELECTIVE_FIELDS: &[&str] = &["authenticator_selection_path", "authenticators"];
+pub(crate) const SELECTIVE_FIELDS: &[&str] = &["auth_selection_path", "authenticators"];
 
 /// The children a selection may run.
 const CHILDREN: &[&str] = &[
@@ -42,7 +42,7 @@ pub(crate) fn selected<'a>(
         return Err(AuthIssue::SelectiveUnsupported);
     }
     let path = a
-        .get("authenticator_selection_path")
+        .get("auth_selection_path")
         .and_then(Value::as_array)
         .filter(|path| !path.is_empty())
         .ok_or(AuthIssue::SelectiveUnsupported)?;

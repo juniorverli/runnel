@@ -1197,7 +1197,7 @@ fn landing_with(
         requester[key] = value.clone();
     }
     if let Some(auth) = authenticator {
-        requester["authenticator"] = auth;
+        requester["request_auth"] = auth;
     }
     let mut uploader = json!({
         "type": "FileUploader",

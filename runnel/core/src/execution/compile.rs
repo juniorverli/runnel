@@ -245,9 +245,8 @@ pub(super) fn compile_with_declarations(
         }
         #[cfg(test)]
         super::selection_load_tests::record_compilation(declaration);
-        let v = if declaration.get("type").and_then(Value::as_str) == Some("StateDelegatingStream")
-        {
-            // narrower than the registry list of StateDelegatingStream: the literal differs only by `$params`, which the registry omits.
+        let v = if declaration.get("type").and_then(Value::as_str) == Some("StateSwitchStream") {
+            // narrower than the registry list of StateSwitchStream: the literal differs only by `$params`, which the registry omits.
             fields(
                 declaration,
                 &[
@@ -335,7 +334,7 @@ pub(super) fn compile_with_declarations(
                 // JobReader downloads each response through its own
                 // retriever/extractor. Its outer RecordSelect receives the
                 // extracted records and applies only filtering/transforms.
-                let mut async_record_selector = async_definition["record_selector"].clone();
+                let mut async_record_selector = async_definition["record_select"].clone();
                 async_record_selector["extractor"] = if response_to_file {
                     serde_json::json!({"type":"PathExtractor","field_path":[]})
                 } else {
@@ -355,16 +354,16 @@ pub(super) fn compile_with_declarations(
                     async_definition
                         .get("download_decoder")
                         .cloned()
-                        .unwrap_or_else(|| serde_json::json!({"type":"JsonDecoder"}))
+                        .unwrap_or_else(|| serde_json::json!({"type":"JsonDecode"}))
                 };
                 let mut normalized = serde_json::json!({
                 "request": download_requester,
-                    "record_selector": async_record_selector,
+                    "record_select": async_record_selector,
                     "decoder": decoder,
-                    "paginator": {"type":"NoPaging"}
+                    "paging_rule": {"type":"NoPaging"}
                 });
-                if let Some(partition_router) = async_definition.get("partition_router") {
-                    normalized["partition_router"] = partition_router.clone();
+                if let Some(partition_by) = async_definition.get("partition_by") {
+                    normalized["partition_by"] = partition_by.clone();
                 }
                 (Some(normalized), Some(Box::new(plan)))
             } else {
@@ -399,23 +398,17 @@ pub(super) fn compile_with_declarations(
             // The four body wrapper types share one registry list. Any other or missing type
             // fails the match below; it takes the same list, so the check is unchanged.
             let wrapper_type = wrapper.get("type").and_then(Value::as_str).filter(|kind| {
-                matches!(
-                    *kind,
-                    "RequestBodyJsonObject"
-                        | "RequestBodyPlainText"
-                        | "RequestBodyUrlEncodedForm"
-                        | "RequestBodyGraphQL"
-                )
+                matches!(*kind, "JsonBody" | "TextBody" | "FormBody" | "GraphqlBody")
             });
-            fields_of(wrapper, wrapper_type.unwrap_or("RequestBodyJsonObject"))?;
+            fields_of(wrapper, wrapper_type.unwrap_or("JsonBody"))?;
             if q.get("request_body_json").is_some() || q.get("request_body_data").is_some() {
                 return Err(ExecutionError::Configuration);
             }
             let value = wrapper.get("value").ok_or(ExecutionError::Configuration)?;
             let format = match wrapper.get("type").and_then(Value::as_str) {
-                Some("RequestBodyJsonObject") | Some("RequestBodyGraphQL") => BodyFormat::Json,
-                Some("RequestBodyPlainText") => BodyFormat::PlainText,
-                Some("RequestBodyUrlEncodedForm") => BodyFormat::UrlEncodedForm,
+                Some("JsonBody") | Some("GraphqlBody") => BodyFormat::Json,
+                Some("TextBody") => BodyFormat::PlainText,
+                Some("FormBody") => BodyFormat::UrlEncodedForm,
                 _ => return Err(ExecutionError::Unsupported),
             };
             let body = match format {
@@ -435,7 +428,7 @@ pub(super) fn compile_with_declarations(
                     if !value.is_object() {
                         return Err(ExecutionError::Configuration);
                     }
-                    if wrapper["type"] == "RequestBodyGraphQL" {
+                    if wrapper["type"] == "GraphqlBody" {
                         if !value.get("query").is_some_and(Value::is_string) {
                             return Err(ExecutionError::Configuration);
                         }
@@ -486,7 +479,7 @@ pub(super) fn compile_with_declarations(
             (value, body, BodyFormat::Json)
         };
         let graphql_query = q.get("request_body").and_then(|body| body.get("type"))
-            == Some(&Value::String("RequestBodyGraphQL".into()));
+            == Some(&Value::String("GraphqlBody".into()));
         // A body on a GET is sent (`requests` does); several catalog
         // connectors declare one.
         let json_rpc = configured_body
@@ -614,25 +607,25 @@ pub(super) fn compile_with_declarations(
         }
         let auth = auth::compile(q, &secrets, &context, token_declarations)?;
         body_format = super::compile_common::form_key_format(&auth, body.is_some(), body_format)?;
-        let record_selector = &r["record_selector"];
-        fields_of(record_selector, "RecordSelect")?;
+        let record_select = &r["record_select"];
+        fields_of(record_select, "RecordSelect")?;
         // A stream defaults to filtering before transforming, and flips that
         // only for a client-side incremental stream (`is_client_side_incremental`); the
         // default is resolved once the stream's cursor is compiled.
         let transform_before_filtering_setting =
-            match record_selector.get("transform_before_filtering") {
+            match record_select.get("transform_before_filtering") {
                 None => None,
                 Some(Value::Bool(value)) => Some(*value),
                 Some(_) => return Err(ExecutionError::Configuration),
             };
-        let schema_normalization = match record_selector.get("schema_normalization") {
+        let schema_normalization = match record_select.get("schema_normalization") {
             None => SchemaNormalization::None,
             Some(Value::String(value)) if value == "None" => SchemaNormalization::None,
             Some(Value::String(value)) if value == "Default" => SchemaNormalization::Default,
             Some(_) => return Err(ExecutionError::Unsupported),
         };
         let extraction = super::compile_properties::compile_extractor(
-            &record_selector["extractor"],
+            &record_select["extractor"],
             0,
             &config,
             &is_secret,
@@ -640,7 +633,7 @@ pub(super) fn compile_with_declarations(
         if extraction.combined() && decoder.streaming() {
             return Err(ExecutionError::Unsupported);
         }
-        let record_filter = record_selector
+        let record_filter = record_select
             .get("record_filter")
             .map(|filter| {
                 fields_of(filter, "RecordFilter")?;
@@ -659,7 +652,7 @@ pub(super) fn compile_with_declarations(
             })
             .transpose()?
             .flatten();
-        let record_filter_parameters = record_selector
+        let record_filter_parameters = record_select
             .get("record_filter")
             .and_then(|filter| filter.get("$params"))
             .cloned()
@@ -667,7 +660,7 @@ pub(super) fn compile_with_declarations(
         let pagination = pagination::compile(r, &context, &secrets)?;
         // A list of routers is their cross product; a list of one is that
         // router, and a longer one becomes a `Product` of up to four routers.
-        let partition = match r.get("partition_router") {
+        let partition = match r.get("partition_by") {
             // An empty list is no router.
             None => None,
             Some(Value::Array(list)) if list.is_empty() => None,
@@ -700,7 +693,7 @@ pub(super) fn compile_with_declarations(
             }
         };
         let cursor = v
-            .get("incremental_sync")
+            .get("cursor_sync")
             .map(|definition| {
                 if let Some(field) = definition.get("incremental_cursor")
                     && field != &definition["cursor_field"]
@@ -724,7 +717,7 @@ pub(super) fn compile_with_declarations(
             .unwrap_or_else(|| cursor.as_ref().is_some_and(|cursor| cursor.client_side));
         let mut dynamic_schema = None;
         let schema_document = v
-            .get("schema_loader")
+            .get("schema_source")
             .map(|loader| match loader.get("type").and_then(Value::as_str) {
                 Some("InlineSchema") => {
                     fields_of(loader, "InlineSchema")?;
@@ -792,13 +785,13 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        let pagination_reset = super::compile_recovery::pagination_reset_plan(
+        let paging_reset = super::compile_recovery::pagination_reset_plan(
             r,
             cursor.as_ref(),
             record_filter.is_some(),
         )?;
         let rules = q
-            .get("error_handler")
+            .get("error_rules")
             .map(|handler| rules(handler, &config, &is_secret))
             .transpose()?
             .unwrap_or_else(default_rules);
@@ -811,7 +804,7 @@ pub(super) fn compile_with_declarations(
             return Err(ExecutionError::Unsupported);
         }
         // The default pagination reset restarts at the first page, with no record limit.
-        let pagination_reset = pagination_reset.or_else(|| {
+        let paging_reset = paging_reset.or_else(|| {
             rules
                 .iter()
                 .any(|rule| rule.action == "RESET_PAGINATION")
@@ -835,12 +828,12 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        let request_window_splitting =
+        let window_split =
             super::compile_recovery::request_window_splitting_plan(r, cursor.as_ref())?;
         if rules
             .iter()
             .any(|rule| rule.action == "SPLIT_REQUEST_WINDOW")
-            && request_window_splitting.is_none()
+            && window_split.is_none()
         {
             return Err(ExecutionError::Unsupported);
         }
@@ -853,7 +846,7 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        if pagination_reset.is_some()
+        if paging_reset.is_some()
             && (async_plan.is_some()
                 || pagination.is_none()
                 || query.iter().any(|(_, parameter)| {
@@ -862,7 +855,7 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        if request_window_splitting.is_some()
+        if window_split.is_some()
             && (async_plan.is_some()
                 || query.iter().any(|(_, parameter)| {
                     matches!(parameter, QueryParameter::DynamicProperties { .. })
@@ -892,8 +885,8 @@ pub(super) fn compile_with_declarations(
             extraction,
             pagination,
             rules,
-            pagination_reset,
-            request_window_splitting,
+            paging_reset,
+            window_split,
             conditional_get: super::conditional_get::declared(r)?,
             partition_concurrency: partition_concurrency(r, partition.is_some())?,
             partition,

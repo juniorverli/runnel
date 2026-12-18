@@ -187,7 +187,7 @@ fn stream_violation(stream: &Stream) -> Option<&'static str> {
         Some(
             "resume_full_refresh does not support an asynchronous, dynamic, JSON-RPC or property-chunked stream.",
         )
-    } else if stream.pagination_reset.is_some() || stream.request_window_splitting.is_some() {
+    } else if stream.paging_reset.is_some() || stream.window_split.is_some() {
         Some(
             "resume_full_refresh does not support a stream with pagination reset or window splitting.",
         )

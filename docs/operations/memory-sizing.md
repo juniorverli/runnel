@@ -330,11 +330,11 @@ response of tiny objects takes 337 MiB of heap.
 
 A page is now read as it arrives, and never held whole, when the transport reads lazily
 (the production HTTPS client does), nothing that judges the page reads the whole response,
-and either the decoder is incremental (`JsonlDecoder`, `JsonItemsDecoder`, `CsvDecoder`, an
+and either the decoder is incremental (`JsonlDecode`, `JsonItemsDecode`, `CsvDecode`, an
 iterable decoder) with an empty extractor path, or the body is **ordinary JSON**
-(`JsonDecoder`, the default) read by a static `PathExtractor` (a path of object keys and array
-indexes, no `*`, no combined extractor), each optionally under `GzipDecoder`. The manifest does
-not change: manifests that use `JsonDecoder` + `PathExtractor` stream as they are.
+(`JsonDecode`, the default) read by a static `PathExtractor` (a path of object keys and array
+indexes, no `*`, no combined extractor), each optionally under `GzipDecode`. The manifest does
+not change: manifests that use `JsonDecode` + `PathExtractor` stream as they are.
 Anything outside the static path is still parsed under the strict rules (a repeated key or bad
 syntax anywhere fails the page) and then dropped.
 
@@ -374,7 +374,7 @@ budget error and a ceiling.
 | The same, cursor reads one fixed key (`response.get('next', '')`) | streamed | 4 MiB | 4.07 MiB | 1.13 MiB | 1 record; cgroup figure: pending the hosted gate run |
 | Many selected records, `max_records` = 1 | streamed | 4 MiB | 4.07 MiB | refused | budget error, 0 records |
 | `RecordExpander` keeping its parent, 128 children | streamed | 0.5 MiB | 2.33 MiB | 1.84 MiB | 128 records |
-| Dense selected array, every record delivered (`JsonItemsDecoder`) | streamed | 4 MiB | 1.58 MiB | 1.13 MiB | 466,019 records |
+| Dense selected array, every record delivered (`JsonItemsDecode`) | streamed | 4 MiB | 1.58 MiB | 1.13 MiB | 466,019 records |
 
 Before the change the first two buffered rows were 84 MiB and **337 MiB** (accepted, estimate
 64.5 MiB), the expander 76 MiB (estimate 1.02 MiB) and the limit case 302 MiB. Three things the table
@@ -681,8 +681,8 @@ through `SSL_CERT_FILE`); the cgroup counts the child, the provider that feeds i
 | `gate_dedup_overwrite_avro`, `gate_dedup_overwrite_refused` | the bounded dedup mode at 10,000 rows (a tenth repeating keys) and at 40,000 rows, which the default budget refuses |
 | `gate_dedup_append_avro`, `gate_dedup_append_refused` | `append_deduped` at the 512 MiB instance budgets (128 MiB run, 64 MiB buffer), in memory: a committed view of 5,000 rows merged with 5,000 new rows, a tenth of them replacing committed ids; and a view of 40,000 rows with 10,000 new rows, which the buffer refuses |
 | `gate_async_export`, `gate_async_export_refused` | an asynchronous export whose 40,000-row report is held whole, and the same at 160,000 rows, refused |
-| `gate_dense_json_page`, `gate_json_items_page` | a 4 MiB response of tiny objects, one selected record, through ordinary JSON (the audit's unchanged manifest) and through `JsonItemsDecoder` |
-| `gate_gzip_json_page`, `gate_wide_skipped_object_page` | the dense page under `GzipDecoder`, and a page whose skipped part is one object of 100,000 keys |
+| `gate_dense_json_page`, `gate_json_items_page` | a 4 MiB response of tiny objects, one selected record, through ordinary JSON (the audit's unchanged manifest) and through `JsonItemsDecode` |
+| `gate_gzip_json_page`, `gate_wide_skipped_object_page` | the dense page under `GzipDecode`, and a page whose skipped part is one object of 100,000 keys |
 | `gate_selected_limit_page`, `gate_items_selected_limit_page` | 4 MiB of selected records under a one-record limit: a budget error and no output |
 | `gate_expander_page`, `gate_items_expander_page` | a 0.5 MiB parent expanded into 128 children that keep it |
 | `gate_items_selected_page` | a dense selected array: 466,019 records |

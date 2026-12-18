@@ -242,7 +242,7 @@ pub(super) fn lower_auth(
             }
             return Ok(json!({
                 "type": "SelectiveAuth",
-                "authenticator_selection_path": auth["selection_path"],
+                "auth_selection_path": auth["selection_path"],
                 "authenticators": Value::Object(lowered_map),
             }));
         }
@@ -489,7 +489,7 @@ pub(super) fn lower_login(login: &Value, path: &str) -> Result<Value, Diagnostic
         requester[key] = value;
     }
     if let Some(auth) = login.get("auth") {
-        requester["authenticator"] = lower_auth(auth, &format!("{path}/auth"), false)?;
+        requester["request_auth"] = lower_auth(auth, &format!("{path}/auth"), false)?;
     }
     Ok(requester)
 }

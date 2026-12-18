@@ -215,7 +215,7 @@ const CURSOR_READ_ONLY_FORMATS: &[&str] = &["%Y-%m-%d %H:%M:%S.%f+00:00", "%Y-%m
 #[derive(Clone)]
 pub(super) struct Cursor {
     pub(super) kind: CursorKind,
-    pub(super) sync_token: Option<super::sync_token::SyncTokenCursor>,
+    pub(super) sync_token: Option<super::sync_token::TokenCursor>,
     pub(super) field: String,
     pub(super) input_formats: Vec<String>,
     pub(super) start: Bound,
@@ -317,7 +317,7 @@ fn lookback_window(s: &str) -> Result<(u32, chrono::Duration)> {
 }
 
 /// A start or end date: a `datetime` template, clamped to `min_datetime` and `max_datetime`
-/// when a `MinMaxDatetime` declares them (the lower bound first).
+/// when a `DatetimeLimits` declares them (the lower bound first).
 #[derive(Clone)]
 pub(super) struct Bound {
     value: Template,
@@ -371,7 +371,7 @@ fn date_template(v: &Value) -> Result<Bound> {
     if let Some(s) = v.as_str() {
         return Ok(Bound::of(Template::parse(s)?));
     }
-    fields_of(v, "MinMaxDatetime")?;
+    fields_of(v, "DatetimeLimits")?;
     // Start and end dates are read as dates or epoch seconds, so `%ms` here would put the
     // window thousands of years out: only a cursor reads and writes milliseconds.
     for field in [
@@ -412,7 +412,7 @@ fn date_template(v: &Value) -> Result<Bound> {
 }
 
 pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
-    if v.get("type").and_then(Value::as_str) == Some("IncrementingCountCursor") {
+    if v.get("type").and_then(Value::as_str) == Some("CountCursor") {
         return incrementing_cursor(v, context);
     }
     fields_of(v, "DatetimeCursor")?;
@@ -566,7 +566,7 @@ pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
 }
 
 fn incrementing_cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
-    fields_of(v, "IncrementingCountCursor")?;
+    fields_of(v, "CountCursor")?;
     match v.get("allow_catalog_defined_cursor_field") {
         None | Some(Value::Bool(false)) => {}
         Some(Value::Bool(true)) => return Err(ExecutionError::Unsupported),
@@ -625,7 +625,7 @@ fn incrementing_cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
 
 /// Wrap the response-driven cursor in the common stream cursor contract. Its optional
 /// record field is destination metadata only; it is never observed for source state.
-pub(super) fn sync_token_cursor(token: super::sync_token::SyncTokenCursor) -> Result<Cursor> {
+pub(super) fn sync_token_cursor(token: super::sync_token::TokenCursor) -> Result<Cursor> {
     Ok(Cursor {
         kind: CursorKind::SyncToken,
         field: token.cursor_field.clone().unwrap_or_default(),

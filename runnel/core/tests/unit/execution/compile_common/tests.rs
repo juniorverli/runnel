@@ -11,9 +11,9 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
     ),
     ("BasicAuth", &["username", "password"] as &[&str]),
     ("BearerAuth", &["api_token"] as &[&str]),
-    ("ErrorRuleChain", &["error_handlers"] as &[&str]),
+    ("ErrorRuleChain", &["error_rule_chain"] as &[&str]),
     (
-        "CsvDecoder",
+        "CsvDecode",
         &["encoding", "delimiter", "set_values_to_none"] as &[&str],
     ),
     (
@@ -22,17 +22,13 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
     ),
     (
         "ErrorRules",
-        &["response_filters", "backoff_strategies", "max_retries"] as &[&str],
+        &["response_rules", "backoffs", "max_retries"] as &[&str],
     ),
     (
         "Paginator",
-        &[
-            "pagination_strategy",
-            "page_token_option",
-            "page_size_option",
-        ] as &[&str],
+        &["paging_mode", "paging_token", "paging_size"] as &[&str],
     ),
-    ("GzipDecoder", &["decoder"] as &[&str]),
+    ("GzipDecode", &["decoder"] as &[&str]),
     (
         "Request",
         &[
@@ -45,8 +41,8 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
             "request_body_data",
             "request_parameters",
             "request_headers",
-            "authenticator",
-            "error_handler",
+            "request_auth",
+            "error_rules",
             "use_cache",
             "connect_timeout_in_seconds",
             "read_timeout_in_seconds",
@@ -64,10 +60,10 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
             "error_message_contains",
         ] as &[&str],
     ),
-    ("IterableDecoder", &[] as &[&str]),
-    ("JsonDecoder", &["encoding"] as &[&str]),
-    ("JsonItemsDecoder", &["items_path"] as &[&str]),
-    ("JsonlDecoder", &[] as &[&str]),
+    ("IterableDecode", &[] as &[&str]),
+    ("JsonDecode", &["encoding"] as &[&str]),
+    ("JsonItemsDecode", &["items_path"] as &[&str]),
+    ("JsonlDecode", &[] as &[&str]),
     ("NoAuth", &[] as &[&str]),
     ("NoPaging", &[] as &[&str]),
     (
@@ -95,7 +91,7 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
     ("FileRecords", &["preserve_na_values"] as &[&str]),
     ("StreamGroup", &["streams", "action"] as &[&str]),
     (
-        "SyncTokenCursor",
+        "TokenCursor",
         &[
             "token_path",
             "token_option",
@@ -105,8 +101,8 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
             "$params",
         ] as &[&str],
     ),
-    ("XmlDecoder", &[] as &[&str]),
-    ("ZipfileDecoder", &["decoder"] as &[&str]),
+    ("XmlDecode", &[] as &[&str]),
+    ("ZipfileDecode", &["decoder"] as &[&str]),
 ];
 
 fn set(list: &[&str]) -> BTreeSet<String> {
@@ -129,7 +125,7 @@ fn replaced_literals_equal_the_registry() {
 
 #[test]
 fn fields_of_follows_the_registry() {
-    for component in ["ApiKeyAuth", "CsvDecoder", "ErrorRules"] {
+    for component in ["ApiKeyAuth", "CsvDecode", "ErrorRules"] {
         let registered = crate::manifest::component_fields(Some(component), "")
             .unwrap()
             .unwrap();

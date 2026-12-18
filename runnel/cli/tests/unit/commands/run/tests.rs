@@ -2654,7 +2654,7 @@ fn gcs_dedup_keeps_the_highest_cursor_row_and_fails_closed_on_bad_cursors() {
                 .0
                 .iter()
                 .any(|error| error.code == "RNL-DEDUP-CURSOR-UNTYPED"
-                    && error.path == "/streams/0/incremental_sync/cursor_field"),
+                    && error.path == "/streams/0/cursor_sync/cursor_field"),
             "{write_mode}: {:?}",
             failure.0
         );

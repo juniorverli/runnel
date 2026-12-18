@@ -29,15 +29,15 @@ fn references_override_shallowly_and_prefer_literal_remaining_keys() {
 fn referenced_oauth_message_override_keeps_literal_references() {
     let source = json!({
         "definitions":{"oauth":{"type":"OAuth2Auth"},"other":"expanded"},
-        "authenticator":{"$ref":"#/definitions/oauth", "refresh_token_error_messages":{
+        "request_auth":{"$ref":"#/definitions/oauth", "refresh_token_error_messages":{
             "$ref":"literal message", "invalid_grant":"#/literal"
         }}
     });
     let resolved = resolve(&source).unwrap();
-    assert_eq!(resolved["authenticator"]["type"], "OAuth2Auth");
+    assert_eq!(resolved["request_auth"]["type"], "OAuth2Auth");
     assert_eq!(
-        resolved["authenticator"]["refresh_token_error_messages"],
-        source["authenticator"]["refresh_token_error_messages"]
+        resolved["request_auth"]["refresh_token_error_messages"],
+        source["request_auth"]["refresh_token_error_messages"]
     );
 
     // A local type override is authoritative; the OAuth field is not opaque there.
@@ -61,18 +61,18 @@ fn missing_cycles_depth_and_expansion_fail() {
 }
 #[test]
 fn default_types_depend_on_parent_and_leave_schemas_alone() {
-    let v = json!({"type":"ManifestSource","check":{},"streams":[{"reader":{"request":{},"record_selector":{"extractor":{}}},"schema_loader":{"type":"InlineSchema","schema":{"properties":{"secret":{"type":"string"}}}}}]});
+    let v = json!({"type":"ManifestSource","check":{},"streams":[{"reader":{"request":{},"record_select":{"extractor":{}}},"schema_source":{"type":"InlineSchema","schema":{"properties":{"secret":{"type":"string"}}}}}]});
     let r = resolve(&v).unwrap();
     assert_eq!(r["streams"][0]["reader"]["request"]["type"], "Request");
     assert_eq!(
-        r["streams"][0]["schema_loader"]["schema"],
-        v["streams"][0]["schema_loader"]["schema"]
+        r["streams"][0]["schema_source"]["schema"],
+        v["streams"][0]["schema_source"]["schema"]
     );
 
     let grouped = json!({
         "type":"ManifestSource",
-        "streams":[{"name":"items","reader":{"request":{},"record_selector":{"extractor":{}}}}],
-        "stream_groups":{"shared":{"streams":[{"name":"items","reader":{"request":{},"record_selector":{"extractor":{}}}}],"action":{}}}
+        "streams":[{"name":"items","reader":{"request":{},"record_select":{"extractor":{}}}}],
+        "stream_groups":{"shared":{"streams":[{"name":"items","reader":{"request":{},"record_select":{"extractor":{}}}}],"action":{}}}
     });
     let resolved = resolve(&grouped).unwrap();
     assert_eq!(
@@ -81,7 +81,7 @@ fn default_types_depend_on_parent_and_leave_schemas_alone() {
     );
     assert_eq!(
         resolved["stream_groups"]["shared"]["action"]["type"],
-        "BlockSimultaneousSyncsAction"
+        "BlockParallelRuns"
     );
 }
 #[test]
@@ -93,7 +93,7 @@ fn inert_metadata_and_json_schema_local_refs_are_preserved() {
         "version":"#/literal-version",
         "schemas":{"item":{"type":"object","$defs":{"item_id":{"type":"integer"}},"properties":{"id":{"$ref":"#/$defs/item_id"}}}},
         "spec":{"type":"Spec","connection_specification":{"type":"object","$defs":{"name":{"type":"string"}},"properties":{"name":{"$ref":"#/$defs/name"}}},"advanced_auth":{"auth_flow_type":"oauth2.0","predicate_key":["credentials","auth_type"],"predicate_value":"OAuth","oauth_config_specification":{"complete_oauth_output_specification":{"refresh_token":{"type":"string"}}}}},
-        "streams":[{"type":"ManifestStream","schema_loader":{"type":"InlineSchema","schema":"#/schemas/item"}}]
+        "streams":[{"type":"ManifestStream","schema_source":{"type":"InlineSchema","schema":"#/schemas/item"}}]
     });
     let resolved = resolve(&source).unwrap();
     assert_eq!(resolved["description"], source["description"]);
@@ -137,11 +137,11 @@ fn inert_metadata_and_json_schema_local_refs_are_preserved() {
         .is_err()
     );
     assert_eq!(
-        resolved["streams"][0]["schema_loader"]["schema"],
+        resolved["streams"][0]["schema_source"]["schema"],
         source["schemas"]["item"]
     );
     assert_eq!(
-        resolved["streams"][0]["schema_loader"]["schema"]["properties"]["id"]["$ref"],
+        resolved["streams"][0]["schema_source"]["schema"]["properties"]["id"]["$ref"],
         "#/$defs/item_id"
     );
 }
@@ -153,7 +153,7 @@ fn stream_groups_reject_unknown_fields_during_offline_audit() {
         "stream_groups": {
             "shared": {
                 "streams": [],
-                "action": {"type":"BlockSimultaneousSyncsAction"},
+                "action": {"type":"BlockParallelRuns"},
                 "ignored_behavior": true
             }
         }
@@ -171,7 +171,7 @@ fn request_map_scalars_are_not_interpreted_as_component_references() {
         "streams":[{"type":"ManifestStream","name":"items","reader":{
             "type":"PageReader",
             "request":{"type":"Request","url":"https://example.invalid/","request_parameters":{"filter":"#/definitions/literal"}},
-            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}
+            "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}
         }}]
     });
     let resolved = resolve(&source).unwrap();
@@ -234,7 +234,7 @@ fn parameters_may_carry_the_request_options_of_the_requester_below() {
     assert!(resolve(&refused).is_err());
     // A delegating stream takes its name from a bag as a plain stream does.
     let delegating = json!({"type":"ManifestSource","streams":[{
-        "type":"StateDelegatingStream","$params":{"name":"events"},
+        "type":"StateSwitchStream","$params":{"name":"events"},
         "api_retention_period":"P30D",
         "full_refresh_stream":{"type":"ManifestStream","reader":{"type":"PageReader"}},
         "incremental_stream":{"type":"ManifestStream","reader":{"type":"PageReader"}}}]});
@@ -248,10 +248,10 @@ fn parameters_may_carry_the_request_options_of_the_requester_below() {
         "name":"a","$params":{"record_filter":{"condition":"{{ record['object'] == 'x' }}"},
             "request_parameters":{"statistics":1,"with_stats":true}},
         "reader":{"type":"PageReader",
-            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}},
+            "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}},
             "request":{"type":"Request","url_base":"https://example.invalid/","path":"x"}}}]});
     let resolved = resolve(&filtered).unwrap();
-    let selector = &resolved["streams"][0]["reader"]["record_selector"];
+    let selector = &resolved["streams"][0]["reader"]["record_select"];
     assert_eq!(selector["record_filter"]["type"], "RecordFilter");
     assert_eq!(
         selector["record_filter"]["condition"],
@@ -268,22 +268,22 @@ fn a_whole_parameter_reference_in_any_text_field_takes_the_bag_value() {
     let source = json!({"type":"ManifestSource","streams":[{"type":"ManifestStream","name":"a",
         "$params":{"records_field":"Accounts","cursor_filter":"modified_after","page":2},
         "reader":{"type":"PageReader",
-            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor",
+            "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor",
                 "field_path":["{{ parameters['records_field'] }}","{{ parameters.page }}","plain"]}},
             "request":{"type":"Request","url_base":"https://example.invalid/","path":"x",
                 "request_parameters":{"q":"{{ parameters.cursor_filter }}"}}},
-        "incremental_sync":{"type":"DatetimeCursor","cursor_field":"d","datetime_format":"%Y-%m-%d",
+        "cursor_sync":{"type":"DatetimeCursor","cursor_field":"d","datetime_format":"%Y-%m-%d",
             "start_datetime":"2026-01-01",
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter",
                 "field_name":"{{ parameters['cursor_filter'] }}"}}}]});
     let resolved = resolve(&source).unwrap();
     let stream = &resolved["streams"][0];
     assert_eq!(
-        stream["reader"]["record_selector"]["extractor"]["field_path"],
+        stream["reader"]["record_select"]["extractor"]["field_path"],
         json!(["Accounts", "2", "plain"])
     );
     assert_eq!(
-        stream["incremental_sync"]["start_time_option"]["field_name"],
+        stream["cursor_sync"]["start_time_option"]["field_name"],
         "modified_after"
     );
     // A list in a JSON body stays a list.
@@ -298,10 +298,10 @@ fn a_whole_parameter_reference_in_any_text_field_takes_the_bag_value() {
     );
     // Text around the reference keeps it: the reference is filled where it stands.
     let mut mixed = source.clone();
-    mixed["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] =
+    mixed["streams"][0]["reader"]["record_select"]["extractor"]["field_path"] =
         json!(["x{{ parameters.records_field }}"]);
     assert_eq!(
-        resolve(&mixed).unwrap()["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"],
+        resolve(&mixed).unwrap()["streams"][0]["reader"]["record_select"]["extractor"]["field_path"],
         json!(["xAccounts"])
     );
 }
@@ -325,7 +325,7 @@ fn safe_parameters_inherit_and_local_values_override_with_explicit_fields_first(
             "$params":{"path":"from-parent","url_base":"https://example.invalid/"},
             "reader":{"request":{
                 "$params":{"path":"from-child"}, "path":"explicit"
-            },"record_selector":{"extractor":{"field_path":[]}}}
+            },"record_select":{"extractor":{"field_path":[]}}}
         }]
     });
     let resolved = resolve(&source).unwrap();
@@ -389,7 +389,7 @@ fn a_parameter_fills_any_field_a_component_beneath_declares_and_nothing_else() {
     let with = |bag: Value| {
         json!({"type":"ManifestSource","streams":[{"type":"ManifestStream","name":"items",
             "reader":{"type":"PageReader","request":{"type":"Request","url_base":"https://example.invalid/","path":"/items"},
-            "record_selector":{"type":"RecordSelect","$params":bag,"extractor":{"type":"PathExtractor","field_path":[]}}}}]})
+            "record_select":{"type":"RecordSelect","$params":bag,"extractor":{"type":"PathExtractor","field_path":[]}}}}]})
     };
     // `name` is a real field of other components, but nothing under a record selector has
     // it: nothing is filled there (intercom writes this).
@@ -398,17 +398,17 @@ fn a_parameter_fills_any_field_a_component_beneath_declares_and_nothing_else() {
     assert!(resolve(&with(json!({"unused_name":"x"}))).is_ok());
     // A key a component beneath declares is filled there.
     assert_eq!(
-        resolve(&with(json!({"field_path":"x"}))).unwrap()["streams"][0]["reader"]["record_selector"]
+        resolve(&with(json!({"field_path":"x"}))).unwrap()["streams"][0]["reader"]["record_select"]
             ["extractor"]["field_path"],
         "x"
     );
     let beneath = json!({"type":"ManifestSource","streams":[{"type":"ManifestStream",
         "$params":{"cursor_field":"x"},
         "reader":{"type":"PageReader","request":{"type":"Request","url_base":"https://example.invalid/","path":"/items"},
-        "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}},
-        "incremental_sync":{"type":"DatetimeCursor","datetime_format":"%Y-%m-%d","start_datetime":"2026-01-01"}}]});
+        "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}},
+        "cursor_sync":{"type":"DatetimeCursor","datetime_format":"%Y-%m-%d","start_datetime":"2026-01-01"}}]});
     assert_eq!(
-        resolve(&beneath).unwrap()["streams"][0]["incremental_sync"]["cursor_field"],
+        resolve(&beneath).unwrap()["streams"][0]["cursor_sync"]["cursor_field"],
         "x",
         "a bag fills any field a component beneath declares"
     );
@@ -420,7 +420,7 @@ fn a_parameter_list_of_plain_values_is_kept_for_membership_tests() {
         json!({"type":"ManifestSource","streams":[{"type":"ManifestStream","name":"items",
             "$params":{"serviceNames": value},
             "reader":{"type":"PageReader","request":{"type":"Request","url_base":"https://example.invalid/","path":"/items"},
-            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]},
+            "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]},
             "record_filter":{"type":"RecordFilter","condition":"{{ record.serviceName in parameters.serviceNames }}"}}}}]})
     };
     let ok = resolve(&stream(json!(["a", "b", 3])));
@@ -430,9 +430,9 @@ fn a_parameter_list_of_plain_values_is_kept_for_membership_tests() {
     let parent = json!({"type":"ManifestSource","streams":[{"type":"ManifestStream","name":"items",
         "$params":{"serviceNames":["a"]},
         "reader":{"request":{"url_base":"https://example.invalid/","path":"/items"},
-        "partition_router":{"type":"ParentPartitions","parent_stream_configs":[{"type":"ParentStreamConfig","parent_key":"id","partition_field":"p",
+        "partition_by":{"type":"ParentPartitions","parent_links":[{"type":"ParentLink","parent_key":"id","partition_field":"p",
           "stream":{"name":"parents","reader":{"request":{"url_base":"https://example.invalid/","path":"/p"},
-          "record_selector":{"extractor":{"field_path":[]},"record_filter":{"condition":"{{ record.serviceName in parameters.serviceNames }}"}}}}}]}}}]});
+          "record_select":{"extractor":{"field_path":[]},"record_filter":{"condition":"{{ record.serviceName in parameters.serviceNames }}"}}}}}]}}}]});
     let nested = resolve(&parent);
     assert!(nested.is_ok(), "{:?}", nested.err());
     // A list aimed at a scalar field is refused, not injected.
@@ -447,10 +447,10 @@ fn a_parameter_list_of_plain_values_is_kept_for_membership_tests() {
     let got = json!({"type":"ManifestSource","streams":[{"type":"ManifestStream","name":"items",
         "$params":{"ids":["a"]},
         "reader":{"request":{"url_base":"https://example.invalid/","path":"/items"},
-        "record_selector":{"extractor":{"field_path":[]},"record_filter":{"condition":"{{ record.id in parameters.get('ids', []) }}"}}}}]});
+        "record_select":{"extractor":{"field_path":[]},"record_filter":{"condition":"{{ record.id in parameters.get('ids', []) }}"}}}}]});
     let resolved = resolve(&got).unwrap();
     assert_eq!(
-        resolved["streams"][0]["reader"]["record_selector"]["record_filter"]["$params"],
+        resolved["streams"][0]["reader"]["record_select"]["record_filter"]["$params"],
         json!({"ids":["a"]})
     );
     for rejected in [
@@ -474,7 +474,7 @@ fn a_parameter_names_a_record_key_and_fills_a_request_parameter() {
             "$params":{"cursor_field": key},
             "reader":{"request":{"url_base":"https://example.invalid/","path":"/items",
               "request_parameters":{"orderBy":"{{ parameters.cursor_field }}","fixed":"x"}},
-            "record_selector":{"extractor":{"field_path":[]},
+            "record_select":{"extractor":{"field_path":[]},
               "record_filter":{"condition":"{{ record[parameters.cursor_field] >= config['start'] }}"}}}}]})
     };
     let resolved = resolve(&source(json!("updatedAt"))).unwrap();
@@ -484,7 +484,7 @@ fn a_parameter_names_a_record_key_and_fills_a_request_parameter() {
         "updatedAt"
     );
     assert_eq!(
-        retriever["record_selector"]["record_filter"]["condition"],
+        retriever["record_select"]["record_filter"]["condition"],
         "{{ record['updatedAt'] >= config['start'] }}"
     );
     // Only a plain name is substituted: nothing that would change the expression.
@@ -495,7 +495,7 @@ fn a_parameter_names_a_record_key_and_fills_a_request_parameter() {
     // the reference stays, and the filter grammar refuses it at compile time.
     let kept = resolve(&source(json!("a'] or record['b"))).unwrap();
     assert_eq!(
-        kept["streams"][0]["reader"]["record_selector"]["record_filter"]["condition"],
+        kept["streams"][0]["reader"]["record_select"]["record_filter"]["condition"],
         "{{ record[parameters.cursor_field] >= config['start'] }}"
     );
 }
@@ -509,7 +509,7 @@ fn a_parameter_inside_a_larger_text_is_filled_where_it_stands() {
             "url_base":"https://example.invalid/v{{ parameters['version'] }}/",
             "path":"/{{ parameters.resource }}/{{ config['account'] }}/items",
             "request_parameters":{"fields":"id,{{ parameters.resource }}_name"}},
-          "record_selector":{"extractor":{"field_path":[]}}}}]}))
+          "record_select":{"extractor":{"field_path":[]}}}}]}))
     .unwrap();
     let requester = &resolved["streams"][0]["reader"]["request"];
     assert_eq!(requester["url_base"], "https://example.invalid/v2/");
@@ -532,16 +532,16 @@ fn oauth_messages_do_not_consume_or_substitute_inherited_parameters() {
         "reader":{"request":{
             "url_base":"https://example.invalid/",
             "request_parameters":{"resource":"{{ parameters.resource }}"},
-            "authenticator":{"type":"OAuth2Auth","refresh_token_error_messages":{
+            "request_auth":{"type":"OAuth2Auth","refresh_token_error_messages":{
                 "invalid_grant":"{{ parameters.display_hint }}"
             }}
-        },"record_selector":{"extractor":{"field_path":[]}}}
+        },"record_select":{"extractor":{"field_path":[]}}}
     }]});
     let resolved = resolve(&source).unwrap();
     let requester = &resolved["streams"][0]["reader"]["request"];
     assert_eq!(requester["request_parameters"]["resource"], "items");
     assert_eq!(
-        requester["authenticator"]["refresh_token_error_messages"]["invalid_grant"],
+        requester["request_auth"]["refresh_token_error_messages"]["invalid_grant"],
         "{{ parameters.display_hint }}"
     );
 }
@@ -555,7 +555,7 @@ fn named_parameters_fill_request_values_as_text() {
         json!({"type":"ManifestSource","streams":[{"type":"ManifestStream","name":"items",
             "$params": parameters,
             "reader":{"request":requester,
-            "record_selector":{"extractor":{"field_path":[]},
+            "record_select":{"extractor":{"field_path":[]},
               "record_filter":{"condition":condition}}}}]})
     };
     let resolved = resolve(&source(
@@ -575,7 +575,7 @@ fn named_parameters_fill_request_values_as_text() {
         "2024-01-01T00:00:00Z"
     );
     assert_eq!(
-        retriever["record_selector"]["record_filter"]["condition"],
+        retriever["record_select"]["record_filter"]["condition"],
         "{{ record['b'] == record['a'] }}"
     );
     // Text that could read as a template, or a line break of any kind, is refused.
@@ -596,14 +596,14 @@ fn named_parameters_fill_request_values_as_text() {
     let nearest = json!({"type":"ManifestSource","$params_unused":null,"streams":[{"type":"ManifestStream","name":"items",
         "$params":{"cursor_field":"outer"},
         "reader":{"request":{"url_base":"https://example.invalid/","path":"/items"},
-        "record_selector":{"extractor":{"field_path":[]},
+        "record_select":{"extractor":{"field_path":[]},
           "record_filter":{"$params":{"cursor_field":"inner"},"condition":"{{ record[parameters.cursor_field] }}"}}}}]});
     let mut nearest = nearest;
     nearest.as_object_mut().unwrap().remove("$params_unused");
     let resolved = resolve(&nearest);
     let resolved = resolved.unwrap();
     assert_eq!(
-        resolved["streams"][0]["reader"]["record_selector"]["record_filter"]["condition"],
+        resolved["streams"][0]["reader"]["record_select"]["record_filter"]["condition"],
         "{{ record['inner'] }}"
     );
 }
@@ -642,10 +642,10 @@ fn cursor_pagination_keeps_referenced_parameters_and_audits_page_expressions() {
             "streams":[{"type":"ManifestStream","name":"items","$params":{"next_field":"next"},"reader":{
                 "type":"PageReader",
                 "request":{"type":"Request","url_base":"https://example.invalid/"},
-                "paginator":{"type":"Paginator",
-                    "pagination_strategy":{"type":"CursorPaging","cursor_value":cursor_value,"stop_condition":"{{ last_page_size == 0 }}"},
-                    "page_token_option":{"type":"RequestPath"}},
-                "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}
+                "paging_rule":{"type":"Paginator",
+                    "paging_mode":{"type":"CursorPaging","cursor_value":cursor_value,"stop_condition":"{{ last_page_size == 0 }}"},
+                    "paging_token":{"type":"RequestPath"}},
+                "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}
             }}]
         })
     };
@@ -658,14 +658,14 @@ fn cursor_pagination_keeps_referenced_parameters_and_audits_page_expressions() {
         "{{ response.next if parameters.next_field else none }}",
     ))
     .unwrap();
-    let strategy = &resolved["streams"][0]["reader"]["paginator"]["pagination_strategy"];
+    let strategy = &resolved["streams"][0]["reader"]["paging_rule"]["paging_mode"];
     assert_eq!(strategy["$params"], json!({"next_field":"next"}));
     let secrets = BTreeSet::new();
     assert!(audit(&resolved, "", &Map::new(), &secrets).is_ok());
     for unsupported in ["{{ response.next(1) }}", "{{ config['missing'] }}"] {
         let mut source = source("{{ response.next }}");
         source["streams"][0]["$params"] = json!({});
-        source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["cursor_value"] =
+        source["streams"][0]["reader"]["paging_rule"]["paging_mode"]["cursor_value"] =
             unsupported.into();
         let resolved = resolve(&source).unwrap();
         assert!(

@@ -28,9 +28,9 @@ impl CompletingRecordSink for Capture {
 fn partition_plan(budget: &Arc<MemoryBudget>) -> ExecutionPlan {
     let (mut source, pipeline) = documents();
     source["streams"][0]["transformations"] = json!([{
-        "type":"FieldAdd", "fields":[{"type":"AddedFieldDefinition", "path":["modified"], "value":"{{ record['replacement'] }}"}]
+        "type":"FieldAdd", "fields":[{"type":"FieldSpec", "path":["modified"], "value":"{{ record['replacement'] }}"}]
     }]);
-    source["streams"][0]["reader"]["record_selector"]["record_filter"] =
+    source["streams"][0]["reader"]["record_select"]["record_filter"] =
         json!({"type":"RecordFilter", "condition":"{{ record['keep'] == true }}"});
     let policy = crate::date_partitioning::DatePartitionPolicy::new(
         vec!["modified".into()],

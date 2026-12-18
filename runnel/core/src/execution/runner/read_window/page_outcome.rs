@@ -75,7 +75,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 let no_progress = || {
                     ExecutionError::RequestWindowSplitNoProgress(
                         stream
-                            .request_window_splitting
+                            .window_split
                             .as_ref()
                             .and_then(|policy| policy.failure_message.clone()),
                     )
@@ -130,7 +130,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         {
             if !self.sample_truncated {
                 if stream
-                    .pagination_reset
+                    .paging_reset
                     .as_ref()
                     .and_then(|reset| reset.limit)
                     .is_some_and(|limit| *records_since_reset >= limit)
@@ -199,7 +199,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         // At the reset boundary, ask whether another page exists without validating a token
         // the next request will discard.
         let reset_at_limit = stream
-            .pagination_reset
+            .paging_reset
             .as_ref()
             .and_then(|reset| reset.limit)
             .is_some_and(|limit| *records_since_reset >= limit);

@@ -74,7 +74,7 @@ pub(super) fn lower_files(
             inherit = true;
         }
         Some(auth) => {
-            requester["authenticator"] = lower_auth(auth, &format!("{path}/auth"), false)?;
+            requester["request_auth"] = lower_auth(auth, &format!("{path}/auth"), false)?;
         }
     }
     let mut uploader = json!({
@@ -90,7 +90,7 @@ pub(super) fn lower_files(
         uploader["list_extractor"] = json!({"type": "PathExtractor", "field_path": list_path});
     }
     if inherit {
-        uploader["inherit_authenticator"] = json!(true);
+        uploader["inherit_auth"] = json!(true);
     }
     crate::files::FileUploader::parse(&uploader, path).map_err(|errors| {
         let diagnostic = &errors[0];
@@ -103,7 +103,7 @@ pub(super) fn lower_files(
             invalid(format!("{path}/url_path"), "Use a list of literal record field names.")
         } else if diagnostic.path.contains("/list_extractor") {
             invalid(format!("{path}/list_path"), "Use a list of literal record field names, and a url_path for each file.")
-        } else if diagnostic.path.contains("/authenticator") {
+        } else if diagnostic.path.contains("/request_auth") {
             invalid(
                 format!("{path}/auth"),
                 "Use an API key in a header, basic or bearer for a file, or inherit the stream's own.",

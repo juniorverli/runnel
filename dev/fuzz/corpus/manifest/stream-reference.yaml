@@ -17,7 +17,7 @@ definitions:
       type: PageReader
       request:
         $ref: "#/definitions/depot_request"
-      record_selector:
+      record_select:
         type: RecordSelect
         extractor:
           type: PathExtractor

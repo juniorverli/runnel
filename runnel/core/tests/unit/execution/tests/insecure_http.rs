@@ -65,7 +65,7 @@ fn the_credentials_of_the_authenticator_travel_to_a_listed_host_and_no_error_sho
     let authenticated = |hosts: Option<Value>| {
         let (mut source, mut pipeline) =
             http_documents("http://assets.example.internal/api/v1/", hosts);
-        source["streams"][0]["reader"]["request"]["authenticator"] =
+        source["streams"][0]["reader"]["request"]["request_auth"] =
             json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}"});
         pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
         (source, pipeline)
@@ -192,8 +192,8 @@ fn an_oauth_token_request_over_http_is_sent_only_to_a_listed_host() {
             "token_refresh_endpoint":"http://auth.internal/token"
         });
         let retriever = &mut source["streams"][0]["reader"];
-        retriever["creation_request"]["authenticator"] = oauth.clone();
-        retriever["polling_request"]["authenticator"] = oauth;
+        retriever["creation_request"]["request_auth"] = oauth.clone();
+        retriever["polling_request"]["request_auth"] = oauth;
         pipeline["secrets"] = json!({
             "client_id":"projects/test/secrets/key/versions/7",
             "client_secret":"projects/test/secrets/key/versions/7",
@@ -347,7 +347,7 @@ fn an_http_next_page_from_a_body_or_a_link_header_is_refused_on_an_https_base() 
 #[test]
 fn a_session_login_over_http_to_an_unlisted_host_is_refused_before_it_is_sent() {
     let (mut source, mut pipeline) = http_documents("https://example.invalid/", None);
-    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+    source["streams"][0]["reader"]["request"]["request_auth"] = json!({
         "type":"SessionTokenAuth",
         "login_request":{"type":"Request","url":"http://auth.internal/login",
             "http_method":"POST","request_body_json":{"user":"{{ config['username'] }}"}},

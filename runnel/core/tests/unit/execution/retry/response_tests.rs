@@ -9,7 +9,7 @@ fn strategy(expression: &str) -> Value {
 
 fn rule(strategies: Value, config: Value) -> super::super::Rule {
     rules(
-        &json!({"type":"ErrorRules","backoff_strategies":strategies}),
+        &json!({"type":"ErrorRules","backoffs":strategies}),
         config.as_object().unwrap(),
         &|_| false,
     )
@@ -254,7 +254,7 @@ fn response_wait_execution_observes_retry_and_delay_budgets() {
         assert_eq!((http.sent.len(), clock.elapsed_secs()), (requests, slept));
     }
     let mut source = source;
-    source["streams"][0]["reader"]["request"]["error_handler"]["max_retries"] = json!(1);
+    source["streams"][0]["reader"]["request"]["error_rules"]["max_retries"] = json!(1);
     let (outcome, http, clock) = run_with(
         &source,
         &pipeline,
@@ -290,7 +290,7 @@ fn response_wait_compilation_and_semantics_agree() {
     }
     assert!(
         rules(
-            &json!({"type":"ErrorRules","backoff_strategies":[strategy("{{ response.wait }}")]}),
+            &json!({"type":"ErrorRules","backoffs":[strategy("{{ response.wait }}")]}),
             &Map::new(),
             &|_| false
         )

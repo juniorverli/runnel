@@ -1,4 +1,4 @@
-//! The paginator: compiled from the manifest's `paginator`, it decides which
+//! The paginator: compiled from the manifest's `paging_rule`, it decides which
 //! request options each page carries and when the page loop stops.
 //!
 //! `PageNumberPaging` and `OffsetPaging` count pages or records.
@@ -49,7 +49,7 @@ enum Strategy {
         start: usize,
         offset: bool,
         first: bool,
-        /// None when the manifest names no `page_token_option`: the count is never sent, so
+        /// None when the manifest names no `paging_token`: the count is never sent, so
         /// a second page would repeat the request (the cursor's `Unsent`).
         token: Option<OptionField>,
         /// A `stop_condition` that ends the pagination after the page it holds for (a total
@@ -71,7 +71,7 @@ enum TokenOption {
     /// A JSON body field: one name, or a path of names (`variables.after`).
     Body(Vec<String>, bool),
     Path,
-    /// No `page_token_option`: the token is never sent, so a second page would repeat the
+    /// No `paging_token`: the token is never sent, so a second page would repeat the
     /// request. Only a first page (or a stop) is possible; asking for more fails the run.
     Unsent,
 }
@@ -196,13 +196,13 @@ fn stop_holds(value: &Value) -> bool {
     }
 }
 
-/// Compile the retriever's `paginator`, if any.
+/// Compile the retriever's `paging_rule`, if any.
 pub(super) fn compile(
     retriever: &Value,
     context: &Context<'_>,
     secrets: &super::secret_refs::SecretRefs,
 ) -> Result<Option<Pagination>> {
-    let Some(p) = retriever.get("paginator") else {
+    let Some(p) = retriever.get("paging_rule") else {
         return Ok(None);
     };
     if p["type"] == "NoPaging" {
@@ -210,7 +210,7 @@ pub(super) fn compile(
         return Ok(None);
     }
     fields_of(p, "Paginator")?;
-    let s = &p["pagination_strategy"];
+    let s = &p["paging_mode"];
     let cursor = s["type"] == "CursorPaging";
     if cursor {
         fields_of(s, "CursorPaging")?;
@@ -231,7 +231,7 @@ pub(super) fn compile(
     // A page size is a number in a JSON body.
     // An option named by a config key nothing sets reads as undefined, the empty name: a template engine
     // would send a nameless parameter the API ignores, and Runnel sends no page size at all.
-    let unnamed = p["page_size_option"]["field_name"]
+    let unnamed = p["paging_size"]["field_name"]
         .as_str()
         .and_then(|name| crate::expression::Template::parse(name).ok())
         .is_some_and(|template| {
@@ -242,14 +242,14 @@ pub(super) fn compile(
                     .iter()
                     .all(|key| !context.config.contains_key(key))
                 // Nothing but the read itself: no text around it that would name a parameter.
-                && p["page_size_option"]["field_name"]
+                && p["paging_size"]["field_name"]
                     .as_str()
                     .is_some_and(|name| template.sole_config_read().is_some() && name.starts_with("{{"))
         });
     let size_option = if unnamed {
         None
     } else {
-        optional_option(p, "page_size_option")?.map(|o| OptionField {
+        optional_option(p, "paging_size")?.map(|o| OptionField {
             number: !o.body.is_empty() && !o.form,
             ..o
         })
@@ -257,7 +257,7 @@ pub(super) fn compile(
     let strategy = if cursor {
         cursor_strategy(p, s, size, secrets)?
     } else {
-        let token = optional_option(p, "page_token_option")?;
+        let token = optional_option(p, "paging_token")?;
         // A page or an offset is a number in a JSON body.
         let token = token.map(|token| OptionField {
             number: !token.body.is_empty() && !token.form,
@@ -420,7 +420,7 @@ fn cursor_strategy(
         Some(_) => return Err(ExecutionError::Configuration),
         None => Value::Object(Map::new()),
     };
-    let Some(o) = paginator.get("page_token_option") else {
+    let Some(o) = paginator.get("paging_token") else {
         return Ok(Strategy::Cursor {
             value,
             stop,

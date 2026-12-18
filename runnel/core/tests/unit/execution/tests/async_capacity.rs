@@ -19,8 +19,8 @@ fn async_dispatch_refreshes_bounds_and_token_expiry_after_a_capacity_grant() {
                 clock.before_async_start();
                 let mut report = ExecutionReport::default();
                 let budget = crate::execution::budget::api_budget(&serde_json::json!({
-                "type":"HTTPAPIBudget",
-                "policies":[{"type":"FixedWindowCallRatePolicy","period":"PT10S","call_limit":1,"matchers":[]}]
+                "type":"RequestBudget",
+                "policies":[{"type":"FixedWindowRate","period":"PT10S","call_limit":1,"matchers":[]}]
             }), &serde_json::Map::new(), &|_| false).unwrap();
                 let budget_state = Mutex::new(BudgetState::new(Some(&budget), Duration::ZERO));
                 let rules = vec![crate::execution::retry::default_mapping_rule(

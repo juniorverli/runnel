@@ -25,7 +25,7 @@ fn partitioned_destination() -> DestinationConfig {
 fn unsafe_transform() -> Value {
     json!([{
         "type":"FieldAdd",
-        "fields":[{"type":"AddedFieldDefinition", "path":["scope"], "value":"{{ config['scope'] }}"}]
+        "fields":[{"type":"FieldSpec", "path":["scope"], "value":"{{ config['scope'] }}"}]
     }])
 }
 
@@ -40,10 +40,10 @@ fn unrelated_and_hidden_parent_transformations_do_not_block_partitioned_output()
     let mut parent = stream("parents");
     parent["transformations"] = unsafe_transform();
     let mut child = stream("other");
-    child["reader"]["partition_router"] = json!({
+    child["reader"]["partition_by"] = json!({
         "type":"ParentPartitions",
-        "parent_stream_configs":[{
-            "type":"ParentStreamConfig", "stream":parent,
+        "parent_links":[{
+            "type":"ParentLink", "stream":parent,
             "parent_key":"id", "partition_field":"parent_id"
         }]
     });
@@ -66,14 +66,14 @@ fn partitioned_output_checks_both_branches_only_when_the_delegate_is_selected() 
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"scope":"fixture"});
     let mut full = stream("other");
-    full["incremental_sync"] = json!({
+    full["cursor_sync"] = json!({
         "type":"DatetimeCursor", "cursor_field":"updated_at",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-01-01"
     });
     let mut incremental = full.clone();
     incremental["transformations"] = unsafe_transform();
     source["streams"] = json!([stream("items"), {
-        "type":"StateDelegatingStream", "name":"other",
+        "type":"StateSwitchStream", "name":"other",
         "full_refresh_stream":full, "incremental_stream":incremental
     }]);
 
@@ -99,20 +99,20 @@ fn partitioned_output_checks_both_branches_only_when_the_delegate_is_selected() 
 fn scoped_composition_binds_parent_routing_config_and_immutable_versions() {
     let (mut source, mut pipeline) = documents();
     let parent = stream("parents");
-    source["streams"][0]["reader"]["partition_router"] = json!({
+    source["streams"][0]["reader"]["partition_by"] = json!({
         "type":"ParentPartitions",
-        "parent_stream_configs":[{
-            "type":"ParentStreamConfig", "stream":parent,
+        "parent_links":[{
+            "type":"ParentLink", "stream":parent,
             "parent_key":"id", "partition_field":"parent_id",
             "extra_fields":[["id"]]
         }]
     });
     source["streams"][0]["transformations"] = json!([{
         "type":"FieldAdd", "fields":[
-            {"type":"AddedFieldDefinition", "path":["original"], "value":"{{ record }}"},
-            {"type":"AddedFieldDefinition", "path":["scope"], "value":"{{ {'version': 1} }}"},
-            {"type":"AddedFieldDefinition", "path":["scope", "parent"], "value":"{{ stream_partition['parent_id'] }}"},
-            {"type":"AddedFieldDefinition", "path":["scope", "extra"], "value":"{{ stream_slice.extra_fields['id'] }}"}
+            {"type":"FieldSpec", "path":["original"], "value":"{{ record }}"},
+            {"type":"FieldSpec", "path":["scope"], "value":"{{ {'version': 1} }}"},
+            {"type":"FieldSpec", "path":["scope", "parent"], "value":"{{ stream_partition['parent_id'] }}"},
+            {"type":"FieldSpec", "path":["scope", "extra"], "value":"{{ stream_slice.extra_fields['id'] }}"}
         ]
     }]);
     source["streams"][0]["reader"]["request"]["request_headers"] = json!({
@@ -151,11 +151,11 @@ fn scoped_composition_binds_parent_routing_config_and_immutable_versions() {
     assert!(bind(&source, &changed, false).is_err());
     assert!(bind(&source, &pipeline, true).is_err());
     let mut changed_source = source.clone();
-    changed_source["streams"][0]["reader"]["partition_router"]["parent_stream_configs"][0]["extra_fields"] =
+    changed_source["streams"][0]["reader"]["partition_by"]["parent_links"][0]["extra_fields"] =
         json!([["name"]]);
     assert_ne!(original, bind(&changed_source, &pipeline, false).unwrap());
-    changed_source["streams"][0]["reader"]["partition_router"]["parent_stream_configs"][0]["stream"]
-        ["transformations"] = unsafe_transform();
+    changed_source["streams"][0]["reader"]["partition_by"]["parent_links"][0]["stream"]["transformations"] =
+        unsafe_transform();
     assert!(bind(&changed_source, &pipeline, false).is_err());
     let mut parent_only = source.clone();
     parent_only["streams"][0]
@@ -163,9 +163,8 @@ fn scoped_composition_binds_parent_routing_config_and_immutable_versions() {
         .unwrap()
         .remove("transformations");
     let legacy_identity = bind(&parent_only, &pipeline, false).unwrap();
-    parent_only["streams"][0]["reader"]["partition_router"]["parent_stream_configs"][0]["stream"]
-        ["transformations"] = json!([{
-        "type":"FieldAdd", "fields":[{"type":"AddedFieldDefinition", "path":["copy"], "value":"{{ record }}"}]
+    parent_only["streams"][0]["reader"]["partition_by"]["parent_links"][0]["stream"]["transformations"] = json!([{
+        "type":"FieldAdd", "fields":[{"type":"FieldSpec", "path":["copy"], "value":"{{ record }}"}]
     }]);
     // Legacy untransformed selected streams keep their existing identity; v2
     // binds parent routing only for newly admitted selected transformations.

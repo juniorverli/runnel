@@ -154,7 +154,7 @@ enum Position {
     Component,
     /// A direct entry of the root `definitions` map: a reusable component.
     Definition,
-    /// A requester's `authenticator`.
+    /// A requester's `request_auth`.
     Auth,
     /// The `token_rotation` of an authenticator-position OAuth.
     Updater,
@@ -249,8 +249,8 @@ fn scan_inline_secrets(
                     continue;
                 }
                 let structural = (component == Some("Paginator")
-                    && key == "page_token_option")
-                    || (component == Some("SyncTokenCursor")
+                    && key == "paging_token")
+                    || (component == Some("TokenCursor")
                         && matches!(key.as_str(), "token_option" | "token_path" | "initial_token"))
                     || (oauth
                         && OAUTH_STRUCTURE.contains(&key.as_str())
@@ -416,10 +416,10 @@ fn scan_inline_secrets(
                 {
                     Position::SessionInjection
                 } else if position == Position::AuthMap
-                    || (component == Some("Request") && key == "authenticator")
+                    || (component == Some("Request") && key == "request_auth")
                     // A reusable fragment (`definitions.linked.Request`) has no `type` of
-                    // its own, but its `authenticator` is still an authenticator.
-                    || (key == "authenticator"
+                    // its own, but its `request_auth` is still an authenticator.
+                    || (key == "request_auth"
                         && child
                             .get("type")
                             .and_then(Value::as_str)
@@ -825,7 +825,7 @@ fn cursor_map_digest(
 ) -> Result<String, Diagnostic> {
     let mut cursors = Map::new();
     for d in descriptors {
-        if let Some(c) = declared_stream(source, &d).and_then(|s| s.get("incremental_sync")) {
+        if let Some(c) = declared_stream(source, &d).and_then(|s| s.get("cursor_sync")) {
             cursors.insert(
                 format!("{}:{}", d.namespace.as_deref().unwrap_or(""), d.name),
                 c.clone(),
@@ -1152,16 +1152,11 @@ pub(crate) fn validate_stream_selections(
                 Some("incremental") => {
                     if declared_stream(source, &descriptor).is_some_and(|stream| {
                         stream
-                            .get("incremental_sync")
+                            .get("cursor_sync")
                             .and_then(|cursor| cursor.get("type"))
                             .and_then(Value::as_str)
                             .is_none_or(|kind| {
-                                !matches!(
-                                    kind,
-                                    "DatetimeCursor"
-                                        | "IncrementingCountCursor"
-                                        | "SyncTokenCursor"
-                                )
+                                !matches!(kind, "DatetimeCursor" | "CountCursor" | "TokenCursor")
                             })
                     }) {
                         errors.push(diagnostic(

@@ -11,19 +11,19 @@ fn substream_manifest(child_handler: Option<Value>) -> (Value, Value) {
     let selector = json!({"type":"RecordSelect",
         "extractor":{"type":"PathExtractor","field_path":["items"]}});
     let parent = json!({"type":"ManifestStream","name":"parents","reader":{
-        "type":"PageReader","record_selector":selector.clone(),
+        "type":"PageReader","record_select":selector.clone(),
         "request":{"type":"Request",
             "url_base":"https://api.example.invalid/v1/","path":"parents"}}});
     let mut requester = json!({"type":"Request",
         "url_base":"https://api.example.invalid/v1/",
         "path":"parents/{{ stream_partition.parent_id }}/children"});
     if let Some(handler) = child_handler {
-        requester["error_handler"] = handler;
+        requester["error_rules"] = handler;
     }
     let child = json!({"type":"ManifestStream","name":"children","reader":{
-        "type":"PageReader","record_selector":selector,"request":requester,
-        "partition_router":{"type":"ParentPartitions","parent_stream_configs":[{
-            "type":"ParentStreamConfig","stream":parent.clone(),
+        "type":"PageReader","record_select":selector,"request":requester,
+        "partition_by":{"type":"ParentPartitions","parent_links":[{
+            "type":"ParentLink","stream":parent.clone(),
             "parent_key":"id","partition_field":"parent_id"}]}}});
     let source = json!({"type":"ManifestSource","version":"0.1.0",
         "check":{"type":"StreamCheck","stream_names":["children"]},
@@ -35,7 +35,7 @@ fn substream_manifest(child_handler: Option<Value>) -> (Value, Value) {
 
 fn ignoring_404() -> Value {
     json!({"type":"ErrorRules","max_retries":0,
-        "response_filters":[{"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}]})
+        "response_rules":[{"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}]})
 }
 
 fn urls(run: &Run) -> Vec<&str> {

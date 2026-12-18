@@ -5,16 +5,16 @@ fn stream(name: &str, paginator: Value) -> Value {
     json!({"type":"ManifestStream","name":name,
         "reader":{"type":"PageReader",
             "request":{"type":"Request","url":"https://api.example.invalid/items"},
-            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}},
-            "paginator": paginator},
-        "schema_loader":{"type":"InlineSchema","schema":{"type":"object","properties":{"class_name":{"type":"string"}}}}})
+            "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}},
+            "paging_rule": paginator},
+        "schema_source":{"type":"InlineSchema","schema":{"type":"object","properties":{"class_name":{"type":"string"}}}}})
 }
 
 #[test]
 fn a_registered_extension_and_a_schema_property_are_not_custom() {
     let source = json!({"streams":[
         stream("a", json!({"type":"NoPaging"})),
-        {"type":"ManifestStream","name":"b","reader":{"record_selector":{"extractor":{
+        {"type":"ManifestStream","name":"b","reader":{"record_select":{"extractor":{
             "type":"CustomRecords","class_name":"runnel.ext.object_values"}}}}
     ]});
     let mut document = source.clone();

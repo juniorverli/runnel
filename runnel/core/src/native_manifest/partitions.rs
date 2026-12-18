@@ -83,7 +83,7 @@ pub(super) fn lower_partitions(
             }
         };
         let mut config = json!({
-            "type": "ParentStreamConfig",
+            "type": "ParentLink",
             "stream": parent,
             "parent_key": resolve["parent_key"],
             "partition_field": resolve.get("partition_field").unwrap_or(&resolve["param"])
@@ -102,7 +102,7 @@ pub(super) fn lower_partitions(
                 ("extra_fields", "extra_fields"),
             ],
         );
-        let router = json!({"type": "ParentPartitions", "parent_stream_configs": [config]});
+        let router = json!({"type": "ParentPartitions", "parent_links": [config]});
         if let Some(group_size) = partitions.get("group_size") {
             let mut grouped = json!({
                 "type": "GroupedPartitions",

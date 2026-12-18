@@ -22,7 +22,7 @@ fn parents(first: u64, children: &[usize]) -> Vec<Value> {
 fn expanding(kind: &str, on_no_records: Option<&str>) -> (ExecutionPlan, Value) {
     let (mut source, pipeline) = documents();
     let retriever = &mut source["streams"][0]["reader"];
-    retriever["paginator"] = paginator(kind);
+    retriever["paging_rule"] = paginator(kind);
     let mut expander = json!({
         "type":"RecordExpander",
         "expand_records_from_field":["children"],
@@ -32,7 +32,7 @@ fn expanding(kind: &str, on_no_records: Option<&str>) -> (ExecutionPlan, Value) 
     if let Some(on_no_records) = on_no_records {
         expander["on_no_records"] = json!(on_no_records);
     }
-    retriever["record_selector"]["extractor"]["record_expander"] = expander;
+    retriever["record_select"]["extractor"]["record_expander"] = expander;
     (compile(&source, &pipeline).unwrap(), source)
 }
 
@@ -118,8 +118,8 @@ fn many_children_of_a_short_page_do_not_ask_for_another_page() {
 fn a_full_page_continues_even_when_the_filter_drops_every_record() {
     let (mut source, pipeline) = documents();
     let retriever = &mut source["streams"][0]["reader"];
-    retriever["paginator"] = paginator("PageNumberPaging");
-    retriever["record_selector"]["record_filter"] = json!({
+    retriever["paging_rule"] = paginator("PageNumberPaging");
+    retriever["record_select"]["record_filter"] = json!({
         "type":"RecordFilter",
         "condition":"{{ record['id'] > 100 }}"
     });
@@ -136,9 +136,8 @@ fn a_full_page_continues_even_when_the_filter_drops_every_record() {
 
 fn counted_with_stop(stop: &str) -> (Value, Value) {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
-    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] =
-        json!(stop);
+    source["streams"][0]["reader"]["paging_rule"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paging_rule"]["paging_mode"]["stop_condition"] = json!(stop);
     (source, pipeline)
 }
 
@@ -184,11 +183,11 @@ fn an_invalid_stop_condition_of_a_count_pagination_is_a_configuration_error() {
     let (source, pipeline) = counted_with_stop("{{ response.page >= ");
     assert!(compile(&source, &pipeline).is_err());
     let (mut source, pipeline) = counted_with_stop("{{ response.page >= response.pages }}");
-    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]["stop_condition"] = json!(3);
+    source["streams"][0]["reader"]["paging_rule"]["paging_mode"]["stop_condition"] = json!(3);
     assert!(compile(&source, &pipeline).is_err());
     // A stop condition that reads the page size needs the strategy to declare one.
     let (mut source, pipeline) = counted_with_stop("{{ last_page_size < page_size }}");
-    source["streams"][0]["reader"]["paginator"]["pagination_strategy"]
+    source["streams"][0]["reader"]["paging_rule"]["paging_mode"]
         .as_object_mut()
         .unwrap()
         .remove("page_size");

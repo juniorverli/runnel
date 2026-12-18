@@ -667,9 +667,9 @@ fn load_merged_documents(
         .is_some_and(|items| {
             items.iter().any(|dynamic| {
                 dynamic
-                    .pointer("/components_resolver/type")
+                    .pointer("/components_from/type")
                     .and_then(Value::as_str)
-                    == Some("HttpComponentsResolver")
+                    == Some("HttpComponents")
             })
         })
     {

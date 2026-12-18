@@ -304,7 +304,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
     match value {
         Value::Object(object) => {
             match object.get("type").and_then(Value::as_str) {
-                Some("DpathValidator") => validate_dpath_config(value, path, config, errors),
+                Some("PathValidator") => validate_dpath_config(value, path, config, errors),
                 Some("FileUploader") => crate::files::check_file_uploader(value, path, errors),
                 Some("Request") => {
                     if crate::execution::parse_requester_transport(object).is_err() {
@@ -333,15 +333,15 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                         });
                         keys_valid
                             && match body.get("type").and_then(Value::as_str) {
-                                Some("RequestBodyJsonObject") => value.is_object(),
-                                Some("RequestBodyGraphQL") => {
+                                Some("JsonBody") => value.is_object(),
+                                Some("GraphqlBody") => {
                                     value.is_object()
                                         && value.get("query").is_some_and(Value::is_string)
                                 }
-                                Some("RequestBodyUrlEncodedForm") => value
+                                Some("FormBody") => value
                                     .as_object()
                                     .is_some_and(|fields| fields.values().all(Value::is_string)),
-                                Some("RequestBodyPlainText") => value.is_string(),
+                                Some("TextBody") => value.is_string(),
                                 _ => false,
                             }
                     });
@@ -396,7 +396,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                     {
                         reject_component(path, errors);
                     }
-                    if let Some(declared) = object.get("authenticator")
+                    if let Some(declared) = object.get("request_auth")
                         // A failed selection has its own diagnostic.
                         && let Ok(auth) = effective_authenticator(declared, config)
                     {
@@ -404,7 +404,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                         let requester = crate::execution::fragment_requester(object, path);
                         match auth_check(auth, &requester, config, &is_secret) {
                             Err(issue) => {
-                                push_issue(issue, &format!("{path}/authenticator"), errors)
+                                push_issue(issue, &format!("{path}/request_auth"), errors)
                             }
                             Ok(Some((header, name))) if option_taken(object, header, &name) => {
                                 errors.push(diagnostic("RNL-AUTH-OPTION-COLLISION", "source", path, "Token authentication conflicts with a request option; remove one of the duplicate fields."));
@@ -441,7 +441,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                                 } else if !matches!(location, Some("header" | "request_parameter"))
                                     || field.is_none_or(str::is_empty)
                                 {
-                                    reject_component(&format!("{path}/authenticator"), errors);
+                                    reject_component(&format!("{path}/request_auth"), errors);
                                 } else if location == Some("header")
                                     && field.is_some_and(|name| {
                                         !name.contains(['{', '}'])
@@ -450,7 +450,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                                 {
                                     push_issue(
                                         AuthIssue::HeaderName,
-                                        &format!("{path}/authenticator"),
+                                        &format!("{path}/request_auth"),
                                         errors,
                                     );
                                 } else if let Some(field) = field {
@@ -574,13 +574,13 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                     }
                     let key_field = object
                         .get("request")
-                        .and_then(|q| q.get("authenticator"))
+                        .and_then(|q| q.get("request_auth"))
                         .and_then(|a| effective_authenticator(a, config).ok())
                         .filter(|a| a.get("type").and_then(Value::as_str) == Some("ApiKeyAuth"))
                         .and_then(|a| body_field(a.get("inject_into")));
                     let token_field = object
-                        .get("paginator")
-                        .and_then(|p| body_field(p.get("page_token_option")));
+                        .get("paging_rule")
+                        .and_then(|p| body_field(p.get("paging_token")));
                     if key_field.is_some() && key_field == token_field {
                         errors.push(diagnostic("RNL-AUTH-OPTION-COLLISION", "source", path, "API-key body injection conflicts with the cursor token body field; remove one of the duplicate fields."));
                     }
@@ -595,7 +595,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                         Some("body_json") => !crate::execution::body_option_valid(value),
                         // A form field is for request options; a credential stays out of a form.
                         Some("body_data") => {
-                            path.contains("authenticator")
+                            path.contains("request_auth")
                                 || !crate::execution::body_option_valid(value)
                         }
                         _ => true,
@@ -688,13 +688,13 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                 }
                 Some("ErrorRules")
                     if object
-                        .get("backoff_strategies")
+                        .get("backoffs")
                         .and_then(Value::as_array)
                         .is_some_and(|strategies| !backoff_count_ok(strategies.len())) =>
                 {
                     push_backoff_issue(BackoffIssue::Unsupported, path, errors);
                 }
-                Some("HTTPAPIBudget") => {
+                Some("RequestBudget") => {
                     let is_secret = |key: &str| secret_references.contains(key);
                     if let Err(issue) = check_api_budget(value, config, &is_secret) {
                         push_budget_issue(issue, path, errors);
@@ -713,7 +713,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                     }
                 }
                 Some("Paginator") => {
-                    let token = object.get("page_token_option");
+                    let token = object.get("paging_token");
                     let token_type = token
                         .and_then(|token| token.get("type"))
                         .and_then(Value::as_str);
@@ -749,7 +749,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                 let kind = object.get("type").and_then(Value::as_str);
                 // The paginator rule above already checked the cursor token option.
                 if kind == Some("Paginator")
-                    && key == "page_token_option"
+                    && key == "paging_token"
                     && paginator_strategy(object) == Some("CursorPaging")
                 {
                     continue;
@@ -804,7 +804,7 @@ fn field_path_refused(
 
 fn paginator_strategy(paginator: &Map<String, Value>) -> Option<&str> {
     paginator
-        .get("pagination_strategy")
+        .get("paging_mode")
         .and_then(|strategy| strategy.get("type"))
         .and_then(Value::as_str)
 }

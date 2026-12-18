@@ -967,7 +967,7 @@ impl Judge<'_> {
         };
         let splits_by_cursor = stream.cursor.is_some()
             && stream
-                .pagination_reset
+                .paging_reset
                 .as_ref()
                 .is_some_and(|reset| reset.split_using_cursor);
         // Only a split reset reads the record as the API sent it, after transformations.
@@ -1054,7 +1054,7 @@ impl Judge<'_> {
             original
         };
         if let (Some(reset), Some(cursor), Some(original)) =
-            (&stream.pagination_reset, stream.cursor.as_ref(), &original)
+            (&stream.paging_reset, stream.cursor.as_ref(), &original)
             && reset.split_using_cursor
         {
             let value = record

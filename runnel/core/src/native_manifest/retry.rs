@@ -21,7 +21,7 @@ pub(super) fn lower_retry(retry: &Value, path: &str) -> Result<Value, Diagnostic
         .enumerate()
         .map(|(index, handler)| lower_retry_handler(handler, &format!("{path}/handlers/{index}")))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({"type": "ErrorRuleChain", "error_handlers": lowered}))
+    Ok(json!({"type": "ErrorRuleChain", "error_rule_chain": lowered}))
 }
 
 pub(super) fn lower_retry_handler(handler: &Value, path: &str) -> Result<Value, Diagnostic> {
@@ -33,7 +33,7 @@ pub(super) fn lower_retry_handler(handler: &Value, path: &str) -> Result<Value, 
         lowered["max_total_wait_seconds"] = json!(seconds);
     }
     if let Some(strategies) = handler.get("backoff").and_then(Value::as_array) {
-        lowered["backoff_strategies"] = Value::Array(
+        lowered["backoffs"] = Value::Array(
             strategies
                 .iter()
                 .map(lower_backoff)
@@ -41,7 +41,7 @@ pub(super) fn lower_retry_handler(handler: &Value, path: &str) -> Result<Value, 
         );
     }
     if let Some(rules) = handler.get("rules").and_then(Value::as_array) {
-        lowered["response_filters"] = Value::Array(
+        lowered["response_rules"] = Value::Array(
             rules
                 .iter()
                 .enumerate()
@@ -137,9 +137,9 @@ pub(super) fn lower_budget(budget: &Value, source: &mut Value) -> Result<(), Dia
                 ));
             }
             source["api_budget"] = json!({
-                "type": "HTTPAPIBudget",
+                "type": "RequestBudget",
                 "policies": [{
-                    "type": "FixedWindowCallRatePolicy",
+                    "type": "FixedWindowRate",
                     "call_limit": limit,
                     "period": format!("PT{seconds}S"),
                     "matchers": []
@@ -155,7 +155,7 @@ pub(super) fn lower_budget(budget: &Value, source: &mut Value) -> Result<(), Dia
                         lower_policy(policy, &format!("/api_budget/policies/{index}"))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                source["api_budget"] = json!({"type": "HTTPAPIBudget", "policies": lowered});
+                source["api_budget"] = json!({"type": "RequestBudget", "policies": lowered});
             }
         }
         _ => {
@@ -225,7 +225,7 @@ pub(super) fn lower_policy(policy: &Value, path: &str) -> Result<Value, Diagnost
                 &["max_requests", "window_seconds", "window", "matchers"],
             )?;
             Ok(json!({
-                "type": "FixedWindowCallRatePolicy",
+                "type": "FixedWindowRate",
                 "call_limit": policy["max_requests"],
                 "period": period,
                 "matchers": matchers,
@@ -240,11 +240,11 @@ pub(super) fn lower_policy(policy: &Value, path: &str) -> Result<Value, Diagnost
                 .iter()
                 .map(|rate| json!({"limit": rate["limit"], "interval": rate["window"]}))
                 .collect();
-            Ok(json!({"type": "MovingWindowCallRatePolicy", "rates": rates, "matchers": matchers}))
+            Ok(json!({"type": "MovingWindowRate", "rates": rates, "matchers": matchers}))
         }
         Some("unlimited") => {
             allow_fields(policy, path, &["matchers"])?;
-            Ok(json!({"type": "UnlimitedCallRatePolicy", "matchers": matchers}))
+            Ok(json!({"type": "UnlimitedRate", "matchers": matchers}))
         }
         _ => Err(invalid(
             format!("{path}/type"),

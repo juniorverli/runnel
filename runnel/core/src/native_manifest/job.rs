@@ -66,7 +66,7 @@ pub(super) fn lower_job(
     }
     // The engine reads a status map without a `type`, so the lowering writes none.
     let statuses = poll["statuses"].clone();
-    crate::execution::AsyncJobStatusMap::compile(&statuses).map_err(|_| {
+    crate::execution::JobStatusMap::compile(&statuses).map_err(|_| {
         invalid(
             format!("{path}/poll/statuses"),
             "Assign each non-empty status to one outcome, ignoring letter case.",

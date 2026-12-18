@@ -551,6 +551,6 @@ mod tests {
         assert_eq!(native.paginator["page_size"], 25);
         assert_eq!(native.paginator["offset_param"], "offset");
         assert_eq!(native.paginator["limit_param"], "limit");
-        assert!(native.paginator.get("pagination_strategy").is_none());
+        assert!(native.paginator.get("paging_mode").is_none());
     }
 }

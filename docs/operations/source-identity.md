@@ -34,7 +34,7 @@ never echoes the rejected value.
 Set `source_identity` whenever a pipeline's `config` chooses which tenant,
 account, environment, or region it reads (for example, setting `source_identity`
 to the configured region on a multi-region source). Each selected stream's cursor
-identity hashes its own `incremental_sync` definition (bound to `source_identity`)
+identity hashes its own `cursor_sync` definition (bound to `source_identity`)
 and its own resolved stream definition (plus the `#/...` shared definitions it
 actually references), so changing other streams, `spec`, or unreferenced
 definitions leaves unrelated streams' cursors valid, while changing `config`
@@ -56,7 +56,7 @@ every selected stream of the pipeline.
 - **Added, changed, or removed**: if an incremental checkpoint already exists in
   the commit pointer, cursor preflight refuses the run before ordinary
   extraction with the same cursor-identity mismatch refusal used when a stream's
-  `incremental_sync` definition changes. Existing state and output stay intact;
+  `cursor_sync` definition changes. Existing state and output stay intact;
   an unbound checkpoint is never silently adopted.
 - **Adopting on an existing pipeline**: pause scheduled runs and verify that
   any existing destination output belongs to the same logical source. Then

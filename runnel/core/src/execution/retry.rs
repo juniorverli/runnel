@@ -925,7 +925,7 @@ pub(super) fn rules(
 ) -> Result<Vec<Rule>> {
     if v["type"] == "ErrorRuleChain" {
         fields_of(v, "ErrorRuleChain")?;
-        let handlers = v["error_handlers"]
+        let handlers = v["error_rule_chain"]
             .as_array()
             .ok_or(ExecutionError::Configuration)?;
         if handlers.is_empty() {
@@ -959,7 +959,7 @@ pub(super) fn rules(
     }
     fields_of(v, "ErrorRules")?;
     let mut backoff = Vec::new();
-    if let Some(b) = v.get("backoff_strategies") {
+    if let Some(b) = v.get("backoffs") {
         let b = b.as_array().ok_or(ExecutionError::Configuration)?;
         if !backoff_count_ok(b.len()) {
             return Err(ExecutionError::Unsupported);
@@ -978,7 +978,7 @@ pub(super) fn rules(
             .and_then(|value| usize::try_from(value).ok())
             .ok_or(ExecutionError::Configuration)?,
     };
-    if let Some(filters) = v.get("response_filters") {
+    if let Some(filters) = v.get("response_rules") {
         for f in filters.as_array().ok_or(ExecutionError::Configuration)? {
             fields_of(f, "ResponseRule")?;
             let codes = f

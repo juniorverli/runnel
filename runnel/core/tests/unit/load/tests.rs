@@ -627,10 +627,10 @@ fn http_dynamic_stream_records_are_mapped_before_final_selection() {
         "streams":[],
         "dynamic_streams":[{
             "type":"DynamicManifestStream",
-            "stream_template":{"type":"ManifestStream","name":"placeholder","reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/"}},"schema_loader":{"type":"InlineSchema","schema":{"type":"object","properties":{}}}},
-            "components_resolver":{"type":"HttpComponentsResolver","reader":{"type":"PageReader"},"components_mapping":[
-                {"type":"ComponentMappingDefinition","field_path":["name"],"value":"{{ components_values['metadata']['name'] }}","create_or_update":true},
-                {"type":"ComponentMappingDefinition","field_path":["reader","request","path"],"value":"{{ components_values.metadata.path }}","create_or_update":true}
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder","reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/"}},"schema_source":{"type":"InlineSchema","schema":{"type":"object","properties":{}}}},
+            "components_from":{"type":"HttpComponents","reader":{"type":"PageReader"},"component_map":[
+                {"type":"ComponentMapping","field_path":["name"],"value":"{{ components_values['metadata']['name'] }}","create_or_update":true},
+                {"type":"ComponentMapping","field_path":["reader","request","path"],"value":"{{ components_values.metadata.path }}","create_or_update":true}
             ]}
         }]
     });
@@ -674,26 +674,26 @@ fn offline_loading_keeps_http_dynamic_resolution_rejected_without_fetching_recor
         "streams":[],
         "dynamic_streams":[{
             "type":"DynamicManifestStream",
-            "stream_template":{"type":"ManifestStream","name":"placeholder"},
-            "components_resolver":{"type":"HttpComponentsResolver","reader":{"type":"PageReader"},"components_mapping":[]}
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder"},
+            "components_from":{"type":"HttpComponents","reader":{"type":"PageReader"},"component_map":[]}
         }]
     });
     let error = expand_dynamic_streams(&mut source, &Map::new(), &BTreeSet::new())
         .expect_err("offline expansion must not invent resolver results");
     assert_eq!(error.0[0].code, "RNL-MANIFEST-COMPONENT-UNSUPPORTED");
-    assert!(error.0[0].path.ends_with("/components_resolver/reader"));
+    assert!(error.0[0].path.ends_with("/components_from/reader"));
 
-    source["dynamic_streams"][0]["components_resolver"]["components_mapping"] = serde_json::json!([{
-        "type":"ComponentMappingDefinition",
+    source["dynamic_streams"][0]["components_from"]["component_map"] = serde_json::json!([{
+        "type":"ComponentMapping",
         "field_path":[],
         "value":"literal"
     }]);
     let error = expand_dynamic_streams(&mut source, &Map::new(), &BTreeSet::new())
         .expect_err("invalid mappings must fail before any HTTP resolution");
-    assert!(error.0[0].path.contains("/components_mapping/0"));
+    assert!(error.0[0].path.contains("/component_map/0"));
 
-    source["dynamic_streams"][0]["components_resolver"]["components_mapping"] = serde_json::json!([{
-        "type":"ComponentMappingDefinition",
+    source["dynamic_streams"][0]["components_from"]["component_map"] = serde_json::json!([{
+        "type":"ComponentMapping",
         "field_path":["name"],
         "value":"resolved",
         "condition":"{{ components_values.get('enabled', None) }}",
@@ -701,7 +701,7 @@ fn offline_loading_keeps_http_dynamic_resolution_rejected_without_fetching_recor
     }]);
     let error = expand_dynamic_streams(&mut source, &Map::new(), &BTreeSet::new())
         .expect_err("HTTP resolver conditions the engine does not support must fail offline");
-    assert!(error.0[0].path.ends_with("/components_mapping/0/condition"));
+    assert!(error.0[0].path.ends_with("/component_map/0/condition"));
 }
 
 fn bundled_schema_fixture(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -928,20 +928,20 @@ fn config_dynamic_mapping_conditions_gate_fields_from_stream_config_values() {
         "streams":[],
         "dynamic_streams":[{
             "type":"DynamicManifestStream",
-            "stream_template":{"type":"ManifestStream","name":"placeholder"},
-            "components_resolver":{
-                "type":"ConfigComponentsResolver",
-                "stream_config":{"type":"StreamConfig","configs_pointer":["stream_definitions"]},
-                "components_mapping":[
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder"},
+            "components_from":{
+                "type":"ConfigComponents",
+                "config_streams":{"type":"ConfigStreams","configs_pointer":["stream_definitions"]},
+                "component_map":[
                     {
-                        "type":"ComponentMappingDefinition",
+                        "type":"ComponentMapping",
                         "field_path":["name"],
                         "value":"{{ components_values.name }}",
                         "create_or_update":true,
                         "condition":"{{ '_incremental' in components_values.get('metadata').get('stream_name', '') }}"
                     },
                     {
-                        "type":"ComponentMappingDefinition",
+                        "type":"ComponentMapping",
                         "field_path":["namespace"],
                         "value":"{{ components_values.namespace }}",
                         "create_or_update":true,
@@ -980,12 +980,12 @@ fn dynamic_mapping_conditions_reject_expressions_outside_the_bounded_subset() {
         "streams":[],
         "dynamic_streams":[{
             "type":"DynamicManifestStream",
-            "stream_template":{"type":"ManifestStream","name":"placeholder"},
-            "components_resolver":{
-                "type":"ConfigComponentsResolver",
-                "stream_config":{"type":"StreamConfig","configs_pointer":["stream_definitions"]},
-                "components_mapping":[{
-                    "type":"ComponentMappingDefinition",
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder"},
+            "components_from":{
+                "type":"ConfigComponents",
+                "config_streams":{"type":"ConfigStreams","configs_pointer":["stream_definitions"]},
+                "component_map":[{
+                    "type":"ComponentMapping",
                     "field_path":["name"],
                     "value":"{{ components_values.name }}",
                     "create_or_update":true,
@@ -1001,7 +1001,7 @@ fn dynamic_mapping_conditions_reject_expressions_outside_the_bounded_subset() {
             .unwrap_err();
 
     assert_eq!(failure.0[0].code, "RNL-MANIFEST-COMPONENT-UNSUPPORTED");
-    assert!(failure.0[0].path.contains("components_mapping/0"));
+    assert!(failure.0[0].path.contains("component_map/0"));
 }
 
 #[test]
@@ -1011,12 +1011,12 @@ fn config_dynamic_mapping_conditions_cannot_read_secret_config_keys() {
         "streams":[],
         "dynamic_streams":[{
             "type":"DynamicManifestStream",
-            "stream_template":{"type":"ManifestStream","name":"placeholder"},
-            "components_resolver":{
-                "type":"ConfigComponentsResolver",
-                "stream_config":{"type":"StreamConfig","configs_pointer":["stream_definitions"]},
-                "components_mapping":[{
-                    "type":"ComponentMappingDefinition",
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder"},
+            "components_from":{
+                "type":"ConfigComponents",
+                "config_streams":{"type":"ConfigStreams","configs_pointer":["stream_definitions"]},
+                "component_map":[{
+                    "type":"ComponentMapping",
                     "field_path":["name"],
                     "value":"{{ components_values.name }}",
                     "create_or_update":true,
@@ -1536,7 +1536,7 @@ fn a_conditional_stream_condition_cannot_read_a_secret_config_key_however_it_is_
 // FINDING: a native `schema.from_endpoint` does not load. The lowering writes `types_map` (a null
 // when the manifest has none) into the engine's `schema_type_identifier`, which accepts
 // `types_mapping` only, so the load stops with RNL-MANIFEST-COMPONENT-UNSUPPORTED at
-// `/streams/0/schema_loader/schema_type_identifier`. The test is the old one, ported.
+// `/streams/0/schema_source/schema_type_identifier`. The test is the old one, ported.
 #[test]
 #[ignore = "FINDING: native schema.from_endpoint lowers to types_map, which the engine refuses"]
 fn dynamic_schema_loader_passes_offline_manifest_and_pipeline_validation() {
@@ -1875,7 +1875,7 @@ fn parametrized_dynamic_streams_enforce_the_expansion_limit_before_selection() {
     assert!(
         failure.0.iter().any(|diagnostic| {
             diagnostic.code == "RNL-MANIFEST-COMPONENT-UNSUPPORTED"
-                && diagnostic.path.ends_with("/stream_config")
+                && diagnostic.path.ends_with("/config_streams")
         }),
         "{failure:?}"
     );

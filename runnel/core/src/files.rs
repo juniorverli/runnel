@@ -47,7 +47,7 @@ pub const FILE_UPLOADER_FIELDS: &[&str] = &[
     "request",
     "download_target_extractor",
     "list_extractor",
-    "inherit_authenticator",
+    "inherit_auth",
     "file_extractor",
     "filename_extractor",
     "$params",
@@ -446,7 +446,7 @@ pub struct FileUploader {
     /// [`Self::download_target_path`] finds its URL. `None` when the record holds one file.
     pub list_path: Option<Vec<String>>,
     /// The credential is the stream's own requester authenticator, which the run acquires for the
-    /// files as it does for the requests. Set only by `inherit_authenticator`.
+    /// files as it does for the requests. Set only by `inherit_auth`.
     pub inherits_authenticator: bool,
 }
 
@@ -584,13 +584,13 @@ impl FileUploader {
                 None
             }
         };
-        let inherits_authenticator = match object.get("inherit_authenticator") {
+        let inherits_authenticator = match object.get("inherit_auth") {
             None => false,
             Some(Value::Bool(true)) => true,
             Some(_) => {
                 errors.push(uploader_error(
-                    &format!("{path}/inherit_authenticator"),
-                    "inherit_authenticator is true when given.",
+                    &format!("{path}/inherit_auth"),
+                    "inherit_auth is true when given.",
                 ));
                 false
             }
@@ -598,7 +598,7 @@ impl FileUploader {
         if let Some(requester) = &requester {
             if inherits_authenticator && requester.authenticator.is_some() {
                 errors.push(uploader_error(
-                    &format!("{path}/request/authenticator"),
+                    &format!("{path}/request/request_auth"),
                     "A file that inherits the stream's authenticator names no authenticator of its own.",
                 ));
             }
@@ -719,10 +719,10 @@ fn check_requester(
         true,
         errors,
     );
-    let authenticator = match requester.get("authenticator") {
+    let authenticator = match requester.get("request_auth") {
         None => None,
         Some(auth) => static_authenticator(auth).unwrap_or_else(|message| {
-            errors.push(uploader_error(&format!("{at}/authenticator"), message));
+            errors.push(uploader_error(&format!("{at}/request_auth"), message));
             None
         }),
     };

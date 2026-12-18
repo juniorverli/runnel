@@ -2,7 +2,7 @@
 
 Some providers give one allowance to a credential, not to a pipeline. Orbital Herbarium, for
 example, allows an OAuth client 300 requests a minute across all of its tokens. A source's
-`api_budget` (an `HTTPAPIBudget` in the manifest, such as a `MovingWindowCallRatePolicy` whose
+`api_budget` (an `RequestBudget` in the manifest, such as a `MovingWindowRate` whose
 limit reads `requests_per_minute` from the source config) caps one run. Two pipelines that use
 the same credential each assume the whole limit unless they share it.
 

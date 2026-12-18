@@ -16,7 +16,7 @@ filter of the manifest drops what it already committed. A server that supports v
 The stream should be able to ask for this:
 
 - the manifest declares it on a stream (proposed: `conditional_get: true`, a Runnel key of the
-  `PageReader`, next to `pagination_reset`);
+  `PageReader`, next to `paging_reset`);
 - the first request of a read sends `If-None-Match` with the last `ETag` and `If-Modified-Since`
   with the last `Last-Modified`, whichever the last response carried;
 - a `304` ends the read of the stream with zero records, writes nothing and succeeds; the run is

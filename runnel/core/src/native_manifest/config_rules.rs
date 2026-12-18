@@ -69,7 +69,7 @@ fn lower_rule(rule: &Value, path: &str) -> Result<Value, Diagnostic> {
                 }
             };
             let mut field = json!({
-                "type": "AddedFieldDefinition",
+                "type": "FieldSpec",
                 "path": segments(&field_path, name, false)?,
                 "value": template
             });

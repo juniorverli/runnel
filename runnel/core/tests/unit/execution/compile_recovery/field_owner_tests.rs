@@ -29,8 +29,8 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "name",
             "namespace",
             "reader",
-            "schema_loader",
-            "incremental_sync",
+            "schema_source",
+            "cursor_sync",
             "primary_key",
             "transformations",
             "file_uploader",
@@ -41,19 +41,19 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         "PageReader",
         &[
             "request",
-            "record_selector",
-            "paginator",
-            "partition_router",
+            "record_select",
+            "paging_rule",
+            "partition_by",
             "decoder",
-            "pagination_reset",
-            "request_window_splitting",
+            "paging_reset",
+            "window_split",
             "page_size_reduction",
             "conditional_get",
             "partition_concurrency",
         ],
     ),
     // compile.rs: the request body wrapper; the four body types share this list.
-    ("RequestBodyJsonObject", &["type", "value"]),
+    ("JsonBody", &["type", "value"]),
     (
         "RecordSelect",
         &[
@@ -99,7 +99,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "record_merge_strategy",
         ],
     ),
-    ("GroupByKeyMergeStrategy", &["type", "key"]),
+    ("GroupMerge", &["type", "key"]),
     (
         "PropertyChunking",
         &[
@@ -109,13 +109,13 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "record_merge_strategy",
         ],
     ),
-    ("GroupByKeyMergeStrategy", &["type", "key"]),
+    ("GroupMerge", &["type", "key"]),
     ("JsonSchemaPropertySelector", &["transformations"]),
     ("TypesMap", &["current_type", "target_type", "condition"]),
-    ("PaginationReset", &["type", "action", "limits"]),
-    ("PaginationResetLimits", &["type", "number_of_records"]),
+    ("PagingReset", &["type", "action", "limits"]),
+    ("PagingResetLimits", &["type", "number_of_records"]),
     (
-        "RequestWindowSplitting",
+        "WindowSplit",
         &["type", "failure_message", "min_split_window"],
     ),
     (
@@ -130,10 +130,10 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         "ListPartitions",
         &["values", "cursor_field", "request_option"],
     ),
-    ("ParentPartitions", &["parent_stream_configs"]),
-    ("ParentPartitions", &["parent_stream_configs"]),
+    ("ParentPartitions", &["parent_links"]),
+    ("ParentPartitions", &["parent_links"]),
     (
-        "ParentStreamConfig",
+        "ParentLink",
         &[
             "stream",
             "parent_key",
@@ -144,7 +144,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "MinMaxDatetime",
+        "DatetimeLimits",
         &[
             "datetime",
             "datetime_format",
@@ -180,7 +180,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "IncrementingCountCursor",
+        "CountCursor",
         &[
             "cursor_field",
             "allow_catalog_defined_cursor_field",

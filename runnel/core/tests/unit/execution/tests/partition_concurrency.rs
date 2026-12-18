@@ -63,13 +63,13 @@ fn fan_out(
 ) -> (Result<ExecutionOutcome>, Sink, FanOut) {
     let (mut source, mut pipeline) = documents();
     source["streams"][0]["reader"]["request"]["path"] = json!("items");
-    source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
+    source["streams"][0]["schema_source"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    source["streams"][0]["reader"]["partition_router"] =
+    source["streams"][0]["reader"]["partition_by"] =
         list_router("item", json!(["a", "b", "c", "d", "e", "f"]));
     source["streams"][0]["reader"]["partition_concurrency"] = json!(pool);
     if incremental {
-        source["streams"][0]["incremental_sync"] = json!({
+        source["streams"][0]["cursor_sync"] = json!({
             "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
             "cursor_granularity":"P1D","start_datetime":"2026-08-01",
             "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
@@ -156,7 +156,7 @@ fn concurrency_needs_a_partition_router_and_a_level_the_run_can_give() {
     let (mut source, pipeline) = documents();
     source["streams"][0]["reader"]["partition_concurrency"] = json!(2);
     assert!(compile(&source, &pipeline).is_err(), "no partitions");
-    source["streams"][0]["reader"]["partition_router"] = list_router("item", json!(["a", "b"]));
+    source["streams"][0]["reader"]["partition_by"] = list_router("item", json!(["a", "b"]));
     assert_eq!(
         compile(&source, &pipeline).unwrap().streams[0].partition_concurrency,
         2

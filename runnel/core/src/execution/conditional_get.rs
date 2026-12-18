@@ -45,8 +45,8 @@ pub(super) fn validate_stream(stream: &Stream) -> Result<()> {
         || stream.partition.is_some()
         || stream.async_retriever.is_some()
         || stream.streaming.is_some()
-        || stream.pagination_reset.is_some()
-        || stream.request_window_splitting.is_some()
+        || stream.paging_reset.is_some()
+        || stream.window_split.is_some()
         || matches!(stream.auth, Some(RequestAuth::TokenPool(_)))
         // A credential in the URL's query would go into the digest of the URL.
         || stream

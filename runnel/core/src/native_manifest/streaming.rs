@@ -78,7 +78,7 @@ pub(super) fn lower_cursor(streaming: &Value, path: &str) -> Result<Value, Diagn
     // stored, so the option below is never sent anywhere.
     if streaming["form"] == "webhook" {
         return Ok(json!({
-            "type": "SyncTokenCursor",
+            "type": "TokenCursor",
             "token_path": [POSITION_FIELD],
             "token_option": request_option(&json!("X-Runnel-Webhook-Position"), "header"),
         }));
@@ -89,7 +89,7 @@ pub(super) fn lower_cursor(streaming: &Value, path: &str) -> Result<Value, Diagn
         // needs somewhere to inject it; the gRPC call uses only the origin of the stream's url, so
         // this parameter is never sent.
         return Ok(json!({
-            "type": "SyncTokenCursor",
+            "type": "TokenCursor",
             "token_path": [POSITION_FIELD],
             "token_option": request_option(&json!("runnel_position"), "request_parameter"),
         }));
@@ -102,7 +102,7 @@ pub(super) fn lower_cursor(streaming: &Value, path: &str) -> Result<Value, Diagn
         ));
     };
     let mut cursor = json!({
-        "type": "SyncTokenCursor",
+        "type": "TokenCursor",
         "token_path": [POSITION_FIELD],
         "token_option": request_option(name, location),
     });

@@ -4,15 +4,15 @@ use super::*;
 fn declared(strategy: Value, reduction: Value, token: Value) -> (Value, Value) {
     let (mut source, pipeline) = documents();
     let retriever = &mut source["streams"][0]["reader"];
-    retriever["paginator"] = json!({
-        "type":"Paginator","pagination_strategy":strategy,
-        "page_token_option":token,
-        "page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"limit"}
+    retriever["paging_rule"] = json!({
+        "type":"Paginator","paging_mode":strategy,
+        "paging_token":token,
+        "paging_size":{"type":"RequestOption","inject_into":"request_parameter","field_name":"limit"}
     });
     retriever["page_size_reduction"] = reduction;
-    retriever["request"]["error_handler"] = json!({
+    retriever["request"]["error_rules"] = json!({
         "type":"ErrorRules",
-        "response_filters":[{"type":"ResponseRule","http_codes":[413],"action":"REDUCE_PAGE_SIZE"}]
+        "response_rules":[{"type":"ResponseRule","http_codes":[413],"action":"REDUCE_PAGE_SIZE"}]
     });
     (source, pipeline)
 }
@@ -248,7 +248,7 @@ fn a_reduction_that_could_move_the_position_fails_closed_before_any_request() {
     source["streams"][0]["reader"]
         .as_object_mut()
         .unwrap()
-        .remove("paginator");
+        .remove("paging_rule");
     assert!(compile(&source, &pipeline).is_err());
     // A floor that is not below the configured size could never reduce anything.
     let (source, pipeline) = cursor_source(reduction(json!({"minimum_page_size":8})));

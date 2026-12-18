@@ -58,7 +58,7 @@
 //! `execution::streaming_read`): the run asks the plan's [`Committer`] for the next batch, hands
 //! the batch's records to the ordinary record path (record selection, transformations,
 //! schema checks, mapping, the sink) as one page, and the resumption position becomes the
-//! stream's cursor candidate. The cursor is a sync token (the `SyncTokenCursor` component), so
+//! stream's cursor candidate. The cursor is a sync token (the `TokenCursor` component), so
 //! the commit protocol, the destination capability checks and the state format are the ones
 //! that already exist, and a destination that refuses an incremental stream refuses a
 //! streaming stream the same way. The run commits as it always does. When it commits, the plan

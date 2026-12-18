@@ -9,9 +9,9 @@ fn shared_budget_state_enforces_one_rate_window_across_workers() {
     let budget = Arc::new(
         api_budget(
             &serde_json::json!({
-                "type": "HTTPAPIBudget",
+                "type": "RequestBudget",
                 "policies": [{
-                    "type": "FixedWindowCallRatePolicy",
+                    "type": "FixedWindowRate",
                     "period": "PT1H",
                     "call_limit": 3,
                     "matchers": []
@@ -60,9 +60,9 @@ fn a_matcher_that_names_a_template_never_matches() {
     let policy = |matcher: serde_json::Value| {
         api_budget(
             &serde_json::json!({
-                "type": "HTTPAPIBudget",
+                "type": "RequestBudget",
                 "policies": [{
-                    "type": "MovingWindowCallRatePolicy",
+                    "type": "MovingWindowRate",
                     "rates": [{"limit": 1, "interval": "PT1M"}],
                     "matchers": [matcher]
                 }]

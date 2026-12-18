@@ -346,7 +346,7 @@ fn compile_aux_requester(
         "name":declaration["name"],
         "reader":{
             "request":requester,
-            "record_selector":{"extractor":{"type":"PathExtractor","field_path":[]}}
+            "record_select":{"extractor":{"type":"PathExtractor","field_path":[]}}
         }
     });
     if let Some(namespace) = declaration.get("namespace") {
@@ -356,7 +356,7 @@ fn compile_aux_requester(
     if let Some(extras) = retriever_extras.and_then(Value::as_object) {
         for (name, part) in extras {
             if name == "extractor" {
-                auxiliary_declaration["reader"]["record_selector"]["extractor"] = part.clone();
+                auxiliary_declaration["reader"]["record_select"]["extractor"] = part.clone();
             } else {
                 auxiliary_declaration["reader"][name] = part.clone();
             }
@@ -365,17 +365,17 @@ fn compile_aux_requester(
     // The job's own partition (`stream_partition['profileId']` in a polling header) is real when
     // the requester runs; here only its field names are needed so the templates can be proved.
     if let Some(router) = placeholder_partition_router(declaration) {
-        auxiliary_declaration["reader"]["partition_router"] = router;
+        auxiliary_declaration["reader"]["partition_by"] = router;
     }
     // And its cursor, whose window (`stream_interval.start_time`) the same templates read.
-    if let Some(cursor) = declaration.get("incremental_sync") {
+    if let Some(cursor) = declaration.get("cursor_sync") {
         let mut cursor = cursor.clone();
         // The window options belong to the stream's own requests, not to the job's.
         if let Some(fields) = cursor.as_object_mut() {
             fields.remove("start_time_option");
             fields.remove("end_time_option");
         }
-        auxiliary_declaration["incremental_sync"] = cursor;
+        auxiliary_declaration["cursor_sync"] = cursor;
     }
     let mut source_map = serde_json::Map::new();
     if let Some(kind) = source.get("type") {
@@ -459,7 +459,7 @@ fn compile_aux_requester(
 
 /// A router with one placeholder value for each field the stream's own routers put in a slice.
 fn placeholder_partition_router(declaration: &Value) -> Option<Value> {
-    let router = declaration.pointer("/reader/partition_router")?;
+    let router = declaration.pointer("/reader/partition_by")?;
     let routers: Vec<&Value> = match router {
         Value::Array(routers) => routers.iter().collect(),
         other => vec![other],
@@ -470,7 +470,7 @@ fn placeholder_partition_router(declaration: &Value) -> Option<Value> {
             fields.push(field.to_owned());
         }
         for parent in router
-            .get("parent_stream_configs")
+            .get("parent_links")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
@@ -517,7 +517,7 @@ fn compile_paged_download(definition: &Value) -> Result<(Option<Value>, Option<V
     }
     let decoder_is_json = match definition.get("download_decoder") {
         None => true,
-        Some(decoder) => decoder.get("type").and_then(Value::as_str) == Some("JsonDecoder"),
+        Some(decoder) => decoder.get("type").and_then(Value::as_str) == Some("JsonDecode"),
     };
     let extractor = match definition
         .get("download_extractor")
@@ -537,9 +537,9 @@ fn compile_paged_download(definition: &Value) -> Result<(Option<Value>, Option<V
     // Joining the pages writes each record under this path as an object key.
     let path = fields_path(&extractor)?;
     let extras = serde_json::json!({
-        "paginator":paginator,
+        "paging_rule":paginator,
         "extractor":extractor,
-        "decoder":{"type":"JsonDecoder"}
+        "decoder":{"type":"JsonDecode"}
     });
     Ok((Some(extras), Some(path)))
 }
@@ -591,7 +591,7 @@ pub(super) fn compile_async_retriever(
     fields(
         definition,
         &[
-            "record_selector",
+            "record_select",
             "status_mapping",
             "status_extractor",
             "download_target_extractor",
@@ -605,7 +605,7 @@ pub(super) fn compile_async_retriever(
             "download_paginator",
             "abort_request",
             "delete_request",
-            "partition_router",
+            "partition_by",
             "decoder",
             "download_decoder",
             "$params",
@@ -638,13 +638,13 @@ pub(super) fn compile_async_retriever(
     }
     let response_decoder = if let Some(decoder) = definition.get("decoder") {
         let decoder_type = decoder.get("type").and_then(Value::as_str);
-        if !matches!(decoder_type, Some("JsonDecoder" | "XmlDecoder"))
-            && !(decoder_type == Some("GzipDecoder")
+        if !matches!(decoder_type, Some("JsonDecode" | "XmlDecode"))
+            && !(decoder_type == Some("GzipDecode")
                 && decoder
                     .get("decoder")
                     .and_then(|inner| inner.get("type"))
                     .and_then(Value::as_str)
-                    == Some("JsonDecoder"))
+                    == Some("JsonDecode"))
         {
             return Err(ExecutionError::Unsupported);
         }
@@ -653,7 +653,7 @@ pub(super) fn compile_async_retriever(
         super::decode::Decoder::Json
     };
     let (download_extras, paged_download) = compile_paged_download(definition)?;
-    let statuses = super::source_job::AsyncJobStatusMap::compile(&definition["status_mapping"])?;
+    let statuses = super::source_job::JobStatusMap::compile(&definition["status_mapping"])?;
     let status_path = dpath(&definition["status_extractor"])?;
     let target_requester_definition = definition
         .get("download_target_request")
@@ -1034,7 +1034,7 @@ pub(super) fn compile_delegate_branch(
         .as_array_mut()
         .ok_or(ExecutionError::Configuration)?;
     for (index, declaration) in declarations.iter_mut().enumerate() {
-        if declaration.get("type").and_then(Value::as_str) == Some("StateDelegatingStream") {
+        if declaration.get("type").and_then(Value::as_str) == Some("StateSwitchStream") {
             let wrapper = declaration.clone();
             let full = wrapper
                 .get("full_refresh_stream")

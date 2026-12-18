@@ -64,7 +64,7 @@ pub(super) fn compile_router(
                 }
                 Some("ParentPartitions") => {
                     fields_of(underlying, "ParentPartitions")?;
-                    let parents = underlying["parent_stream_configs"]
+                    let parents = underlying["parent_links"]
                         .as_array()
                         .filter(|parents| (1..=MAX_PARENTS).contains(&parents.len()))
                         .ok_or(ExecutionError::Unsupported)?;
@@ -86,7 +86,7 @@ pub(super) fn compile_router(
         }
         Some("ParentPartitions") => {
             fields_of(p, "ParentPartitions")?;
-            let parents = p["parent_stream_configs"]
+            let parents = p["parent_links"]
                 .as_array()
                 .filter(|parents| (1..=MAX_PARENTS).contains(&parents.len()))
                 .ok_or(ExecutionError::Unsupported)?;
@@ -200,7 +200,7 @@ pub(super) fn parent_links(
     let mut fields_seen = Vec::with_capacity(parents.len());
     let mut extras = Vec::with_capacity(parents.len());
     for parent in parents {
-        fields_of(parent, "ParentStreamConfig")?;
+        fields_of(parent, "ParentLink")?;
         extras.push(extra_field_paths(parent)?);
         match parent.get("incremental_dependency") {
             None | Some(Value::Bool(_)) => {}
@@ -244,14 +244,14 @@ fn without_nested_parents(stream: &Value) -> Value {
     let mut stream = stream.clone();
     let routers = stream
         .get_mut("reader")
-        .and_then(|retriever| retriever.get_mut("partition_router"));
+        .and_then(|retriever| retriever.get_mut("partition_by"));
     let routers = match routers {
         Some(Value::Array(routers)) => routers.iter_mut().collect::<Vec<_>>(),
         Some(other) => vec![other],
         None => Vec::new(),
     };
     for router in routers {
-        if let Some(Value::Array(parents)) = router.get_mut("parent_stream_configs") {
+        if let Some(Value::Array(parents)) = router.get_mut("parent_links") {
             for parent in parents {
                 if let Some(nested) = parent.get_mut("stream") {
                     *nested = Value::Null;

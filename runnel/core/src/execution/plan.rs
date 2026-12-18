@@ -65,8 +65,8 @@ pub(super) struct Stream {
     pub(super) extraction: super::extractor::RecordExtractor,
     pub(super) pagination: Option<Pagination>,
     pub(super) rules: Vec<Rule>,
-    pub(super) pagination_reset: Option<PaginationResetPlan>,
-    pub(super) request_window_splitting: Option<RequestWindowSplittingPlan>,
+    pub(super) paging_reset: Option<PaginationResetPlan>,
+    pub(super) window_split: Option<RequestWindowSplittingPlan>,
     /// The stream sends the validators of its last committed response and ends its read on a `304`.
     pub(super) conditional_get: bool,
     pub(super) partition: Option<Partition>,
@@ -137,7 +137,7 @@ pub(super) struct JobReaderPlan {
     /// Where a credentialed download may go: its target comes from the provider.
     pub(super) download_origins: super::download_origin::DownloadOrigins,
     pub(super) response_decoder: super::decode::Decoder,
-    pub(super) statuses: super::source_job::AsyncJobStatusMap,
+    pub(super) statuses: super::source_job::JobStatusMap,
     pub(super) creation_id_path: Vec<String>,
     pub(super) status_path: Vec<String>,
     /// Where the polling (or target) response names the download target; none when the finished
@@ -714,7 +714,7 @@ impl ExecutionPlan {
         cursor_states: &BTreeMap<usize, Value>,
         now: DateTime<Utc>,
     ) -> bool {
-        // StateDelegatingStream is an implementation detail of incremental sync.
+        // StateSwitchStream is an implementation detail of incremental sync.
         // An explicitly full-refresh pipeline must always use its full branch,
         // even if an older incremental checkpoint is still present.
         if !self

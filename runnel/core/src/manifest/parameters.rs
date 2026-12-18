@@ -65,7 +65,7 @@ fn parameter_target(kind: &str, key: &str) -> bool {
 /// The fields a bag has always filled with a plain value.
 fn scalar_target(kind: &str, key: &str) -> bool {
     match kind {
-        "ManifestStream" | "StateDelegatingStream" => matches!(key, "name" | "namespace"),
+        "ManifestStream" | "StateSwitchStream" => matches!(key, "name" | "namespace"),
         "Request" => matches!(
             key,
             "url" | "url_base" | "path" | "http_method" | "request_parameters" | "request_headers"
@@ -75,7 +75,7 @@ fn scalar_target(kind: &str, key: &str) -> bool {
         "BearerAuth" => key == "api_token",
         "RecordSelect" => key == "record_filter",
         "ListPartitions" => matches!(key, "values" | "cursor_field"),
-        "MinMaxDatetime" => matches!(key, "datetime" | "datetime_format"),
+        "DatetimeLimits" => matches!(key, "datetime" | "datetime_format"),
         "PageNumberPaging" => matches!(
             key,
             "page_size" | "start_from_page" | "inject_on_first_request"
@@ -530,7 +530,7 @@ pub(super) fn propagate_parameters(
                                 }) => {}
                         // A schema written once for the streams below (one provider's `boards`).
                         Value::Object(loader)
-                            if key == "schema_loader"
+                            if key == "schema_source"
                                 && loader.get("type").and_then(Value::as_str)
                                     == Some("InlineSchema") => {}
                         // A record filter written once for the selectors below.
@@ -617,7 +617,7 @@ pub(super) fn propagate_parameters(
                 }
             }
             inline_named_parameters(object, &kind, &parameters, applied);
-            if matches!(kind.as_str(), "WaitFromResponse" | "SyncTokenCursor") {
+            if matches!(kind.as_str(), "WaitFromResponse" | "TokenCursor") {
                 // A wait or sync-token expression may alias `parameters` or choose a key
                 // dynamically. Keep the entire already-bounded inherited bag.
                 if !parameters.is_empty() {
@@ -628,7 +628,7 @@ pub(super) fn propagate_parameters(
                     budget.charge(bytes)?;
                     object.insert("$params".into(), Value::Object(parameters.as_ref().clone()));
                 }
-                let used = if kind == "SyncTokenCursor" {
+                let used = if kind == "TokenCursor" {
                     sync_token_parameter_keys(object)
                 } else {
                     page_parameter_keys(object, &kind)

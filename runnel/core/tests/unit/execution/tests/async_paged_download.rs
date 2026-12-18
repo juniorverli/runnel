@@ -4,9 +4,9 @@ use super::*;
 fn paginator(strategy: Value) -> Value {
     json!({
         "type":"Paginator",
-        "pagination_strategy":strategy,
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"cursor"},
-        "page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"pageSize"}
+        "paging_mode":strategy,
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"cursor"},
+        "paging_size":{"type":"RequestOption","inject_into":"request_parameter","field_name":"pageSize"}
     })
 }
 
@@ -157,7 +157,7 @@ fn a_page_increment_paginator_stops_on_a_short_page() {
         "type":"PageNumberPaging","page_size":2,"start_from_page":1
     })));
     let mut source = source;
-    source["streams"][0]["reader"]["download_paginator"]["page_token_option"]["field_name"] =
+    source["streams"][0]["reader"]["download_paginator"]["paging_token"]["field_name"] =
         json!("page");
     let (outcome, http, sink) = run(
         &source,

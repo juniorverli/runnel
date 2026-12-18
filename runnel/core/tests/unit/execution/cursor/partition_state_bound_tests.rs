@@ -10,11 +10,7 @@ fn counter() -> Cursor {
         state: &empty,
         now: chrono::DateTime::UNIX_EPOCH,
     };
-    incrementing_cursor(
-        &json!({"type":"IncrementingCountCursor","cursor_field":"id"}),
-        &context,
-    )
-    .unwrap()
+    incrementing_cursor(&json!({"type":"CountCursor","cursor_field":"id"}), &context).unwrap()
 }
 
 fn key(n: usize) -> String {

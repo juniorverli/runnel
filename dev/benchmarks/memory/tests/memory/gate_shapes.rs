@@ -907,7 +907,7 @@ fn gate_async_export_refused() {
     );
 }
 
-/// One ordinary-JSON page, `GzipDecoder` over the default `JsonDecoder`, whose 4 MiB of decoded
+/// One ordinary-JSON page, `GzipDecode` over the default `JsonDecode`, whose 4 MiB of decoded
 /// text is one selected record and an array nothing selects. The compressed body is a few KiB;
 /// the decoded size is what the run must not hold.
 #[test]
@@ -1087,7 +1087,7 @@ fn print_dry_run(name: &str, report: &Value, rss_kib: u64) {
     );
 }
 
-/// The unchanged dense ordinary-JSON manifest (`JsonDecoder`, `PathExtractor`) through the
+/// The unchanged dense ordinary-JSON manifest (`JsonDecode`, `PathExtractor`) through the
 /// shipped binary: one selected record beside a 4 MiB array nothing selects.
 #[test]
 #[ignore = "cgroup gate workload: dev/scripts/memory-cgroup-gate.sh"]

@@ -55,8 +55,8 @@ const LOGIN_FIELDS: &[&str] = &[
     "request_body_json",
     "request_body_data",
     "request_body",
-    "authenticator",
-    "error_handler",
+    "request_auth",
+    "error_rules",
     "connect_timeout_in_seconds",
     "read_timeout_in_seconds",
     "use_tcp_keepalive",
@@ -95,7 +95,7 @@ struct Login {
     /// Lower-cased names.
     headers: Vec<(String, Template)>,
     body: Option<BodyValue>,
-    /// The body is a form (`request_body_data`, or a typed `RequestBodyUrlEncodedForm`), not JSON.
+    /// The body is a form (`request_body_data`, or a typed `FormBody`), not JSON.
     form: bool,
     auth: Option<LoginAuth>,
 }
@@ -492,12 +492,12 @@ fn login(
     // The login is sent through `auth_send`, which retries a 429, a 5xx and a transport failure
     // inside the run's budgets. A plain handler (retry count and backoff) asks for no more; one
     // with response filters would change what counts as a failure, and is not supported.
-    if let Some(handler) = object.get("error_handler")
+    if let Some(handler) = object.get("error_rules")
         && !handler.as_object().is_some_and(|handler| {
             handler.get("type").and_then(Value::as_str) == Some("ErrorRules")
                 && handler
                     .keys()
-                    .all(|k| matches!(k.as_str(), "type" | "max_retries" | "backoff_strategies"))
+                    .all(|k| matches!(k.as_str(), "type" | "max_retries" | "backoffs"))
         })
     {
         return Err(AuthIssue::SessionUnsupported);
@@ -549,7 +549,7 @@ fn login(
             return Err(AuthIssue::Collision);
         }
     }
-    let auth = login_auth(object.get("authenticator"), config, is_secret)?;
+    let auth = login_auth(object.get("request_auth"), config, is_secret)?;
     let reserved = match &auth {
         None => None,
         Some(LoginAuth::Basic { .. }) => Some((true, "authorization".to_owned())),
@@ -578,7 +578,7 @@ fn login(
 }
 
 /// The login body: `request_body_json`, `request_body_data` (a form) or a typed `request_body`
-/// (`RequestBodyJsonObject` or `RequestBodyUrlEncodedForm`), only one of them, and every value a
+/// (`JsonBody` or `FormBody`), only one of them, and every value a
 /// template over config. An empty object sends no body.
 fn login_body(
     object: &Map<String, Value>,
@@ -601,8 +601,8 @@ fn login_body(
                 return Err(unsupported);
             }
             let form = match typed.get("type").and_then(Value::as_str) {
-                Some("RequestBodyJsonObject") => false,
-                Some("RequestBodyUrlEncodedForm") => true,
+                Some("JsonBody") => false,
+                Some("FormBody") => true,
                 _ => return Err(unsupported),
             };
             (typed.get("value").ok_or(unsupported)?, form)
@@ -644,7 +644,7 @@ pub(in crate::execution) fn check(
         return Err(unsupported);
     }
     if let Some(decoder) = a.get("decoder")
-        && (decoder.get("type").and_then(Value::as_str) != Some("JsonDecoder")
+        && (decoder.get("type").and_then(Value::as_str) != Some("JsonDecode")
             || decoder.as_object().is_none_or(|d| d.len() != 1))
     {
         return Err(unsupported);

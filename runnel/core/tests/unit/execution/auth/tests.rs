@@ -140,8 +140,8 @@ impl RecordSink for Sink {
 
 fn stream(name: &str, auth: &Value) -> Value {
     json!({"type":"ManifestStream","name":name,"reader":{"type":"PageReader",
-        "request":{"type":"Request","url_base":"https://api.example.invalid/","path":name,"authenticator":auth},
-        "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}}})
+        "request":{"type":"Request","url_base":"https://api.example.invalid/","path":name,"request_auth":auth},
+        "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}}})
 }
 
 /// One `items` stream with `auth`, and a pipeline whose `secrets` are
@@ -263,9 +263,9 @@ fn plan(auth: Value, secrets: &[&str]) -> ExecutionPlan {
 /// One page per record: a `PageNumberPaging` paginator with page size 1.
 fn paged(auth: Value, secrets: &[&str]) -> ExecutionPlan {
     let (mut source, pipeline) = documents(auth, secrets);
-    source["streams"][0]["reader"]["paginator"] = json!({"type":"Paginator",
-        "pagination_strategy":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
+    source["streams"][0]["reader"]["paging_rule"] = json!({"type":"Paginator",
+        "paging_mode":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
     compile(&source, &pipeline).unwrap()
 }
 
@@ -694,10 +694,10 @@ fn oauth_retry_after_expiry_sends_a_refreshed_token() {
     let mut auth = refresh_grant();
     auth["expires_in_name"] = json!("lifetime");
     let (mut source, pipeline) = documents(auth, GRANT_SECRETS);
-    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+    source["streams"][0]["reader"]["request"]["error_rules"] = json!({
         "type":"ErrorRules",
-        "response_filters":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
-        "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":70}]
+        "response_rules":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
+        "backoffs":[{"type":"ConstantBackoff","backoff_time_in_seconds":70}]
     });
     let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
@@ -1354,7 +1354,7 @@ fn validate(auth: &Value, pipeline: &Value) -> Vec<&'static str> {
         .cloned()
         .collect();
     let requester =
-        json!({"type":"Request","url":"https://api.example.invalid/","authenticator":auth});
+        json!({"type":"Request","url":"https://api.example.invalid/","request_auth":auth});
     let mut errors = Vec::new();
     crate::components::validate_component_semantics(
         &requester,
@@ -1589,7 +1589,7 @@ fn a_selective_authenticator_drops_a_stream_name_pasted_into_it() {
     let selective = |extra: (&str, Value)| {
         let mut a = json!({
             "type":"SelectiveAuth",
-            "authenticator_selection_path":["credentials","auth_method"],
+            "auth_selection_path":["credentials","auth_method"],
             "authenticators":{
                 "api_key": {"type":"BearerAuth","api_token":"{{ config['credentials']['api_key'] }}"}
             }
@@ -1609,7 +1609,7 @@ fn a_selective_authenticator_drops_a_stream_name_pasted_into_it() {
 fn a_selective_authenticator_chooses_by_the_literal_half_of_the_object() {
     let selective = json!({
         "type":"SelectiveAuth",
-        "authenticator_selection_path":["credentials","auth_method"],
+        "auth_selection_path":["credentials","auth_method"],
         "authenticators":{
             "oauth2.0": nested_grant(),
             "api_key": {"type":"BearerAuth","api_token":"{{ config['credentials']['api_key'] }}"}
@@ -1656,7 +1656,7 @@ fn a_selective_authenticator_chooses_by_the_literal_half_of_the_object() {
 fn a_selection_that_points_at_a_secret_leaf_cannot_be_made() {
     let selective = json!({
         "type":"SelectiveAuth",
-        "authenticator_selection_path":["credentials","auth_method"],
+        "auth_selection_path":["credentials","auth_method"],
         "authenticators":{"x": {"type":"BearerAuth","api_token":"{{ config['credentials']['api_key'] }}"}}
     });
     // `auth_method` is itself a secret reference, so the compile-time config does not hold it.
@@ -1717,15 +1717,15 @@ fn places() -> [(&'static str, Place); 8] {
             source["streams"][0]["reader"]["request"]["request_body_data"] = json!({"q": t})
         }),
         ("paginator cursor_value", |source, t| {
-            source["streams"][0]["reader"]["paginator"] = json!({
+            source["streams"][0]["reader"]["paging_rule"] = json!({
                 "type":"Paginator",
-                "pagination_strategy":{"type":"CursorPaging","cursor_value":t},
-                "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"c"}
+                "paging_mode":{"type":"CursorPaging","cursor_value":t},
+                "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"c"}
             })
         }),
         ("FieldAdd value", |source, t| {
             source["streams"][0]["transformations"] = json!([
-                {"type":"FieldAdd","fields":[{"type":"AddedFieldDefinition","path":["leak"],"value":t}]}
+                {"type":"FieldAdd","fields":[{"type":"FieldSpec","path":["leak"],"value":t}]}
             ])
         }),
     ]
@@ -1826,14 +1826,14 @@ fn a_nested_secret_is_not_in_the_error_of_a_failed_run() {
 fn refresh_on_401() -> Value {
     json!({
         "type":"ErrorRules","max_retries":2,
-        "response_filters":[{"type":"ResponseRule","http_codes":[401],"action":"REFRESH_TOKEN_THEN_RETRY"}]
+        "response_rules":[{"type":"ResponseRule","http_codes":[401],"action":"REFRESH_TOKEN_THEN_RETRY"}]
     })
 }
 
 #[test]
 fn a_401_refreshes_the_token_and_retries_once_and_a_second_401_fails() {
     let (mut source, pipeline) = documents(refresh_grant(), GRANT_SECRETS);
-    source["streams"][0]["reader"]["request"]["error_handler"] = refresh_on_401();
+    source["streams"][0]["reader"]["request"]["error_rules"] = refresh_on_401();
     let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
@@ -1882,7 +1882,7 @@ fn refresh_then_retry_needs_a_token_to_refresh() {
         json!({"type":"BearerAuth","api_token":"{{ config['api_token'] }}"}),
         &["api_token"],
     );
-    source["streams"][0]["reader"]["request"]["error_handler"] = refresh_on_401();
+    source["streams"][0]["reader"]["request"]["error_rules"] = refresh_on_401();
     assert!(compile(&source, &pipeline).is_err());
 }
 

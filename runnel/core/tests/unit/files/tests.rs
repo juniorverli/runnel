@@ -114,7 +114,7 @@ fn the_design_uploader_parses() {
     assert_eq!(parsed.url_template, None);
     assert!(!parsed.authenticated());
     let mut with_auth = uploader();
-    with_auth["request"]["authenticator"] =
+    with_auth["request"]["request_auth"] =
         json!({"type": "BearerAuth", "api_token": "{{ config['t'] }}"});
     assert!(
         FileUploader::parse(&with_auth, "/u")
@@ -222,7 +222,7 @@ fn a_url_template_and_a_download_target_extractor_are_not_both_given() {
 fn an_authenticator_is_a_static_credential_or_it_is_refused_by_name() {
     let with = |auth: Value| {
         let mut file = templated();
-        file["request"]["authenticator"] = auth;
+        file["request"]["request_auth"] = auth;
         FileUploader::parse(&file, "/u")
     };
     let bearer = json!({"type": "BearerAuth", "api_token": "{{ config['t'] }}"});
@@ -244,7 +244,7 @@ fn an_authenticator_is_a_static_credential_or_it_is_refused_by_name() {
     ] {
         assert_eq!(
             codes(with(refused.clone())),
-            [(CODE_UPLOADER, "/u/request/authenticator".to_owned())],
+            [(CODE_UPLOADER, "/u/request/request_auth".to_owned())],
             "{refused}"
         );
     }

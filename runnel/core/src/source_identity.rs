@@ -158,7 +158,7 @@ pub(crate) fn stream_referenced_config_keys(
                 let kind = map.get("type").and_then(Value::as_str);
                 if kind == Some("SelectiveAuth")
                     && let Some(first) = map
-                        .get("authenticator_selection_path")
+                        .get("auth_selection_path")
                         .and_then(Value::as_array)
                         .and_then(|path| path.first())
                         .and_then(Value::as_str)

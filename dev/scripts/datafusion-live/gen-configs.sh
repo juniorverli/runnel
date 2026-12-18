@@ -252,10 +252,10 @@ ability_limit: 15' "pokemon type ability"
 # inserted before its `streams:` key.
 awk '/^streams:/ {
   print "api_budget:"
-  print "  type: HTTPAPIBudget"
+  print "  type: RequestBudget"
   print "  status_codes_for_ratelimit_hit: [429]"
   print "  policies:"
-  print "    - type: MovingWindowCallRatePolicy"
+  print "    - type: MovingWindowRate"
   print "      rates:"
   print "        - limit: 1"
   print "          interval: PT2S"

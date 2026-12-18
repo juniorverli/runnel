@@ -18,8 +18,8 @@ fn plan(metadata: bool, native: bool) -> ExecutionPlan {
         "streams":[{"type":"ManifestStream","name":"items","primary_key":"id",
             "reader":{"type":"PageReader",
                 "request":{"type":"Request","url":"https://example.invalid/items"},
-                "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
-            "schema_loader":{"type":"InlineSchema","schema":{"type":"object","properties":{"id":{"type":"integer"},"amount":{"type":"number"}}}}
+                "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
+            "schema_source":{"type":"InlineSchema","schema":{"type":"object","properties":{"id":{"type":"integer"},"amount":{"type":"number"}}}}
         }]
     });
     let pipeline = json!({"id":"native", "streams":[{"name":"items","sync_mode":"full_refresh"}]});

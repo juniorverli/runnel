@@ -26,7 +26,7 @@ fn supported_text_decoders_match_the_offline_conformance_corpus() {
 fn a_tab_delimiter_written_as_backslash_t_is_one_tab() {
     for written in ["\\t", "\t"] {
         let decoder = json_decoder(&serde_json::json!({"decoder": {
-            "type":"CsvDecoder","delimiter":written
+            "type":"CsvDecode","delimiter":written
         }}))
         .unwrap();
         let mut expanded = 0;
@@ -49,8 +49,8 @@ fn gzip_and_zip_decoders_enforce_the_expanded_byte_budget() {
     gzip.write_all(plain).unwrap();
     let gzip = gzip.finish().unwrap();
     let gzip_decoder = json_decoder(&serde_json::json!({"decoder": {
-        "type":"GzipDecoder",
-        "decoder":{"type":"JsonlDecoder"}
+        "type":"GzipDecode",
+        "decoder":{"type":"JsonlDecode"}
     }}))
     .unwrap();
     let expected = serde_json::json!([{"id":1},{"id":2}]);
@@ -76,8 +76,8 @@ fn gzip_and_zip_decoders_enforce_the_expanded_byte_budget() {
     archive.write_all(b"{\"id\":2}\n").unwrap();
     let archive = archive.finish().unwrap().into_inner();
     let zip_decoder = json_decoder(&serde_json::json!({"decoder": {
-        "type":"ZipfileDecoder",
-        "decoder":{"type":"JsonlDecoder"}
+        "type":"ZipfileDecode",
+        "decoder":{"type":"JsonlDecode"}
     }}))
     .unwrap();
     let uncompressed_len = b"{\"id\":1}\n{\"id\":2}\n".len();
@@ -165,7 +165,7 @@ fn incremental_decoding_yields_the_buffered_records_for_the_corpus() {
 
 #[test]
 fn incremental_csv_keeps_the_strict_grammar_across_read_boundaries() {
-    let decoder = json_decoder(&serde_json::json!({"decoder": {"type":"CsvDecoder"}})).unwrap();
+    let decoder = json_decoder(&serde_json::json!({"decoder": {"type":"CsvDecode"}})).unwrap();
     let good = b"id,name\r\n1,\"a \"\"quoted\"\", \r\n line\"\r\n2,plain";
     assert_eq!(
         each(&decoder, good, 10, 1024, 1024).unwrap(),
@@ -204,19 +204,19 @@ fn an_indivisible_oversized_record_is_refused_by_every_incremental_decoder() {
     let wide = "x".repeat(4096);
     for (decoder, body) in [
         (
-            serde_json::json!({"type":"JsonlDecoder"}),
+            serde_json::json!({"type":"JsonlDecode"}),
             format!("{{\"id\":1}}\n{{\"blob\":\"{wide}\"}}\n"),
         ),
         (
-            serde_json::json!({"type":"CsvDecoder"}),
+            serde_json::json!({"type":"CsvDecode"}),
             format!("id\n1\n{wide}\n"),
         ),
         (
-            serde_json::json!({"type":"JsonItemsDecoder","items_path":"items"}),
+            serde_json::json!({"type":"JsonItemsDecode","items_path":"items"}),
             format!("{{\"items\":[{{\"id\":1}},{{\"blob\":\"{wide}\"}}]}}"),
         ),
         (
-            serde_json::json!({"type":"IterableDecoder"}),
+            serde_json::json!({"type":"IterableDecode"}),
             format!("short\n{wide}\n"),
         ),
     ] {
@@ -260,7 +260,7 @@ fn incremental_gzip_enforces_the_expanded_budget_and_passes_plain_bodies_through
     let mut members = first.clone();
     members.extend(second.finish().unwrap());
     let decoder = json_decoder(&serde_json::json!({"decoder": {
-        "type":"GzipDecoder", "decoder":{"type":"JsonlDecoder"}
+        "type":"GzipDecode", "decoder":{"type":"JsonlDecode"}
     }}))
     .unwrap();
     assert_eq!(

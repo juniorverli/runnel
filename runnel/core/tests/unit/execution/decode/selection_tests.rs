@@ -220,7 +220,7 @@ fn a_gzipped_document_is_selected_the_same() {
     encoder.write_all(plain).unwrap();
     let zipped = encoder.finish().unwrap();
     let decoder = json_decoder(&json!({"decoder":{
-        "type":"GzipDecoder","decoder":{"type":"JsonDecoder"}
+        "type":"GzipDecode","decoder":{"type":"JsonDecode"}
     }}))
     .unwrap();
     assert!(decoder.selects());
@@ -272,11 +272,11 @@ fn a_gzipped_document_is_selected_the_same() {
 #[test]
 fn only_a_json_document_selects() {
     for decoder in [
-        serde_json::json!({"type":"JsonlDecoder"}),
-        serde_json::json!({"type":"CsvDecoder"}),
-        serde_json::json!({"type":"XmlDecoder"}),
-        serde_json::json!({"type":"JsonItemsDecoder","items_path":"items"}),
-        serde_json::json!({"type":"ZipfileDecoder","decoder":{"type":"JsonDecoder"}}),
+        serde_json::json!({"type":"JsonlDecode"}),
+        serde_json::json!({"type":"CsvDecode"}),
+        serde_json::json!({"type":"XmlDecode"}),
+        serde_json::json!({"type":"JsonItemsDecode","items_path":"items"}),
+        serde_json::json!({"type":"ZipfileDecode","decoder":{"type":"JsonDecode"}}),
     ] {
         assert!(
             !json_decoder(&json!({"decoder": decoder}))
@@ -287,7 +287,7 @@ fn only_a_json_document_selects() {
     }
     assert!(json_decoder(&json!({})).unwrap().selects());
     assert!(
-        json_decoder(&json!({"decoder":{"type":"JsonDecoder"}}))
+        json_decoder(&json!({"decoder":{"type":"JsonDecode"}}))
             .unwrap()
             .selects()
     );
@@ -379,7 +379,7 @@ fn a_probed_selection_keeps_its_probe_through_a_gzip_layer() {
     encoder.write_all(plain).unwrap();
     let zipped = encoder.finish().unwrap();
     let decoder = json_decoder(&json!({"decoder":{
-        "type":"GzipDecoder","decoder":{"type":"JsonDecoder"}
+        "type":"GzipDecode","decoder":{"type":"JsonDecode"}
     }}))
     .unwrap();
     let path = segments(&["items"]);

@@ -409,7 +409,7 @@ fn remove_config_path(value: &mut Value, path: &[String]) -> Result<()> {
 
 fn compile_config_added_field(value: &Value) -> Result<AddedField> {
     let field = value.as_object().ok_or(ExecutionError::Configuration)?;
-    if field.get("type").and_then(Value::as_str) != Some("AddedFieldDefinition")
+    if field.get("type").and_then(Value::as_str) != Some("FieldSpec")
         || field
             .keys()
             .any(|key| !["type", "path", "value", "value_type"].contains(&key.as_str()))

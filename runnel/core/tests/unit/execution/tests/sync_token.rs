@@ -4,15 +4,15 @@ use super::*;
 fn fixture() -> (Value, Value) {
     let (mut source, mut pipeline) = documents();
     source["version"] = json!("7.45.0");
-    source["streams"][0]["incremental_sync"] = json!({
-        "type":"SyncTokenCursor", "token_path":["meta", "sync"], "initial_token":"*",
+    source["streams"][0]["cursor_sync"] = json!({
+        "type":"TokenCursor", "token_path":["meta", "sync"], "initial_token":"*",
         "token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sync"}
     });
-    source["streams"][0]["reader"]["paginator"] = json!({
+    source["streams"][0]["reader"]["paging_rule"] = json!({
         "type":"Paginator",
-        "pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response.get('next') }}",
+        "paging_mode":{"type":"CursorPaging","cursor_value":"{{ response.get('next') }}",
             "stop_condition":"{{ not response.get('next') }}"},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
     });
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     (source, pipeline)
@@ -86,7 +86,7 @@ fn query(request: &HttpRequest) -> BTreeMap<String, String> {
 #[test]
 fn two_committed_passes_freeze_the_saved_token_until_the_terminal_page() {
     let (mut source, pipeline) = fixture();
-    source["streams"][0]["incremental_sync"]["cursor_field"] = json!("id");
+    source["streams"][0]["cursor_sync"]["cursor_field"] = json!("id");
     let plan = committed_plan(&source, &pipeline);
     let mut control = CommitStore::default();
     let mut first = Http::new(vec![
@@ -212,7 +212,7 @@ fn failed_passes_keep_the_published_token_and_retry_with_it() {
 #[test]
 fn completion_and_missing_tokens_retain_saved_state_or_create_an_empty_marker() {
     let (mut source, pipeline) = fixture();
-    source["streams"][0]["incremental_sync"]["completion_condition"] =
+    source["streams"][0]["cursor_sync"]["completion_condition"] =
         json!("{{ response.get('done', false) }}");
     let plan = compile(&source, &pipeline).unwrap();
     let prior = json!({"state_type":"sync_token","token":"old"});
@@ -244,7 +244,7 @@ fn request_options_send_the_same_opaque_value_in_all_four_locations() {
         if location == "body_json" {
             requester["request_body_json"] = json!({"kept":true});
         }
-        source["streams"][0]["incremental_sync"]["token_option"] = if location == "body_json" {
+        source["streams"][0]["cursor_sync"]["token_option"] = if location == "body_json" {
             json!({"type":"RequestOption","inject_into":location,"field_path":["nested","sync"]})
         } else {
             json!({"type":"RequestOption","inject_into":location,"field_name":"sync"})
@@ -444,7 +444,7 @@ fn token_values_are_opaque_exact_strings_or_integers_and_invalid_types_fail_safe
 fn malformed_native_state_is_refused_before_http_or_secret_access() {
     let (mut source, mut pipeline) = fixture();
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+    source["streams"][0]["reader"]["request"]["request_auth"] = json!({
         "type":"ApiKeyAuth", "api_token":"{{ config['api_key'] }}", "header":"Authorization"
     });
     let plan = compile(&source, &pipeline).unwrap();
@@ -469,7 +469,7 @@ fn config_templates_and_completion_context_are_used_without_exposing_initial_sta
     let (mut source, mut pipeline) = fixture();
     pipeline["config"] =
         json!({"envelope":"meta", "initial":"start", "field":"id", "enabled":true});
-    let cursor = &mut source["streams"][0]["incremental_sync"];
+    let cursor = &mut source["streams"][0]["cursor_sync"];
     cursor["token_path"] = json!(["{{ config.envelope }}", "sync"]);
     cursor["initial_token"] = json!("{{ config.initial }}");
     cursor["cursor_field"] = json!("{{ config.field }}");
@@ -493,7 +493,7 @@ fn config_templates_and_completion_context_are_used_without_exposing_initial_sta
         Some("id")
     );
 
-    source["streams"][0]["incremental_sync"]
+    source["streams"][0]["cursor_sync"]
         .as_object_mut()
         .unwrap()
         .remove("initial_token");
@@ -507,7 +507,7 @@ fn config_templates_and_completion_context_are_used_without_exposing_initial_sta
 #[test]
 fn sync_and_pagination_options_cannot_collide() {
     let (mut source, pipeline) = fixture();
-    source["streams"][0]["incremental_sync"]["token_option"]["field_name"] = json!("page");
+    source["streams"][0]["cursor_sync"]["token_option"]["field_name"] = json!("page");
     assert!(compile(&source, &pipeline).is_err());
 }
 
@@ -515,7 +515,7 @@ fn sync_and_pagination_options_cannot_collide() {
 fn checkpoint_kind_mismatch_fails_before_http_and_secret_access() {
     let (mut source, mut pipeline) = fixture();
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+    source["streams"][0]["reader"]["request"]["request_auth"] = json!({
         "type":"ApiKeyAuth", "api_token":"{{ config['api_key'] }}", "header":"Authorization"
     });
     let plan = committed_plan(&source, &pipeline);
@@ -609,7 +609,7 @@ fn sync_token_uses_buffered_response_even_when_http_supports_streaming() {
     source["streams"][0]["reader"]
         .as_object_mut()
         .unwrap()
-        .remove("paginator");
+        .remove("paging_rule");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = StreamingPort {
         inner: Http::new(vec![
@@ -737,10 +737,10 @@ fn request_options_separate_query_and_body_but_refuse_overlapping_body_paths() {
     for sync_in_body in [false, true] {
         let (mut source, pipeline) = fixture();
         source["streams"][0]["reader"]["request"]["http_method"] = json!("POST");
-        source["streams"][0]["incremental_sync"]["token_option"] = json!({
+        source["streams"][0]["cursor_sync"]["token_option"] = json!({
             "type":"RequestOption", "inject_into":if sync_in_body {"body_json"} else {"request_parameter"}, "field_name":"cursor"
         });
-        source["streams"][0]["reader"]["paginator"]["page_token_option"] = json!({
+        source["streams"][0]["reader"]["paging_rule"]["paging_token"] = json!({
             "type":"RequestOption", "inject_into":if sync_in_body {"request_parameter"} else {"body_json"}, "field_name":"cursor"
         });
         let plan = compile(&source, &pipeline).unwrap();
@@ -764,29 +764,25 @@ fn request_options_separate_query_and_body_but_refuse_overlapping_body_paths() {
         }
     }
     for (sync_path, page_path, page_field) in [
-        (vec!["cursor"], vec!["cursor"], "page_token_option"),
-        (
-            vec!["nested"],
-            vec!["nested", "cursor"],
-            "page_token_option",
-        ),
-        (vec!["nested", "cursor"], vec!["nested"], "page_size_option"),
+        (vec!["cursor"], vec!["cursor"], "paging_token"),
+        (vec!["nested"], vec!["nested", "cursor"], "paging_token"),
+        (vec!["nested", "cursor"], vec!["nested"], "paging_size"),
     ] {
         let (mut source, pipeline) = fixture();
         source["streams"][0]["reader"]["request"]["http_method"] = json!("POST");
-        source["streams"][0]["incremental_sync"]["token_option"] =
+        source["streams"][0]["cursor_sync"]["token_option"] =
             json!({"type":"RequestOption","inject_into":"body_json","field_path":sync_path});
-        source["streams"][0]["reader"]["paginator"]["pagination_strategy"] =
+        source["streams"][0]["reader"]["paging_rule"]["paging_mode"] =
             json!({"type":"PageNumberPaging","page_size":2,"start_from_page":1});
-        source["streams"][0]["reader"]["paginator"][page_field] =
+        source["streams"][0]["reader"]["paging_rule"][page_field] =
             json!({"type":"RequestOption","inject_into":"body_json","field_path":page_path});
         assert!(compile(&source, &pipeline).is_err());
     }
     let (mut source, pipeline) = fixture();
     source["streams"][0]["reader"]["request"]["http_method"] = json!("POST");
-    source["streams"][0]["incremental_sync"]["token_option"] =
+    source["streams"][0]["cursor_sync"]["token_option"] =
         json!({"type":"RequestOption","inject_into":"body_data","field_name":"sync"});
-    source["streams"][0]["reader"]["paginator"]["page_token_option"] =
+    source["streams"][0]["reader"]["paging_rule"]["paging_token"] =
         json!({"type":"RequestOption","inject_into":"body_json","field_name":"page"});
     assert!(compile(&source, &pipeline).is_err());
 }
@@ -794,17 +790,17 @@ fn request_options_separate_query_and_body_but_refuse_overlapping_body_paths() {
 #[test]
 fn unsupported_sync_token_decoder_is_refused_offline() {
     let (mut source, pipeline) = fixture();
-    source["streams"][0]["reader"]["decoder"] = json!({"type":"JsonlDecoder"});
+    source["streams"][0]["reader"]["decoder"] = json!({"type":"JsonlDecode"});
     assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn saved_header_token_with_newline_is_rejected_before_http_or_secret_access() {
     let (mut source, mut pipeline) = fixture();
-    source["streams"][0]["incremental_sync"]["token_option"] =
+    source["streams"][0]["cursor_sync"]["token_option"] =
         json!({"type":"RequestOption","inject_into":"header","field_name":"x-sync"});
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    source["streams"][0]["reader"]["request"]["authenticator"] = json!({
+    source["streams"][0]["reader"]["request"]["request_auth"] = json!({
         "type":"ApiKeyAuth", "api_token":"{{ config['api_key'] }}", "header":"Authorization"
     });
     let plan = compile(&source, &pipeline).unwrap();

@@ -235,7 +235,7 @@ its correction). A repair does not open that door. `abandon` therefore releases 
 | Client-side incremental or data feed with both bounds sent | Allowed. | The bounds reach the API. Without them, the live code already refuses several windows (`window.rs:146`). |
 | Incrementing or sync-token cursor, full refresh | Refused, `RNL-REPAIR-CURSOR-UNSUPPORTED`. | No datetime range exists. |
 | Child of a parent, partition routers, per-partition cursors | Refused in this release, `RNL-REPAIR-STREAM-UNSUPPORTED`. | The live checkpoint path excludes partition routers (`runner/checkpoints.rs:17`), and a child's range would need one window sequence per parent record. |
-| Asynchronous job, or a stream that switches between a full and an incremental branch (`StateDelegatingStream`) | Refused in this release, `RNL-REPAIR-STREAM-UNSUPPORTED`. | The job creation and its download follow another path (`runner/async_retriever.rs`). |
+| Asynchronous job, or a stream that switches between a full and an incremental branch (`StateSwitchStream`) | Refused in this release, `RNL-REPAIR-STREAM-UNSUPPORTED`. | The job creation and its download follow another path (`runner/async_retriever.rs`). |
 | `files` block | Refused in this release. | A repair would land the files again; their reuse and collection rules need their own design. |
 | `lookback_window` | Ignored. | The range is explicit. |
 

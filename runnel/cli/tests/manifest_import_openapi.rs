@@ -172,7 +172,7 @@ fn openapi_json_with_bearer_auth_and_wrapper_array_validates_and_is_deterministi
     assert!(manifest_text.contains("# GAP: skipped GET /legacy: deprecated"));
     assert!(manifest_text.contains("# GAP: skipped GET /search: required parameter 'q'"));
     assert!(manifest_text.contains("# GAP: pagination:"));
-    assert!(manifest_text.contains("# GAP: incremental_sync:"));
+    assert!(manifest_text.contains("# GAP: cursor_sync:"));
     assert!(manifest_text.contains("api_version: runnel/v1"));
     assert!(manifest_text.contains("kind: manifest"));
     assert!(manifest_text.contains("type: bearer"));

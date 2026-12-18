@@ -22,7 +22,7 @@ fn uses_incremental_dependency(value: &Value) -> bool {
             return false;
         };
         if router
-            .get("parent_stream_configs")
+            .get("parent_links")
             .and_then(Value::as_array)
             .is_some_and(|parents| {
                 parents.iter().any(|parent| {
@@ -43,7 +43,7 @@ fn uses_incremental_dependency(value: &Value) -> bool {
     }
     value
         .get("reader")
-        .and_then(|retriever| retriever.get("partition_router"))
+        .and_then(|retriever| retriever.get("partition_by"))
         .is_some_and(router_uses_dependency)
         || ["full_refresh_stream", "incremental_stream"]
             .iter()
@@ -159,7 +159,7 @@ fn normalize(source: &Value, deduplicate: bool) -> Result<Cow<'_, Value>> {
     Ok(Cow::Owned(owned))
 }
 
-/// Every `ParentStreamConfig` of the stream's own routers (a nested parent is visited when its
+/// Every `ParentLink` of the stream's own routers (a nested parent is visited when its
 /// own entry is).
 fn for_each_parent(
     stream: &mut Value,
@@ -167,7 +167,7 @@ fn for_each_parent(
 ) -> Result<()> {
     let Some(router) = stream
         .get_mut("reader")
-        .and_then(|retriever| retriever.get_mut("partition_router"))
+        .and_then(|retriever| retriever.get_mut("partition_by"))
     else {
         return Ok(());
     };
@@ -176,7 +176,7 @@ fn for_each_parent(
         other => vec![other],
     };
     for router in routers {
-        if let Some(Value::Array(parents)) = router.get_mut("parent_stream_configs") {
+        if let Some(Value::Array(parents)) = router.get_mut("parent_links") {
             for parent in parents {
                 if parent.get("stream").is_some_and(Value::is_object) {
                     visit(parent)?;

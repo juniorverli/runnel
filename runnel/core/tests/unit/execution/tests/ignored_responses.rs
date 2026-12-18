@@ -3,7 +3,7 @@ use super::*;
 fn ignoring_404() -> Value {
     json!({
         "type":"ErrorRules",
-        "response_filters":[{"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}]
+        "response_rules":[{"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}]
     })
 }
 
@@ -12,11 +12,11 @@ fn ignoring_404() -> Value {
 fn an_ignored_first_response_is_counted_by_stream_and_status_class() {
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"queue_ids":["a", "b", "c"]});
-    source["streams"][0]["reader"]["partition_router"] = json!({
+    source["streams"][0]["reader"]["partition_by"] = json!({
         "type":"ListPartitions","values":"{{ config.queue_ids }}","cursor_field":"queue",
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"queue"}
     });
-    source["streams"][0]["reader"]["request"]["error_handler"] = ignoring_404();
+    source["streams"][0]["reader"]["request"]["error_rules"] = ignoring_404();
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (404, json!({})),
@@ -39,7 +39,7 @@ fn an_ignored_first_response_is_counted_by_stream_and_status_class() {
 #[test]
 fn a_run_that_ignores_nothing_reports_no_ignored_responses() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["reader"]["request"]["error_handler"] = ignoring_404();
+    source["streams"][0]["reader"]["request"]["error_rules"] = ignoring_404();
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![(200, json!({"items":[{"id":1}]}))]);
     let (result, sink) = run(&plan, &mut http, Mode::Extract, &Limits::default());
@@ -58,8 +58,8 @@ fn a_run_that_ignores_nothing_reports_no_ignored_responses() {
 #[test]
 fn an_ignored_later_page_is_reported_when_the_read_fails() {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
-    source["streams"][0]["reader"]["request"]["error_handler"] = ignoring_404();
+    source["streams"][0]["reader"]["paging_rule"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["request"]["error_rules"] = ignoring_404();
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[{"id":1},{"id":2}]})),

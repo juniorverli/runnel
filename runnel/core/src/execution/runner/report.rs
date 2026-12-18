@@ -169,7 +169,7 @@ pub struct ExecutionReport {
     pub async_jobs_deleted: usize,
     /// Best-effort async provider cleanup failures after the owning operation.
     pub async_job_delete_failures: usize,
-    /// Runtime branch chosen for each selected StateDelegatingStream.
+    /// Runtime branch chosen for each selected StateSwitchStream.
     pub state_delegations: BTreeMap<usize, String>,
     /// What each stream's files did, by source index: files by status and the bytes stored.
     /// Absent unless a stream landed files.

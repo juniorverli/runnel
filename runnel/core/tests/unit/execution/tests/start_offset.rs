@@ -4,12 +4,12 @@ use super::*;
 
 fn counting(offset: Option<u64>) -> (Value, Value) {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
-        "type":"IncrementingCountCursor", "cursor_field":"id", "start_value":3,
+    source["streams"][0]["cursor_sync"] = json!({
+        "type":"CountCursor", "cursor_field":"id", "start_value":3,
         "start_value_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"since_id"}
     });
     if let Some(offset) = offset {
-        source["streams"][0]["incremental_sync"]["start_offset"] = json!(offset);
+        source["streams"][0]["cursor_sync"]["start_offset"] = json!(offset);
     }
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     (source, pipeline)

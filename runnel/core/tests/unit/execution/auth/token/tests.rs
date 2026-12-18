@@ -209,7 +209,7 @@ impl RecordSink for Sink {
 }
 
 fn requester(auth: &Value) -> Value {
-    json!({"type":"Request","url_base":"https://api.example.invalid/v1/","path":"items","authenticator":auth})
+    json!({"type":"Request","url_base":"https://api.example.invalid/v1/","path":"items","request_auth":auth})
 }
 
 /// One `items` stream whose requester is `request`, and a pipeline with
@@ -227,7 +227,7 @@ fn documents(requester: Value, secrets: &[&str], config: Value) -> (Value, Value
     (
         json!({"type":"ManifestSource","version":"0.1.0","check":{"type":"StreamCheck","stream_names":["items"]},
             "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader","request":requester,
-            "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}}}]}),
+            "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}}}]}),
         json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}],
             "config":config,"secrets":references}),
     )
@@ -235,9 +235,9 @@ fn documents(requester: Value, secrets: &[&str], config: Value) -> (Value, Value
 
 /// `documents` with one page per record (`PageNumberPaging`, page size 1).
 fn paged(mut source: Value) -> Value {
-    source["streams"][0]["reader"]["paginator"] = json!({"type":"Paginator",
-        "pagination_strategy":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
+    source["streams"][0]["reader"]["paging_rule"] = json!({"type":"Paginator",
+        "paging_mode":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
     source
 }
 
@@ -733,7 +733,7 @@ fn login(token: &str) -> (u16, Value) {
 
 #[test]
 fn a_session_login_may_send_a_form_body() {
-    // keka, pardot, ebay (`request_body_data`), ramp (a typed `RequestBodyUrlEncodedForm`): the
+    // keka, pardot, ebay (`request_body_data`), ramp (a typed `FormBody`): the
     // login is a credential place, so its fields may read secrets.
     let with_body = |field: &str, body: Value| {
         let mut auth = session(json!({"type":"Bearer"}));
@@ -749,7 +749,7 @@ fn a_session_login_may_send_a_form_body() {
         ("request_body_data", form_fields.clone()),
         (
             "request_body",
-            json!({"type":"RequestBodyUrlEncodedForm","value":form_fields.clone()}),
+            json!({"type":"FormBody","value":form_fields.clone()}),
         ),
     ] {
         let auth = with_body(field, body);
@@ -781,7 +781,7 @@ fn a_session_login_may_send_a_form_body() {
     // once, a nested form, a JSON content type on a form, and the typed kinds with no object.
     let typed_json = with_body(
         "request_body",
-        json!({"type":"RequestBodyJsonObject","value":{"user":"{{ config['username'] }}"}}),
+        json!({"type":"JsonBody","value":{"user":"{{ config['username'] }}"}}),
     );
     let (source, pipeline) = documents(
         requester(&typed_json),
@@ -800,14 +800,8 @@ fn a_session_login_may_send_a_form_body() {
         two,
         nested,
         wrong_type,
-        with_body(
-            "request_body",
-            json!({"type":"RequestBodyPlainText","value":"x"}),
-        ),
-        with_body(
-            "request_body",
-            json!({"type":"RequestBodyUrlEncodedForm","value":"x"}),
-        ),
+        with_body("request_body", json!({"type":"TextBody","value":"x"})),
+        with_body("request_body", json!({"type":"FormBody","value":"x"})),
     ] {
         let (source, pipeline) = documents(
             requester(&refused),
@@ -998,7 +992,7 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(
-                &|a| a["login_request"]["authenticator"] = json!({"type":"BasicAuth","username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
+                &|a| a["login_request"]["request_auth"] = json!({"type":"BasicAuth","username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
             ),
             s,
             config(),
@@ -1019,7 +1013,7 @@ fn session_validation_and_compilation_share_one_verdict() {
             Some("RNL-AUTH-SESSION-UNSUPPORTED"),
         ),
         (
-            with(&|a| a["decoder"] = json!({"type":"XmlDecoder"})),
+            with(&|a| a["decoder"] = json!({"type":"XmlDecode"})),
             s,
             config(),
             Some("RNL-AUTH-SESSION-UNSUPPORTED"),
@@ -1027,8 +1021,8 @@ fn session_validation_and_compilation_share_one_verdict() {
         // A handler with response filters would change what counts as a login failure.
         (
             with(&|a| {
-                a["login_request"]["error_handler"] = json!({"type":"ErrorRules",
-                    "response_filters":[{"type":"ResponseRule","http_codes":[401],"action":"FAIL"}]})
+                a["login_request"]["error_rules"] = json!({"type":"ErrorRules",
+                    "response_rules":[{"type":"ResponseRule","http_codes":[401],"action":"FAIL"}]})
             }),
             s,
             config(),
@@ -1037,7 +1031,7 @@ fn session_validation_and_compilation_share_one_verdict() {
         // A plain handler (a retry count) asks for what the login send already does.
         (
             with(&|a| {
-                a["login_request"]["error_handler"] = json!({"type":"ErrorRules","max_retries":5})
+                a["login_request"]["error_rules"] = json!({"type":"ErrorRules","max_retries":5})
             }),
             s,
             config(),
@@ -1045,7 +1039,7 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(&|a| {
-                a["login_request"]["authenticator"] =
+                a["login_request"]["request_auth"] =
                     json!({"type":"OAuth2Auth","access_token_value":"{{ config['username'] }}"})
             }),
             s,
@@ -1103,7 +1097,7 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(&|a| {
-                a["login_request"]["authenticator"] =
+                a["login_request"]["request_auth"] =
                     json!({"type":"BearerAuth","api_token":"{{ config['username'] }}"})
             }),
             s,
@@ -1135,7 +1129,7 @@ fn session_validation_and_compilation_share_one_verdict() {
         // greythr, jamf-pro); a key it neither sets nor maps is no credential at all.
         (
             with(&|a| {
-                a["login_request"]["authenticator"] =
+                a["login_request"]["request_auth"] =
                     json!({"type":"BasicAuth","username":"{{ config['tenant'] }}"})
             }),
             s,
@@ -1144,7 +1138,7 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(&|a| {
-                a["login_request"]["authenticator"] =
+                a["login_request"]["request_auth"] =
                     json!({"type":"BasicAuth","username":"{{ config['unset'] }}"})
             }),
             s,
@@ -1153,7 +1147,7 @@ fn session_validation_and_compilation_share_one_verdict() {
         ),
         (
             with(&|a| {
-                a["login_request"]["authenticator"] =
+                a["login_request"]["request_auth"] =
                     json!({"type":"BasicAuth","username":"{{ config['username'] }}"});
                 a["login_request"]["request_headers"] = json!({"Authorization":"x"});
             }),
@@ -1454,7 +1448,7 @@ fn legacy_plain_username_login_never_leaks_the_password() {
 // --- Selective ---------------------------------------------------------
 
 fn selective(path: Value) -> Value {
-    json!({"type":"SelectiveAuth","authenticator_selection_path":path,"authenticators":{
+    json!({"type":"SelectiveAuth","auth_selection_path":path,"authenticators":{
         "token":{"type":"BearerAuth","api_token":"{{ config['token'] }}"},
         "oauth":{"type":"OAuth2Auth","client_id":"{{ config['client_id'] }}","client_secret":"{{ config['client_secret'] }}",
             "refresh_token":"{{ config['refresh_token'] }}","token_refresh_endpoint":"https://auth.example.invalid/token"},
@@ -1624,7 +1618,7 @@ fn api_key_body_injection_conflicts_and_forms_are_rejected() {
     let mut get = post(None);
     get["http_method"] = json!("GET");
     let mut path = post(None);
-    path["authenticator"]["inject_into"]["field_path"] = json!(["a", "b"]);
+    path["request_auth"]["inject_into"]["field_path"] = json!(["a", "b"]);
     assert_agreement(vec![
         (
             post(Some(json!({"query":"all"}))),
@@ -1666,9 +1660,9 @@ fn api_key_body_injection_conflicts_and_forms_are_rejected() {
     // A cursor token in the same body field collides before any effect.
     let (mut source, pipeline) = documents(post(None), &["api_key"], json!({}));
     let retriever = &mut source["streams"][0]["reader"];
-    retriever["paginator"] = json!({"type":"Paginator",
-        "pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response.next }}"},
-        "page_token_option":{"type":"RequestOption","inject_into":"body_json","field_name":"api_key"}});
+    retriever["paging_rule"] = json!({"type":"Paginator",
+        "paging_mode":{"type":"CursorPaging","cursor_value":"{{ response.next }}"},
+        "paging_token":{"type":"RequestOption","inject_into":"body_json","field_name":"api_key"}});
     assert_eq!(
         compile(&source, &pipeline).err(),
         Some(ExecutionError::Collision)
@@ -1704,7 +1698,7 @@ fn token_authenticator_structure_is_not_an_inline_secret_but_credentials_are() {
         ),
         legacy(json!({"session_token":"{{ config['session_token'] }}"})),
         without_custom(json!(["auth"])),
-        json!({"type":"SelectiveAuth","authenticator_selection_path":["auth"],"authenticators":{"api_key":body_key(),"token":{"type":"NoAuth"}}}),
+        json!({"type":"SelectiveAuth","auth_selection_path":["auth"],"authenticators":{"api_key":body_key(),"token":{"type":"NoAuth"}}}),
     ];
     for auth in structured {
         assert!(
@@ -1722,23 +1716,23 @@ fn token_authenticator_structure_is_not_an_inline_secret_but_credentials_are() {
             session(
                 json!({"type":"ApiKey","api_token":"CANARY-literal","inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X"}}),
             ),
-            "/authenticator/request_authentication/api_token",
+            "/request_auth/request_authentication/api_token",
         ),
         (
             literal_login,
-            "/authenticator/login_request/request_body_json/password",
+            "/request_auth/login_request/request_body_json/password",
         ),
         (
             legacy(json!({"session_token":"CANARY-literal"})),
-            "/authenticator/session_token",
+            "/request_auth/session_token",
         ),
         (
             literal_child,
-            "/authenticator/authenticators/token/api_token",
+            "/request_auth/authenticators/token/api_token",
         ),
         (
             json!({"type":"JwtAuth","secret_key":"CANARY-literal","algorithm":"HS256"}),
-            "/authenticator/secret_key",
+            "/request_auth/secret_key",
         ),
     ] {
         assert_eq!(scan(auth), [path]);
@@ -1841,10 +1835,10 @@ fn every_auth_injection_path_checks_its_header_name() {
         let session = session(json!({"type":"ApiKey","inject_into":option(name)}));
         let mut login = session.clone();
         login["request_authentication"] = json!({"type":"Bearer"});
-        login["login_request"]["authenticator"] =
+        login["login_request"]["request_auth"] =
             json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","header":name});
         let mut login_option = login.clone();
-        login_option["login_request"]["authenticator"] = json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","inject_into":option(name)});
+        login_option["login_request"]["request_auth"] = json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","inject_into":option(name)});
         let legacy = legacy(json!({"session_token":"{{ config['session_token'] }}","header":name}));
         let static_key = json!({"type":"ApiKeyAuth","api_token":"{{ config['signing_key'] }}","inject_into":option(name)});
         let static_header =
@@ -1874,7 +1868,7 @@ fn selective_identical_siblings_keep_the_selected_child_checked() {
     // sibling must not exempt it.
     let jwt = json!({"type":"JwtAuth","secret_key":"{{ config['signing_key'] }}","algorithm":"HS256",
         "jwt_headers":{"kid":"{{ config['missing_kid'] }}"}});
-    let twins = json!({"type":"SelectiveAuth","authenticator_selection_path":["auth"],
+    let twins = json!({"type":"SelectiveAuth","auth_selection_path":["auth"],
         "authenticators":{"a":jwt.clone(),"b":jwt.clone()}});
     let (source, pipeline) = documents(requester(&twins), &["signing_key"], json!({"auth":"a"}));
     let secrets = BTreeSet::from(["signing_key".to_owned()]);
@@ -1883,7 +1877,7 @@ fn selective_identical_siblings_keep_the_selected_child_checked() {
     assert!(compile(&source, &pipeline).is_err());
     // With a distinct unselected sibling, the same missing key only fails
     // when it is the selected child that reads it.
-    let alone = json!({"type":"SelectiveAuth","authenticator_selection_path":["auth"],
+    let alone = json!({"type":"SelectiveAuth","auth_selection_path":["auth"],
         "authenticators":{"a":{"type":"NoAuth"},"b":jwt}});
     let (source, pipeline) = documents(requester(&alone), &["signing_key"], json!({"auth":"a"}));
     let config = pipeline["config"].as_object().unwrap();
@@ -2798,13 +2792,13 @@ fn async_documents() -> (Value, Value) {
                     "type":"JobReader",
                     "creation_request":{"type":"Request","url":"https://api.example.invalid/exports","http_method":"POST","request_body_json":{"kind":"daily"}},
                     "polling_request":{"type":"Request","url":"https://api.example.invalid/exports/{{ creation_response.id }}"},
-                    "status_mapping":{"type":"AsyncJobStatusMap","running":["RUNNING"],"completed":["DONE"],"failed":["ERROR"],"timeout":["EXPIRED"],"skipped":["EMPTY"]},
+                    "status_mapping":{"type":"JobStatusMap","running":["RUNNING"],"completed":["DONE"],"failed":["ERROR"],"timeout":["EXPIRED"],"skipped":["EMPTY"]},
                     "status_extractor":{"type":"PathExtractor","field_path":["status"]},
                     "download_target_extractor":{"type":"PathExtractor","field_path":["download_url"]},
                     "download_extractor":{"type":"PathExtractor","field_path":["records"]},
                     "download_request":{"type":"Request","url":"https://example.invalid/","request_headers":{"x-download-mode":"export-file"}},
-                    "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["records"]}},
-                    "download_decoder":{"type":"JsonDecoder"}
+                    "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["records"]}},
+                    "download_decoder":{"type":"JsonDecode"}
                 }
             }]
         }),
@@ -2870,7 +2864,7 @@ fn sigv4_fail_closed_positions() {
     // A selective child is refused, as every other authenticator the selection cannot run.
     let mut selected_config = config.clone();
     selected_config["auth"] = json!("sig");
-    let selective = json!({"type":"SelectiveAuth","authenticator_selection_path":["auth"],
+    let selective = json!({"type":"SelectiveAuth","auth_selection_path":["auth"],
         "authenticators":{"sig": sigv4(json!({}))}});
     let (source, pipeline) = documents(requester(&selective), SIGV4_SECRETS, selected_config);
     assert!(compile(&source, &pipeline).is_err());
@@ -2885,7 +2879,7 @@ fn sigv4_fail_closed_positions() {
         "inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X-Session"}});
     let control = session(request_auth.clone());
     let mut login_signed = session(request_auth);
-    login_signed["login_request"]["authenticator"] = sigv4(json!({}));
+    login_signed["login_request"]["request_auth"] = sigv4(json!({}));
     let login_config = json!({"tenant":"acme","aws_key_id":"AKIDEXAMPLE"});
     let secrets = ["username", "password", "aws_secret_key"];
     let (source, pipeline) = documents(requester(&control), &secrets, login_config.clone());
@@ -2904,10 +2898,10 @@ fn sigv4_fail_closed_positions() {
     assert!(compile(&source, &pipeline).is_ok(), "async control");
     // The same job with a supported authenticator on its creation requester compiles, so the
     // refusal below is the signer's alone.
-    source["streams"][0]["reader"]["creation_request"]["authenticator"] =
+    source["streams"][0]["reader"]["creation_request"]["request_auth"] =
         json!({"type":"BearerAuth","api_token":"{{ config['aws_secret_key'] }}"});
     assert!(compile(&source, &pipeline).is_ok(), "async bearer control");
-    source["streams"][0]["reader"]["creation_request"]["authenticator"] = sigv4(json!({}));
+    source["streams"][0]["reader"]["creation_request"]["request_auth"] = sigv4(json!({}));
     assert!(matches!(
         compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)
@@ -3026,14 +3020,14 @@ fn sigv4_run_signs_every_page() {
         json!({"type":"Request","url_base":"https://cloudtrail.us-east-1.amazonaws.com/",
             "path":"","http_method":"POST",
             "request_headers":{"x-amz-target":"CloudTrail_20131101.LookupEvents"},
-            "request_body_json":{"MaxResults":1},"authenticator":auth}),
+            "request_body_json":{"MaxResults":1},"request_auth":auth}),
         &["aws_secret_key", "aws_session_token"],
         json!({"aws_key_id":"AKIDEXAMPLE"}),
     );
     // A JSON body field carries the page token, one record per page.
-    source.0["streams"][0]["reader"]["paginator"] = json!({"type":"Paginator",
-        "pagination_strategy":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
-        "page_token_option":{"type":"RequestOption","inject_into":"body_json","field_name":"NextPage"}});
+    source.0["streams"][0]["reader"]["paging_rule"] = json!({"type":"Paginator",
+        "paging_mode":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
+        "paging_token":{"type":"RequestOption","inject_into":"body_json","field_name":"NextPage"}});
     let plan = compile(&source.0, &source.1).unwrap();
     let clock = TestClock::default();
     let mut http = Signing {
@@ -3166,7 +3160,7 @@ fn hmac_fail_closed_positions() {
     let (mut source, mut pipeline) = async_documents();
     pipeline["config"] = config;
     pipeline["secrets"] = json!({"hmac_secret": "projects/test/secrets/hmac_secret/versions/1"});
-    source["streams"][0]["reader"]["creation_request"]["authenticator"] = declaration.clone();
+    source["streams"][0]["reader"]["creation_request"]["request_auth"] = declaration.clone();
     assert!(matches!(
         compile(&source, &pipeline),
         Err(ExecutionError::Unsupported)

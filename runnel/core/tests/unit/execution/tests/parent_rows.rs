@@ -31,8 +31,8 @@ fn child(name: &str, parents: &[(&str, Value)], path: &str) -> Value {
             config
         })
         .collect();
-    stream["reader"]["partition_router"] = json!({
-        "type":"ParentPartitions","parent_stream_configs":configs
+    stream["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions","parent_links":configs
     });
     stream
 }
@@ -329,8 +329,8 @@ fn diamond_stream(layer: usize, side: &str) -> Value {
             config
         })
         .collect();
-    definition["reader"]["partition_router"] = json!({
-        "type":"ParentPartitions","parent_stream_configs":configs
+    definition["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions","parent_links":configs
     });
     definition
 }
@@ -491,10 +491,10 @@ fn derived_partition_fields_are_constructed_one_at_a_time() {
 fn paged_parent_fields_can_exceed_the_derived_partition_memory_budget() {
     use crate::execution::ResourceLimits;
     let mut child = child("c1", &[("parent_a", json!([["blob"]]))], "c1");
-    child["reader"]["partition_router"]["parent_stream_configs"][0]["stream"]["reader"]["paginator"] = json!({
+    child["reader"]["partition_by"]["parent_links"][0]["stream"]["reader"]["paging_rule"] = json!({
         "type":"Paginator",
-        "pagination_strategy":{"type":"PageNumberPaging","page_size":10,"start_from_page":1},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
+        "paging_mode":{"type":"PageNumberPaging","page_size":10,"start_from_page":1},
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
     });
     let source = json!({"type":"ManifestSource","version":"original-version",
         "check":{"type":"StreamCheck","stream_names":["c1"]},"streams":[child]});
@@ -535,24 +535,24 @@ fn paged_parent_fields_can_exceed_the_derived_partition_memory_budget() {
 /// cursor value, so that field is kept with the key, and the rest of each parent row is not.
 fn incremental_child_plan(budget: usize) -> ExecutionPlan {
     let mut parent = stream("parent_a");
-    parent["incremental_sync"] = json!({
+    parent["cursor_sync"] = json!({
         "type":"DatetimeCursor","cursor_field":"updated","datetime_format":"%Y-%m-%d",
         "start_datetime":"2024-01-01",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"since"}
     });
-    parent["schema_loader"]["schema"]["properties"]["updated"] = json!({"type":"string"});
+    parent["schema_source"]["schema"]["properties"]["updated"] = json!({"type":"string"});
     let mut child = stream("c1");
     child["reader"]["request"]["path"] = json!("child/{{ stream_partition.item_id }}");
-    child["incremental_sync"] = json!({
+    child["cursor_sync"] = json!({
         "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%dT%H:%M:%S.%fZ",
         "cursor_datetime_formats":["%Y-%m-%dT%H:%M:%S%z"],
         "start_datetime":"2024-01-01T00:00:00Z",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
     });
-    child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-    child["reader"]["partition_router"] = json!({
-        "type":"ParentPartitions","parent_stream_configs":[{
-            "type":"ParentStreamConfig","stream":parent.clone(),"parent_key":"id",
+    child["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
+    child["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions","parent_links":[{
+            "type":"ParentLink","stream":parent.clone(),"parent_key":"id",
             "partition_field":"item_id","incremental_dependency":true
         }]
     });

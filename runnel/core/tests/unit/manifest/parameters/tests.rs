@@ -8,8 +8,8 @@ fn sync_token_retains_inherited_and_local_parameters_for_its_expression_contexts
     let source = json!({
         "type":"ManifestStream",
         "$params":{"inherited":"yes"},
-        "incremental_sync":{
-            "type":"SyncTokenCursor",
+        "cursor_sync":{
+            "type":"TokenCursor",
             "$params":{"local":"ready"},
             "token_path":["{{ config.path }}"],
             "token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sync"},
@@ -18,7 +18,7 @@ fn sync_token_retains_inherited_and_local_parameters_for_its_expression_contexts
         }
     });
     let resolved = super::super::resolve(&source).unwrap();
-    let cursor = &resolved["incremental_sync"];
+    let cursor = &resolved["cursor_sync"];
     assert_eq!(
         cursor["$params"],
         json!({"inherited":"yes", "local":"ready"})
@@ -30,7 +30,7 @@ fn sync_token_retains_inherited_and_local_parameters_for_its_expression_contexts
 #[test]
 fn sync_token_audit_rejects_unavailable_context_and_secret_reads() {
     let source = json!({
-        "type":"SyncTokenCursor",
+        "type":"TokenCursor",
         "token_path":["token"],
         "token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sync"},
         "completion_condition":"{{ record.ok }}"
@@ -53,11 +53,11 @@ fn response_wait_keeps_inherited_and_local_bags_for_aliased_and_dynamic_reads() 
     ] {
         let source = json!({
             "type":"ErrorRules", "$params":{"delay":3, "inherited":8},
-            "backoff_strategies": [{"type":"WaitFromResponse", "wait_time_in_seconds":expression,
+            "backoffs": [{"type":"WaitFromResponse", "wait_time_in_seconds":expression,
                       "$params":{"delay":7, "local":9}}]
         });
         let resolved = super::super::resolve(&source).unwrap();
-        let bag = &resolved["backoff_strategies"][0]["$params"];
+        let bag = &resolved["backoffs"][0]["$params"];
         assert_eq!(bag, &json!({"delay":7, "inherited":8, "local":9}));
         let template = Template::parse_response_backoff(expression).unwrap();
         let config = Map::from_iter([("delay_key".into(), json!("delay"))]);

@@ -14,7 +14,7 @@ fn ceiling_documents(beyond: Option<&str>) -> (Value, Value) {
     if let Some(beyond) = beyond {
         cursor["beyond"] = json!(beyond);
     }
-    source["streams"][0]["incremental_sync"] = cursor;
+    source["streams"][0]["cursor_sync"] = cursor;
     (source, pipeline)
 }
 
@@ -95,7 +95,7 @@ fn a_record_dated_after_the_run_clock_does_not_move_the_cursor_past_it() {
 #[test]
 fn a_window_end_before_the_clock_is_the_ceiling() {
     let (mut source, pipeline) = ceiling_documents(None);
-    source["streams"][0]["incremental_sync"]["end_datetime"] = json!("2026-09-20");
+    source["streams"][0]["cursor_sync"]["end_datetime"] = json!("2026-09-20");
     let (outcome, sink) = read(
         &source,
         &pipeline,
@@ -158,8 +158,7 @@ fn allow_keeps_the_cursor_following_the_record() {
 #[test]
 fn an_incrementing_cursor_has_no_ceiling() {
     let (mut source, pipeline) = ceiling_documents(None);
-    source["streams"][0]["incremental_sync"] =
-        json!({"type":"IncrementingCountCursor","cursor_field":"n"});
+    source["streams"][0]["cursor_sync"] = json!({"type":"CountCursor","cursor_field":"n"});
     let (outcome, sink) = read(
         &source,
         &pipeline,
@@ -176,7 +175,7 @@ fn an_incrementing_cursor_has_no_ceiling() {
 #[test]
 fn a_lookback_keeps_the_ceiling() {
     let (mut source, pipeline) = ceiling_documents(None);
-    source["streams"][0]["incremental_sync"]["lookback_window"] = json!("P2D");
+    source["streams"][0]["cursor_sync"]["lookback_window"] = json!("P2D");
     let (outcome, _) = read(&source, &pipeline, page(), Some(json!("2026-09-25")));
     assert_eq!(outcome.unwrap().next_cursor_states[&0], json!("2026-09-27"));
 }

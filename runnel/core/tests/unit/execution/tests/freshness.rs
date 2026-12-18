@@ -24,7 +24,7 @@ fn fixture(
     Arc<Freshness>,
 ) {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
+    source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });

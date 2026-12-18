@@ -11,10 +11,10 @@ fn source(interval: &str) -> Value {
     let (mut source, _) = documents();
     source["streams"] = json!([stream("items"), stream("other")]);
     source["api_budget"] = json!({
-        "type": "HTTPAPIBudget",
+        "type": "RequestBudget",
         "status_codes_for_ratelimit_hit": [],
         "policies": [{
-            "type": "MovingWindowCallRatePolicy",
+            "type": "MovingWindowRate",
             "rates": [{"limit": "{{ config.get('requests_per_minute', 300) }}", "interval": interval}],
             "matchers": []
         }]

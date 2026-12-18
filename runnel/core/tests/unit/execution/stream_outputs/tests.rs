@@ -58,7 +58,7 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
     let (mut source, pipeline) = super::super::tests::documents();
     source["streams"][0]["transformations"] = json!([{
         "type":"FieldAdd",
-        "fields":[{"type":"AddedFieldDefinition", "path":["original"], "value":"{{ record }}"}]
+        "fields":[{"type":"FieldSpec", "path":["original"], "value":"{{ record }}"}]
     }]);
     let mut record_plan = super::super::compile::compile_with_mapper(
         &source,
@@ -75,20 +75,20 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
     let mut parent = source["streams"][0].clone();
     parent["name"] = json!("parents");
     parent["reader"]["request"]["path"] = json!("parents");
-    source["streams"][0]["reader"]["partition_router"] = json!({
+    source["streams"][0]["reader"]["partition_by"] = json!({
         "type":"ParentPartitions",
-        "parent_stream_configs":[{
-            "type":"ParentStreamConfig", "stream":parent,
+        "parent_links":[{
+            "type":"ParentLink", "stream":parent,
             "parent_key":"id", "partition_field":"parent_id",
             "extra_fields":[["id"]]
         }]
     });
     source["streams"][0]["transformations"] = json!([{
         "type":"FieldAdd", "fields":[
-            {"type":"AddedFieldDefinition", "path":["original"], "value":"{{ record }}"},
-            {"type":"AddedFieldDefinition", "path":["scope"], "value":"{{ {'version': 1} }}"},
-            {"type":"AddedFieldDefinition", "path":["scope", "parent"], "value":"{{ stream_partition['parent_id'] }}"},
-            {"type":"AddedFieldDefinition", "path":["scope", "extra"], "value":"{{ stream_slice.extra_fields['id'] }}"}
+            {"type":"FieldSpec", "path":["original"], "value":"{{ record }}"},
+            {"type":"FieldSpec", "path":["scope"], "value":"{{ {'version': 1} }}"},
+            {"type":"FieldSpec", "path":["scope", "parent"], "value":"{{ stream_partition['parent_id'] }}"},
+            {"type":"FieldSpec", "path":["scope", "extra"], "value":"{{ stream_slice.extra_fields['id'] }}"}
         ]
     }]);
     pipeline["config"] = json!({"account":"one"});

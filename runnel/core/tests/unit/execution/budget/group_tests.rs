@@ -11,10 +11,10 @@ const MINUTE: Duration = Duration::from_secs(60);
 fn budget(per_minute: u64) -> ApiBudget {
     super::super::api_budget(
         &json!({
-            "type": "HTTPAPIBudget",
+            "type": "RequestBudget",
             "status_codes_for_ratelimit_hit": [],
             "policies": [{
-                "type": "MovingWindowCallRatePolicy",
+                "type": "MovingWindowRate",
                 "rates": [{"limit": per_minute, "interval": "PT1M"}],
                 "matchers": []
             }]
@@ -259,7 +259,7 @@ fn a_run_without_a_group_keeps_its_own_window_and_ignores_retry_after() {
 
 #[test]
 fn group_names_and_their_budget_are_validated() {
-    let manifest = json!({"api_budget": {"type": "HTTPAPIBudget", "policies": []}});
+    let manifest = json!({"api_budget": {"type": "RequestBudget", "policies": []}});
     let check = |source: &Value, group: Value| {
         let mut errors = Vec::new();
         validate_budget_group(source, &json!({"budget_group": group}), &mut errors);

@@ -4,7 +4,7 @@ use super::*;
 
 fn authenticated_download() -> (Value, Value) {
     let (mut source, mut pipeline) = async_documents();
-    source["streams"][0]["reader"]["download_request"]["authenticator"] =
+    source["streams"][0]["reader"]["download_request"]["request_auth"] =
         json!({"type":"BearerAuth","api_token":"{{ config['api_key'] }}"});
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/7"});
     (source, pipeline)
@@ -57,7 +57,7 @@ fn control(run_id: &str) -> AsyncControl {
 fn an_authenticated_download_to_an_unapproved_origin_sends_nothing() {
     // Both an authenticator and a direct credential header count as a credential.
     for (name, (mut source, pipeline)) in [
-        ("authenticator", authenticated_download()),
+        ("request_auth", authenticated_download()),
         ("header", header_credential()),
     ] {
         // The configured download origin the manifest names.
@@ -263,7 +263,7 @@ fn a_token_authenticated_download_never_sends_its_token_to_an_unapproved_origin(
     });
     let download = &mut source["streams"][0]["reader"]["download_request"];
     download["url"] = json!("https://downloads.example.invalid/{{ download_target }}");
-    download["authenticator"] = json!({
+    download["request_auth"] = json!({
         "type":"OAuth2Auth","client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}","refresh_token":"{{ config['refresh_token'] }}",
         "grant_type":"refresh_token","token_refresh_endpoint":"https://auth.example.invalid/token"

@@ -7,10 +7,10 @@ use std::path::Path;
 /// The six literal lists that stay, as (file name, first string of the list). Two sites in
 /// `compile.rs` both open with `"type"`, so the comparison keeps duplicates.
 const KEEP: &[(&str, &str)] = &[
-    ("compile.rs", "type"),                      // StateDelegatingStream
+    ("compile.rs", "type"),                      // StateSwitchStream
     ("compile.rs", "type"),                      // StreamCheck
     ("compile_async.rs", "field_path"),          // PathExtractor, the async helper
-    ("compile_async.rs", "record_selector"),     // JobReader
+    ("compile_async.rs", "record_select"),       // JobReader
     ("compile_properties.rs", "reader"),         // DynamicSchema
     ("compile_properties.rs", "schema_pointer"), // SchemaTypeIdentifier
 ];

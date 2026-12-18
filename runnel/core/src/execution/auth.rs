@@ -297,7 +297,7 @@ impl AuthIssue {
                 "An authenticator may not set its credential in this header: it must be an RFC 9110 token and not Host, Content-Length, Transfer-Encoding, Content-Type, or Connection."
             }
             Self::SessionUnsupported => {
-                "Session token authenticator uses a field or form outside the supported subset: a login Request with url, or url_base and path; GET or POST; config-only request_headers, request_parameters, and object request_body_json; NoAuth, Basic, or API-key login authentication; a static session_token_path; an ISO 8601 expiration_duration; JsonDecoder; and Bearer or header/request-parameter API-key injection of a {{ session_token }} template."
+                "Session token authenticator uses a field or form outside the supported subset: a login Request with url, or url_base and path; GET or POST; config-only request_headers, request_parameters, and object request_body_json; NoAuth, Basic, or API-key login authentication; a static session_token_path; an ISO 8601 expiration_duration; JsonDecode; and Bearer or header/request-parameter API-key injection of a {{ session_token }} template."
             }
             Self::LoginEndpoint => {
                 "Session login and validation URLs must render, from non-secret config only, to an https URL without query, userinfo, or fragment; clock and stream expressions are not allowed."
@@ -312,13 +312,13 @@ impl AuthIssue {
                 "Legacy session token authenticator needs a sendable header name, a static session_token_response_key, and a pre-defined session_token or a username and password, and no other field."
             }
             Self::SelectiveUnsupported => {
-                "SelectiveAuth needs a non-empty authenticator_selection_path of strings and an authenticators map, and no other field."
+                "SelectiveAuth needs a non-empty auth_selection_path of strings and an authenticators map, and no other field."
             }
             Self::SelectionMissing => {
-                "authenticator_selection_path does not resolve to a value in the pipeline's non-secret config."
+                "auth_selection_path does not resolve to a value in the pipeline's non-secret config."
             }
             Self::SelectionUnknown => {
-                "The value at authenticator_selection_path does not name an entry of authenticators."
+                "The value at auth_selection_path does not name an entry of authenticators."
             }
             Self::SelectionUnsupported => {
                 "The selected authenticator is one Runnel does not run; custom and rate-limited multiple-token authenticators are rejected."
@@ -629,7 +629,7 @@ fn declaration_id(a: &Value, declarations: &mut Vec<Value>) -> usize {
     })
 }
 
-/// Compile requester `q`'s `authenticator`, if any. A selective declaration
+/// Compile requester `q`'s `request_auth`, if any. A selective declaration
 /// resolves to its selected child here. `declarations` holds the token
 /// declarations compiled so far, so identical ones share a token.
 pub(super) fn compile(
@@ -638,7 +638,7 @@ pub(super) fn compile(
     context: &Context<'_>,
     declarations: &mut Vec<Value>,
 ) -> Result<Option<RequestAuth>> {
-    let Some(a) = q.get("authenticator") else {
+    let Some(a) = q.get("request_auth") else {
         return Ok(None);
     };
     let a = effective(a, context.config)?;
@@ -686,7 +686,7 @@ pub(super) fn compile(
 #[derive(Clone)]
 pub(crate) struct FileCredential(RequestAuth);
 
-/// Compile a file requester's `authenticator` from the pipeline's config and secrets.
+/// Compile a file requester's `request_auth` from the pipeline's config and secrets.
 ///
 /// # Errors
 /// [`ExecutionError::Configuration`] for a form a file cannot use, and [`ExecutionError::Secret`]
@@ -709,7 +709,7 @@ pub(crate) fn compile_file_credential(
         state: &empty,
         now: chrono::DateTime::from_timestamp(0, 0).unwrap(),
     };
-    let query = serde_json::json!({ "authenticator": authenticator });
+    let query = serde_json::json!({ "request_auth": authenticator });
     match compile(&query, &secrets, &context, &mut Vec::new())? {
         Some(auth @ (RequestAuth::Basic { .. } | RequestAuth::Bearer { .. })) => {
             Ok(FileCredential(auth))

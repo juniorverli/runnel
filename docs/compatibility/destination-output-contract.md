@@ -259,7 +259,7 @@ GCS and BigQuery keep the same row for each primary key, chosen by one rule
 owned by `runnel-core` (`runnel_core::dedup`):
 
 1. **Highest cursor value**, when the source stream declares a cursor
-   (`incremental_sync.cursor_field`, in either sync mode). A null or missing
+   (`cursor_sync.cursor_field`, in either sync mode). A null or missing
    cursor ranks below every present value.
 2. **Then current-run rows over committed rows.**
 3. **Then the later extraction position**: committed rows oldest to newest,
@@ -283,11 +283,11 @@ BigQuery. Real-dataset proof is a release gate below.
 **Cursor requirements.** In a dedup mode, every selected stream that declares a
 cursor must satisfy all of these before any source request or cloud effect.
 Each failure is a `source` diagnostic whose path is the manifest's
-`/streams/<index>/incremental_sync/cursor_field`:
+`/streams/<index>/cursor_sync/cursor_field`:
 
 - `cursor_field` is a static name, not a template
   (`RNL-DEDUP-CURSOR-TEMPLATED`).
-- The field resolves in the stream's local `schema_loader` schema, as primary
+- The field resolves in the stream's local `schema_source` schema, as primary
   keys must (`RNL-DEDUP-CURSOR-SCHEMA-MISMATCH`).
 - The destination declares it as a typed column (`RNL-DEDUP-CURSOR-UNTYPED`).
   Cursor values are never compared as raw strings:

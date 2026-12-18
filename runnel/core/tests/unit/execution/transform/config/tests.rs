@@ -10,10 +10,10 @@ mod config_add_fields_tests {
                 "type":"ConfigNormalizationRules",
                 "transformations":[
                     {"type":"ConfigFieldAdd","fields":[
-                        {"type":"AddedFieldDefinition","path":["derived","name"],"value":"{{ config['name'] }}","value_type":"string"}
+                        {"type":"FieldSpec","path":["derived","name"],"value":"{{ config['name'] }}","value_type":"string"}
                     ],"condition":"{{ config['enabled'] == true }}"},
                     {"type":"ConfigFieldAdd","fields":[
-                        {"type":"AddedFieldDefinition","path":["copy"],"value":"{{ config['derived']['name'] }}"}
+                        {"type":"FieldSpec","path":["copy"],"value":"{{ config['derived']['name'] }}"}
                     ]}
                 ]
             }}
@@ -34,10 +34,10 @@ mod config_add_fields_tests {
                 "type":"ConfigNormalizationRules",
                 "config_migrations":[{"type":"ConfigMigration","description":"flatten","transformations":[
                     {"type":"ConfigFieldAdd","condition":"{{ config.get('credentials') is mapping and value }}","fields":[
-                        {"type":"AddedFieldDefinition","path":["client_secret"],"value":"{{ config.get('client_secret') or (config.get('credentials') or {}).get('client_secret') }}","value_type":"string"}
+                        {"type":"FieldSpec","path":["client_secret"],"value":"{{ config.get('client_secret') or (config.get('credentials') or {}).get('client_secret') }}","value_type":"string"}
                     ]},
                     {"type":"ConfigFieldAdd","condition":"{{ config.get('auth_type') is none }}","fields":[
-                        {"type":"AddedFieldDefinition","path":["auth_type"],"value":"oauth2.0","value_type":"string"}
+                        {"type":"FieldSpec","path":["auth_type"],"value":"oauth2.0","value_type":"string"}
                     ]},
                     {"type":"ConfigFieldRemove","condition":"{{ config.get('credentials') is mapping }}","field_pointers":[["credentials"]]}
                 ]}]
@@ -67,7 +67,7 @@ mod config_add_fields_tests {
     fn config_add_fields_reject_non_config_templates_and_oversized_array_paths() {
         let source = json!({"spec":{"config_normalization_rules":{
             "type":"ConfigNormalizationRules","transformations":[{"type":"ConfigFieldAdd","fields":[
-                {"type":"AddedFieldDefinition","path":["x"],"value":"{{ record['id'] }}"}
+                {"type":"FieldSpec","path":["x"],"value":"{{ record['id'] }}"}
             ]}]
         }}});
         assert_eq!(
@@ -94,7 +94,7 @@ mod config_migration_tests {
                 "type":"ConfigMigration","description":"rename","transformations":transformations
             }],
             "transformations":[{"type":"ConfigFieldAdd","fields":[
-                {"type":"AddedFieldDefinition","path":["seen"],"value":"{{ config['plan'] }}"}
+                {"type":"FieldSpec","path":["seen"],"value":"{{ config['plan'] }}"}
             ]}]
         }}})
     }
@@ -118,7 +118,7 @@ mod config_migration_tests {
     fn config_migrations_reject_custom_code_and_unknown_shapes() {
         for transformations in [
             json!([{"type":"CustomConfigTransformation","class_name":"x.Y"}]),
-            json!([{"type":"KeysToLower"}]),
+            json!([{"type":"LowerKeys"}]),
         ] {
             assert_eq!(
                 normalize_source_config(&migration(transformations), &mut json!({"config":{}})),
@@ -152,7 +152,7 @@ mod config_migration_tests {
             let source = json!({"spec":{"config_normalization_rules":{
                 "type":"ConfigNormalizationRules",
                 "transformations":[{"type":"ConfigFieldAdd","condition":condition,"fields":[
-                    {"type":"AddedFieldDefinition","path":["added"],"value":"yes"}]}]
+                    {"type":"FieldSpec","path":["added"],"value":"yes"}]}]
             }}});
             let mut pipeline = json!({"config":config});
             normalize_source_config(&source, &mut pipeline)
@@ -206,7 +206,7 @@ mod config_migration_tests {
     #[test]
     fn a_doubling_template_fails_closed_instead_of_growing_the_config() {
         let double = json!({"type":"ConfigFieldAdd","fields":[
-            {"type":"AddedFieldDefinition","path":["a"],"value":"{{ config['a'] ~ config['a'] }}"}
+            {"type":"FieldSpec","path":["a"],"value":"{{ config['a'] ~ config['a'] }}"}
         ]});
         let migrations = json!([{"type":"ConfigMigration","transformations":vec![double; 64]}]);
         let source = json!({"spec":{"config_normalization_rules":{

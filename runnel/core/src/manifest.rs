@@ -109,11 +109,11 @@ fn audit_value(
     ]
     .iter()
     .any(|part| path.contains(part))
-        || path.ends_with("/authenticator/password")
+        || path.ends_with("/request_auth/password")
         // The request layer renders unset keys in paths as empty text.
         || path.ends_with("/request/path")
         // A page-size parameter named by an absent config key (for example `{{ config['absent_key'] }}`).
-        || path.ends_with("/page_size_option/field_name");
+        || path.ends_with("/paging_size/field_name");
     let missing = |template: &crate::expression::Template| {
         keys && !optional
             && template
@@ -189,7 +189,7 @@ fn audit_value(
                 .map_err(|_| reject())?;
             }
             for (key, child) in o {
-                if kind == Some("SyncTokenCursor") {
+                if kind == Some("TokenCursor") {
                     if key == "$params" {
                         // The propagated bag is bounded and retained for the same parser used by
                         // the execution compiler. It is data, not another component graph.
@@ -282,7 +282,7 @@ fn audit_value(
                 }
                 // A GraphQL query may hold a literal `}}`; its other fields audit
                 // as in any JSON body.
-                if kind == Some("RequestBodyGraphQL") && key == "value" {
+                if kind == Some("GraphqlBody") && key == "value" {
                     let object = child.as_object().ok_or_else(reject)?;
                     for (name, value) in object {
                         if name == "query" {
@@ -388,7 +388,7 @@ fn audit_value(
                 // A JSON body is data: an object in it may carry a `type` field that is a value
                 // (`{"type": "CLOSE_MATCH"}`), never a component.
                 if (kind == Some("Request") && key == "request_body_json")
-                    || (kind == Some("RequestBodyJsonObject") && key == "value")
+                    || (kind == Some("JsonBody") && key == "value")
                 {
                     audit_data::audit_data(child, &format!("{path}/{key}"), context, keys)?;
                     continue;
@@ -461,7 +461,7 @@ fn record_template_parser(kind: Option<&str>, key: &str) -> Option<TemplateParse
         (Some("FieldAdd"), "condition") => Some(Template::parse_page),
         // A type mapping's condition reads the raw schema definition and the config only.
         (Some("TypesMap"), "condition") => Some(Template::parse_type_condition),
-        (Some("AddedFieldDefinition"), "value") => Some(Template::parse_record_value),
+        (Some("FieldSpec"), "value") => Some(Template::parse_record_value),
         // A file name reads the record and the config; `files` checks the rest.
         (Some("FileUploader"), "filename_extractor") => Some(Template::parse_record_value),
         // A worker count is a number, or a config-only expression (the page grammar).
@@ -501,7 +501,7 @@ enum Expansion {
     // JSON Schema's local $ref and metadata strings are data, not
     // component references or executable templates.
     Inert,
-    // A schema_loader may itself reference a reusable top-level schema.
+    // A schema_source may itself reference a reusable top-level schema.
     SchemaRoot,
 }
 impl Budget {
@@ -651,34 +651,32 @@ pub(crate) fn default_type(parent: &str, field: &str) -> Option<&'static str> {
     Some(match (parent, field) {
         ("ManifestSource", "check") => "StreamCheck",
         ("ManifestSource", "spec") => "Spec",
-        ("StreamGroup", "action") => "BlockSimultaneousSyncsAction",
+        ("StreamGroup", "action") => "BlockParallelRuns",
         ("StreamGroup", "streams") => "ManifestStream",
-        ("ManifestSource", "streams") | ("ParentStreamConfig", "stream") => "ManifestStream",
+        ("ManifestSource", "streams") | ("ParentLink", "stream") => "ManifestStream",
         ("ManifestStream", "reader") => "PageReader",
-        ("ManifestStream", "schema_loader") => "FileSchema",
+        ("ManifestStream", "schema_source") => "FileSchema",
         ("PageReader", "request") => "Request",
-        ("PageReader", "record_selector") => "RecordSelect",
-        ("PageReader", "paginator") => "NoPaging",
+        ("PageReader", "record_select") => "RecordSelect",
+        ("PageReader", "paging_rule") => "NoPaging",
         ("RecordSelect", "extractor") => "PathExtractor",
         ("PathExtractor", "record_expander") => "RecordExpander",
         ("RecordSelect", "record_filter") => "RecordFilter",
-        ("Request", "error_handler") | ("ErrorRuleChain", "error_handlers") => "ErrorRules",
-        ("ErrorRules", "response_filters") => "ResponseRule",
-        ("PageReader" | "Paginator" | "CursorPaging" | "PathExtractor", "decoder") => "JsonDecoder",
+        ("Request", "error_rules") | ("ErrorRuleChain", "error_rule_chain") => "ErrorRules",
+        ("ErrorRules", "response_rules") => "ResponseRule",
+        ("PageReader" | "Paginator" | "CursorPaging" | "PathExtractor", "decoder") => "JsonDecode",
         // The component type a field takes when none is written.
-        ("FieldAdd", "fields") => "AddedFieldDefinition",
-        ("DynamicManifestStream", "stream_template") => "ManifestStream",
-        ("DynamicManifestStream", "components_resolver") => "ConfigComponentsResolver",
-        ("HttpComponentsResolver" | "DynamicSchema", "reader") => "PageReader",
-        ("HttpComponentsResolver" | "ConfigComponentsResolver", "components_mapping") => {
-            "ComponentMappingDefinition"
-        }
-        ("ConfigComponentsResolver", "stream_config") => "StreamConfig",
-        ("DatetimeCursor", "start_datetime" | "end_datetime") => "MinMaxDatetime",
+        ("FieldAdd", "fields") => "FieldSpec",
+        ("DynamicManifestStream", "stream_pattern") => "ManifestStream",
+        ("DynamicManifestStream", "components_from") => "ConfigComponents",
+        ("HttpComponents" | "DynamicSchema", "reader") => "PageReader",
+        ("HttpComponents" | "ConfigComponents", "component_map") => "ComponentMapping",
+        ("ConfigComponents", "config_streams") => "ConfigStreams",
+        ("DatetimeCursor", "start_datetime" | "end_datetime") => "DatetimeLimits",
         ("DatetimeCursor", "start_time_option" | "end_time_option")
-        | ("Paginator", "page_size_option")
-        | ("ListPartitions" | "ParentStreamConfig", "request_option") => "RequestOption",
-        ("ParentPartitions", "parent_stream_configs") => "ParentStreamConfig",
+        | ("Paginator", "paging_size")
+        | ("ListPartitions" | "ParentLink", "request_option") => "RequestOption",
+        ("ParentPartitions", "parent_links") => "ParentLink",
         _ => return None,
     })
 }

@@ -1,10 +1,10 @@
-//! Ordinary JSON (`JsonDecoder` with a static `PathExtractor`) read as it arrives.
+//! Ordinary JSON (`JsonDecode` with a static `PathExtractor`) read as it arrives.
 use super::parallel::offset_paginator;
 use super::*;
 
 // ---- Ordinary JSON, selected out of the document ----------------------------------------------
 //
-// The stream's manifest is the default one: no decoder (so `JsonDecoder`) and a static
+// The stream's manifest is the default one: no decoder (so `JsonDecode`) and a static
 // `PathExtractor` path. Nothing in it asks for streaming.
 
 /// `{"items":[` + `count` records `{"id": first + n}` + `]` + `tail` + `}`.
@@ -47,7 +47,7 @@ fn dense_unused(objects: usize) -> Parts {
 
 fn ordinary_json_plan(path: Value, extra: impl FnOnce(&mut Value)) -> ExecutionPlan {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["reader"]["record_selector"]["extractor"]["field_path"] = path;
+    source["streams"][0]["reader"]["record_select"]["extractor"]["field_path"] = path;
     extra(&mut source);
     let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_resources(ResourceLimits {
@@ -88,9 +88,9 @@ fn body_bytes(bytes: Vec<u8>) -> Parts {
 #[test]
 fn streamed_retry_bodies_consume_the_total_byte_allowance() {
     let plan = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        source["streams"][0]["reader"]["request"]["error_rules"] = json!({
             "type":"ErrorRules",
-            "backoff_strategies":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}]
+            "backoffs":[{"type":"ConstantBackoff","backoff_time_in_seconds":0}]
         });
     });
     for total in [90, 100] {
@@ -130,9 +130,9 @@ fn streamed_retry_bodies_consume_the_total_byte_allowance() {
 #[test]
 fn streamed_ignored_bodies_consume_the_next_streams_byte_allowance() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+    source["streams"][0]["reader"]["request"]["error_rules"] = json!({
         "type":"ErrorRules",
-        "response_filters":[{"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}]
+        "response_rules":[{"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}]
     });
     source["streams"]
         .as_array_mut()
@@ -464,7 +464,7 @@ fn a_late_error_or_a_broken_body_of_ordinary_json_publishes_no_checkpoint_and_no
 #[test]
 fn an_expander_over_ordinary_json_hands_children_on_one_at_a_time() {
     let plan = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"] = json!({
+        source["streams"][0]["reader"]["record_select"]["extractor"]["record_expander"] = json!({
             "type":"RecordExpander","expand_records_from_field":["children"],
             "remain_original_record":true,"merge_parent":false
         });
@@ -593,7 +593,7 @@ fn pages_that_need_the_whole_response_keep_the_budgeted_buffer() {
     );
 
     let combined = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["reader"]["record_selector"]["extractor"] = json!({
+        source["streams"][0]["reader"]["record_select"]["extractor"] = json!({
             "type":"CombinedRecords","extractors":[
                 {"type":"PathExtractor","field_path":["items"]},
                 {"type":"PathExtractor","field_path":["more"]}
@@ -643,7 +643,7 @@ fn a_gzipped_ordinary_json_page_is_selected_too() {
     let zipped = encoder.finish().unwrap();
     let plan = ordinary_json_plan(json!(["items"]), |source| {
         source["streams"][0]["reader"]["decoder"] = json!({
-            "type":"GzipDecoder","decoder":{"type":"JsonDecoder"}
+            "type":"GzipDecode","decoder":{"type":"JsonDecode"}
         });
     });
     let mut http = Lazy::new(vec![Box::new(move |part| {
@@ -754,9 +754,9 @@ fn a_failing_sink_or_a_cancellation_returns_every_permit_for_ordinary_json() {
 fn an_ordinary_json_parent_streams_its_rows_to_the_children_that_read_them() {
     let mut child = stream("child");
     child["reader"]["request"]["path"] = json!("child");
-    child["reader"]["partition_router"] = json!({
+    child["reader"]["partition_by"] = json!({
         "type":"ParentPartitions",
-        "parent_stream_configs":[parent_config("parent_a", "id", "pid")]
+        "parent_links":[parent_config("parent_a", "id", "pid")]
     });
     let source = json!({
         "type":"ManifestSource","version":"original-version",
@@ -799,7 +799,7 @@ fn an_expander_output_too_large_to_divide_is_refused_and_never_delivered() {
     // The parent fits one record; each child that carries it twice (merged and as
     // `original_record`) does not.
     let mut plan = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"] = json!({
+        source["streams"][0]["reader"]["record_select"]["extractor"]["record_expander"] = json!({
             "type":"RecordExpander","expand_records_from_field":["children"],
             "remain_original_record":true,"merge_parent":true
         });
@@ -843,12 +843,12 @@ fn fixed_cursor(cursor: &str, stop: Option<&str>) -> Value {
     }
     json!({
         "type":"Paginator",
-        "pagination_strategy":strategy,
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
+        "paging_mode":strategy,
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
     })
 }
 
-/// Run `pages`, one reply each, through `paginator` over ordinary JSON selected at `items`.
+/// Run `pages`, one reply each, through `paging_rule` over ordinary JSON selected at `items`.
 /// Returns the outcome, the records delivered and the request URLs, in order.
 fn run_paged(
     paginator: Value,
@@ -856,7 +856,7 @@ fn run_paged(
     streams: bool,
 ) -> (Result<ExecutionOutcome>, Vec<u64>, Vec<String>) {
     let plan = ordinary_json_plan(json!(["items"]), |source| {
-        source["streams"][0]["reader"]["paginator"] = paginator;
+        source["streams"][0]["reader"]["paging_rule"] = paginator;
     });
     let mut http = Lazy::new(
         pages

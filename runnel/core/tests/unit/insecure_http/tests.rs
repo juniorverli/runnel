@@ -268,7 +268,7 @@ fn manifest(url_base: &str) -> Value {
         "spec": {"connection_specification": {"$schema": "http://json-schema.org/draft-07/schema#"}},
         "streams": [{
             "reader": {"request": {"url_base": url_base, "path": "items"}},
-            "schema_loader": {"schema": {"$schema": "http://json-schema.org/draft-07/schema#"}}
+            "schema_source": {"schema": {"$schema": "http://json-schema.org/draft-07/schema#"}}
         }]
     })
 }

@@ -61,7 +61,7 @@ fn stream_resolved_definition_and_config_keys_isolate_unrelated_entries() {
         "definitions": {
             "base": {
                 "url_base": "https://{{ config['region'] }}.example.com",
-                "authenticator": {"$ref": "#/definitions/auth"}
+                "request_auth": {"$ref": "#/definitions/auth"}
             },
             "auth": {
                 "type": "ApiKeyAuth",
@@ -77,7 +77,7 @@ fn stream_resolved_definition_and_config_keys_isolate_unrelated_entries() {
                     "type": "PageReader",
                     "request": {"$ref": "#/definitions/base", "path": "/a"}
                 },
-                "schema_loader": {
+                "schema_source": {
                     "type": "InlineSchema",
                     "schema": {"description": "{{ config['ignored_schema'] }}"}
                 }
@@ -108,7 +108,7 @@ fn execution_tuning_is_excluded_only_where_it_is_used_as_tuning() {
         "type": "ManifestSource",
         "api_budget": {"policies": [{"limit": "{{ config['requests_per_minute'] }}"}]},
         "streams": [{
-            "incremental_sync": {
+            "cursor_sync": {
                 "type": "DatetimeCursor",
                 "start_datetime": {"datetime": "{{ config['start_date'] }}"},
                 "end_datetime": {"datetime": "{{ config['end_date'] }}"},
@@ -116,7 +116,7 @@ fn execution_tuning_is_excluded_only_where_it_is_used_as_tuning() {
                 "step": "{{ config['window'] }}"
             },
             "reader": {
-                "paginator": {"pagination_strategy": {
+                "paging_rule": {"paging_mode": {
                     "type": "PageNumberPaging", "page_size": "{{ config['page_size'] }}"
                 }},
                 "request": {"request_headers": {"X-Scope": "{{ config['page_size'] }}"}}

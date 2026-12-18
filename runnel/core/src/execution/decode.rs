@@ -209,7 +209,7 @@ impl Decoder {
             Self::Gzip(inner) => {
                 // A body that does not open with the gzip magic bytes
                 // goes to the inner decoder unchanged (the HTTP client may already have undone
-                // a `Content-Encoding: gzip`), so a `GzipDecoder` may also wrap another one.
+                // a `Content-Encoding: gzip`), so a `GzipDecode` may also wrap another one.
                 if !body.starts_with(&[0x1f, 0x8b]) {
                     return inner.decode_inner(body, max_records, max_bytes, expanded, guard);
                 }
@@ -674,17 +674,17 @@ pub(super) fn json_decoder(v: &Value) -> Result<Decoder> {
         .and_then(Value::as_str)
         .ok_or(ExecutionError::Configuration)?;
     match decoder_type {
-        "JsonDecoder" => {
-            // The schema's `JsonDecoder` has no field; a copied `encoding` is dropped.
-            fields_of(decoder, "JsonDecoder")?;
+        "JsonDecode" => {
+            // The schema's `JsonDecode` has no field; a copied `encoding` is dropped.
+            fields_of(decoder, "JsonDecode")?;
             Ok(Decoder::Json)
         }
-        "JsonlDecoder" => {
-            fields_of(decoder, "JsonlDecoder")?;
+        "JsonlDecode" => {
+            fields_of(decoder, "JsonlDecode")?;
             Ok(Decoder::JsonLines)
         }
-        "JsonItemsDecoder" => {
-            fields_of(decoder, "JsonItemsDecoder")?;
+        "JsonItemsDecode" => {
+            fields_of(decoder, "JsonItemsDecode")?;
             let path = decoder
                 .get("items_path")
                 .and_then(Value::as_str)
@@ -695,12 +695,12 @@ pub(super) fn json_decoder(v: &Value) -> Result<Decoder> {
             }
             Ok(Decoder::JsonItems(segments))
         }
-        "XmlDecoder" => {
-            fields_of(decoder, "XmlDecoder")?;
+        "XmlDecode" => {
+            fields_of(decoder, "XmlDecode")?;
             Ok(Decoder::Xml)
         }
-        "IterableDecoder" => {
-            fields_of(decoder, "IterableDecoder")?;
+        "IterableDecode" => {
+            fields_of(decoder, "IterableDecode")?;
             Ok(Decoder::Iterable)
         }
         "ProtobufDecoder" => {
@@ -725,8 +725,8 @@ pub(super) fn json_decoder(v: &Value) -> Result<Decoder> {
                 carry: protobuf_carry(decoder)?,
             })
         }
-        "CsvDecoder" => {
-            fields_of(decoder, "CsvDecoder")?;
+        "CsvDecode" => {
+            fields_of(decoder, "CsvDecode")?;
             if decoder
                 .get("encoding")
                 .and_then(Value::as_str)
@@ -782,13 +782,13 @@ pub(super) fn json_decoder(v: &Value) -> Result<Decoder> {
                 default_na_tokens: !preserve_na_values,
             })
         }
-        "GzipDecoder" => {
-            fields_of(decoder, "GzipDecoder")?;
+        "GzipDecode" => {
+            fields_of(decoder, "GzipDecode")?;
             let inner = json_decoder(decoder)?;
             Ok(Decoder::Gzip(Box::new(inner)))
         }
-        "ZipfileDecoder" => {
-            fields_of(decoder, "ZipfileDecoder")?;
+        "ZipfileDecode" => {
+            fields_of(decoder, "ZipfileDecode")?;
             let inner = json_decoder(decoder)?;
             if matches!(inner, Decoder::Zip(_)) || matches!(inner, Decoder::Xml | Decoder::Iterable)
             {

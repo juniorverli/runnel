@@ -18,7 +18,7 @@ fn pinned_jitter_is_additive_for_constant_and_exponential_waits() {
         ),
     ] {
         let rule = rules(
-            &json!({"type":"ErrorRules","backoff_strategies":[strategy]}),
+            &json!({"type":"ErrorRules","backoffs":[strategy]}),
             &Map::new(),
             &|_| false,
         )
@@ -59,7 +59,7 @@ fn no_jitter_and_header_delays_do_not_consume_randomness() {
         json!({"type":"WaitFromHeader","header":"Retry-After"}),
     ] {
         let rule = rules(
-            &json!({"type":"ErrorRules","backoff_strategies":[strategy]}),
+            &json!({"type":"ErrorRules","backoffs":[strategy]}),
             &Map::new(),
             &|_| false,
         )

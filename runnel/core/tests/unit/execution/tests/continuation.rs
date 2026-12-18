@@ -278,10 +278,10 @@ fn policy() -> LeasePolicy {
 
 fn cursor_plan(mode: WriteMode, resume: bool, mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["reader"]["paginator"] = json!({
+    source["streams"][0]["reader"]["paging_rule"] = json!({
         "type":"Paginator",
-        "pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response.next }}"},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
+        "paging_mode":{"type":"CursorPaging","cursor_value":"{{ response.next }}"},
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
     });
     mutate(&mut source);
     let schema = json!({"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}});
@@ -916,15 +916,15 @@ fn only_a_selection_a_continuation_supports_may_opt_in() {
     assert!(supported(&|_| {}).is_ok());
     // Page counts, offsets and RequestPath tokens are not tokens a resume can ask for.
     for paginator in [
-        json!({"type":"Paginator","pagination_strategy":{"type":"PageNumberPaging","page_size":10},
-               "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}}),
-        json!({"type":"Paginator","pagination_strategy":{"type":"OffsetPaging","page_size":10},
-               "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"offset"}}),
-        json!({"type":"Paginator","pagination_strategy":{"type":"CursorPaging","cursor_value":"{{ response.next }}"},
-               "page_token_option":{"type":"RequestPath"}}),
+        json!({"type":"Paginator","paging_mode":{"type":"PageNumberPaging","page_size":10},
+               "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}}),
+        json!({"type":"Paginator","paging_mode":{"type":"OffsetPaging","page_size":10},
+               "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"offset"}}),
+        json!({"type":"Paginator","paging_mode":{"type":"CursorPaging","cursor_value":"{{ response.next }}"},
+               "paging_token":{"type":"RequestPath"}}),
     ] {
         let reason =
-            supported(&|source| source["streams"][0]["reader"]["paginator"] = paginator.clone());
+            supported(&|source| source["streams"][0]["reader"]["paging_rule"] = paginator.clone());
         assert!(reason.is_err(), "{paginator}");
     }
     // No paginator at all.
@@ -933,7 +933,7 @@ fn only_a_selection_a_continuation_supports_may_opt_in() {
             source["streams"][0]["reader"]
                 .as_object_mut()
                 .unwrap()
-                .remove("paginator");
+                .remove("paging_rule");
         })
         .is_err()
     );
@@ -1014,9 +1014,9 @@ fn only_failures_a_retry_would_not_repeat_let_the_next_attempt_continue() {
 #[test]
 fn r6_6_ignored_resumed_token_page_fails_without_publishing() {
     let plan = cursor_plan(WriteMode::Overwrite, true, |source| {
-        source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        source["streams"][0]["reader"]["request"]["error_rules"] = json!({
             "type": "ErrorRules",
-            "response_filters": [
+            "response_rules": [
                 {"type": "ResponseRule", "http_codes": [404], "action": "IGNORE"}
             ]
         });

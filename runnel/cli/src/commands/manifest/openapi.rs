@@ -111,9 +111,7 @@ pub(super) fn bootstrap_manifest(
         "pagination: not derived from OpenAPI; add a paginator if endpoints return multiple pages"
             .into(),
     );
-    gaps.push(
-        "incremental_sync: not derived from OpenAPI; add a cursor for incremental streams".into(),
-    );
+    gaps.push("cursor_sync: not derived from OpenAPI; add a cursor for incremental streams".into());
 
     let mut manifest = Map::new();
     manifest.insert("api_version".into(), json!("runnel/v1"));

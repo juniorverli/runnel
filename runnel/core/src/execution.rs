@@ -192,7 +192,7 @@ pub use runner::{
     PartitionEvictions, RepairRunReport, RepairStop, SourceSampleOutcome,
 };
 pub use source_job::{
-    AsyncJobStatusMap, AsyncPollResult, SourceJobIdentity, SourceJobRecord, SourceJobStatus,
+    AsyncPollResult, JobStatusMap, SourceJobIdentity, SourceJobRecord, SourceJobStatus,
     execute_async_job,
 };
 

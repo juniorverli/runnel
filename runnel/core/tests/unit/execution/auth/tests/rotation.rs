@@ -1107,25 +1107,25 @@ fn a_fresh_rotation_read_does_not_repin_an_ordinary_numbered_alias() {
 fn auxiliary_and_delegated_updaters_retain_outer_rotation_preflight_metadata() {
     let (mut source, pipeline) = documents(rotating(), GRANT_SECRETS);
     let requester =
-        |url: &str, auth: Value| json!({"type":"Request","url":url,"authenticator":auth});
+        |url: &str, auth: Value| json!({"type":"Request","url":url,"request_auth":auth});
     source["streams"][0]["reader"] = json!({
         "type":"JobReader",
         "creation_request":requester("https://api.example.invalid/create", rotating()),
         "polling_request":requester("https://api.example.invalid/{{ creation_response.id }}", json!({"type":"NoAuth"})),
         "download_request":requester("https://example.invalid/", json!({"type":"NoAuth"})),
-        "status_mapping":{"type":"AsyncJobStatusMap","running":["RUNNING"],"completed":["DONE"],"failed":["FAILED"],"timeout":[]},
+        "status_mapping":{"type":"JobStatusMap","running":["RUNNING"],"completed":["DONE"],"failed":["FAILED"],"timeout":[]},
         "status_extractor":{"type":"PathExtractor","field_path":["status"]},
         "download_target_extractor":{"type":"PathExtractor","field_path":["url"]},
-        "record_selector":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}
+        "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}
     });
     let async_plan = compile(&source, &pipeline).unwrap();
     assert!(async_plan.rotating_keys.contains("refresh_token"));
     let (mut source, mut pipeline) = documents(json!({"type":"NoAuth"}), GRANT_SECRETS);
     let mut full = source["streams"][0].clone();
-    full["incremental_sync"] = json!({"type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
+    full["cursor_sync"] = json!({"type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
     let mut incremental = full.clone();
-    incremental["reader"]["request"]["authenticator"] = rotating();
-    source["streams"][0] = json!({"type":"StateDelegatingStream","name":"items","full_refresh_stream":full,"incremental_stream":incremental});
+    incremental["reader"]["request"]["request_auth"] = rotating();
+    source["streams"][0] = json!({"type":"StateSwitchStream","name":"items","full_refresh_stream":full,"incremental_stream":incremental});
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let delegate_plan = compile(&source, &pipeline).unwrap();
     assert!(delegate_plan.rotating_keys.contains("refresh_token"));

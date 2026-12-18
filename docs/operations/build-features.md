@@ -127,7 +127,7 @@ boundary.
 Concurrent execution currently requires independent streams. With a level above
 one, parent-derived partition streams and dynamic schema/property resolution
 fail before source or secret effects. `stream_groups` and their
-`BlockSimultaneousSyncsAction` are rejected during manifest validation with
+`BlockParallelRuns` are rejected during manifest validation with
 `RNL-MANIFEST-COMPONENT-UNSUPPORTED`; they are not silently run without their
 mutual-exclusion semantics. There is no separate Cargo feature to enable or
 disable these rules.

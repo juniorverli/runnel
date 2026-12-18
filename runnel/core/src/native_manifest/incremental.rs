@@ -50,7 +50,7 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
                     "start_offset applies to start_param; set start_param.",
                 ));
             }
-            let mut cursor = json!({"type": "IncrementingCountCursor"});
+            let mut cursor = json!({"type": "CountCursor"});
             // Zero is the default and stays out of the lowered cursor, so a manifest that spells
             // it keeps the cursor identity of one that does not.
             if start_offset != 0 {
@@ -87,7 +87,7 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
                 .as_str()
                 .unwrap_or("request_parameter");
             let mut cursor = json!({
-                "type": "SyncTokenCursor",
+                "type": "TokenCursor",
                 "token_option": request_option(&incremental["token_param"], location),
             });
             copy_fields(
@@ -144,12 +144,12 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
                 template.clone()
             } else if bound.is_object() {
                 let mut definition =
-                    json!({"type": "MinMaxDatetime", "datetime": bound["datetime"]});
+                    json!({"type": "DatetimeLimits", "datetime": bound["datetime"]});
                 copy_fields(bound, &mut definition, &[("format", "datetime_format")]);
                 definition
             } else {
                 json!({
-                    "type": "MinMaxDatetime", "datetime": bound, "datetime_format": incremental["format"]
+                    "type": "DatetimeLimits", "datetime": bound, "datetime_format": incremental["format"]
                 })
             };
         }

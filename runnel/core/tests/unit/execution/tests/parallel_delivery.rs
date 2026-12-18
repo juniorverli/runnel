@@ -117,9 +117,9 @@ impl RecordSink for CheckpointSink {
 
 fn overlapping_window_plan(has_end_option: bool) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
+    source["streams"][0]["schema_source"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    source["streams"][0]["incremental_sync"] = json!({
+    source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
@@ -136,7 +136,7 @@ fn overlapping_window_plan(has_end_option: bool) -> ExecutionPlan {
         }
     });
     if !has_end_option {
-        source["streams"][0]["incremental_sync"]
+        source["streams"][0]["cursor_sync"]
             .as_object_mut()
             .unwrap()
             .remove("end_time_option");
@@ -282,7 +282,7 @@ fn overlap_checkpoint_compares_datetime_instants_instead_of_offset_text() {
         ),
     ] {
         let (mut source, mut pipeline) = documents();
-        source["streams"][0]["incremental_sync"] = json!({
+        source["streams"][0]["cursor_sync"] = json!({
             "type":"DatetimeCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%dT%H:%M:%S%z",
             "start_datetime":"2026-09-23T00:00:00+0000",
@@ -358,22 +358,22 @@ fn checkpoint_plan_with_options(
     lookback: Option<&str>,
 ) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
+    source["streams"][0]["schema_source"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    source["streams"][0]["incremental_sync"] = json!({
+    source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01","end_datetime":end,
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
     if let Some(lookback) = lookback {
-        source["streams"][0]["incremental_sync"]["lookback_window"] = json!(lookback);
+        source["streams"][0]["cursor_sync"]["lookback_window"] = json!(lookback);
     }
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
     if paginated {
-        source["streams"][0]["reader"]["paginator"] = json!({
-            "type":"Paginator","pagination_strategy":{"type":"PageNumberPaging","page_size":1,"start_from_page":1,"inject_on_first_request":true},
-            "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
+        source["streams"][0]["reader"]["paging_rule"] = json!({
+            "type":"Paginator","paging_mode":{"type":"PageNumberPaging","page_size":1,"start_from_page":1,"inject_on_first_request":true},
+            "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
         });
     }
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
@@ -443,7 +443,7 @@ fn checkpoint_resume_after_the_configured_end_does_not_reopen_an_old_window() {
 
 fn coarse_window_plan(step: &str) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
+    source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
         "cursor_datetime_formats":["%Y-%m-%dT%H:%M:%SZ"],
         "start_datetime":"2026-09-23", "end_datetime":"2026-09-27",
@@ -813,8 +813,8 @@ fn parallel_delivery_stops_before_checkpoint_or_another_batch_on_run_control_fai
 fn stream_workers_do_not_nest_window_pools_or_exceed_shared_response_limits() {
     let (mut source, mut pipeline) = documents();
     let mut first = stream("items");
-    first["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-    first["incremental_sync"] = json!({
+    first["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
+    first["cursor_sync"] = json!({
         "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01","end_datetime":"2026-09-06",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
@@ -867,7 +867,7 @@ fn stream_workers_do_not_nest_window_pools_or_exceed_shared_response_limits() {
 #[test]
 fn a_split_base_window_checkpoints_only_after_both_halves_are_complete() {
     let (mut source, mut pipeline) = splitting_source("2026-09-01", "2026-09-04", "P4D");
-    source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
+    source["streams"][0]["schema_source"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let mut plan = compile(&source, &pipeline).unwrap();
@@ -919,9 +919,9 @@ fn a_split_base_window_checkpoints_only_after_both_halves_are_complete() {
 #[test]
 fn checkpointed_append_refuses_a_split_that_would_replay_staged_pages() {
     let (mut source, mut pipeline) = splitting_source("2026-09-01", "2026-09-04", "P4D");
-    source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
+    source["streams"][0]["schema_source"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paging_rule"] = paginator("PageNumberPaging");
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let plan = compile(&source, &pipeline).unwrap();
     let progress = Arc::new((Mutex::new(Progress::default()), Condvar::new()));
@@ -967,9 +967,9 @@ fn checkpointed_append_refuses_a_split_that_would_replay_staged_pages() {
 #[test]
 fn a_refused_split_leaves_the_checkpoints_of_the_windows_read_before_it() {
     let (mut source, mut pipeline) = splitting_source("2026-09-01", "2026-09-08", "P4D");
-    source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
+    source["streams"][0]["schema_source"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["paging_rule"] = paginator("PageNumberPaging");
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_cursor_identity(crate::commit::CursorIdentity {

@@ -3,7 +3,7 @@ use super::*;
 fn ignore_url(url: &str) -> Value {
     json!({
         "type":"ErrorRules", "max_retries":0,
-        "response_filters":[{
+        "response_rules":[{
             "type":"ResponseRule", "action":"IGNORE",
             "predicate":format!("{{{{ request_url == '{url}' }}}}"),
             "error_message":"inert CANARY-message {{ request_url }}"
@@ -18,11 +18,11 @@ fn pagination_predicate_uses_the_sent_path_without_auth_query_or_diagnostics() {
             cursor_documents("{{ response.next }}", json!({"type":"RequestPath"}));
         pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
         let requester = &mut source["streams"][0]["reader"]["request"];
-        requester["authenticator"] = json!({
+        requester["request_auth"] = json!({
             "type":"ApiKeyAuth", "api_token":"{{ config['api_key'] }}",
             "inject_into":{"type":"RequestOption","inject_into":"request_parameter","field_name":"api_key"}
         });
-        requester["error_handler"] = ignore_url(if matches {
+        requester["error_rules"] = ignore_url(if matches {
             "https://example.invalid/second"
         } else {
             "https://example.invalid/other"
@@ -78,7 +78,7 @@ fn async_predicates_use_the_url_of_each_actual_request() {
         for matches in [true, false] {
             let (mut source, pipeline) = async_documents();
             let requester = async_http_phase_requester(&mut source, phase);
-            requester["error_handler"] = ignore_url(if matches {
+            requester["error_rules"] = ignore_url(if matches {
                 url
             } else {
                 "https://other.invalid/"
@@ -126,11 +126,11 @@ fn cleanup_retry_predicate_uses_the_delete_url() {
         };
         source["streams"][0]["reader"]["delete_request"] = json!({
             "type":"Request", "url":"https://api.example.invalid/exports/{{ creation_response.id }}/delete",
-            "error_handler":{
+            "error_rules":{
                 "type":"ErrorRules", "max_retries":1,
-                "response_filters":[{"type":"ResponseRule", "action":"RETRY",
+                "response_rules":[{"type":"ResponseRule", "action":"RETRY",
                     "predicate":format!("{{{{ request_url == '{predicate_url}' and response.get('retry') == true }}}}")}],
-                "backoff_strategies":[{"type":"ConstantBackoff", "backoff_time_in_seconds":1}]
+                "backoffs":[{"type":"ConstantBackoff", "backoff_time_in_seconds":1}]
             }
         });
         let plan = compile(&source, &pipeline).unwrap();
@@ -191,11 +191,11 @@ fn source_retry_predicate_matches_the_sent_request_url() {
         } else {
             "https://example.invalid/other"
         };
-        requester["error_handler"] = json!({
+        requester["error_rules"] = json!({
             "type":"ErrorRules", "max_retries":1,
-            "response_filters":[{"type":"ResponseRule", "action":"RETRY",
+            "response_rules":[{"type":"ResponseRule", "action":"RETRY",
                 "predicate":format!("{{{{ request_url == '{expected_url}' and response.get('retry') == true }}}}")}],
-            "backoff_strategies":[{"type":"ConstantBackoff", "backoff_time_in_seconds":0}]
+            "backoffs":[{"type":"ConstantBackoff", "backoff_time_in_seconds":0}]
         });
         let plan = compile(&source, &pipeline).unwrap();
         let mut http = Http::new(vec![
@@ -221,7 +221,7 @@ fn refresh_predicate_matches_source_url_and_retries_it_once() {
         let (mut source, mut pipeline) = documents();
         let requester = &mut source["streams"][0]["reader"]["request"];
         requester["request_parameters"] = json!({"page":"1"});
-        requester["authenticator"] = json!({
+        requester["request_auth"] = json!({
             "type":"OAuth2Auth", "client_id":"{{ config['client_id'] }}",
             "client_secret":"{{ config['client_secret'] }}", "refresh_token":"{{ config['refresh_token'] }}",
             "token_refresh_endpoint":"https://auth.example.invalid/token"
@@ -236,9 +236,9 @@ fn refresh_predicate_matches_source_url_and_retries_it_once() {
         } else {
             "https://auth.example.invalid/token"
         };
-        requester["error_handler"] = json!({
+        requester["error_rules"] = json!({
             "type":"ErrorRules", "max_retries":2,
-            "response_filters":[{"type":"ResponseRule", "action":"REFRESH_TOKEN_THEN_RETRY",
+            "response_rules":[{"type":"ResponseRule", "action":"REFRESH_TOKEN_THEN_RETRY",
                 "predicate":format!("{{{{ request_url == '{predicate_url}' and response.get('retry') == true }}}}")}]
         });
         let plan = compile(&source, &pipeline).unwrap();

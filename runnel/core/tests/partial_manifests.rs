@@ -626,7 +626,7 @@ fn the_report_names_the_cause_and_the_code_of_every_ignored_stream() {
         .clone();
     assert_eq!(
         leaky_path,
-        "/streams/1/reader/request/authenticator/api_token"
+        "/streams/1/reader/request/request_auth/api_token"
     );
 }
 

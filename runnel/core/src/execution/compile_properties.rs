@@ -321,10 +321,8 @@ pub(super) fn static_query_properties(
                     match chunking.get("record_merge_strategy") {
                         None => vec!["id".to_owned()],
                         Some(strategy) => {
-                            fields_of(strategy, "GroupByKeyMergeStrategy")?;
-                            if strategy.get("type").and_then(Value::as_str)
-                                != Some("GroupByKeyMergeStrategy")
-                            {
+                            fields_of(strategy, "GroupMerge")?;
+                            if strategy.get("type").and_then(Value::as_str) != Some("GroupMerge") {
                                 return Err(ExecutionError::Unsupported);
                             }
                             match strategy.get("key") {
@@ -403,8 +401,8 @@ pub(super) fn static_query_properties(
         let keys = match chunking.get("record_merge_strategy") {
             None => vec!["id".to_owned()],
             Some(strategy) => {
-                fields_of(strategy, "GroupByKeyMergeStrategy")?;
-                if strategy.get("type").and_then(Value::as_str) != Some("GroupByKeyMergeStrategy") {
+                fields_of(strategy, "GroupMerge")?;
+                if strategy.get("type").and_then(Value::as_str) != Some("GroupMerge") {
                     return Err(ExecutionError::Unsupported);
                 }
                 match strategy.get("key") {

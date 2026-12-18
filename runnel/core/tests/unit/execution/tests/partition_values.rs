@@ -12,7 +12,7 @@ fn router(values: &str) -> Value {
 fn partition_values_from_the_config_read_one_partition_each() {
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"queue_ids":["a", 7, "c"]});
-    source["streams"][0]["reader"]["partition_router"] = router("{{ config.queue_ids }}");
+    source["streams"][0]["reader"]["partition_by"] = router("{{ config.queue_ids }}");
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
         (200, json!({"items":[]})),
@@ -42,7 +42,7 @@ fn partition_values_that_are_empty_or_not_scalars_are_refused() {
     ] {
         let (mut source, mut pipeline) = documents();
         pipeline["config"] = json!({ "queue_ids": queue_ids });
-        source["streams"][0]["reader"]["partition_router"] = router("{{ config.queue_ids }}");
+        source["streams"][0]["reader"]["partition_by"] = router("{{ config.queue_ids }}");
         assert!(
             matches!(
                 compile(&source, &pipeline),
@@ -52,7 +52,7 @@ fn partition_values_that_are_empty_or_not_scalars_are_refused() {
         );
     }
     let (mut source, pipeline) = documents();
-    source["streams"][0]["reader"]["partition_router"] = json!({
+    source["streams"][0]["reader"]["partition_by"] = json!({
         "type":"ListPartitions","values":[],"cursor_field":"queue"
     });
     assert!(matches!(
@@ -66,7 +66,7 @@ fn partition_values_that_are_empty_or_not_scalars_are_refused() {
 fn grouped_partition_values_from_the_config_end_in_a_short_group() {
     let (mut source, mut pipeline) = documents();
     pipeline["config"] = json!({"queue_ids":["a", "b", "c"]});
-    source["streams"][0]["reader"]["partition_router"] = json!({
+    source["streams"][0]["reader"]["partition_by"] = json!({
         "type":"GroupedPartitions","group_size":2,
         "underlying_partition_router": router("{{ config.queue_ids }}")
     });

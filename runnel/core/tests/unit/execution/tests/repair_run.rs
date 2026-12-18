@@ -42,7 +42,7 @@ fn plan() -> ExecutionPlan {
 
 fn plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
+    source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P2D","start_datetime":"2026-09-01",
         "end_datetime":"2026-09-10",
@@ -827,13 +827,12 @@ fn a_window_the_source_splits_after_a_delivered_page_fails_and_commits_nothing()
     // The live read refuses this on every path (the halves would deliver the first page twice); a repair
     // reads its windows through the same code, so it refuses it too, and its remedy is a shorter --step.
     let mut plan = plan_with(|source| {
-        source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
-        source["streams"][0]["reader"]["request_window_splitting"] =
-            json!({"type":"RequestWindowSplitting"});
-        source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+        source["streams"][0]["reader"]["paging_rule"] = paginator("PageNumberPaging");
+        source["streams"][0]["reader"]["window_split"] = json!({"type":"WindowSplit"});
+        source["streams"][0]["reader"]["request"]["error_rules"] = json!({
             "type":"ErrorRules",
             "max_retries":0,
-            "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
+            "response_rules":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
         });
     });
     let staged = Staged::default();
@@ -980,7 +979,7 @@ fn parquet_plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
 
 fn parquet_plan_over(mutate: impl FnOnce(&mut Value), schema: Value) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
+    source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P2D","start_datetime":"2026-09-01",
         "end_datetime":"2026-09-10",
@@ -1509,7 +1508,7 @@ fn a_live_run_and_a_repair_interleave_through_the_yield_request_without_losing_a
     // Live plan extends end_datetime to 2026-09-12 so the live run has a new window [11, 12]
     // after the seeded live cursor at 2026-09-10.
     let live_plan = plan_with(|source| {
-        source["streams"][0]["incremental_sync"]["end_datetime"] = json!("2026-09-12");
+        source["streams"][0]["cursor_sync"]["end_datetime"] = json!("2026-09-12");
     });
 
     let pointer_before = pointer_of(&shared_store.0.lock().unwrap());

@@ -13,7 +13,7 @@ fn context<'a>(config: &'a Map<String, Value>, empty: &'a Map<String, Value>) ->
 }
 
 fn manifest() -> Value {
-    json!({"type":"SyncTokenCursor", "token_path":["meta", "token"],
+    json!({"type":"TokenCursor", "token_path":["meta", "token"],
         "token_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"sync"}})
 }
 

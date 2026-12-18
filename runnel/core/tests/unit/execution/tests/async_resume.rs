@@ -2,7 +2,7 @@ use super::*;
 
 fn authenticated_async_documents(session: bool) -> (Value, Value) {
     let (mut source, mut pipeline) = async_documents();
-    source["streams"][0]["reader"]["creation_request"]["authenticator"] = if session {
+    source["streams"][0]["reader"]["creation_request"]["request_auth"] = if session {
         json!({
             "type":"SessionTokenAuth",
             "login_request":{"type":"Request","url":"https://auth.example.invalid/login"},
@@ -41,8 +41,8 @@ fn async_durable_outcomes_precede_oauth_and_session_network_effects() {
                 });
             }
             if phase != "ambiguous" {
-                source["streams"][0]["reader"][phase]["error_handler"] = json!({
-                    "type":"ErrorRules","response_filters":[{
+                source["streams"][0]["reader"][phase]["error_rules"] = json!({
+                    "type":"ErrorRules","response_rules":[{
                         "type":"ResponseRule","http_codes":[404],"action":"IGNORE"
                     }]
                 });
@@ -270,17 +270,17 @@ impl LeaseSupervisor for PinnedAsyncControl {
 fn rotating_creation_documents() -> (Value, Value) {
     let (mut source, mut pipeline) = async_documents();
     let retriever = &mut source["streams"][0]["reader"];
-    retriever["creation_request"]["authenticator"] = json!({
+    retriever["creation_request"]["request_auth"] = json!({
         "type":"BearerAuth","api_token":"{{ config['refresh_token'] }}"
     });
-    retriever["polling_request"]["authenticator"] = json!({
+    retriever["polling_request"]["request_auth"] = json!({
         "type":"OAuth2Auth","client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}","refresh_token":"{{ config['refresh_token'] }}",
         "grant_type":"refresh_token","token_refresh_endpoint":"https://auth.example.invalid/token",
         "token_rotation":{"refresh_token_config_path":["refresh_token"]}
     });
-    retriever["creation_request"]["error_handler"] = json!({
-        "type":"ErrorRules","response_filters":[{
+    retriever["creation_request"]["error_rules"] = json!({
+        "type":"ErrorRules","response_rules":[{
             "type":"ResponseRule","http_codes":[404],"action":"IGNORE"
         }]
     });
@@ -686,7 +686,7 @@ fn corrupted_or_cross_namespace_rotating_locators_fail_before_grants() {
 #[test]
 fn an_ordinary_numbered_static_auth_alias_does_not_need_a_rotation_locator() {
     let (mut source, mut pipeline) = rotating_creation_documents();
-    source["streams"][0]["reader"]["creation_request"]["authenticator"]["api_token"] =
+    source["streams"][0]["reader"]["creation_request"]["request_auth"]["api_token"] =
         json!("{{ config['ordinary_alias'] }}");
     pipeline["secrets"]["ordinary_alias"] = json!(format!("{ROTATING_SECRET}/versions/1"));
     let plan = compile(&source, &pipeline).unwrap();

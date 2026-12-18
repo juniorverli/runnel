@@ -269,7 +269,7 @@ fn source_cursor_typing_requires_a_typed_column_fed_by_matching_formats() {
     let cursor = |formats: &[&str]| SourceCursor {
         field: "at".into(),
         input_formats: formats.iter().map(|format| (*format).to_owned()).collect(),
-        path: "/streams/3/incremental_sync/cursor_field".into(),
+        path: "/streams/3/cursor_sync/cursor_field".into(),
     };
     for (kind, format) in [
         (CursorType::Integer, "%s"),
@@ -305,21 +305,21 @@ fn source_cursor_typing_requires_a_typed_column_fed_by_matching_formats() {
         let error = cursor(formats).typing_diagnostic(Some(kind)).unwrap();
         assert_eq!(error.code, CURSOR_FORMAT_CODE, "{kind:?} {formats:?}");
         assert_eq!(error.document, "source");
-        assert_eq!(error.path, "/streams/3/incremental_sync/cursor_field");
+        assert_eq!(error.path, "/streams/3/cursor_sync/cursor_field");
     }
     let error = cursor(&["%s"]).typing_diagnostic(None).unwrap();
     assert_eq!(error.code, CURSOR_UNTYPED_CODE);
-    assert_eq!(error.path, "/streams/3/incremental_sync/cursor_field");
+    assert_eq!(error.path, "/streams/3/cursor_sync/cursor_field");
 }
 
 fn cursor_source(format: &str) -> Value {
     json!({"streams": [{
         "name": "items",
         "primary_key": "id",
-        "incremental_sync": {
+        "cursor_sync": {
             "type": "DatetimeCursor", "cursor_field": "updated_at", "datetime_format": format
         },
-        "schema_loader": {"schema": {"type": "object", "properties": {
+        "schema_source": {"schema": {"type": "object", "properties": {
             "id": {"type": "integer"},
             "updated_at": {"type": "string"}
         }}}
@@ -333,7 +333,7 @@ fn gcs_destination(write_mode: &str, properties: Value) -> Value {
     })
 }
 
-const CURSOR_PATH: &str = "/streams/0/incremental_sync/cursor_field";
+const CURSOR_PATH: &str = "/streams/0/cursor_sync/cursor_field";
 
 fn has(errors: &[Diagnostic], code: &str) -> bool {
     errors
@@ -429,16 +429,16 @@ fn gcs_dedup_requires_the_cursor_as_a_typed_destination_column() {
     no_cursor["streams"][0]
         .as_object_mut()
         .unwrap()
-        .remove("incremental_sync");
+        .remove("cursor_sync");
     let destination = gcs_destination("overwrite_deduped", json!({"id": {"type": "integer"}}));
     let errors = crate::validate_configs(&no_cursor, &pipeline("full_refresh"), &destination);
     assert!(errors.is_empty(), "{errors:?}");
 
     // A cursor declared through a local reference is still found.
     let mut referenced = source.clone();
-    let cursor = referenced["streams"][0]["incremental_sync"].take();
+    let cursor = referenced["streams"][0]["cursor_sync"].take();
     referenced["definitions"] = json!({"cursor": cursor});
-    referenced["streams"][0]["incremental_sync"] = json!({"$ref": "#/definitions/cursor"});
+    referenced["streams"][0]["cursor_sync"] = json!({"$ref": "#/definitions/cursor"});
     let destination = gcs_destination("append_deduped", json!({"id": {"type": "integer"}}));
     let errors = crate::validate_configs(&referenced, &pipeline("incremental"), &destination);
     assert!(has(&errors, CURSOR_UNTYPED_CODE), "{errors:?}");
@@ -453,7 +453,7 @@ fn dedup_cursors_must_be_static_fields_of_the_source_schema() {
         json!({"id": {"type": "integer"}, "updated_at": {"type": "string", "format": "date-time"}}),
     );
     let mut missing = cursor_source("%Y-%m-%dT%H:%M:%SZ");
-    missing["streams"][0]["schema_loader"]["schema"]["properties"]
+    missing["streams"][0]["schema_source"]["schema"]["properties"]
         .as_object_mut()
         .unwrap()
         .remove("updated_at");
@@ -462,7 +462,7 @@ fn dedup_cursors_must_be_static_fields_of_the_source_schema() {
     assert!(!has(&errors, CURSOR_UNTYPED_CODE), "{errors:?}");
 
     let mut templated = cursor_source("%Y-%m-%dT%H:%M:%SZ");
-    templated["streams"][0]["incremental_sync"]["cursor_field"] = json!("{{ config['cursor'] }}");
+    templated["streams"][0]["cursor_sync"]["cursor_field"] = json!("{{ config['cursor'] }}");
     let errors = crate::validate_configs(&templated, &pipeline, &destination);
     assert!(has(&errors, CURSOR_TEMPLATED_CODE), "{errors:?}");
     assert!(!has(&errors, CURSOR_UNTYPED_CODE), "{errors:?}");

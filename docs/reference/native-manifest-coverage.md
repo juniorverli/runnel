@@ -78,13 +78,13 @@ The native manifest has no field for these components of the engine's model.
 | `CombineMode` | Record selection cannot combine several extractors with a union or first-match policy. |
 | `CombinedRecords` | Record selection cannot combine several extractors with a union or first-match policy. |
 | `ConfigMigration` | Stored configuration migrations are outside the manifest contract. |
-| `DpathValidator` | Declare configuration constraints in config_schema. |
+| `PathValidator` | Declare configuration constraints in config_schema. |
 | `DynamicStreamCheck` | Checks cannot select generated streams. |
 | `JsonSchemaPropertySelector` | Query properties cannot be selected by catalog columns. |
 | `PredicateValidator` | Configuration validation does not evaluate arbitrary values before applying constraints. |
 | `QuotaStatusSource` | A native `token_pool` rests a credential on its rate-limit response; it does not query a quota endpoint. |
 | `RateLimitedMultipleTokenAuth` | A native `token_pool` rotates secret references and rests a rate-limited one; it does not read quota from an endpoint. |
-| `StateDelegatingStream` | A stream cannot switch request definitions based on committed state. |
+| `StateSwitchStream` | A stream cannot switch request definitions based on committed state. |
 | `TokenQuota` | Authentication cannot track per-token quota pools. |
 | `UnionPartitions` | A stream cannot combine partitions from several routers. |
 | `ValidateAdheresToSchema` | Configuration validation cannot take its schema from an expression or apply a schema as a normalization step. |

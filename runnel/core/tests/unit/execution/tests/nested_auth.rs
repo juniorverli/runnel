@@ -30,8 +30,8 @@ fn auxiliary_and_outer_oauth_share_only_matching_provider_declarations() {
             &["client_id", "client_secret", "refresh_token"],
         );
         let shared = oauth();
-        source["streams"][0]["reader"]["creation_request"]["authenticator"] = shared.clone();
-        source["streams"][0]["reader"]["polling_request"]["authenticator"] = shared.clone();
+        source["streams"][0]["reader"]["creation_request"]["request_auth"] = shared.clone();
+        source["streams"][0]["reader"]["polling_request"]["request_auth"] = shared.clone();
         let mut outer = stream("other");
         let mut outer_auth = shared;
         if difference == "origin" {
@@ -41,7 +41,7 @@ fn auxiliary_and_outer_oauth_share_only_matching_provider_declarations() {
         if difference == "scope" {
             outer_auth["scopes"] = json!(["other-scope"]);
         }
-        outer["reader"]["request"]["authenticator"] = outer_auth;
+        outer["reader"]["request"]["request_auth"] = outer_auth;
         source["streams"].as_array_mut().unwrap().push(outer);
         select_other(&mut pipeline);
         let plan = compile(&source, &pipeline).unwrap();
@@ -130,7 +130,7 @@ fn legacy() -> Value {
 fn legacy_stream(name: &str, base: &str) -> Value {
     let mut stream = stream(name);
     stream["reader"]["request"]["url_base"] = json!(base);
-    stream["reader"]["request"]["authenticator"] = legacy();
+    stream["reader"]["request"]["request_auth"] = legacy();
     stream
 }
 
@@ -141,10 +141,10 @@ fn legacy_relative_endpoints_are_isolated_across_outer_and_delegate_bases() {
         credentials(&mut pipeline, &["username", "password"]);
         let mut first = legacy_stream("items", "https://first.example.invalid/v1/");
         if delegated {
-            first["incremental_sync"] = json!({"type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
+            first["cursor_sync"] = json!({"type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
             let mut full = first.clone();
-            full["reader"]["request"]["authenticator"] = json!({"type":"NoAuth"});
-            source["streams"][0] = json!({"type":"StateDelegatingStream","name":"items","full_refresh_stream":full,"incremental_stream":first});
+            full["reader"]["request"]["request_auth"] = json!({"type":"NoAuth"});
+            source["streams"][0] = json!({"type":"StateSwitchStream","name":"items","full_refresh_stream":full,"incremental_stream":first});
             pipeline["streams"][0]["sync_mode"] = json!("incremental");
         } else {
             source["streams"][0] = first;
@@ -209,8 +209,8 @@ fn legacy_relative_endpoints_are_isolated_across_outer_and_delegate_bases() {
 fn legacy_auxiliary_and_outer_bases_each_acquire_their_own_session() {
     let (mut source, mut pipeline) = async_documents();
     credentials(&mut pipeline, &["username", "password"]);
-    source["streams"][0]["reader"]["creation_request"] = json!({"type":"Request","url_base":"https://create.example.invalid/v1/","path":"exports","http_method":"POST","authenticator":legacy()});
-    source["streams"][0]["reader"]["polling_request"] = json!({"type":"Request","url_base":"https://poll.example.invalid/v2/","path":"exports/{{ creation_response.id }}","authenticator":legacy()});
+    source["streams"][0]["reader"]["creation_request"] = json!({"type":"Request","url_base":"https://create.example.invalid/v1/","path":"exports","http_method":"POST","request_auth":legacy()});
+    source["streams"][0]["reader"]["polling_request"] = json!({"type":"Request","url_base":"https://poll.example.invalid/v2/","path":"exports/{{ creation_response.id }}","request_auth":legacy()});
     source["streams"]
         .as_array_mut()
         .unwrap()
@@ -334,7 +334,7 @@ fn legacy_predefined_sessions_validate_each_resolved_provider_endpoint() {
         legacy_stream("other", "https://same.example.invalid/second/")
     ]);
     for stream in source["streams"].as_array_mut().unwrap() {
-        stream["reader"]["request"]["authenticator"] = auth.clone();
+        stream["reader"]["request"]["request_auth"] = auth.clone();
     }
     select_other(&mut pipeline);
     let plan = compile(&source, &pipeline).unwrap();

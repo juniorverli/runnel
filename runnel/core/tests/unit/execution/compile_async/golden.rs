@@ -32,7 +32,7 @@ fn compile_aux_requester_compiles_with_dynamic_check_and_sibling_definitions() {
                 "reader": {
                     "type": "PageReader",
                     "request": {"type": "Request", "url_base": "https://api.example.com/", "path": "sibling"},
-                    "record_selector": {"type": "RecordSelect", "extractor": {"type": "PathExtractor", "field_path": []}}
+                    "record_select": {"type": "RecordSelect", "extractor": {"type": "PathExtractor", "field_path": []}}
                 }
             }
         ]
@@ -45,7 +45,7 @@ fn compile_aux_requester_compiles_with_dynamic_check_and_sibling_definitions() {
             "creation_request": {"type": "Request", "url_base": "https://api.example.com/", "path": "jobs", "http_method": "POST"},
             "polling_request": {"type": "Request", "url_base": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}"},
             "download_request": {"type": "Request", "url_base": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}/download"},
-            "record_selector": {"type": "RecordSelect", "extractor": {"type": "PathExtractor", "field_path": []}}
+            "record_select": {"type": "RecordSelect", "extractor": {"type": "PathExtractor", "field_path": []}}
         }
     });
     let pipeline = json!({

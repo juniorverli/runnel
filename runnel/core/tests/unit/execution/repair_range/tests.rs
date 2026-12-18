@@ -40,7 +40,7 @@ fn hour_cursor() -> Value {
 fn with_cursor(cursor: Value) -> (Value, Value) {
     let (mut source, mut pipeline) = documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
-    source["streams"][0]["incremental_sync"] = cursor;
+    source["streams"][0]["cursor_sync"] = cursor;
     source["streams"][0]["primary_key"] = json!("id");
     (source, pipeline)
 }
@@ -552,7 +552,7 @@ fn rows() -> Vec<Row> {
             code: Code::StreamUnsupported,
             build: || {
                 let (mut source, pipeline) = with_cursor(day_cursor());
-                source["streams"][0]["reader"]["partition_router"] = json!({
+                source["streams"][0]["reader"]["partition_by"] = json!({
                     "type":"ListPartitions","values":["a","b"],"cursor_field":"tenant",
                     "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"tenant"}
                 });
@@ -567,7 +567,7 @@ fn rows() -> Vec<Row> {
                 let (mut source, mut pipeline) = super::super::tests::async_documents();
                 pipeline["streams"][0]["sync_mode"] = json!("incremental");
                 pipeline["streams"][0]["name"] = json!("exports");
-                source["streams"][0]["incremental_sync"] = day_cursor();
+                source["streams"][0]["cursor_sync"] = day_cursor();
                 let (plan, mut pointer) = built(source, pipeline, Some("2026-05-01"));
                 pointer.cursor_states.clear();
                 let mut asked = day_request();
@@ -593,7 +593,7 @@ fn rows() -> Vec<Row> {
                 source["streams"][0]
                     .as_object_mut()
                     .unwrap()
-                    .remove("incremental_sync");
+                    .remove("cursor_sync");
                 let (plan, pointer) = built(source, pipeline, Some("2026-05-01"));
                 (plan, pointer, day_request())
             },

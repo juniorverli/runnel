@@ -159,7 +159,7 @@ pub struct DeduplicationInput {
     pub max_bytes: usize,
 }
 
-/// The cursor a selected source stream declares through `incremental_sync`,
+/// The cursor a selected source stream declares through `cursor_sync`,
 /// parsed once during dedup validation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceCursor {
@@ -385,14 +385,14 @@ fn source_cursor(
     stream: &Value,
     index: usize,
 ) -> Result<Option<SourceCursor>, Diagnostic> {
-    let Some(cursor) = stream.get("incremental_sync") else {
+    let Some(cursor) = stream.get("cursor_sync") else {
         return Ok(None);
     };
     let cursor = crate::resolve_local_ref(source, cursor).unwrap_or(cursor);
     let Some(field) = cursor.get("cursor_field").and_then(Value::as_str) else {
         return Ok(None);
     };
-    let path = format!("/streams/{index}/incremental_sync/cursor_field");
+    let path = format!("/streams/{index}/cursor_sync/cursor_field");
     if field.contains(['{', '}']) {
         return Err(crate::diagnostic(
             CURSOR_TEMPLATED_CODE,
@@ -470,7 +470,7 @@ pub(crate) fn validate_dedup_streams(
             continue;
         };
         let schema = stream
-            .get("schema_loader")
+            .get("schema_source")
             .and_then(|loader| loader.get("schema"));
         match source_cursor(source, stream, index) {
             Err(error) => errors.push(error),

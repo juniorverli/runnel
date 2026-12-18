@@ -35,7 +35,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-API-BUDGET-POLICY-INVALID` | An API budget policy has an unsupported type, or an invalid period, call limit, rate, or matcher weight. | Use a supported policy type with a valid period and call limit, and keep every matcher weight at or below its limit. |
 | `RNL-API-BUDGET-REGEX-INVALID` | An API budget url_path_pattern does not compile within Runnel's limits, or uses look-around or backreferences. | Use a url_path_pattern of at most 512 bytes that the Rust regex engine compiles, without look-around or backreferences. |
 | `RNL-API-BUDGET-TEMPLATE-UNSUPPORTED` | An API budget rate limit or matcher weight template reads a clock, stream, or secret value, or does not render to a positive integer. | Build the template from non-secret pipeline config only, so that it renders to a positive integer. |
-| `RNL-API-BUDGET-UNSUPPORTED` | The api_budget block is not an HTTPAPIBudget within its policy, header name, and status code limits. | Set api_budget to an HTTPAPIBudget with at most 64 policies, and no field other than the supported ones. |
+| `RNL-API-BUDGET-UNSUPPORTED` | The api_budget block is not an RequestBudget within its policy, header name, and status code limits. | Set api_budget to an RequestBudget with at most 64 policies, and no field other than the supported ones. |
 
 ## append
 
@@ -94,9 +94,9 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-AUTH-OAUTH-UNSUPPORTED` | An OAuth authenticator uses a field, header, or template outside the supported refresh-token, client-credentials, and access-token forms. | Use a supported OAuth form, refresh-token, client-credentials, or access-token, with only its supported fields. |
 | `RNL-AUTH-OPTION-COLLISION` | Token authentication conflicts with a request option; remove one of the duplicate fields. |  |
 | `RNL-AUTH-SELECTIVE-CHILD-UNSUPPORTED` | The authenticator a selective authenticator selects is one Runnel does not run, such as a custom or rate-limited one. | Select an authenticator Runnel runs; custom and rate-limited multiple-token authenticators are rejected. |
-| `RNL-AUTH-SELECTIVE-SELECTION-MISSING` | The authenticator_selection_path names no value in the pipeline's non-secret config. | Add a non-secret config value at authenticator_selection_path, or correct the path. |
-| `RNL-AUTH-SELECTIVE-SELECTION-UNKNOWN` | The value at authenticator_selection_path names no entry of the selective authenticator's authenticators map. | Set the config value at authenticator_selection_path to a key of authenticators. |
-| `RNL-AUTH-SELECTIVE-UNSUPPORTED` | A selective authenticator lacks a non-empty authenticator_selection_path or an authenticators map, or sets another field. | Give the selective authenticator a non-empty authenticator_selection_path of strings and an authenticators map, and no other field. |
+| `RNL-AUTH-SELECTIVE-SELECTION-MISSING` | The auth_selection_path names no value in the pipeline's non-secret config. | Add a non-secret config value at auth_selection_path, or correct the path. |
+| `RNL-AUTH-SELECTIVE-SELECTION-UNKNOWN` | The value at auth_selection_path names no entry of the selective authenticator's authenticators map. | Set the config value at auth_selection_path to a key of authenticators. |
+| `RNL-AUTH-SELECTIVE-UNSUPPORTED` | A selective authenticator lacks a non-empty auth_selection_path or an authenticators map, or sets another field. | Give the selective authenticator a non-empty auth_selection_path of strings and an authenticators map, and no other field. |
 | `RNL-AUTH-SESSION-ENDPOINT-CONFIG-UNSAFE` | A config value in a session login or validation URL has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-SESSION-ENDPOINT-UNSAFE` | A session login or validation URL is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set the login and validation URLs to https URLs without query, userinfo, or fragment, built from non-secret config only. |
 | `RNL-AUTH-SESSION-HOST-INVALID` | A config value that supplies a session API's address does not hold an https URL with a bare host (letters, digits, dots, hyphens) and an optional port. | Set the option to an https URL with a host of letters, digits, dots and hyphens, an optional port, and a plain path. |
@@ -206,7 +206,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-COMMIT-DURABILITY-UNCONFIRMED` | A local store holds a write whose directory entry could not be confirmed on disk, and this read-only handle cannot recover it, so it returns no object. | Run a writable command on the local store, such as runnel run, so a writer syncs it and clears the marker. If the sync keeps failing, check the disk. |
 | `RNL-COMMIT-FENCED-OWNER` | The run no longer owns the pipeline's lease, so its write is refused. | Run again once no other run holds the pipeline. |
 | `RNL-COMMIT-FULL-REFRESH-ONLY` | The requested commit applies only to a full_refresh stream. |  |
-| `RNL-COMMIT-GRANULARITY-INVALID` | commit_granularity window needs a stream that is not a child or partitioned by routers, with a stepped datetime cursor (incremental_sync with a step). |  |
+| `RNL-COMMIT-GRANULARITY-INVALID` | commit_granularity window needs a stream that is not a child or partitioned by routers, with a stepped datetime cursor (cursor_sync with a step). |  |
 | `RNL-COMMIT-HISTORY-READ-CANCELLED` | Reading the commit history was cancelled before it finished. |  |
 | `RNL-COMMIT-HISTORY-READ-DEADLINE-EXCEEDED` | Reading the commit history did not finish within its deadline. | Retry, or narrow the range of history the command reads. |
 | `RNL-COMMIT-HISTORY-READ-INVALID-SEGMENT` | A segment of the commit history fails verification or cannot be decoded. |  |

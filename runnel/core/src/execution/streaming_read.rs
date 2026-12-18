@@ -161,8 +161,8 @@ pub(super) fn validate_stream(stream: &Stream, delegated: bool) -> Result<()> {
         || stream.pagination.is_some()
         || stream.partition.is_some()
         || stream.async_retriever.is_some()
-        || stream.pagination_reset.is_some()
-        || stream.request_window_splitting.is_some()
+        || stream.paging_reset.is_some()
+        || stream.window_split.is_some()
         || stream.dynamic_schema.is_some()
         || stream.property_chunks().is_some()
         || stream.json_rpc

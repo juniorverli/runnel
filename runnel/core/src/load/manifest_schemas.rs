@@ -78,7 +78,7 @@ pub(super) fn apply_manifest_schemas(
 
 /// The schema a manifest stream declares, when it is an object schema a destination can compile.
 fn manifest_schema(stream: &Value) -> Option<Value> {
-    let loader = stream.get("schema_loader")?;
+    let loader = stream.get("schema_source")?;
     if loader.get("type").and_then(Value::as_str) != Some("InlineSchema") {
         return None;
     }

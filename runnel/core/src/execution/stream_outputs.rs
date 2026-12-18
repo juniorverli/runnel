@@ -426,7 +426,7 @@ impl ExecutionPlan {
             }
             let selector = declaration
                 .get("reader")
-                .and_then(|r| r.get("record_selector"));
+                .and_then(|r| r.get("record_select"));
             let record_filter = selector.and_then(|value| value.get("record_filter"));
             if record_filter
                 .and_then(|value| value.get("$params"))

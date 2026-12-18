@@ -7,7 +7,7 @@ use crate::commit::WriteMode;
 /// A one-stream plan whose window is split on a later page, writing `mode` to the destination.
 fn plan_with(mode: WriteMode, mutate: impl FnOnce(&mut Value, &mut Value)) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
+    source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor",
         "cursor_field":"date",
         "datetime_format":"%Y-%m-%d",
@@ -18,15 +18,14 @@ fn plan_with(mode: WriteMode, mutate: impl FnOnce(&mut Value, &mut Value)) -> Ex
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
     });
-    source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
+    source["streams"][0]["schema_source"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    source["streams"][0]["reader"]["paginator"] = paginator("PageNumberPaging");
-    source["streams"][0]["reader"]["request_window_splitting"] =
-        json!({"type":"RequestWindowSplitting"});
-    source["streams"][0]["reader"]["request"]["error_handler"] = json!({
+    source["streams"][0]["reader"]["paging_rule"] = paginator("PageNumberPaging");
+    source["streams"][0]["reader"]["window_split"] = json!({"type":"WindowSplit"});
+    source["streams"][0]["reader"]["request"]["error_rules"] = json!({
         "type":"ErrorRules",
         "max_retries":0,
-        "response_filters":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
+        "response_rules":[{"type":"ResponseRule","http_codes":[400],"action":"SPLIT_REQUEST_WINDOW"}]
     });
     mutate(&mut source, &mut pipeline);
     let schema = json!({
@@ -168,10 +167,10 @@ fn parent_split_plan(mode: WriteMode) -> ExecutionPlan {
         parent["reader"]["request"]["path"] = json!("parents");
         let mut child = stream("child");
         child["reader"]["request"]["path"] = json!("child/{{ stream_partition['item_id'] }}");
-        child["reader"]["partition_router"] = json!({
+        child["reader"]["partition_by"] = json!({
             "type":"ParentPartitions",
-            "parent_stream_configs":[{
-                "type":"ParentStreamConfig",
+            "parent_links":[{
+                "type":"ParentLink",
                 "stream":parent,
                 "parent_key":"id",
                 "partition_field":"item_id"
@@ -248,12 +247,12 @@ fn a_checkpointed_childs_parent_window_split_after_a_delivered_page_gives_each_p
         parent["reader"]["request"]["path"] = json!("parents");
         let mut child = stream("child");
         child["reader"]["request"]["path"] = json!("child/{{ stream_partition['item_id'] }}");
-        child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-        child["incremental_sync"] = parent["incremental_sync"].clone();
-        child["reader"]["partition_router"] = json!({
+        child["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
+        child["cursor_sync"] = parent["cursor_sync"].clone();
+        child["reader"]["partition_by"] = json!({
             "type":"ParentPartitions",
-            "parent_stream_configs":[{
-                "type":"ParentStreamConfig",
+            "parent_links":[{
+                "type":"ParentLink",
                 "stream":parent,
                 "parent_key":"id",
                 "partition_field":"item_id",

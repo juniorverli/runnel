@@ -65,9 +65,9 @@ impl RecordSink for Reporting {
 /// A stream of one-day windows from 1 to 6 September, one record dated in each.
 fn soft_stop_plan(limits: Option<Value>) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["schema_loader"]["schema"]["properties"]["date"] =
+    source["streams"][0]["schema_source"]["schema"]["properties"]["date"] =
         json!({"type":"string"});
-    source["streams"][0]["incremental_sync"] = json!({
+    source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01",
         "end_datetime":"2026-09-06",

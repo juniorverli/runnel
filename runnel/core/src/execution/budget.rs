@@ -1,4 +1,4 @@
-//! The source's `api_budget` (`HTTPAPIBudget`): call-rate policies that each
+//! The source's `api_budget` (`RequestBudget`): call-rate policies that each
 //! request is matched against in order. The first matching policy governs
 //! the request; an unmatched request is unlimited. A request that would
 //! exceed its window waits, through the run's clock, for the window to
@@ -63,7 +63,7 @@ const MATCHER_FIELDS: &[&str] = &[
     "weight",
 ];
 
-/// A compiled `HTTPAPIBudget`.
+/// A compiled `RequestBudget`.
 #[derive(Clone)]
 pub(super) struct ApiBudget {
     policies: Vec<Policy>,
@@ -129,10 +129,10 @@ impl BudgetIssue {
     pub(crate) fn message(self) -> &'static str {
         match self {
             Self::Unsupported => {
-                "api_budget must be an HTTPAPIBudget with at most 64 policies, RFC 9110 token names for ratelimit_reset_header and ratelimit_remaining_header, at most 64 HTTP status codes in status_codes_for_ratelimit_hit, and no other field."
+                "api_budget must be an RequestBudget with at most 64 policies, RFC 9110 token names for ratelimit_reset_header and ratelimit_remaining_header, at most 64 HTTP status codes in status_codes_for_ratelimit_hit, and no other field."
             }
             Self::Policy => {
-                "An API budget policy must be a FixedWindowCallRatePolicy (an ISO 8601 period of seconds, minutes, hours, or days, and a call_limit of 1 to 1000000000), a MovingWindowCallRatePolicy (1 to 16 rates, each a limit and an ISO 8601 interval), or an UnlimitedCallRatePolicy, with a matchers list and no other field; no matcher weight may exceed a limit."
+                "An API budget policy must be a FixedWindowRate (an ISO 8601 period of seconds, minutes, hours, or days, and a call_limit of 1 to 1000000000), a MovingWindowRate (1 to 16 rates, each a limit and an ISO 8601 interval), or an UnlimitedRate, with a matchers list and no other field; no matcher weight may exceed a limit."
             }
             Self::Matcher => {
                 "An API budget request matcher may declare only a method token, a url_base that is an https origin (scheme and host, no path, query, userinfo, or fragment), a url_path_pattern, literal string params and headers, and a weight of 1 to 1000000000."
@@ -157,14 +157,14 @@ impl From<BudgetIssue> for ExecutionError {
     }
 }
 
-/// Compile an `HTTPAPIBudget` against the pipeline's non-secret config.
+/// Compile an `RequestBudget` against the pipeline's non-secret config.
 pub(super) fn api_budget(
     v: &Value,
     config: &Map<String, Value>,
     is_secret: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<ApiBudget, BudgetIssue> {
     let object = v.as_object().ok_or(BudgetIssue::Unsupported)?;
-    if object.get("type").and_then(Value::as_str) != Some("HTTPAPIBudget")
+    if object.get("type").and_then(Value::as_str) != Some("RequestBudget")
         || object
             .keys()
             .any(|key| key != "type" && !BUDGET_FIELDS.contains(&key.as_str()))
@@ -226,9 +226,9 @@ fn policy(
     let object = v.as_object().ok_or(BudgetIssue::Policy)?;
     let kind = object.get("type").and_then(Value::as_str);
     let allowed: &[&str] = match kind {
-        Some("FixedWindowCallRatePolicy") => &["period", "call_limit", "matchers"],
-        Some("MovingWindowCallRatePolicy") => &["rates", "matchers"],
-        Some("UnlimitedCallRatePolicy") => &["matchers"],
+        Some("FixedWindowRate") => &["period", "call_limit", "matchers"],
+        Some("MovingWindowRate") => &["rates", "matchers"],
+        Some("UnlimitedRate") => &["matchers"],
         _ => return Err(BudgetIssue::Policy),
     };
     if object
@@ -246,7 +246,7 @@ fn policy(
         .map(|m| matcher(m, config, is_secret))
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let kind = match kind {
-        Some("FixedWindowCallRatePolicy") => Kind::Fixed {
+        Some("FixedWindowRate") => Kind::Fixed {
             period: interval(object.get("period"))?,
             limit: object
                 .get("call_limit")
@@ -254,7 +254,7 @@ fn policy(
                 .filter(|limit| (1..=MAX_CALLS).contains(limit))
                 .ok_or(BudgetIssue::Policy)?,
         },
-        Some("MovingWindowCallRatePolicy") => Kind::Moving {
+        Some("MovingWindowRate") => Kind::Moving {
             rates: object
                 .get("rates")
                 .and_then(Value::as_array)

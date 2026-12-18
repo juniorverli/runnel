@@ -320,7 +320,7 @@ fn partition_column_checks_selected_and_delegated_output_schemas_only() {
             .any(|error| { error.code == "RNL-DESTINATION-DATE-PARTITIONING-INVALID" })
     );
     // A native stream has one definition for every sync mode: a manifest cannot delegate to a
-    // second branch (`StateDelegatingStream` is not offered), so no delegated branch is checked.
+    // second branch (`StateSwitchStream` is not offered), so no delegated branch is checked.
 }
 
 #[test]

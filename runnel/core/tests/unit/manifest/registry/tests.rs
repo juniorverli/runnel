@@ -54,7 +54,7 @@ fn a_request_options_provider_written_on_a_requester_is_inert_as_a_plain_literal
 fn an_api_budget_matcher_is_text_to_the_audit() {
     let (config, secrets) = (Map::new(), BTreeSet::new());
     let budget = |matcher: serde_json::Value| {
-        json!({"type":"HTTPAPIBudget","policies":[{"type":"MovingWindowCallRatePolicy",
+        json!({"type":"RequestBudget","policies":[{"type":"MovingWindowRate",
             "rates":[{"limit":10,"interval":"PT1M"}],"matchers":[matcher]}]})
     };
     let audit =
@@ -74,9 +74,9 @@ fn an_api_budget_matcher_is_text_to_the_audit() {
 #[test]
 fn a_paginator_strategy_pasted_into_another_component_is_inert_only_when_it_is_one() {
     let strategy = json!({"type":"CursorPaging","cursor_value":"{{ response.next }}"});
-    assert!(inert_stray_field("pagination_strategy", &strategy));
+    assert!(inert_stray_field("paging_mode", &strategy));
     assert!(inert_stray_field(
-        "pagination_strategy",
+        "paging_mode",
         &json!({"type":"PageNumberPaging","page_size":10})
     ));
     for refused in [
@@ -85,9 +85,6 @@ fn a_paginator_strategy_pasted_into_another_component_is_inert_only_when_it_is_o
         json!("CursorPaging"),
         json!(null),
     ] {
-        assert!(
-            !inert_stray_field("pagination_strategy", &refused),
-            "{refused}"
-        );
+        assert!(!inert_stray_field("paging_mode", &refused), "{refused}");
     }
 }
