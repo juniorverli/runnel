@@ -474,6 +474,7 @@ pub(crate) fn component_fields(
             "allow_catalog_defined_cursor_field",
             "start_value",
             "start_value_option",
+            "start_offset",
         ]),
         Some("SyncTokenCursor") => Some(&[
             "token_path",

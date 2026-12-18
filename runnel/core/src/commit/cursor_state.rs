@@ -76,8 +76,10 @@ pub(super) fn validate_checkpoint(checkpoint: &CursorCheckpoint) -> Result<(), C
         return Err(CommitError::CursorIdentityMismatch);
     }
     if !checkpoint.boundary_records.is_empty()
-        && (checkpoint.kind != CursorStateKind::Datetime
-            || checkpoint.schema_version != CURSOR_STATE_SCHEMA_VERSION
+        && (!matches!(
+            checkpoint.kind,
+            CursorStateKind::Datetime | CursorStateKind::Incrementing
+        ) || checkpoint.schema_version != CURSOR_STATE_SCHEMA_VERSION
             || !(checkpoint.value.is_string() || checkpoint.value.is_number())
             || checkpoint.boundary_records.len() > MAX_BOUNDARY_RECORD_DIGESTS
             || checkpoint.boundary_records.iter().any(|(digest, count)| {

@@ -245,6 +245,9 @@ pub(super) struct Cursor {
     /// `global_substream_cursor`: one cursor value for every partition of a substream, read as the
     /// start of each and moved to the newest record of any.
     pub(super) global: bool,
+    /// `start_offset` of an incrementing cursor: what the committed value grows by before the
+    /// request sends it (1 for an API whose filter excludes the value sent).
+    pub(super) start_offset: i128,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CursorKind {
@@ -517,6 +520,7 @@ pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
         data_feed,
         compare_strictly: matches!(v.get("is_compare_strictly"), Some(Value::Bool(true))),
         global: matches!(v.get("global_substream_cursor"), Some(Value::Bool(true))),
+        start_offset: 0,
     })
 }
 
@@ -546,6 +550,13 @@ fn incrementing_cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
         Some(_) => return Err(ExecutionError::Configuration),
     };
     integer_cursor_value(&start_value)?;
+    let start_offset = match v.get("start_offset") {
+        None => 0,
+        Some(offset) => match offset.as_i64() {
+            Some(offset @ (0 | 1)) => i128::from(offset),
+            _ => return Err(ExecutionError::Configuration),
+        },
+    };
     Ok(Cursor {
         kind: CursorKind::Incrementing,
         sync_token: None,
@@ -566,6 +577,7 @@ fn incrementing_cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
         data_feed: false,
         compare_strictly: false,
         global: false,
+        start_offset,
     })
 }
 
@@ -592,6 +604,7 @@ pub(super) fn sync_token_cursor(token: super::sync_token::SyncTokenCursor) -> Re
         data_feed: false,
         compare_strictly: false,
         global: false,
+        start_offset: 0,
     })
 }
 
@@ -1086,3 +1099,7 @@ mod millisecond_format_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/execution/cursor/partition_state_bound_tests.rs"]
 mod partition_state_bound_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/execution/cursor/boundary_point_tests.rs"]
+mod boundary_point_tests;

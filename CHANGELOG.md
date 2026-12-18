@@ -9,6 +9,13 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ### Added
 
+- **`incremental.start_offset` for an `incrementing_count` cursor.** `0` (the default, as before) sends the committed value as `start_param`; `1` sends the value after it, for an API whose filter excludes the value sent. The configured `start` is sent as written. The key enters the definition of the cursor, so changing it needs a state reset (`RNL-STATE-IDENTITY-MISMATCH`); a manifest that spells `0` keeps the identity of one that does not.
+- **`partitions.resolve.scope: stream`** keeps one cursor value for all the partitions of a child stream (the engine's `global_substream_cursor`, until now not expressible in a manifest), so the state stays one value however many parent records there are. `partition` (the default) keeps one value for each partition, as before. It needs a datetime `incremental`, and it enters the definition of the cursor like `start_offset`.
+
+### Changed
+
+- **An incrementing cursor skips the rows it already published at the committed value.** An incremental `append` stream over an `incrementing_count` cursor asks again for the committed value (`id >= N`); the rows at that value that an earlier run published are now skipped by the digest of the record, as the rows of a datetime cursor already were, so a filter that includes the value sent no longer writes them again each run. The digests are stored with the cursor (`boundary_records`, now allowed for an incrementing cursor); a stream committed before has none, so its next run writes the rows at its cursor once more, as before. Written without a build or a test run.
+
 - **OAuth: the client can go by HTTP Basic, and the token request takes extra headers.** `oauth2_client_credentials`, `oauth2_refresh_token` and `oauth2_password` take `client_auth` (`body`, the default and the behaviour until now, or `basic`) and `token_headers` (non-secret headers of the token request). `client_auth: basic` sends the client ID and secret as an `Authorization: Basic` header and keeps them out of the form; the client ID may be a plain config value, the secret stays a secret reference. An `Authorization` entry in `token_headers` beside `client_auth: basic` is `RNL-AUTH-OPTION-COLLISION`; either key on another `auth.type` is refused. The engine's `Authorization` token header accepts the plain config value the client ID names beside secret reads, and still needs one secret. Schema, `runnel-manifest.md`, `native-manifest-coverage.md`, the schema-coverage cases, unit tests of the lowering and of the token request, and an end-to-end case against a Basic-only token endpoint are in step. Written without a build or a test run.
 
 ### Fixed

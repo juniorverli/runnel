@@ -6,6 +6,19 @@ use serde_json::{Value, json};
 use super::{copy_fields, invalid, request_option, require_fields};
 use crate::Diagnostic;
 
+/// Whether `partitions.resolve.scope` asks for one cursor value shared by every partition
+/// (`stream`) instead of one value for each (`partition`, the default).
+pub(super) fn shares_one_cursor(partitions: &Value, path: &str) -> Result<bool, Diagnostic> {
+    match partitions.pointer("/resolve/scope").map(Value::as_str) {
+        None | Some(Some("partition")) => Ok(false),
+        Some(Some("stream")) => Ok(true),
+        Some(_) => Err(invalid(
+            format!("{path}/resolve/scope"),
+            "scope is partition (one cursor for each partition) or stream (one cursor for all).",
+        )),
+    }
+}
+
 pub(super) fn lower_partitions(
     partitions: &Value,
     streams: &[Value],

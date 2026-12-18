@@ -111,17 +111,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             return;
         }
         let stream = plan.execution_stream(index, &self.cursor_states, self.now);
-        let Some(cursor) = stream
-            .cursor
-            .as_ref()
-            .filter(|cursor| cursor.kind == CursorKind::Datetime)
-        else {
+        let Some(cursor) = stream.cursor.as_ref().filter(|cursor| {
+            matches!(cursor.kind, CursorKind::Datetime | CursorKind::Incrementing)
+        }) else {
             return;
         };
         let committed = self
             .cursor_states
             .get(&index)
-            .and_then(|value| parse_cursor_datetime(cursor, value).ok());
+            .and_then(|value| execution::cursor_boundary::boundary_point(cursor, value));
         let boundary = match committed {
             Some(timestamp) => execution::cursor_boundary::CursorBoundary::restore(
                 timestamp,
@@ -149,7 +147,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .execution_stream(index, &self.cursor_states, self.now);
         candidate
             .zip(stream.cursor.as_ref())
-            .and_then(|(value, cursor)| parse_cursor_datetime(cursor, value).ok())
+            .and_then(|(value, cursor)| execution::cursor_boundary::boundary_point(cursor, value))
             .map_or_else(BTreeMap::new, |timestamp| boundary.records_at(timestamp))
     }
 
@@ -242,7 +240,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .plan
                 .execution_stream(index, &self.cursor_states, self.now)
                 .cursor
-            && let Ok(timestamp) = parse_cursor_datetime(cursor, &checkpoint.value)
+            && let Some(timestamp) =
+                execution::cursor_boundary::boundary_point(cursor, &checkpoint.value)
         {
             *boundary = execution::cursor_boundary::CursorBoundary::restore(
                 timestamp,
