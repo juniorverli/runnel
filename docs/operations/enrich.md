@@ -28,9 +28,9 @@ SIGINT or SIGTERM. The JSON result is the one of `runnel-transform run` with `pr
 
 ## Stages in the Pipeline
 
-A Pipeline that extracts may hold its Runnel Enrich work as named stages under `enrich`, a map from a stage id to a stage.
-A stage holds the keys of the block described below, with two differences: the stream it reads is `input:
-{stream: <name>}` in place of `stream`, and each output carries its table's JSON schema in `outputs.<table>.schema`.
+A Pipeline holds its Runnel Enrich work as named stages under `enrich`, a map from a stage id to a stage.
+A stage names the stream it reads in `input: {stream: <name>}`, holds the keys described below, and carries each
+output table's JSON schema in `outputs.<table>.schema`.
 
 ```yaml
 enrich:
@@ -140,13 +140,15 @@ latency differ.
 
 ```yaml
 enrich:
-  mode: batch
-  batch:
-    submit_interval_seconds: 300   # how often uncached calls are gathered and submitted (at least 60)
-    poll_interval_seconds: 60      # how often open jobs are asked for their state (at least 10)
-    min_items: 1                   # submit only when this many calls wait ...
-    max_wait_seconds: 3600         # ... or when the oldest has waited this long
-    max_open_jobs: 2               # the most jobs in flight
+  tickets-enrich:
+    # input, model and outputs as above
+    mode: batch
+    batch:
+      submit_interval_seconds: 300   # how often uncached calls are gathered and submitted (at least 60)
+      poll_interval_seconds: 60      # how often open jobs are asked for their state (at least 10)
+      min_items: 1                   # submit only when this many calls wait ...
+      max_wait_seconds: 3600         # ... or when the oldest has waited this long
+      max_open_jobs: 2               # the most jobs in flight
 ```
 
 A run does what is due, in this order:
@@ -615,10 +617,8 @@ it measures the input, reserves the call's worst case, and refuses the call with
 spend records, so the next run counts it. `runnel-enrich taxonomy drift` drafts the next version from the recorded run stats and
 calls no model, so it spends no tokens and no limit stops it.
 
-**Where the stage total moves with stages.** The `enrich` block is still one block. Its limit key and pointer come
-from one value, the pointer of the stage in the Pipeline document (`/enrich` today), and the spend records and ledger
-records are keyed by the Pipeline id; when the block moves under a stage id, the pointer becomes `/enrich/<stage>` and
-the key `enrich.<stage>.budget.max_tokens`, and nothing else in the limits changes.
+**The stage total.** A stage's total has one limit key, `enrich.budget.max_tokens`, shown at the pointer
+`/enrich/<stage>/budget/max_tokens` in a refusal. The spend records and the ledger records are keyed by the stage id.
 
 ## Run stats, the spend records and the drift check
 
@@ -681,15 +681,15 @@ reading the store, `3` the store failed or the event could not be sent. The JSON
 `failed`), `version`, `next_version`, `window`, `threshold`, `min_items`, `runs`, `classified`, `other`, `other_rate`
 and `store_object`.
 
-## Legacy skip list
+## Skip list
 
-To avoid reprocessing transcripts already analyzed by the legacy `enrich` service, configure `enrich.skip`:
+To avoid reprocessing transcripts already analyzed by an earlier enrichment run, configure `skip` in the stage:
 
-- **Exact key to use:** the recording column of the input stream, `input_key: id` for the raw survey_memos stream (`raw/herbarium/survey_memos/`, columns `id` and `surveyId`), matched against the list's `list_key: memo_id`. Never the survey column: `surveyId` is not the recording. For the legacy Herbarium pipelines (`herbarium_growth_cause`, `herbarium_pollination_check`), `enrich.analyses.unit_id` is the Herbarium `memo_uid`, and a single survey can have multiple survey_memos.
-- **List schema:** the exported legacy Parquet file (`legacy_herbarium_analyses.parquet`) has columns `pipeline` (string), `unit_id` (string), `survey_date` (date), `survey_id` (string), and `memo_id` (string).
+- **Exact key to use:** the recording column of the input stream, `input_key: id` for the raw survey_memos stream (`raw/herbarium/survey_memos/`, columns `id` and `surveyId`), matched against the list's `list_key: memo_id`. Never the survey column: `surveyId` is not the recording. For the Herbarium pipelines `herbarium_growth_cause` and `herbarium_pollination_check`, the `unit_id` of an exported analysis is the Herbarium `memo_uid`, and a single survey can have multiple survey_memos.
+- **List schema:** the exported Parquet file (`analyzed_memos.parquet`) has columns `pipeline` (string), `unit_id` (string), `survey_date` (date), `survey_id` (string), and `memo_id` (string).
 - **Source type that reads the list file:**
-  - **GCS Parquet prefix (`files` source):** declare the skip list as a stream in a [`files`](../reference/sources/files.md) source (`kind: files`, `format: parquet`, `path: gs://<bucket>/<prefix>/`), select that stream with `sync_mode: full_refresh` in the pipeline's `streams:` list, and reference it with `enrich.skip.stream`. (A `view` source also works if another Runnel pipeline already committed the list.) In the production layout (one bucket, empty prefix) the list sits under `raw/legacy/analyzed_survey_memos/`, for example `gs://<bucket>/raw/legacy/analyzed_survey_memos/part-00000000.parquet`, and the `files` source reads the plain Parquet object: upload the file only, with no Runnel commit and no `_runnel/` record. See `enrich/examples/herbarium-memos/manifests/survey-memos-files/manifest.yaml` and `enrich/examples/herbarium-memos/pipelines/herbarium-memos-memo-skip.yaml`.
-  - **Local CSV or Parquet file:** set `enrich.skip.path` relative to the pipeline document (no separate source stream required).
+  - **GCS Parquet prefix (`files` source):** declare the skip list as a stream in a [`files`](../reference/sources/files.md) source (`kind: files`, `format: parquet`, `path: gs://<bucket>/<prefix>/`), select that stream with `sync_mode: full_refresh` in the pipeline's `streams:` list, and reference it with `skip.stream`. (A `view` source also works if another Runnel pipeline already committed the list.) In the production layout (one bucket, empty prefix) the list sits under `raw/skip_lists/analyzed_survey_memos/`, for example `gs://<bucket>/raw/skip_lists/analyzed_survey_memos/part-00000000.parquet`, and the `files` source reads the plain Parquet object: upload the file only, with no Runnel commit and no `_runnel/` record. See `enrich/examples/herbarium-memos/manifests/survey-memos-files/manifest.yaml` and `enrich/examples/herbarium-memos/pipelines/herbarium-memos-memo-skip.yaml`.
+  - **Local CSV or Parquet file:** set `skip.path` relative to the pipeline document (no separate source stream required).
 
 ```yaml
 # With a `files` source (GCS Parquet prefix):
@@ -699,19 +699,23 @@ streams:
   - name: memo_skip
     sync_mode: full_refresh
 enrich:
-  stream: survey_memos
-  skip:
-    stream: memo_skip
-    input_key: id
-    list_key: memo_id
+  survey-memos-enrich:
+    input: {stream: survey_memos}
+    skip:
+      stream: memo_skip
+      input_key: id
+      list_key: memo_id
+    # model and outputs as above
 
 # Or with a local file beside the pipeline document (input rows from a stream with raw names):
 enrich:
-  stream: survey_memos
-  skip:
-    path: legacy_herbarium_analyses.parquet
-    input_key: id
-    list_key: memo_id
+  survey-memos-enrich:
+    input: {stream: survey_memos}
+    skip:
+      path: analyzed_memos.parquet
+      input_key: id
+      list_key: memo_id
+    # model and outputs as above
 ```
 
 The list must contain valid, nonempty keys; invalid or missing lists stop the run with `RNL-ENRICH-SKIP-INVALID`. Runnel Enrich reloads the list on every run and plan, removes matching input rows before online or batch calls, and reports them under `skipped_reasons.skip_list`. Plan uses local estimates and never calls the model.
