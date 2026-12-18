@@ -15,9 +15,12 @@ node_modules
 # (runnel/cli/tests/release_workflow.rs) rejects an exception whose parent directory is excluded.
 sources/*
 !sources/image-manifest-allowlist.sha256
+!sources/index.json
 !sources/pokeapi/
 sources/pokeapi/*
-!sources/pokeapi/manifest.yaml
+!sources/pokeapi/0.1.0/
+sources/pokeapi/0.1.0/*
+!sources/pokeapi/0.1.0/manifest.yaml
 .github/
 docs/*
 !docs/compatibility/

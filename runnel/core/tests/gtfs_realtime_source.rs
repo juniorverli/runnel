@@ -3,7 +3,7 @@
 //! nothing. The bodies are synthetic: they are written as JSON here and encoded through the
 //! shipped descriptor, so no recording of a publisher's feed is kept.
 //!
-//! The descriptor `sources/gtfs-realtime/gtfs-realtime.pb` is built by
+//! The descriptor `sources/gtfs-realtime/<version>/gtfs-realtime.pb` is built by
 //! `sources/gtfs-realtime/build-descriptor.sh`; this test needs it.
 mod common;
 
@@ -79,7 +79,7 @@ impl RecordSink for Records {
 }
 
 fn shipped() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/gtfs-realtime")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/gtfs-realtime/0.1.0")
 }
 
 fn descriptor() -> Vec<u8> {

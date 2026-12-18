@@ -10,7 +10,7 @@ RUN sha256sum --check sources/image-manifest-allowlist.sha256 \
     && mkdir -p /out/manifests \
     && while read -r digest path; do \
         case "$digest" in ''|'#'*) continue ;; esac; \
-        name="$(basename "$(dirname "$path")")"; \
+        name="$(basename "$(dirname "$(dirname "$path")")")"; \
         cp "$path" "/out/manifests/$name.yaml" || exit 1; \
     done < sources/image-manifest-allowlist.sha256
 

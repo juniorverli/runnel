@@ -102,7 +102,7 @@ fn history_audit_database_refusal_matches_the_runnel_matrix_row() {
     std::fs::create_dir(dir.join("pipelines")).unwrap();
     std::fs::write(
         dir.join("manifests/pokeapi/manifest.yaml"),
-        include_str!("../../../sources/pokeapi/manifest.yaml"),
+        include_str!("../../../sources/pokeapi/0.1.0/manifest.yaml"),
     )
     .unwrap();
     let pipeline = dir.join("pipelines/pipeline.yaml");

@@ -28,8 +28,9 @@ path. Every command below takes the global `--json`.
 
 | Command | What it does | Writes |
 |---|---|---|
-| `runnel source list [--dir DIR]` | Every source manifest: the ones this binary ships and the ones under `manifests/` of the bundle. Columns `id`, `version`, `kind`, `origin` (`shipped` or `local`) and `path` for a local one. A local manifest under a shipped id with other bytes is marked as shadowing the shipped one. | nothing |
+| `runnel source list [--dir DIR]` | Every source manifest: the ones this binary ships and the ones under `manifests/` of the bundle. Columns `id`, `version`, `kind`, `origin` (`shipped` or `local`), `path` for a local one and `available`, the published versions of the id that `source pull` can download (`-` for a manifest the index does not list). With `--json` each source has `versions`: a list of `version`, `min_runnel`, `date` and `supported` (whether this binary meets `min_runnel`). The versions come from the index this binary embeds; the command sends no request. A local manifest under a shipped id with other bytes is marked as shadowing the shipped one. | nothing |
 | `runnel source describe <id> [--dir DIR]` | The manifest's streams (name, namespace, sync modes, primary key, cursor field, whether it declares a schema) and every value its `config_schema` asks for, each with the `pipeline create` flag that gives it. Offline. | nothing |
+| `runnel source pull <id>[@<version>] [--dir DIR] [--replace]` | Download one published version of an official manifest into `manifests/<id>/manifest.yaml` of the bundle. See [`runnel source pull`](#runnel-source-pull). | `manifests/<id>/manifest.yaml` |
 | `runnel destination list` | Every destination of the compiled catalog: `id`, `destination_type`, `available`, `stability` (`stable` or `experimental`), and the Cargo feature that provides one this build leaves out. | nothing |
 | `runnel destination describe <id>` | The destination's write modes, formats, `dual_source`, `cdc_supported`, the `schema_drift` support (with `--json`), whether it is available, and every value its `config_schema` asks for. | nothing |
 | `runnel destination check --pipeline <file> [--timeout-seconds N]` | Loads the Pipeline as `validate` does, then checks access to the destination it names without publishing records. | nothing |
@@ -142,6 +143,56 @@ Validate the result and commit the generated files:
 ```sh
 runnel validate --pipeline ./pipelines-repo/pipelines/pokemon/pipeline.yaml
 ```
+
+## runnel source pull
+
+Every official source manifest is published in versions that never change, and the version of a manifest
+moves independently of the version of Runnel. `source pull` downloads one of them into the bundle:
+
+```sh
+runnel source pull pokeapi                 # the newest version this binary supports
+runnel source pull pokeapi@0.1.0 --dir .   # one version
+runnel source pull pokeapi --replace       # replace the manifest the bundle already has
+```
+
+- **Where it reads.** The index `sources/index.json` and the files come from the `main` branch of the public
+  repository over HTTPS (`raw.githubusercontent.com/juniorverli/runnel/main/sources`), not from the tag of the
+  running binary: a manifest version is published on its own, with no Runnel release. That is safe because an
+  entry of the index never changes once published and every file is checked against its SHA-256.
+  `RUNNEL_SOURCES_URL` points the command at a mirror of the `sources` folder instead: a base URL under
+  which `index.json` and `<id>/<version>/<file>` are served. Plain `http://` is accepted only for
+  a mirror on this machine (`localhost`, `127.0.0.1`, `[::1]`), for tests. Redirects and proxies are never
+  followed, and an answer is read up to 1 MiB (the index) or 4 MiB (a file).
+- **What it checks.** For each version the index lists `version`, `min_runnel` (the oldest Runnel that
+  supports it), `date` and `files`: every file of the version as `path` and its own `sha256`
+  (`manifest.yaml`, and for `gtfs-realtime` its `gtfs-realtime.pb` descriptor). The SHA-256 of each
+  downloaded file must equal the index's. All files are downloaded and verified before any is written, so
+  one that does not verify writes none. The files are written to temporary names and renamed at the end,
+  the manifest last, so an interrupted pull leaves no truncated file and a complete manifest means a
+  complete pull.
+- **Which version.** `<id>` alone takes the newest version whose `min_runnel` this binary meets.
+  `<id>@<version>` takes that version, and refuses one this binary does not support
+  (`RNL-SOURCE-PULL-VERSION-UNSUPPORTED`, which names the Runnel it needs).
+- **A manifest already there.** The command writes over the files of `manifests/<id>/` only with
+  `--replace`; without it, it exits 2 with `RNL-SOURCE-PULL-REPLACE-REQUIRED` and names the version
+  of the manifest in the bundle and the one it would write. A file the version adds is written without it;
+  when every file has the same bytes, nothing is written and it is not an error. Replacing a manifest keeps the stored cursors: they are part of the Pipeline's state,
+  and a manifest edit continues from them (only a change of `source_identity` is refused).
+- **Output.** `pulled <id> <version> into <path>` or `replaced <id> <old> with <new> in <path>`, followed by
+  ` with <name>, ...` when the version has more files than the manifest. With `--json`: `schema_version`,
+  `id`, `version`, `files` (`path` and `sha256` of each, the manifest first), `replaced`,
+  `previous_version` and `unchanged`.
+- **Telemetry.** The command starts the OpenTelemetry providers like `run`, `check`, `read` and `serve`: one
+  span `runnel.source.pull` per call, one `runnel.commands` count with the outcome, and on a failure
+  `runnel.start_failures` with the class of the refusal (see
+  [observability](../operations/observability.md#source-pull-events)).
+- **Failures** exit 2 with one diagnostic line and its hint, and write nothing:
+  `RNL-SOURCE-PULL-ARGUMENT-INVALID`, `-OFFLINE`, `-HTTP-STATUS`, `-RESPONSE-TOO-LARGE`, `-INDEX-INVALID`,
+  `-ID-UNKNOWN`, `-VERSION-UNKNOWN`, `-VERSION-UNSUPPORTED`, `-HASH-MISMATCH`, `-REPLACE-REQUIRED` and
+  `-WRITE-FAILED` (see [diagnostics](diagnostics.md#source)). Each also writes one `runnel_source_pull_failed`
+  event to the log, with the code, the id and the version asked for, and no address.
+- **Build.** The command is part of the `http` feature. A build without it refuses with
+  `RNL-COMMAND-NOT-COMPILED`.
 
 ## Manifest helpers
 

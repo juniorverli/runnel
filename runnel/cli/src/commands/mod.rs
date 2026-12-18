@@ -34,6 +34,9 @@ pub(crate) mod serve;
 pub(crate) mod serve_token_digest;
 pub(crate) mod source;
 mod source_failure;
+pub(crate) mod source_index;
+#[cfg(feature = "http")]
+mod source_pull;
 pub(crate) mod state;
 pub(crate) mod state_show;
 pub(crate) mod status;

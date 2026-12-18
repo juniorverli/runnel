@@ -9,9 +9,12 @@ type name, json name, default value, options), enum values and extension ranges.
 
 It needs python3 with the `protobuf` package (google.protobuf) and nothing else. Run it as
 
-    python3 -I sources/gtfs-realtime/build-descriptor.py
+    python3 -I sources/gtfs-realtime/build-descriptor.py sources/gtfs-realtime/0.1.0
 
-It writes only gtfs-realtime.pb, then checks the result before it exits 0:
+with the version folder to write into. A published version never changes: when the .proto changes,
+build into the folder of a new version.
+
+It writes only gtfs-realtime.pb there, then checks the result before it exits 0:
 
   1. the set loads into a descriptor pool and the FeedMessage class can be built from it;
   2. a small FeedMessage (a header with version and timestamp, one entity with a vehicle
@@ -35,7 +38,7 @@ from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
 HERE = Path(__file__).resolve().parent
 PROTO = HERE / "gtfs-realtime.proto"
-OUT = HERE / "gtfs-realtime.pb"
+OUT = None  # set by main() from the version folder given on the command line
 
 F = descriptor_pb2.FieldDescriptorProto
 
@@ -582,6 +585,11 @@ def check(blob, proto_text):
 
 
 def main():
+    global OUT
+    if len(sys.argv) != 2 or not Path(sys.argv[1]).is_dir():
+        print("usage: build-descriptor.py <version folder, e.g. sources/gtfs-realtime/0.1.0>", file=sys.stderr)
+        sys.exit(64)
+    OUT = Path(sys.argv[1]).resolve() / "gtfs-realtime.pb"
     text = PROTO.read_text(encoding="utf-8")
     fd = Parser(tokenize(text)).file()
     fds = build_set(fd, PROTO.name)

@@ -83,7 +83,7 @@ For [Bulbasaur](https://pokeapi.co/api/v2/pokemon?limit=1), look for this record
 
 ## How it works
 
-The [PokeAPI manifest](sources/pokeapi/manifest.yaml) tells Runnel to take rows from `results` and advance the offset on each page. Here’s the relevant part of the `pokemon` stream.
+The [PokeAPI manifest](sources/pokeapi/0.1.0/manifest.yaml) tells Runnel to take rows from `results` and advance the offset on each page. Here’s the relevant part of the `pokemon` stream.
 
 ```yaml
 records_path: [results]

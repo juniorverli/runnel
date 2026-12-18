@@ -54,7 +54,7 @@ cargo build --release --locked -p runnel --no-default-features --features local
 
 # 2. Copy the PokeAPI manifest into a bundle and write the Pipeline document.
 mkdir -p target/quickstart/manifests/pokeapi target/quickstart/pipelines/pokeapi-duckdb
-cp sources/pokeapi/manifest.yaml target/quickstart/manifests/pokeapi/manifest.yaml
+cp sources/pokeapi/0.1.0/manifest.yaml target/quickstart/manifests/pokeapi/manifest.yaml
 
 cat > target/quickstart/pipelines/pokeapi-duckdb/pipeline.yaml <<'EOF'
 api_version: runnel/v1

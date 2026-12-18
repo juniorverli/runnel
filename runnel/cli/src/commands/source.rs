@@ -1,5 +1,9 @@
-//! `runnel source list` and `runnel source describe`: read the source manifests of a bundle and the
-//! ones this binary ships. Both read files only and write nothing.
+//! `runnel source list`, `runnel source describe` and `runnel source pull`: read the source manifests
+//! of a bundle and the ones this binary ships, and download a published version of an official one.
+//! `list` and `describe` read files only and write nothing; `pull` writes one manifest.
+use super::source_index::Index;
+#[cfg(feature = "http")]
+use super::source_pull;
 use super::values::{Role, text_of, values_of};
 use clap::Subcommand;
 use runnel_core::digest::sha256_hex;
@@ -15,6 +19,14 @@ use std::{
 pub(crate) struct SourceArgs {
     #[command(subcommand)]
     command: SourceCommand,
+}
+
+impl SourceArgs {
+    /// Whether the command starts its own telemetry (`source pull`), so the process must not
+    /// start the log export a second time.
+    pub(crate) fn starts_telemetry(&self) -> bool {
+        cfg!(feature = "http") && matches!(self.command, SourceCommand::Pull { .. })
+    }
 }
 
 #[derive(Subcommand)]
@@ -33,6 +45,23 @@ enum SourceCommand {
         /// The bundle: the directory that holds `manifests/` and `pipelines/`.
         #[arg(long, default_value = ".")]
         dir: PathBuf,
+    },
+    /// Download one published version of an official manifest into the bundle's manifests folder.
+    ///
+    /// `ID` alone takes the newest version this binary supports; `ID@VERSION` takes that version.
+    /// The file is checked against the SHA-256 of the index before it is written, and a manifest
+    /// that is already there is replaced only with `--replace`. Stored cursors are kept.
+    /// `RUNNEL_SOURCES_URL` points the command at a mirror of the `sources` folder.
+    Pull {
+        /// A manifest id `source list` shows, optionally followed by `@` and a version: `pokeapi@0.1.0`.
+        #[arg(value_name = "ID[@VERSION]")]
+        id: String,
+        /// The bundle: the directory that holds `manifests/` and `pipelines/`.
+        #[arg(long, default_value = ".")]
+        dir: PathBuf,
+        /// Replace the manifest of the bundle when it differs from the one pulled.
+        #[arg(long)]
+        replace: bool,
     },
 }
 
@@ -137,6 +166,17 @@ pub(crate) fn run(args: SourceArgs, json: bool) -> ExitCode {
     let result = match args.command {
         SourceCommand::List { dir } => list(&dir, json),
         SourceCommand::Describe { id, dir } => describe(&id, &dir, json),
+        #[cfg(feature = "http")]
+        SourceCommand::Pull { id, dir, replace } => pull_traced(&id, &dir, replace, json),
+        #[cfg(not(feature = "http"))]
+        SourceCommand::Pull { .. } => {
+            return runnel_runtime::exit::command_not_compiled(
+                "runnel",
+                "source pull",
+                "http",
+                json,
+            );
+        }
     };
     match result {
         Ok(()) => ExitCode::from(EXIT_SUCCESS),
@@ -149,10 +189,24 @@ pub(crate) fn run(args: SourceArgs, json: bool) -> ExitCode {
 
 fn list(dir: &Path, json: bool) -> Result<(), String> {
     let sources = collect(dir)?;
+    let index = Index::embedded();
+    let running = super::source_index::Version::running();
     if json {
         let sources: Vec<Value> = sources
             .iter()
             .map(|source| {
+                let versions: Vec<Value> = index
+                    .versions(&source.id)
+                    .iter()
+                    .map(|entry| {
+                        json!({
+                            "version": entry.version,
+                            "min_runnel": entry.min_runnel,
+                            "date": entry.date,
+                            "supported": entry.supported_by(running),
+                        })
+                    })
+                    .collect();
                 json!({
                     "id": source.id,
                     "version": source.version(),
@@ -160,6 +214,7 @@ fn list(dir: &Path, json: bool) -> Result<(), String> {
                     "origin": source.origin(),
                     "path": source.path,
                     "shadows_shipped": source.shadows_shipped,
+                    "versions": versions,
                 })
             })
             .collect();
@@ -170,19 +225,29 @@ fn list(dir: &Path, json: bool) -> Result<(), String> {
         );
         return Ok(());
     }
-    println!("ID\tVERSION\tKIND\tORIGIN\tPATH");
+    println!("ID\tVERSION\tKIND\tORIGIN\tPATH\tAVAILABLE");
     for source in &sources {
         let origin = if source.shadows_shipped {
             "local (shadows shipped)"
         } else {
             source.origin()
         };
+        let available: Vec<&str> = index
+            .versions(&source.id)
+            .iter()
+            .map(|entry| entry.version.as_str())
+            .collect();
         println!(
-            "{}\t{}\t{}\t{origin}\t{}",
+            "{}\t{}\t{}\t{origin}\t{}\t{}",
             source.id,
             source.version().unwrap_or_else(|| "-".to_owned()),
             source.kind(),
-            source.path.as_deref().unwrap_or("-")
+            source.path.as_deref().unwrap_or("-"),
+            if available.is_empty() {
+                "-".to_owned()
+            } else {
+                available.join(",")
+            }
         );
     }
     Ok(())
@@ -263,6 +328,65 @@ pub(crate) fn streams_of(document: &Value) -> Vec<Value> {
             }))
         })
         .collect()
+}
+
+/// `runnel source pull` under the span `runnel.source.pull`, with the process telemetry the other
+/// one-shot commands use (`runnel repair`): the exporters start only when an endpoint is set. A
+/// pull that fails ends the span as failed with the diagnostic code, counts one start failure of
+/// its closed class, and writes the `runnel_source_pull_failed` event inside the span.
+#[cfg(feature = "http")]
+fn pull_traced(argument: &str, dir: &Path, replace: bool, json: bool) -> Result<(), String> {
+    use runnel_runtime::telemetry::{Operation, ProcessTelemetry, record_start_failure};
+    let _telemetry = ProcessTelemetry::from_environment("runnel", env!("CARGO_PKG_VERSION"));
+    let operation = Operation::start("runnel.source.pull", &[]);
+    match pull(argument, dir, replace, json) {
+        Ok(()) => {
+            operation.finish("succeeded");
+            Ok(())
+        }
+        Err(refusal) => {
+            operation.finish_with("failed", &[("code", refusal.code)]);
+            record_start_failure(refusal.class());
+            Err(refusal.line())
+        }
+    }
+}
+
+/// `runnel source pull`: see [`source_pull`]. A failure is a [`source_pull::Refusal`], which the
+/// caller prints as one diagnostic line on standard error with exit code 2.
+#[cfg(feature = "http")]
+fn pull(argument: &str, dir: &Path, replace: bool, json: bool) -> Result<(), source_pull::Refusal> {
+    let fail = |request: Option<&source_pull::Request>, refusal: source_pull::Refusal| {
+        runnel_runtime::log::emit(&source_pull::failure_event(request, &refusal));
+        refusal
+    };
+    let request = source_pull::Request::parse(argument).map_err(|refusal| fail(None, refusal))?;
+    let environment = std::env::var(source_pull::SOURCES_URL).ok();
+    let base = source_pull::base_url(environment.as_deref());
+    let fetch = |url: &str, limit: usize| {
+        let custom = environment
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty());
+        source_pull::download(url, limit, custom)
+    };
+    let pulled = source_pull::pull(
+        &request,
+        dir,
+        replace,
+        &base,
+        super::source_index::Version::running(),
+        &fetch,
+    )
+    .map_err(|refusal| fail(Some(&request), refusal))?;
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&pulled.to_json()).expect("a pull report serializes")
+        );
+    } else {
+        println!("{}", pulled.text());
+    }
+    Ok(())
 }
 
 fn describe(id: &str, dir: &Path, json: bool) -> Result<(), String> {

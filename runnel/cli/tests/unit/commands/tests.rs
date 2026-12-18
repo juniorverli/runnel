@@ -12,7 +12,7 @@ fn destination_failures(destination: &str, output: &str) -> Vec<runnel_core::Dia
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     fixture.write(
         "manifests/pokeapi/manifest.yaml",
-        &std::fs::read_to_string(repo.join("sources/pokeapi/manifest.yaml")).unwrap(),
+        &std::fs::read_to_string(repo.join("sources/pokeapi/0.1.0/manifest.yaml")).unwrap(),
     );
     let pipeline = fixture.write(
         "pipelines/pipeline.yaml",

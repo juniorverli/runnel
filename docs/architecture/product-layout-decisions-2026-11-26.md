@@ -12,7 +12,7 @@ Cross-product crates live under `common/`: `common/http` (`runnel-http`), `commo
 
 ## D3. Adapters and YAML references are separated
 
-Source families and destination runtimes live as Rust crates under `adapters/` (with cloud-coupled writers still under `providers/` pending relocation; see [Repository layout](repository-layout.md#adapters-providers-and-references)). Each source and destination type has one YAML reference under `sources/<type>/manifest.yaml` or `destinations/<type>/manifest.yaml`, alongside reusable API manifests such as `sources/pokeapi/manifest.yaml`.
+Source families and destination runtimes live as Rust crates under `adapters/` (with cloud-coupled writers still under `providers/` pending relocation; see [Repository layout](repository-layout.md#adapters-providers-and-references)). Each source and destination type has one YAML reference under `sources/<type>/manifest.yaml` or `destinations/<type>/manifest.yaml`, alongside reusable API manifests such as `sources/pokeapi/0.1.0/manifest.yaml`.
 
 ## D4. The destination hidden area has three roots: `staging/`, `control/`, and `config/`
 

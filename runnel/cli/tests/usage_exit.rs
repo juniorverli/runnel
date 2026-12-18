@@ -44,7 +44,7 @@ streams:
         );
         repository.write(
             MANIFEST_PATH,
-            include_str!("../../../sources/pokeapi/manifest.yaml"),
+            include_str!("../../../sources/pokeapi/0.1.0/manifest.yaml"),
         );
         repository
     }
