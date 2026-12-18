@@ -206,7 +206,7 @@ pub(crate) fn resolve_concurrency_level(
         || object.keys().any(|key| {
             !matches!(
                 key.as_str(),
-                "type" | "default_concurrency" | "max_concurrency" | "$parameters"
+                "type" | "default_concurrency" | "max_concurrency" | "$params"
             )
         })
     {

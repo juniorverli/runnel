@@ -1,4 +1,4 @@
-//! A parent stream written inline in a `SubstreamPartitionRouter` that no entry of `streams`
+//! A parent stream written inline in a `ParentPartitions` that no entry of `streams`
 //! declares (or declares differently): it is built from the inline definition and never
 //! lists it. Compilation reads parents by stream index, so each such parent becomes one more
 //! entry of the compiled list, reachable only from the router that names it. The catalog,
@@ -42,7 +42,7 @@ fn uses_incremental_dependency(value: &Value) -> bool {
             .is_some_and(router_uses_dependency)
     }
     value
-        .get("retriever")
+        .get("reader")
         .and_then(|retriever| retriever.get("partition_router"))
         .is_some_and(router_uses_dependency)
         || ["full_refresh_stream", "incremental_stream"]
@@ -166,7 +166,7 @@ fn for_each_parent(
     visit: &mut dyn FnMut(&mut Value) -> Result<()>,
 ) -> Result<()> {
     let Some(router) = stream
-        .get_mut("retriever")
+        .get_mut("reader")
         .and_then(|retriever| retriever.get_mut("partition_router"))
     else {
         return Ok(());

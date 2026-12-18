@@ -158,7 +158,7 @@ pub(super) fn required_streams(
 }
 
 fn visit_stream_parents(stream: &Value, visit: &mut impl FnMut(&Value)) {
-    if let Some(router) = stream.pointer("/retriever/partition_router") {
+    if let Some(router) = stream.pointer("/reader/partition_router") {
         visit_router_parents(router, visit);
     }
     for branch in ["full_refresh_stream", "incremental_stream"] {

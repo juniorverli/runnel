@@ -109,10 +109,10 @@ pub(super) enum RecordTransform {
         old: String,
         new: String,
     },
-    RemoveFields {
+    FieldRemove {
         paths: Vec<Vec<String>>,
     },
-    AddFields {
+    FieldAdd {
         fields: Vec<AddedField>,
         condition: Option<Template>,
     },
@@ -153,8 +153,8 @@ impl RecordTransform {
     /// eligible for the initial partition-composition identity contract.
     pub(super) fn partition_composition_safe(&self) -> bool {
         match self {
-            Self::RemoveFields { .. } => true,
-            Self::AddFields { fields, condition } => {
+            Self::FieldRemove { .. } => true,
+            Self::FieldAdd { fields, condition } => {
                 condition
                     .as_ref()
                     .is_none_or(Template::partition_record_only)
@@ -177,8 +177,8 @@ impl RecordTransform {
 
     fn partition_composition_safe_with(&self, allowed: fn(&Template) -> bool) -> bool {
         match self {
-            Self::RemoveFields { .. } => true,
-            Self::AddFields { fields, condition } => {
+            Self::FieldRemove { .. } => true,
+            Self::FieldAdd { fields, condition } => {
                 condition
                     .as_ref()
                     .is_none_or(Template::partition_record_only)
@@ -194,7 +194,7 @@ impl RecordTransform {
     /// [`Template::may_read_whole_page`]).
     pub(super) fn reads_whole_page(&self) -> bool {
         match self {
-            Self::AddFields { fields, condition } => {
+            Self::FieldAdd { fields, condition } => {
                 condition
                     .as_ref()
                     .is_some_and(Template::may_read_whole_page)
@@ -206,13 +206,13 @@ impl RecordTransform {
 
     pub(super) fn compile(value: &Value) -> Result<Self> {
         let object = value.as_object().ok_or(ExecutionError::Configuration)?;
-        // A stream's `$parameters` (`name`, `primary_key`, `path`) copied onto the transformation
+        // A stream's `$params` (`name`, `primary_key`, `path`) copied onto the transformation
         // are inert: none of them is read there.
         let cleaned: Map<String, Value> = object
             .iter()
             .filter(|(key, value)| {
                 // `field_path` is DpathFlattenFields' own field; only a key no transformation
-                // declares and a stream's `$parameters` could have put there is dropped.
+                // declares and a stream's `$params` could have put there is dropped.
                 [
                     "type",
                     "old",
@@ -225,7 +225,7 @@ impl RecordTransform {
                     "delete_origin_value",
                     "replace_record",
                     "key_transformation",
-                    "$parameters",
+                    "$params",
                 ]
                 .contains(&key.as_str())
                     || !crate::manifest::inert_stray_field(key, value)
@@ -246,13 +246,13 @@ impl RecordTransform {
                 "delete_origin_value",
                 "replace_record",
                 "key_transformation",
-                "$parameters",
+                "$params",
             ]
             .contains(&key.as_str())
         }) {
             return Err(ExecutionError::Unsupported);
         }
-        if object.contains_key("$parameters") {
+        if object.contains_key("$params") {
             return Err(ExecutionError::Unsupported);
         }
         match object.get("type").and_then(Value::as_str) {
@@ -281,7 +281,7 @@ impl RecordTransform {
                     new: new.to_owned(),
                 })
             }
-            Some("RemoveFields") if object.len() == 2 => {
+            Some("FieldRemove") if object.len() == 2 => {
                 let paths = object
                     .get("field_pointers")
                     .and_then(Value::as_array)
@@ -303,9 +303,9 @@ impl RecordTransform {
                             .collect()
                     })
                     .collect::<Result<Vec<Vec<String>>>>()?;
-                Ok(Self::RemoveFields { paths })
+                Ok(Self::FieldRemove { paths })
             }
-            Some("AddFields")
+            Some("FieldAdd")
                 if (2..=3).contains(&object.len())
                     && object
                         .keys()
@@ -324,10 +324,10 @@ impl RecordTransform {
                             return Err(ExecutionError::Configuration);
                         }
                         if field.iter().any(|(key, value)| {
-                            !["type", "path", "value", "value_type", "$parameters"]
+                            !["type", "path", "value", "value_type", "$params"]
                                 .contains(&key.as_str())
                                 && !crate::manifest::inert_stray_field(key, value)
-                        }) || field.contains_key("$parameters")
+                        }) || field.contains_key("$params")
                         {
                             return Err(ExecutionError::Unsupported);
                         }
@@ -379,7 +379,7 @@ impl RecordTransform {
                 {
                     return Err(ExecutionError::Unsupported);
                 }
-                Ok(Self::AddFields { fields, condition })
+                Ok(Self::FieldAdd { fields, condition })
             }
             Some("FlattenFields")
                 if object
@@ -413,7 +413,7 @@ impl RecordTransform {
         last_record: &Value,
         page_record_count: usize,
     ) -> Result<()> {
-        if let Self::AddFields { fields, condition } = self {
+        if let Self::FieldAdd { fields, condition } = self {
             if let Some(condition) = condition {
                 let page = record_page(record, response, headers, last_record, page_record_count);
                 match condition.page_value(context, &page)? {
@@ -456,7 +456,7 @@ impl RecordTransform {
             )?;
             return Ok(());
         }
-        if let Self::RemoveFields { paths } = self {
+        if let Self::FieldRemove { paths } = self {
             if !record.is_object() {
                 return Err(ExecutionError::Response);
             }
@@ -485,8 +485,8 @@ impl RecordTransform {
                 Self::KeysToLower => key.to_lowercase(),
                 Self::KeysToSnakeCase => snake_case(&key),
                 Self::KeysReplace { old, new } => key.replace(old, new),
-                Self::RemoveFields { .. } => unreachable!("handled before key transformation"),
-                Self::AddFields { .. } => unreachable!("handled before key transformation"),
+                Self::FieldRemove { .. } => unreachable!("handled before key transformation"),
+                Self::FieldAdd { .. } => unreachable!("handled before key transformation"),
                 Self::FlattenFields { .. } | Self::DpathFlattenFields { .. } => {
                     unreachable!("handled before key transformation")
                 }

@@ -1,6 +1,6 @@
 //! Requester building blocks: request options, templated request bodies,
 //! URL safety, option-collision checks, and building one HTTP request.
-use super::auth::{Authenticator, BasicPassword, BasicUser};
+use super::auth::{BasicPassword, BasicUser, RequestAuth};
 use super::cursor::Partition;
 use super::pagination::{PageState, next_page_url};
 use super::{ExecutionError, HttpRequest, Result, Stream};
@@ -372,7 +372,7 @@ impl Stream {
                 ..Default::default()
             })?;
         }
-        if let Some(o) = self.auth.as_ref().and_then(Authenticator::option) {
+        if let Some(o) = self.auth.as_ref().and_then(RequestAuth::option) {
             insert(o)?;
         }
         if let Some(p) = &self.pagination {
@@ -386,7 +386,7 @@ impl Stream {
                 })?;
             }
         }
-        if let Some(Authenticator::ApiKeyBody { field, .. }) = &self.auth {
+        if let Some(RequestAuth::ApiKeyBody { field, .. }) = &self.auth {
             insert(OptionField {
                 body: vec![field.clone()],
                 ..Default::default()
@@ -457,7 +457,7 @@ impl Stream {
         }
         // An API key in the body needs an object body without that field,
         // and a cursor token in another field.
-        if let Some(Authenticator::ApiKeyBody { field, .. }) = &self.auth {
+        if let Some(RequestAuth::ApiKeyBody { field, .. }) = &self.auth {
             match &self.body {
                 None => {}
                 Some(BodyValue::Object(body)) if !body.contains_key(field) => {}
@@ -588,7 +588,7 @@ impl Stream {
             let mut url = next_page_url(&base, next)?;
             // The credential is always Runnel's: drop a provider-chosen copy,
             // keeping every other query segment byte for byte.
-            if let Some(auth) = self.auth.as_ref().and_then(Authenticator::option)
+            if let Some(auth) = self.auth.as_ref().and_then(RequestAuth::option)
                 && !auth.header
                 && let Some(query) = url.query()
             {
@@ -749,7 +749,7 @@ impl Stream {
         }
         if let Some(auth) = &self.auth {
             match auth {
-                Authenticator::ApiKey { option, parts } => {
+                RequestAuth::ApiKey { option, parts } => {
                     let mut token = String::new();
                     for part in parts {
                         match part {
@@ -761,7 +761,7 @@ impl Stream {
                     }
                     inject(option, vec![token])?
                 }
-                Authenticator::Basic { username, password } => {
+                RequestAuth::Basic { username, password } => {
                     let username = match username {
                         BasicUser::Config(key) => scalar(secret_at(ctx.config, key)?)?,
                         BasicUser::Literal(text) => text.clone(),
@@ -779,20 +779,20 @@ impl Stream {
                         )],
                     )?;
                 }
-                Authenticator::Bearer { token } => inject(
+                RequestAuth::Bearer { token } => inject(
                     &auth.option().ok_or(ExecutionError::Configuration)?,
                     vec![format!("Bearer {}", scalar(secret_at(ctx.config, token)?)?)],
                 )?,
-                Authenticator::ApiKeyBody { .. }
-                | Authenticator::OAuth(_)
-                | Authenticator::Jwt(_)
-                | Authenticator::Session(_)
-                | Authenticator::Legacy(_)
+                RequestAuth::ApiKeyBody { .. }
+                | RequestAuth::OAuth(_)
+                | RequestAuth::Jwt(_)
+                | RequestAuth::Session(_)
+                | RequestAuth::Legacy(_)
                 // Signed just before the send, by `Runner::authorize`; a pool's credential is
                 // set just before the send, by `Runner::acquire_pooled_call`.
-                | Authenticator::Sigv4(_)
-                | Authenticator::Hmac(_)
-                | Authenticator::TokenPool(_) => {}
+                | RequestAuth::Sigv4(_)
+                | RequestAuth::Hmac(_)
+                | RequestAuth::TokenPool(_) => {}
             }
         }
         if let Some(p) = &self.pagination {
@@ -944,7 +944,7 @@ impl Stream {
         {
             return Err(ExecutionError::Configuration);
         }
-        if let Some(Authenticator::ApiKeyBody { key, field, .. }) = &self.auth {
+        if let Some(RequestAuth::ApiKeyBody { key, field, .. }) = &self.auth {
             let object = value
                 .get_or_insert_with(|| Value::Object(Map::new()))
                 .as_object_mut()

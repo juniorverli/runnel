@@ -196,7 +196,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     )?;
                     // A token pool takes its credential and its call from its own run state.
                     let (authorization, pooled) = match stream.auth.as_ref() {
-                        Some(execution::auth::Authenticator::TokenPool(pool)) => {
+                        Some(execution::auth::RequestAuth::TokenPool(pool)) => {
                             let index = self.acquire_pooled_call(pool, &mut request)?;
                             (None, Some((pool, index)))
                         }

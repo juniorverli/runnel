@@ -2,13 +2,13 @@
 use super::*;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ConfigAddFields {
+struct ConfigFieldAdd {
     fields: Vec<AddedField>,
     condition: Option<Template>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct ConfigRemoveFields {
+struct ConfigFieldRemove {
     paths: Vec<Vec<String>>,
     condition: Option<Template>,
 }
@@ -27,18 +27,16 @@ enum ConfigRemapMap {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ConfigTransformation {
-    AddFields(ConfigAddFields),
-    RemoveFields(ConfigRemoveFields),
+    FieldAdd(ConfigFieldAdd),
+    FieldRemove(ConfigFieldRemove),
     RemapField(ConfigRemapField),
 }
 
 impl ConfigTransformation {
     fn compile(value: &Value) -> Result<Self> {
         match value.get("type").and_then(Value::as_str) {
-            Some("ConfigAddFields") => ConfigAddFields::compile(value).map(Self::AddFields),
-            Some("ConfigRemoveFields") => {
-                ConfigRemoveFields::compile(value).map(Self::RemoveFields)
-            }
+            Some("ConfigFieldAdd") => ConfigFieldAdd::compile(value).map(Self::FieldAdd),
+            Some("ConfigFieldRemove") => ConfigFieldRemove::compile(value).map(Self::FieldRemove),
             Some("ConfigRemapField") => ConfigRemapField::compile(value).map(Self::RemapField),
             _ => Err(ExecutionError::Unsupported),
         }
@@ -46,17 +44,17 @@ impl ConfigTransformation {
 
     fn apply(&self, config: &mut Value) -> Result<()> {
         match self {
-            Self::AddFields(transformation) => transformation.apply(config),
-            Self::RemoveFields(transformation) => transformation.apply(config),
+            Self::FieldAdd(transformation) => transformation.apply(config),
+            Self::FieldRemove(transformation) => transformation.apply(config),
             Self::RemapField(transformation) => transformation.apply(config),
         }
     }
 }
 
-impl ConfigAddFields {
+impl ConfigFieldAdd {
     fn compile(value: &Value) -> Result<Self> {
         let object = value.as_object().ok_or(ExecutionError::Configuration)?;
-        if object.get("type").and_then(Value::as_str) != Some("ConfigAddFields")
+        if object.get("type").and_then(Value::as_str) != Some("ConfigFieldAdd")
             || object
                 .keys()
                 .any(|key| !["type", "fields", "condition"].contains(&key.as_str()))
@@ -135,7 +133,7 @@ impl ConfigAddFields {
     }
 }
 
-impl ConfigRemoveFields {
+impl ConfigFieldRemove {
     fn compile(value: &Value) -> Result<Self> {
         let object = value.as_object().ok_or(ExecutionError::Configuration)?;
         if object

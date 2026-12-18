@@ -1,6 +1,6 @@
 //! Compilation of asynchronous retrievers and state-delegating stream branches.
 use super::compile::{compile_with_declarations, fields, fields_of};
-use super::plan::{AsyncRetrieverPlan, RetentionPeriod};
+use super::plan::{JobReaderPlan, RetentionPeriod};
 use super::{DestinationConfig, ExecutionError, Result, Stream};
 use crate::digest::{canonical_sha256_hex, sha256_hex};
 use crate::mapping::Mapper;
@@ -78,10 +78,10 @@ pub(super) fn polling_response_config_key(path: &[String]) -> Result<String> {
 }
 
 fn dpath(value: &Value) -> Result<Vec<String>> {
-    if value.get("type").and_then(Value::as_str) != Some("DpathExtractor") {
+    if value.get("type").and_then(Value::as_str) != Some("PathExtractor") {
         return Err(ExecutionError::Unsupported);
     }
-    // narrower than the registry list of DpathExtractor: the async dpath helper omits `record_expander`.
+    // narrower than the registry list of PathExtractor: the async dpath helper omits `record_expander`.
     fields(value, &["field_path"])?;
     value["field_path"]
         .as_array()
@@ -342,11 +342,11 @@ fn compile_aux_requester(
     // Build a minimal private source holding only the single auxiliary stream so
     // large manifests (definitions, schemas, sibling streams, spec) are never cloned.
     let mut auxiliary_declaration = serde_json::json!({
-        "type":"DeclarativeStream",
+        "type":"ManifestStream",
         "name":declaration["name"],
-        "retriever":{
-            "requester":requester,
-            "record_selector":{"extractor":{"type":"DpathExtractor","field_path":[]}}
+        "reader":{
+            "request":requester,
+            "record_selector":{"extractor":{"type":"PathExtractor","field_path":[]}}
         }
     });
     if let Some(namespace) = declaration.get("namespace") {
@@ -356,16 +356,16 @@ fn compile_aux_requester(
     if let Some(extras) = retriever_extras.and_then(Value::as_object) {
         for (name, part) in extras {
             if name == "extractor" {
-                auxiliary_declaration["retriever"]["record_selector"]["extractor"] = part.clone();
+                auxiliary_declaration["reader"]["record_selector"]["extractor"] = part.clone();
             } else {
-                auxiliary_declaration["retriever"][name] = part.clone();
+                auxiliary_declaration["reader"][name] = part.clone();
             }
         }
     }
     // The job's own partition (`stream_partition['profileId']` in a polling header) is real when
     // the requester runs; here only its field names are needed so the templates can be proved.
     if let Some(router) = placeholder_partition_router(declaration) {
-        auxiliary_declaration["retriever"]["partition_router"] = router;
+        auxiliary_declaration["reader"]["partition_router"] = router;
     }
     // And its cursor, whose window (`stream_interval.start_time`) the same templates read.
     if let Some(cursor) = declaration.get("incremental_sync") {
@@ -387,7 +387,7 @@ fn compile_aux_requester(
     source_map.insert(
         "check".into(),
         serde_json::json!({
-            "type": "CheckStream",
+            "type": "StreamCheck",
             "stream_names": [declaration["name"]],
         }),
     );
@@ -447,9 +447,9 @@ fn compile_aux_requester(
     if matches!(
         stream.auth,
         Some(
-            super::auth::Authenticator::Sigv4(_)
-                | super::auth::Authenticator::Hmac(_)
-                | super::auth::Authenticator::TokenPool(_)
+            super::auth::RequestAuth::Sigv4(_)
+                | super::auth::RequestAuth::Hmac(_)
+                | super::auth::RequestAuth::TokenPool(_)
         )
     ) {
         return Err(ExecutionError::Unsupported);
@@ -459,7 +459,7 @@ fn compile_aux_requester(
 
 /// A router with one placeholder value for each field the stream's own routers put in a slice.
 fn placeholder_partition_router(declaration: &Value) -> Option<Value> {
-    let router = declaration.pointer("/retriever/partition_router")?;
+    let router = declaration.pointer("/reader/partition_router")?;
     let routers: Vec<&Value> = match router {
         Value::Array(routers) => routers.iter().collect(),
         other => vec![other],
@@ -486,7 +486,7 @@ fn placeholder_partition_router(declaration: &Value) -> Option<Value> {
         .into_iter()
         .map(|field| {
             serde_json::json!({
-                "type":"ListPartitionRouter",
+                "type":"ListPartitions",
                 "values":["placeholder"],
                 "cursor_field":field
             })
@@ -508,11 +508,11 @@ fn placeholder_partition_router(declaration: &Value) -> Option<Value> {
 fn compile_paged_download(definition: &Value) -> Result<(Option<Value>, Option<Vec<String>>)> {
     let Some(paginator) = definition
         .get("download_paginator")
-        .filter(|paginator| paginator.get("type").and_then(Value::as_str) != Some("NoPagination"))
+        .filter(|paginator| paginator.get("type").and_then(Value::as_str) != Some("NoPaging"))
     else {
         return Ok((None, None));
     };
-    if paginator.get("type").and_then(Value::as_str) != Some("DefaultPaginator") {
+    if paginator.get("type").and_then(Value::as_str) != Some("Paginator") {
         return Err(ExecutionError::Unsupported);
     }
     let decoder_is_json = match definition.get("download_decoder") {
@@ -523,11 +523,11 @@ fn compile_paged_download(definition: &Value) -> Result<(Option<Value>, Option<V
         .get("download_extractor")
         .filter(|e| !e.is_null())
     {
-        None => serde_json::json!({"type":"DpathExtractor","field_path":[]}),
+        None => serde_json::json!({"type":"PathExtractor","field_path":[]}),
         Some(extractor) => extractor.clone(),
     };
     if !decoder_is_json
-        || extractor.get("type").and_then(Value::as_str) != Some("DpathExtractor")
+        || extractor.get("type").and_then(Value::as_str) != Some("PathExtractor")
         || extractor
             .get("record_expander")
             .is_some_and(|e| !e.is_null())
@@ -544,7 +544,7 @@ fn compile_paged_download(definition: &Value) -> Result<(Option<Value>, Option<V
     Ok((Some(extras), Some(path)))
 }
 
-/// The `field_path` of a plain `DpathExtractor`: object keys only, no wildcard, no template.
+/// The `field_path` of a plain `PathExtractor`: object keys only, no wildcard, no template.
 fn fields_path(extractor: &Value) -> Result<Vec<String>> {
     let parts = extractor
         .get("field_path")
@@ -586,8 +586,8 @@ pub(super) fn compile_async_retriever(
     pipeline: &Value,
     declaration: &Value,
     token_declarations: &mut Vec<Value>,
-) -> Result<(AsyncRetrieverPlan, Value)> {
-    // narrower than the registry list of AsyncRetriever: the literal differs only by `$parameters`, which the registry omits.
+) -> Result<(JobReaderPlan, Value)> {
+    // narrower than the registry list of JobReader: the literal differs only by `$params`, which the registry omits.
     fields(
         definition,
         &[
@@ -596,22 +596,22 @@ pub(super) fn compile_async_retriever(
             "status_extractor",
             "download_target_extractor",
             "download_extractor",
-            "creation_requester",
-            "polling_requester",
+            "creation_request",
+            "polling_request",
             "polling_job_timeout",
             "failed_retry_wait_time_in_seconds",
-            "download_target_requester",
-            "download_requester",
+            "download_target_request",
+            "download_request",
             "download_paginator",
-            "abort_requester",
-            "delete_requester",
+            "abort_request",
+            "delete_request",
             "partition_router",
             "decoder",
             "download_decoder",
-            "$parameters",
+            "$params",
         ],
     )?;
-    if definition.get("$parameters").is_some() {
+    if definition.get("$params").is_some() {
         return Err(ExecutionError::Unsupported);
     }
     let download_extractor = definition
@@ -620,15 +620,15 @@ pub(super) fn compile_async_retriever(
     if download_extractor.is_some_and(|extractor| {
         !matches!(
             extractor.get("type").and_then(Value::as_str),
-            Some("DpathExtractor" | "CombinedExtractor" | "ResponseToFileExtractor")
+            Some("PathExtractor" | "CombinedRecords" | "FileRecords")
         )
     }) {
         return Err(ExecutionError::Unsupported);
     }
     if let Some(extractor) = download_extractor
-        && extractor.get("type").and_then(Value::as_str) == Some("ResponseToFileExtractor")
+        && extractor.get("type").and_then(Value::as_str) == Some("FileRecords")
     {
-        fields_of(extractor, "ResponseToFileExtractor")?;
+        fields_of(extractor, "FileRecords")?;
         if extractor
             .get("preserve_na_values")
             .is_some_and(|value| !value.is_boolean())
@@ -656,13 +656,13 @@ pub(super) fn compile_async_retriever(
     let statuses = super::source_job::AsyncJobStatusMap::compile(&definition["status_mapping"])?;
     let status_path = dpath(&definition["status_extractor"])?;
     let target_requester_definition = definition
-        .get("download_target_requester")
+        .get("download_target_request")
         .filter(|value| !value.is_null());
     let abort_requester_definition = definition
-        .get("abort_requester")
+        .get("abort_request")
         .filter(|value| !value.is_null());
     let delete_requester_definition = definition
-        .get("delete_requester")
+        .get("delete_request")
         .filter(|value| !value.is_null());
     if target_requester_definition.is_some()
         && definition.get("download_target_extractor").is_none()
@@ -736,12 +736,12 @@ pub(super) fn compile_async_retriever(
         },
         _ => return Err(ExecutionError::Configuration),
     };
-    let mut create_requester = definition["creation_requester"].clone();
-    let mut poll_requester = definition["polling_requester"].clone();
+    let mut create_requester = definition["creation_request"].clone();
+    let mut poll_requester = definition["polling_request"].clone();
     let mut target_requester = target_requester_definition.cloned();
     let mut abort_requester = abort_requester_definition.cloned();
     let mut delete_requester = delete_requester_definition.cloned();
-    let mut download_requester = definition["download_requester"].clone();
+    let mut download_requester = definition["download_request"].clone();
     // The download target is the whole URL, written either as `url` or as an empty `url_base`
     // with the target as the `path` (amazon-ads).
     if download_requester.get("url_base").and_then(Value::as_str) == Some("")
@@ -988,7 +988,7 @@ pub(super) fn compile_async_retriever(
         download_requester["url_base"] = Value::String("https://example.invalid/".into());
     }
     Ok((
-        AsyncRetrieverPlan {
+        JobReaderPlan {
             creation: Box::new(create),
             polling: Box::new(polling),
             abort_requester: abort.map(Box::new),

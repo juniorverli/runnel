@@ -770,7 +770,7 @@ pub(super) fn json_decoder(v: &Value) -> Result<Decoder> {
             })
         }
         "ResponseToFileCsvDecoder" => {
-            fields_of(decoder, "ResponseToFileExtractor")?;
+            fields_of(decoder, "FileRecords")?;
             let preserve_na_values = decoder
                 .get("preserve_na_values")
                 .and_then(Value::as_bool)

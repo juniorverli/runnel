@@ -125,7 +125,7 @@ pub(super) fn compile(
     is_secret: &dyn Fn(&str) -> bool,
 ) -> Result<SyncTokenCursor> {
     fields_of(value, "SyncTokenCursor")?;
-    let parameters = match value.get("$parameters") {
+    let parameters = match value.get("$params") {
         None => Value::Object(Map::new()),
         Some(Value::Object(bag))
             if bag.len() <= 64

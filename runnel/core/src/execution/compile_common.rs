@@ -24,7 +24,7 @@ pub(super) fn fields(v: &Value, allowed: &[&str]) -> Result<()> {
     if let Ok(Some(registered)) =
         crate::manifest::component_fields(v.get("type").and_then(Value::as_str), "")
         && o.iter().any(|(k, v)| {
-            !matches!(k.as_str(), "type" | "$parameters")
+            !matches!(k.as_str(), "type" | "$params")
                 && !registered.contains(&k.as_str())
                 && !crate::manifest::inert_stray_field(k, v)
                 && !crate::manifest::inert_metadata(k)
@@ -43,13 +43,13 @@ pub(super) fn fields_of(v: &Value, component: &str) -> Result<()> {
     fields(v, allowed)
 }
 
-pub(super) fn source_contains_refresh_token_updater(value: &Value) -> bool {
+pub(super) fn source_contains_token_rotation(value: &Value) -> bool {
     match value {
         Value::Object(object) => {
-            object.contains_key("refresh_token_updater")
-                || object.values().any(source_contains_refresh_token_updater)
+            object.contains_key("token_rotation")
+                || object.values().any(source_contains_token_rotation)
         }
-        Value::Array(items) => items.iter().any(source_contains_refresh_token_updater),
+        Value::Array(items) => items.iter().any(source_contains_token_rotation),
         _ => false,
     }
 }
@@ -64,7 +64,7 @@ pub(super) fn option(v: &Value) -> Result<OptionField> {
         _ => {}
     }
     // A nested `field_path` only means something in a JSON body. Beside a `field_name` on a
-    // parameter or a header it is a stream's `$parameters.field_path` copied on (workable):
+    // parameter or a header it is a stream's `$params.field_path` copied on (workable):
     // the option is the named parameter.
     if v.get("field_path").is_some() && v.get("field_name").is_none() {
         return Err(ExecutionError::Unsupported);
@@ -168,16 +168,16 @@ pub(super) fn content_type_conflicts(q: &Value, expected: &str, json: bool) -> b
 /// An API key in a form puts the body in form encoding; beside a JSON or text body it is a
 /// conflict as well (the key would be in the wrong format).
 pub(super) fn form_key_format(
-    auth: &Option<super::auth::Authenticator>,
+    auth: &Option<super::auth::RequestAuth>,
     has_body: bool,
     format: super::request::BodyFormat,
 ) -> Result<super::request::BodyFormat> {
     use super::request::BodyFormat;
     match auth {
-        Some(super::auth::Authenticator::ApiKeyBody { form: true, .. }) if !has_body => {
+        Some(super::auth::RequestAuth::ApiKeyBody { form: true, .. }) if !has_body => {
             Ok(BodyFormat::UrlEncodedForm)
         }
-        Some(super::auth::Authenticator::ApiKeyBody { form: true, .. })
+        Some(super::auth::RequestAuth::ApiKeyBody { form: true, .. })
             if format != BodyFormat::UrlEncodedForm =>
         {
             Err(ExecutionError::Unsupported)

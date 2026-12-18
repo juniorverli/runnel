@@ -72,10 +72,10 @@ fn composition_transformations(value: &Value) -> super::Result<Value> {
     let mut clean = Vec::with_capacity(transforms.len());
     for transform in transforms {
         match transform.get("type").and_then(Value::as_str) {
-            Some("RemoveFields") => clean.push(json!({
-                "type": "RemoveFields", "field_pointers": transform.get("field_pointers")
+            Some("FieldRemove") => clean.push(json!({
+                "type": "FieldRemove", "field_pointers": transform.get("field_pointers")
             })),
-            Some("AddFields") => {
+            Some("FieldAdd") => {
                 let fields = transform
                     .get("fields")
                     .and_then(Value::as_array)
@@ -89,7 +89,7 @@ fn composition_transformations(value: &Value) -> super::Result<Value> {
                         })
                     })
                     .collect::<Vec<_>>();
-                clean.push(json!({"type":"AddFields", "fields": fields, "condition":transform.get("condition")}));
+                clean.push(json!({"type":"FieldAdd", "fields": fields, "condition":transform.get("condition")}));
             }
             _ => return Err(super::ExecutionError::Configuration),
         }
@@ -418,18 +418,18 @@ impl ExecutionPlan {
                     })
                 });
                 if !refs_ok
-                    || super::compile_common::source_contains_refresh_token_updater(source)
+                    || super::compile_common::source_contains_token_rotation(source)
                     || !scope_graph_safe(self, index, &mut Vec::new(), true)
                 {
                     return Err(super::ExecutionError::Configuration);
                 }
             }
             let selector = declaration
-                .get("retriever")
+                .get("reader")
                 .and_then(|r| r.get("record_selector"));
             let record_filter = selector.and_then(|value| value.get("record_filter"));
             if record_filter
-                .and_then(|value| value.get("$parameters"))
+                .and_then(|value| value.get("$params"))
                 .is_some_and(|value| !value.as_object().is_some_and(|map| map.is_empty()))
             {
                 return Err(super::ExecutionError::Configuration);

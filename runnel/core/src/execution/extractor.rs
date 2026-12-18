@@ -17,7 +17,7 @@ pub(super) enum RecordExtractor {
         first_match: bool,
         skip_empty: bool,
     },
-    /// `runnel.ext.object_values`: the upstream `ObjectDpathExtractor`, see `object_values`.
+    /// `runnel.ext.object_values`: the upstream `ObjectPathExtractor`, see `object_values`.
     ObjectValues {
         path: Vec<String>,
         inject_key: Option<String>,
@@ -377,7 +377,7 @@ impl RecordExpander {
     }
 }
 
-/// The records of `ObjectDpathExtractor` (`runnel.ext.object_values`) for the value at its path,
+/// The records of `ObjectPathExtractor` (`runnel.ext.object_values`) for the value at its path,
 /// `None` when the path is absent (that reads as an empty list). A list is the records. A
 /// mapping whose values are all mappings, an empty one too, gives one record per value, keyed as
 /// `inject_key` when one is set. Any other truthy value is one record; a falsy one is none.

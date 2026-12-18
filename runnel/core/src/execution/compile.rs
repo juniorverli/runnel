@@ -22,7 +22,7 @@ use std::{
 
 pub(super) use super::compile_common::{
     fields, fields_of, literal_origin, option, optional_option, secret_reads,
-    source_contains_refresh_token_updater, static_name, string,
+    source_contains_token_rotation, static_name, string,
 };
 #[path = "compile/helpers.rs"]
 mod helpers;
@@ -88,7 +88,7 @@ pub(super) fn compile_with_declarations(
 ) -> Result<ExecutionPlan> {
     let normalized = super::hidden_parents::with_hidden_parents(source)?;
     let source = normalized.as_ref();
-    fields_of(source, "DeclarativeSource")?;
+    fields_of(source, "ManifestSource")?;
     let config = pipeline
         .get("config")
         .map(|c| c.as_object().cloned().ok_or(ExecutionError::Configuration))
@@ -139,7 +139,7 @@ pub(super) fn compile_with_declarations(
         .transpose()?
         .unwrap_or_default();
     if !check_config_overrides.is_empty()
-        && (source_contains_refresh_token_updater(source)
+        && (source_contains_token_rotation(source)
             || check_config_overrides
                 .keys()
                 .any(|key| secrets.contains_key(key)))
@@ -247,7 +247,7 @@ pub(super) fn compile_with_declarations(
         super::selection_load_tests::record_compilation(declaration);
         let v = if declaration.get("type").and_then(Value::as_str) == Some("StateDelegatingStream")
         {
-            // narrower than the registry list of StateDelegatingStream: the literal differs only by `$parameters`, which the registry omits.
+            // narrower than the registry list of StateDelegatingStream: the literal differs only by `$params`, which the registry omits.
             fields(
                 declaration,
                 &[
@@ -256,10 +256,10 @@ pub(super) fn compile_with_declarations(
                     "full_refresh_stream",
                     "incremental_stream",
                     "api_retention_period",
-                    "$parameters",
+                    "$params",
                 ],
             )?;
-            if declaration.get("$parameters").is_some() {
+            if declaration.get("$params").is_some() {
                 return Err(ExecutionError::Unsupported);
             }
             let descriptor = &descriptors[stream_index];
@@ -274,7 +274,7 @@ pub(super) fn compile_with_declarations(
                     || branch
                         .get("type")
                         .and_then(Value::as_str)
-                        .is_some_and(|kind| kind != "DeclarativeStream")
+                        .is_some_and(|kind| kind != "ManifestStream")
                 {
                     return Err(ExecutionError::Configuration);
                 }
@@ -309,14 +309,14 @@ pub(super) fn compile_with_declarations(
         };
         if v.get("type")
             .and_then(Value::as_str)
-            .is_some_and(|kind| kind != "DeclarativeStream")
+            .is_some_and(|kind| kind != "ManifestStream")
         {
             return Err(ExecutionError::Unsupported);
         }
-        fields_of(v, "DeclarativeStream")?;
-        let async_definition = v.get("retriever").filter(|retriever| {
-            retriever.get("type").and_then(Value::as_str) == Some("AsyncRetriever")
-        });
+        fields_of(v, "ManifestStream")?;
+        let async_definition = v
+            .get("reader")
+            .filter(|retriever| retriever.get("type").and_then(Value::as_str) == Some("JobReader"));
         let (normalized_async_retriever, async_plan) =
             if let Some(async_definition) = async_definition {
                 let (plan, download_requester) = super::compile_async::compile_async_retriever(
@@ -330,17 +330,17 @@ pub(super) fn compile_with_declarations(
                     .get("download_extractor")
                     .filter(|extractor| !extractor.is_null());
                 let response_to_file = download_extractor.is_some_and(|extractor| {
-                    extractor.get("type").and_then(Value::as_str) == Some("ResponseToFileExtractor")
+                    extractor.get("type").and_then(Value::as_str) == Some("FileRecords")
                 });
-                // AsyncRetriever downloads each response through its own
-                // retriever/extractor. Its outer RecordSelector receives the
+                // JobReader downloads each response through its own
+                // retriever/extractor. Its outer RecordSelect receives the
                 // extracted records and applies only filtering/transforms.
                 let mut async_record_selector = async_definition["record_selector"].clone();
                 async_record_selector["extractor"] = if response_to_file {
-                    serde_json::json!({"type":"DpathExtractor","field_path":[]})
+                    serde_json::json!({"type":"PathExtractor","field_path":[]})
                 } else {
                     download_extractor.cloned().unwrap_or_else(
-                        || serde_json::json!({"type":"DpathExtractor","field_path":[]}),
+                        || serde_json::json!({"type":"PathExtractor","field_path":[]}),
                     )
                 };
                 let decoder = if response_to_file {
@@ -358,10 +358,10 @@ pub(super) fn compile_with_declarations(
                         .unwrap_or_else(|| serde_json::json!({"type":"JsonDecoder"}))
                 };
                 let mut normalized = serde_json::json!({
-                "requester": download_requester,
+                "request": download_requester,
                     "record_selector": async_record_selector,
                     "decoder": decoder,
-                    "paginator": {"type":"NoPagination"}
+                    "paginator": {"type":"NoPaging"}
                 });
                 if let Some(partition_router) = async_definition.get("partition_router") {
                     normalized["partition_router"] = partition_router.clone();
@@ -370,12 +370,10 @@ pub(super) fn compile_with_declarations(
             } else {
                 (None, None)
             };
-        let r = normalized_async_retriever
-            .as_ref()
-            .unwrap_or(&v["retriever"]);
-        fields_of(r, "SimpleRetriever")?;
+        let r = normalized_async_retriever.as_ref().unwrap_or(&v["reader"]);
+        fields_of(r, "PageReader")?;
         let decoder = json_decoder(r)?;
-        let q = &r["requester"];
+        let q = &r["request"];
         super::requester_transport::check_fields(q)?;
         // A parent's responses are not cached in a local file; Runnel never caches, so the
         // flag changes nothing but request volume.
@@ -617,7 +615,7 @@ pub(super) fn compile_with_declarations(
         let auth = auth::compile(q, &secrets, &context, token_declarations)?;
         body_format = super::compile_common::form_key_format(&auth, body.is_some(), body_format)?;
         let record_selector = &r["record_selector"];
-        fields_of(record_selector, "RecordSelector")?;
+        fields_of(record_selector, "RecordSelect")?;
         // A stream defaults to filtering before transforming, and flips that
         // only for a client-side incremental stream (`is_client_side_incremental`); the
         // default is resolved once the stream's cursor is compiled.
@@ -663,7 +661,7 @@ pub(super) fn compile_with_declarations(
             .flatten();
         let record_filter_parameters = record_selector
             .get("record_filter")
-            .and_then(|filter| filter.get("$parameters"))
+            .and_then(|filter| filter.get("$params"))
             .cloned()
             .unwrap_or_else(|| Value::Object(Map::new()));
         let pagination = pagination::compile(r, &context, &secrets)?;
@@ -684,7 +682,7 @@ pub(super) fn compile_with_declarations(
                     // Only plain routers cross, each on a field of its own.
                     if !matches!(
                         router["type"].as_str(),
-                        Some("ListPartitionRouter" | "SubstreamPartitionRouter")
+                        Some("ListPartitions" | "ParentPartitions")
                     ) || !matches!(part, Partition::List { .. } | Partition::Parent { .. })
                         || parts
                             .iter()
@@ -715,7 +713,7 @@ pub(super) fn compile_with_declarations(
                     return Err(ExecutionError::Configuration);
                 }
                 if let Some(path_alias) = definition.get("path")
-                    && path_alias.as_str() != v["retriever"]["requester"]["path"].as_str()
+                    && path_alias.as_str() != v["reader"]["request"]["path"].as_str()
                 {
                     return Err(ExecutionError::Configuration);
                 }
@@ -728,13 +726,13 @@ pub(super) fn compile_with_declarations(
         let schema_document = v
             .get("schema_loader")
             .map(|loader| match loader.get("type").and_then(Value::as_str) {
-                Some("InlineSchemaLoader") => {
-                    fields_of(loader, "InlineSchemaLoader")?;
+                Some("InlineSchema") => {
+                    fields_of(loader, "InlineSchema")?;
                     let mut schema = loader["schema"].clone();
                     super::schema_fixes::dedupe_types(&mut schema);
                     Ok(Some(Arc::new(schema)))
                 }
-                Some("DynamicSchemaLoader") => {
+                Some("DynamicSchema") => {
                     dynamic_schema =
                         Some(Box::new(super::compile_properties::dynamic_schema_loader(
                             loader,
@@ -1009,8 +1007,8 @@ pub(super) fn compile_with_declarations(
         .collect::<Result<Vec<_>>>()?;
     let stream_group_indices = compile_stream_groups(source, &descriptors, &streams)?;
     let (checks, check_availability) = match check_type {
-        "CheckStream" => {
-            // narrower than the registry list of CheckStream: the literal omits `dynamic_streams_check_configs`.
+        "StreamCheck" => {
+            // narrower than the registry list of StreamCheck: the literal omits `dynamic_streams_check_configs`.
             fields(check, &["type", "stream_names", "config_overrides"])?;
             let names = check
                 .get("stream_names")
@@ -1034,8 +1032,8 @@ pub(super) fn compile_with_declarations(
                 .collect::<Result<Vec<_>>>()?;
             (indices, true)
         }
-        "CheckDynamicStream" => {
-            fields_of(check, "CheckDynamicStream")?;
+        "DynamicStreamCheck" => {
+            fields_of(check, "DynamicStreamCheck")?;
             let count = check
                 .get("stream_count")
                 .and_then(Value::as_i64)

@@ -771,7 +771,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     pub(super) fn acquire_call(
         &mut self,
         request: &mut HttpRequest,
-        auth: Option<&super::auth::Authenticator>,
+        auth: Option<&super::auth::RequestAuth>,
     ) -> Result<super::auth::CachedAuthorization> {
         let budget = self.plan.budget.as_ref();
         let (grouped, wait_error, attempts) = {

@@ -33,8 +33,7 @@ pub(super) fn eligible_stream(stream: &execution::Stream) -> bool {
         && !stream.auth.as_ref().is_some_and(|auth| {
             matches!(
                 auth,
-                execution::auth::Authenticator::Session(_)
-                    | execution::auth::Authenticator::Legacy(_)
+                execution::auth::RequestAuth::Session(_) | execution::auth::RequestAuth::Legacy(_)
             )
         })
         && stream.cursor.as_ref().is_some_and(|cursor| {

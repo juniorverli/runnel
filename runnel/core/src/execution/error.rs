@@ -628,7 +628,7 @@ pub enum ExecutionError {
     /// A run named a `budget_group` whose earlier members in this process declare other
     /// `api_budget` limits: every member of a group must declare the same limits.
     BudgetGroupMismatch,
-    /// An OAuth `refresh_token_updater` the manifest declares is malformed or cannot be served
+    /// An OAuth `token_rotation` the manifest declares is malformed or cannot be served
     /// by this runtime (AD-7). Displays as its validation code.
     RefreshTokenUpdater,
     /// An origin object does not match the reference its committed pointer records: its bytes,

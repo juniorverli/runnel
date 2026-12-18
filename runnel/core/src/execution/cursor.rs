@@ -415,7 +415,7 @@ pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
     if v.get("type").and_then(Value::as_str) == Some("IncrementingCountCursor") {
         return incrementing_cursor(v, context);
     }
-    fields_of(v, "DatetimeBasedCursor")?;
+    fields_of(v, "DatetimeCursor")?;
     let client_side = match v.get("is_client_side_incremental") {
         None | Some(Value::Bool(false)) => false,
         Some(Value::Bool(true)) => true,

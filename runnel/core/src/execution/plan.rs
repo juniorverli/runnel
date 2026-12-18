@@ -1,6 +1,6 @@
 //! The compiled execution plan and its stream model: selection, destination
 //! settings, the accessors adapters read, and the offline request preflight.
-use super::auth::Authenticator;
+use super::auth::RequestAuth;
 use super::budget::ApiBudget;
 use super::cursor::{Cursor, CursorKind, Partition};
 use super::pagination::Pagination;
@@ -61,7 +61,7 @@ pub(super) struct Stream {
     pub(super) decoder: super::decode::Decoder,
     pub(super) query: Vec<(String, QueryParameter)>,
     pub(super) headers: Vec<(String, Template)>,
-    pub(super) auth: Option<Authenticator>,
+    pub(super) auth: Option<RequestAuth>,
     pub(super) extraction: super::extractor::RecordExtractor,
     pub(super) pagination: Option<Pagination>,
     pub(super) rules: Vec<Rule>,
@@ -79,10 +79,10 @@ pub(super) struct Stream {
     pub(super) schema_normalization: SchemaNormalization,
     pub(super) transformations: Vec<super::transform::RecordTransform>,
     pub(super) record_filter: Option<Template>,
-    /// The `$parameters` a filter condition reads as `parameters.key`.
+    /// The `$params` a filter condition reads as `parameters.key`.
     pub(super) record_filter_parameters: Value,
     pub(super) transform_before_filtering: bool,
-    pub(super) async_retriever: Option<Box<AsyncRetrieverPlan>>,
+    pub(super) async_retriever: Option<Box<JobReaderPlan>>,
     pub(super) dynamic_schema: Option<Box<DynamicSchemaPlan>>,
     /// Set when the server keeps the connection open and sends records over time.
     pub(super) streaming: Option<Box<super::streaming_read::StreamingPlan>>,
@@ -123,11 +123,11 @@ pub(super) struct TypeMapping {
     pub(super) condition: Option<Template>,
 }
 
-/// The explicitly supported, restart-safe AsyncRetriever lifecycle. Requester
+/// The explicitly supported, restart-safe JobReader lifecycle. Requester
 /// plans reuse ordinary compiled HTTP request construction; only the provider
 /// job ID and validated download URL cross an attempt boundary.
 #[derive(Clone)]
-pub(super) struct AsyncRetrieverPlan {
+pub(super) struct JobReaderPlan {
     pub(super) creation: Box<Stream>,
     pub(super) polling: Box<Stream>,
     pub(super) abort_requester: Option<Box<Stream>>,
@@ -270,7 +270,7 @@ pub struct ExecutionPlan {
     pub(super) destination_write_modes: Vec<crate::commit::WriteMode>,
     /// Resolved `concurrency_level`; the executor enforces this pool.
     pub(super) concurrency_level: usize,
-    /// The secret keys an OAuth `refresh_token_updater` rotates (AD-7): the run needs the
+    /// The secret keys an OAuth `token_rotation` rotates (AD-7): the run needs the
     /// secret write port and reads its streams in order.
     pub(super) rotating_keys: BTreeSet<String>,
     /// Group index for each source stream; members of one group are serialized.

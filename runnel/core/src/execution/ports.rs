@@ -214,7 +214,7 @@ pub trait SecretBackend {
 pub use self::SecretBackend as SecretPort;
 
 /// Adds a version to an existing secret. Never used by a run that has no
-/// `refresh_token_updater`.
+/// `token_rotation`.
 pub trait SecretWritePort {
     /// Claim the credential across processes, verify that rotation can be persisted, and read
     /// its freshest version while holding that claim. Implementations must fail closed unless

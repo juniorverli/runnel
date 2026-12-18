@@ -1,8 +1,8 @@
 //! The paginator: compiled from the manifest's `paginator`, it decides which
 //! request options each page carries and when the page loop stops.
 //!
-//! `PageIncrement` and `OffsetIncrement` count pages or records.
-//! `CursorPagination` follows a token read from the decoded response, its
+//! `PageNumberPaging` and `OffsetPaging` count pages or records.
+//! `CursorPaging` follows a token read from the decoded response, its
 //! headers, or the last record, injected as a request option, a top-level
 //! JSON body field, or (`RequestPath`) as the whole next-page URL. Token and
 //! URL values never appear in errors: diagnostics name the failure only.
@@ -205,17 +205,17 @@ pub(super) fn compile(
     let Some(p) = retriever.get("paginator") else {
         return Ok(None);
     };
-    if p["type"] == "NoPagination" {
-        fields_of(p, "NoPagination")?;
+    if p["type"] == "NoPaging" {
+        fields_of(p, "NoPaging")?;
         return Ok(None);
     }
-    fields_of(p, "DefaultPaginator")?;
+    fields_of(p, "Paginator")?;
     let s = &p["pagination_strategy"];
-    let cursor = s["type"] == "CursorPagination";
+    let cursor = s["type"] == "CursorPaging";
     if cursor {
-        fields_of(s, "CursorPagination")?;
+        fields_of(s, "CursorPaging")?;
     } else {
-        fields_of(s, "PageIncrement")?;
+        fields_of(s, "PageNumberPaging")?;
     }
     let size = s
         .get("page_size")
@@ -266,7 +266,7 @@ pub(super) fn compile(
         let stop = count_stop(s, size, secrets)?;
         Strategy::Increment {
             start: s["start_from_page"].as_u64().unwrap_or(0) as usize,
-            offset: s["type"] == "OffsetIncrement",
+            offset: s["type"] == "OffsetPaging",
             first: s["inject_on_first_request"].as_bool().unwrap_or(false),
             token,
             stop,
@@ -287,7 +287,7 @@ pub(super) fn compile(
 impl PageSizeReduction {
     /// `page_size_reduction` of the `runnel/v1` manifest schema. A smaller page must leave the position
     /// where it is, so only a cursor token (which does not depend on the size) or an offset
-    /// (counted in records) qualifies: `PageIncrement` would move every later page boundary and
+    /// (counted in records) qualifies: `PageNumberPaging` would move every later page boundary and
     /// skip records, and a `RequestPath` token is a URL the API built with the old size in it.
     fn compile(
         policy: &Value,
@@ -415,7 +415,7 @@ fn cursor_strategy(
             return Err(ExecutionError::Configuration);
         }
     }
-    let parameters = match s.get("$parameters") {
+    let parameters = match s.get("$params") {
         Some(Value::Object(bag)) => Value::Object(bag.clone()),
         Some(_) => return Err(ExecutionError::Configuration),
         None => Value::Object(Map::new()),

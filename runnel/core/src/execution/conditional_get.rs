@@ -6,7 +6,7 @@
 //! of its own response, which the commit stores beside the stream's cursor, so they never run
 //! ahead of the data they describe. The persisted form is
 //! [`HttpValidators`](crate::commit::HttpValidators).
-use super::auth::Authenticator;
+use super::auth::RequestAuth;
 use super::cursor::CursorKind;
 use super::request::{QueryParameter, header_value_ok};
 use super::{ExecutionError, HttpMethod, HttpRequest, Result, Stream};
@@ -47,12 +47,12 @@ pub(super) fn validate_stream(stream: &Stream) -> Result<()> {
         || stream.streaming.is_some()
         || stream.pagination_reset.is_some()
         || stream.request_window_splitting.is_some()
-        || matches!(stream.auth, Some(Authenticator::TokenPool(_)))
+        || matches!(stream.auth, Some(RequestAuth::TokenPool(_)))
         // A credential in the URL's query would go into the digest of the URL.
         || stream
             .auth
             .as_ref()
-            .and_then(Authenticator::option)
+            .and_then(RequestAuth::option)
             .is_some_and(|option| !option.header)
         || stream.query.iter().any(|(_, parameter)| {
             matches!(
