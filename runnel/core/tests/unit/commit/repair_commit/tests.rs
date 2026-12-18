@@ -529,6 +529,18 @@ fn the_last_window_completes_the_entry_in_its_own_swap() {
 }
 
 #[test]
+fn the_live_cursor_a_claim_records_is_a_text_as_it_is_and_a_map_as_its_digest() {
+    use serde_json::json;
+    assert_eq!(live_cursor_text(&json!("2026-05-01")), "2026-05-01");
+    let one = live_cursor_text(&json!({"x": "2026-05-01", "y": "2026-04-01"}));
+    let same = live_cursor_text(&json!({"y": "2026-04-01", "x": "2026-05-01"}));
+    let moved = live_cursor_text(&json!({"x": "2026-05-02", "y": "2026-04-01"}));
+    assert_eq!(one.len(), 64);
+    assert_eq!(one, same, "the order of the keys is not the cursor's");
+    assert_ne!(one, moved, "a partition that moved is a cursor that moved");
+}
+
+#[test]
 fn a_window_commit_refuses_what_would_break_the_rules() {
     let mut store = seeded();
     let world = World::new();

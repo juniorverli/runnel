@@ -37,6 +37,7 @@ mod read_window;
 mod refusal;
 mod repair;
 pub(in crate::execution) mod repair_dedup;
+mod repair_partitions;
 mod report;
 mod reset;
 mod shared_lease;

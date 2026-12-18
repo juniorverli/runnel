@@ -399,6 +399,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.streaming.batch` | `runnel.run` | collect one streaming batch | none |
 | `runnel.repair.plan`, `runnel.repair.run` | none | one repair command | `outcome` |
 | `runnel.repair.window` | `runnel.repair.run` | read a repair window and commit its progress when due | none |
+| `runnel.repair.partition` | `runnel.repair.run` | read one partition of one window of a repair of a stream with partitions (Status is Error when the read fails) | none |
 | `runnel.repair.merge` | `runnel.repair.run` | merge one window of an `append_deduped` repair into the committed view on an object store (Status is Error when the read or the merge fails) | none |
 | `runnel.quality.check` | `runnel.run` | collect the quality decisions for a commit unit | none |
 | `runnel.schema.drift` | `runnel.run` | record the drift policy decision, or the report of undeclared fields (`schema_drift.undeclared`) | none |
@@ -498,6 +499,7 @@ Meter `runnel`.
 | `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`), `outcome` |
 | `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
+| `runnel.repair.partitions` | counter | `{partition}` | `pipeline_id`, `outcome` (`read`, `stopped`, `no_live_cursor`, `before_range`): the partitions a repair run passed, by what it did with each: read in every window it took, stopped before the windows that were left, or skipped. No partition key or value is a label. |
 | `runnel.quality.checks` | counter | `{check}` | `pipeline_id`, `check` (`min_records`, `not_null`, `freshness`, `valid_records`), `result` (`passed`, `warned`, `failed`) |
 | `runnel.schema.drift` | counter | `{change}` | `pipeline_id`, `classification` (`additive`, `removal`, `widening`, `breaking`, `undeclared`), `decision` (`applied`, `refused`, `reported`) |
 | `runnel.stream.definition_changes` | counter | `{stream}` | `pipeline_id`, `cursor` (`unchanged`, `compatible`, `changed_continued`, `changed_restarted`, `refused`): the streams that went on from state written under another definition of them, by what the run did about the stored cursor; `refused` is a stored cursor of another `source_identity`, which the run does not use. No stream name, field name or value is a label. |

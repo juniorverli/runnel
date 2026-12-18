@@ -90,7 +90,7 @@ mod repair_yield;
 pub use repair_commit::{
     RepairClaim, RepairClaimRequest, RepairClaimTarget, RepairProgress, abandon_repair,
     advance_external_repair_window, claim_repair_run, commit_repair_window,
-    external_repair_window_pointer, read_pointer_snapshot,
+    external_repair_window_pointer, live_cursor_text, read_pointer_snapshot,
 };
 pub use repair_yield::{
     REPAIR_YIELD_SCHEMA_VERSION, YieldRequest, read_yield_request, repair_yield_path,
