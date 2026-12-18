@@ -37,11 +37,21 @@ pub fn stage_usage<C: runnel_core::commit::CommitControlPort>(
     Ok(StageUsage { tokens, usd })
 }
 
+/// The pointer of the stage `stage` in the Pipeline document: `/enrich/<stage>`.
+pub fn stage_pointer(stage: &str) -> String {
+    format!("/enrich/{stage}")
+}
+
+/// The key of the total of the stage `stage`, as the person writes it in the Pipeline document:
+/// `enrich.<stage>.budget.max_tokens`.
+pub fn stage_key(stage: &str) -> String {
+    format!("enrich.{stage}.budget.max_tokens")
+}
+
 /// The limits of one stage, and the use of each total when it was read.
 pub struct View<'a> {
     pub block: &'a EnrichBlock,
-    /// The key of the stage's total as the tools print it: `enrich.budget.max_tokens`. The Pipeline
-    /// document holds it at `enrich.<stage>.budget.max_tokens`.
+    /// The key of the stage's total, as the Pipeline document holds it: [`stage_key`].
     pub key: String,
     pub stage_usage: Option<StageUsage>,
     pub global: Option<&'a GlobalConfig>,

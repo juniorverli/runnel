@@ -375,7 +375,7 @@ fn check_reads_allowed(reader: &mut Reader, outputs: &[OutputSpec], allow: &[Str
                         segment(&output.table),
                         segment(&operation.name)
                     ),
-                    "An operation reads an input column that enrich.allow_input does not list.",
+                    "An operation reads an input column that enrich.<stage>.allow_input does not list.",
                     format!("`input.{column}`"),
                 );
             }
@@ -775,7 +775,7 @@ const REMOVED_CAPS: [(&str, &str); 5] = [
     ),
     (
         "max_calls_per_run",
-        "Moved: set enrich.limits.max_calls_per_run.",
+        "Moved: set enrich.<stage>.limits.max_calls_per_run.",
     ),
 ];
 
@@ -797,7 +797,7 @@ fn read_budget(reader: &mut Reader, value: Option<&Value>) -> Option<BudgetConfi
         reader.push(
             "ENR-UNKNOWN-KEY",
             &format!("{at}/max_items_per_run"),
-            "Moved: set enrich.limits.max_items_per_run.",
+            "Moved: set enrich.<stage>.limits.max_items_per_run.",
         );
     }
     let removed: Vec<&str> = REMOVED_CAPS

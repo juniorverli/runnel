@@ -144,6 +144,7 @@ pub fn failure_of(found: validate::Failure) -> ValidationFailure {
         found
             .0
             .into_iter()
+            .map(validate::in_stage)
             .map(|d| runnel_core::Diagnostic {
                 code: d.code,
                 document: d.document,

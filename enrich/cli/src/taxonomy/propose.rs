@@ -309,7 +309,7 @@ pub fn execute(args: &ProposeArgs, console: &mut dyn Console) -> u8 {
     };
     let meter = Arc::new(runnel_enrich::Meter::new(
         block.budget.as_ref(),
-        "/enrich",
+        &crate::limits::stage_pointer(&loaded.pipeline_id),
         prior_tokens,
         global,
     ));

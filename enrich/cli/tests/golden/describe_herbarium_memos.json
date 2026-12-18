@@ -26,7 +26,7 @@
         },
         "global": null,
         "pipeline": {
-          "key": "enrich.budget.max_tokens",
+          "key": "enrich.herbarium-memos-enriched.budget.max_tokens",
           "max_tokens": 50000000,
           "period": "day",
           "remaining": null,
@@ -60,7 +60,7 @@
                   "input_text_per_million": 0.3,
                   "output_per_million": 2.5
                 },
-                "price_source": "enrich.model.pricing"
+                "price_source": "enrich.herbarium-memos-enriched.model.pricing"
               },
               "instructions": null,
               "kind": "transcription",
@@ -80,7 +80,7 @@
                   "input_text_per_million": 0.3,
                   "output_per_million": 2.5
                 },
-                "price_source": "enrich.model.pricing"
+                "price_source": "enrich.herbarium-memos-enriched.model.pricing"
               },
               "instructions": null,
               "kind": "sentiment",
@@ -100,7 +100,7 @@
                   "input_text_per_million": 0.3,
                   "output_per_million": 2.5
                 },
-                "price_source": "enrich.model.pricing"
+                "price_source": "enrich.herbarium-memos-enriched.model.pricing"
               },
               "instructions": null,
               "kind": "summary",
@@ -120,7 +120,7 @@
                   "input_text_per_million": 0.3,
                   "output_per_million": 2.5
                 },
-                "price_source": "enrich.model.pricing"
+                "price_source": "enrich.herbarium-memos-enriched.model.pricing"
               },
               "instructions": null,
               "kind": "classification",
@@ -140,7 +140,7 @@
                   "input_text_per_million": 0.3,
                   "output_per_million": 2.5
                 },
-                "price_source": "enrich.model.pricing"
+                "price_source": "enrich.herbarium-memos-enriched.model.pricing"
               },
               "instructions": null,
               "kind": "classification",

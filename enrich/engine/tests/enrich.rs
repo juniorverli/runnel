@@ -763,12 +763,12 @@ fn a_removed_cap_is_refused_and_names_where_it_went() {
         (
             "max_calls_per_run",
             json!(5),
-            "enrich.limits.max_calls_per_run",
+            "enrich.<stage>.limits.max_calls_per_run",
         ),
         (
             "max_items_per_run",
             json!(5),
-            "enrich.limits.max_items_per_run",
+            "enrich.<stage>.limits.max_items_per_run",
         ),
     ] {
         let pipeline = edited(|c| c["enrich"]["budget"][key] = value.clone());
@@ -1141,6 +1141,42 @@ fn a_list_excludes_the_single_file_columns_and_goes_with_a_pick() {
                 .iter()
                 .any(|(code, path)| *code == "ENR-FIELD-INVALID" && path.as_str() == at),
             "{edit}: {refusals:?}"
+        );
+    }
+}
+
+#[test]
+fn a_message_that_names_a_key_names_the_stage_once_the_stage_is_known() {
+    let found = runnel_enrich::Diagnostic::new(
+        "ENR-PRICING-MISSING",
+        "pipeline",
+        "/enrich/tickets-enrich/model/pricing",
+        "Set enrich.<stage>.model.pricing.",
+    )
+    .with_detail("key `enrich.<stage>.model.pricing`");
+    assert_eq!(
+        runnel_enrich::diagnostics::stage_of_path(&found.path),
+        Some("tickets-enrich")
+    );
+    let named = found.in_stage("tickets-enrich");
+    assert_eq!(named.message, "Set enrich.tickets-enrich.model.pricing.");
+    assert_eq!(
+        named.detail.as_deref(),
+        Some("key `enrich.tickets-enrich.model.pricing`")
+    );
+    let hint = serde_json::to_value(&named).unwrap()["hint"].clone();
+    assert!(
+        hint.as_str()
+            .unwrap()
+            .contains("enrich.tickets-enrich.model.pricing"),
+        "{hint}"
+    );
+    // A pointer into the block, or outside the document's stages, is in no stage.
+    for path in ["/enrich/model/pricing", "/enrich", "/output/stream_schemas"] {
+        assert_eq!(
+            runnel_enrich::diagnostics::stage_of_path(path),
+            None,
+            "{path}"
         );
     }
 }

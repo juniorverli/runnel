@@ -107,7 +107,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-BATCH-JOB-FAILED` | A batch job failed or expired, was submitted once more and failed again, so the window failed and committed nothing. | Read the provider's job state, fix the cause (quota, model, input), then run again: the collected answers are cached. |
-| `ENR-BATCH-REQUIRES-BATCH-MODE` | A batch block is set but the mode is not batch. | Set enrich.mode to batch, or remove the batch block. |
+| `ENR-BATCH-REQUIRES-BATCH-MODE` | A batch block is set but the mode is not batch. | Set enrich.<stage>.mode to batch, or remove the batch block. |
 | `ENR-BATCH-SUBMIT-FAILED` | The provider refused a batch job call (create, search or status), so the run stopped and committed nothing. | Check the model settings, the quota and the access of the Vertex service agent to the destination bucket. |
 
 ## bigquery
@@ -683,7 +683,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-INPUT-INVALID` | An input row has no value for a primary key column of the output, so its output row could not be deduplicated. | Fix the origin rows, or name a primary key that every input row has. |
-| `ENR-INPUT-NOT-ALLOWED` | An operation reads an input column that enrich.allow_input does not list. | Add the whole column to allow_input, or read another column. |
+| `ENR-INPUT-NOT-ALLOWED` | An operation reads an input column that enrich.<stage>.allow_input does not list. | Add the whole column to allow_input, or read another column. |
 | `ENR-INPUT-SCHEMA-UNDECLARED` | The input columns are not declared offline, so name collisions and unknown properties were not checked against them. | Declare the input columns in the files source, or accept that a run finds the rest. |
 
 ## inspect
@@ -881,7 +881,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-ONLY-LIST-INVALID` | enrich.only names no source or both, or its stream is not a full-refresh stream of its own, or its list cannot be read. | Name one of path or stream, make the stream a full_refresh stream of its own, and check the list's key column. |
+| `ENR-ONLY-LIST-INVALID` | enrich.<stage>.only names no source or both, or its stream is not a full-refresh stream of its own, or its list cannot be read. | Name one of path or stream, make the stream a full_refresh stream of its own, and check the list's key column. |
 
 ## operation
 
@@ -979,7 +979,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-PRICING-MISSING` | Model pricing is missing, so USD estimates and costs are zero. | Set enrich.model.pricing to the model prices per million tokens. |
+| `ENR-PRICING-MISSING` | Model pricing is missing, so USD estimates and costs are zero. | Set enrich.<stage>.model.pricing to the model prices per million tokens. |
 
 ## primary
 
@@ -1334,7 +1334,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `ENR-TOKEN-LEDGER-REQUIRED` | RUNNEL_TOKEN_LIMIT is set but RUNNEL_TOKEN_LEDGER is not, so the installation total has nowhere to live. | Set RUNNEL_TOKEN_LEDGER to an absolute directory or a gs:// location. |
 | `ENR-TOKEN-LEDGER-UNREACHABLE` | RUNNEL_TOKEN_LIMIT is set and the token ledger cannot be read or written, so no model call was made. | Restore access to the ledger named by RUNNEL_TOKEN_LEDGER and run again. |
 | `ENR-TOKEN-LIMIT-REACHED` | The next model call would pass the stage total (budget.max_tokens) or the installation total (RUNNEL_TOKEN_LIMIT), so no call was made. | Raise the named key or wait for the period to end; the window is published when it completes and paid results are reused from the cache. |
-| `ENR-TOKEN-LIMIT-REQUIRED` | The stage sets no budget.max_tokens, so nothing bounds what it may spend. | Set enrich.budget.max_tokens, and an optional enrich.budget.period (day or month). |
+| `ENR-TOKEN-LIMIT-REQUIRED` | The stage sets no budget.max_tokens, so nothing bounds what it may spend. | Set enrich.<stage>.budget.max_tokens, and an optional enrich.<stage>.budget.period (day or month). |
 
 ## transform
 
