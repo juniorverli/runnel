@@ -1,22 +1,24 @@
 //! Authenticators and the secret version pins their credentials resolve through.
 //!
-//! The static authenticators (`NoAuth`, `ApiKeyAuthenticator`,
-//! `BasicHttpAuthenticator`, `BearerAuthenticator`) render from secret
+//! The static authenticators (`NoAuth`, `ApiKeyAuth`,
+//! `BasicAuth`, `BearerAuth`) render from secret
 //! config into the request itself; an API key may also go into a top-level
 //! JSON body field. The token authenticators live in their own modules and
 //! share [`token`]: the in-memory token cache, the refresh margin, and the
 //! bounded auth-endpoint request. The runner sets their credential on every
 //! send, retries included.
 //!
-//! - `oauth`: `OAuthAuthenticator` grants and the pre-supplied token.
-//! - `jwt`: `JwtAuthenticator` signing.
+//! - `oauth`: `OAuth2Auth` grants and the pre-supplied token.
+//! - `jwt`: `JwtAuth` signing.
+//! - `hmac`, `sigv4`: request signers, set on each send.
 //! - `pbes2`: the encrypted PKCS#8 key decryption that `jwt` signs with.
-//! - `session`: `SessionTokenAuthenticator` and `LegacySessionTokenAuthenticator`.
-//! - `selective`: `SelectiveAuthenticator` resolution while compiling.
+//! - `session`: `SessionTokenAuth` and `LegacySessionTokenAuth`.
+//! - `selective`: `SelectiveAuth` resolution while compiling.
 //!
 //! Validation and the compiler share each check ([`check`] and the
 //! `oauth_*` rules), so both reach one verdict.
 mod cache;
+mod hmac;
 mod jwt;
 mod oauth;
 mod oauth_errors;
@@ -39,6 +41,7 @@ use serde_json::{Map, Value};
 use std::sync::Arc;
 
 pub(super) use cache::{AuthReceipt, CachedAuthorization, TokenCache};
+use hmac::Hmac;
 pub(crate) use jwt::JWT_FIELDS;
 use jwt::Jwt;
 use oauth::OAuth;
@@ -56,7 +59,7 @@ use sigv4::Sigv4;
 pub use sigv4::{SigV4Credentials, SigV4Error, SigV4Scope, sigv4_headers};
 pub(super) use token::{Token, static_context, url_component_safe};
 
-/// The password of a `BasicHttpAuthenticator`: a secret `config` key, or the one-character
+/// The password of a `BasicAuth`: a secret `config` key, or the one-character
 /// placeholder some APIs take beside an API key sent as the username (`x`), which no
 /// credential fits in.
 #[derive(Clone)]
@@ -65,7 +68,7 @@ pub(super) enum BasicPassword {
     Placeholder(String),
 }
 
-/// The user name of a `BasicHttpAuthenticator`: a config key (a secret or a plain value), or text
+/// The user name of a `BasicAuth`: a config key (a secret or a plain value), or text
 /// written in the manifest beside a password that is a secret reference (`api` for a provider's key).
 #[derive(Clone)]
 pub(super) enum BasicUser {
@@ -118,7 +121,7 @@ pub(crate) enum TokenPart {
 }
 
 #[derive(Clone)]
-pub(super) enum Authenticator {
+pub(super) enum RequestAuth {
     ApiKey {
         option: OptionField,
         /// The token: literal text and the secrets it reads (`Token token={{ ... }}`, or
@@ -143,6 +146,8 @@ pub(super) enum Authenticator {
     /// A request-signing authenticator: each request is signed just before it is sent, from the
     /// run's config. It holds no token, so it is not `dynamic`.
     Sigv4(Arc<Sigv4>),
+    /// A generic HMAC request signer: set just before each send, like a SigV4 signature.
+    Hmac(Arc<Hmac>),
     /// Several credentials for one API, rotated per request. Like a signature, it is set just
     /// before each send; it holds only the config keys of its credentials.
     TokenPool(Arc<TokenPool>),
@@ -165,7 +170,7 @@ fn authorization() -> OptionField {
     }
 }
 
-impl Authenticator {
+impl RequestAuth {
     pub(super) fn session_transport(&self) -> Option<super::HttpTransportOptions> {
         match self {
             Self::Session(session) => Some(session.inner.transport()),
@@ -186,7 +191,7 @@ impl Authenticator {
     pub(super) fn option(&self) -> Option<OptionField> {
         Some(match self {
             Self::ApiKey { option, .. } => option.clone(),
-            Self::ApiKeyBody { .. } | Self::Sigv4(_) => return None,
+            Self::ApiKeyBody { .. } | Self::Sigv4(_) | Self::Hmac(_) => return None,
             Self::TokenPool(pool) => pool.option(),
             Self::Basic { .. } | Self::Bearer { .. } | Self::OAuth(_) => authorization(),
             Self::Jwt(jwt) => jwt.inner.option.clone(),
@@ -249,6 +254,8 @@ pub(crate) enum AuthIssue {
     Collision,
     /// A SigV4 declaration outside the supported subset: its fields, its scope, or its scope value.
     Sigv4Unsupported,
+    /// An HMAC signer outside the supported subset: its fields, its algorithm, its encoding, its headers or its text to sign.
+    HmacUnsupported,
     /// A token pool outside the supported subset: its fields, its credentials, its header or its rest.
     TokenPoolUnsupported,
 }
@@ -272,6 +279,7 @@ impl AuthIssue {
             Self::ApiKeyBody => "RNL-AUTH-API-KEY-BODY-UNSUPPORTED",
             Self::Collision => "RNL-AUTH-OPTION-COLLISION",
             Self::Sigv4Unsupported => "RNL-AUTH-SIGV4-UNSUPPORTED",
+            Self::HmacUnsupported => "RNL-AUTH-HMAC-UNSUPPORTED",
             Self::TokenPoolUnsupported => "RNL-AUTH-TOKEN-POOL-UNSUPPORTED",
         }
     }
@@ -289,7 +297,7 @@ impl AuthIssue {
                 "An authenticator may not set its credential in this header: it must be an RFC 9110 token and not Host, Content-Length, Transfer-Encoding, Content-Type, or Connection."
             }
             Self::SessionUnsupported => {
-                "Session token authenticator uses a field or form outside the supported subset: a login HttpRequester with url, or url_base and path; GET or POST; config-only request_headers, request_parameters, and object request_body_json; NoAuth, Basic, or API-key login authentication; a static session_token_path; an ISO 8601 expiration_duration; JsonDecoder; and Bearer or header/request-parameter API-key injection of a {{ session_token }} template."
+                "Session token authenticator uses a field or form outside the supported subset: a login Request with url, or url_base and path; GET or POST; config-only request_headers, request_parameters, and object request_body_json; NoAuth, Basic, or API-key login authentication; a static session_token_path; an ISO 8601 expiration_duration; JsonDecode; and Bearer or header/request-parameter API-key injection of a {{ session_token }} template."
             }
             Self::LoginEndpoint => {
                 "Session login and validation URLs must render, from non-secret config only, to an https URL without query, userinfo, or fragment; clock and stream expressions are not allowed."
@@ -304,13 +312,13 @@ impl AuthIssue {
                 "Legacy session token authenticator needs a sendable header name, a static session_token_response_key, and a pre-defined session_token or a username and password, and no other field."
             }
             Self::SelectiveUnsupported => {
-                "SelectiveAuthenticator needs a non-empty authenticator_selection_path of strings and an authenticators map, and no other field."
+                "SelectiveAuth needs a non-empty auth_selection_path of strings and an authenticators map, and no other field."
             }
             Self::SelectionMissing => {
-                "authenticator_selection_path does not resolve to a value in the pipeline's non-secret config."
+                "auth_selection_path does not resolve to a value in the pipeline's non-secret config."
             }
             Self::SelectionUnknown => {
-                "The value at authenticator_selection_path does not name an entry of authenticators."
+                "The value at auth_selection_path does not name an entry of authenticators."
             }
             Self::SelectionUnsupported => {
                 "The selected authenticator is one Runnel does not run; custom and rate-limited multiple-token authenticators are rejected."
@@ -323,6 +331,9 @@ impl AuthIssue {
             }
             Self::Sigv4Unsupported => {
                 "SigV4 authenticator needs access_key_id, secret_access_key, region, and service, and optionally session_token and content_type, and no other field; service is never s3, and secret_access_key and session_token are secret references."
+            }
+            Self::HmacUnsupported => {
+                "An HMAC signer needs a secret reference, a signature_header and a string_to_sign that reads at least one request placeholder (request.method, request.path, request.query, request.path_and_query, request.host, request.body_sha256 or timestamp), may set algorithm (sha256, sha384 or sha512), encoding (hex or base64) and a timestamp_header of another name, and no other field. It cannot run a job."
             }
             Self::TokenPoolUnsupported => {
                 "A token pool needs credentials: two to sixteen different secret references, and may set a header, a prefix of plain text and default_rest_seconds from 1 to 86400, and no other field. It cannot run a job or download a file."
@@ -405,7 +416,7 @@ fn auth_option(v: &Value, unsupported: AuthIssue) -> std::result::Result<OptionF
     credential_option(v).map_err(|_| unsupported)
 }
 
-/// Whether an `ApiKeyAuthenticator` injects into the body: the JSON body, or a form (`body_data`).
+/// Whether an `ApiKeyAuth` injects into the body: the JSON body, or a form (`body_data`).
 pub(crate) fn api_key_in_body(a: &Value) -> bool {
     matches!(
         a.get("inject_into")
@@ -449,7 +460,7 @@ fn api_key_body(a: &Value, requester: &Requester<'_>) -> std::result::Result<Str
     Ok(field.to_owned())
 }
 
-/// Check a `JwtAuthenticator` declaration offline (the one inside an OAuth `profile_assertion`).
+/// Check a `JwtAuth` declaration offline (the one inside an OAuth `profile_assertion`).
 pub(crate) fn check_jwt(
     a: &Value,
     is_secret: &dyn Fn(&str) -> bool,
@@ -461,6 +472,7 @@ pub(crate) fn check_jwt(
 enum Checked {
     Jwt(Jwt),
     Sigv4(Sigv4),
+    Hmac(Hmac),
     Pool(TokenPool),
     Session(Session),
     Legacy(Legacy),
@@ -476,27 +488,26 @@ fn checked(
     is_secret: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<Checked, AuthIssue> {
     Ok(match a.get("type").and_then(Value::as_str) {
-        Some("JwtAuthenticator") => Checked::Jwt(jwt::check(a, is_secret)?),
-        Some("CustomAuthenticator")
-            if a.as_object().and_then(Extension::of) == Some(Extension::Sigv4) =>
-        {
+        Some("JwtAuth") => Checked::Jwt(jwt::check(a, is_secret)?),
+        Some("CustomAuth") if a.as_object().and_then(Extension::of) == Some(Extension::Sigv4) => {
             Checked::Sigv4(sigv4::check(a, config, is_secret)?)
         }
-        Some("CustomAuthenticator")
+        Some("CustomAuth") if a.as_object().and_then(Extension::of) == Some(Extension::Hmac) => {
+            Checked::Hmac(hmac::check(a, is_secret)?)
+        }
+        Some("CustomAuth")
             if a.as_object().and_then(Extension::of) == Some(Extension::TokenPool) =>
         {
             Checked::Pool(pool::check(a, is_secret)?)
         }
-        Some("SessionTokenAuthenticator") => {
-            Checked::Session(session::check(a, config, is_secret)?)
-        }
-        Some("LegacySessionTokenAuthenticator") => Checked::Legacy(session::check_legacy(
+        Some("SessionTokenAuth") => Checked::Session(session::check(a, config, is_secret)?),
+        Some("LegacySessionTokenAuth") => Checked::Legacy(session::check_legacy(
             a,
             requester.endpoint,
             config,
             is_secret,
         )?),
-        Some("ApiKeyAuthenticator") if api_key_in_body(a) => {
+        Some("ApiKeyAuth") if api_key_in_body(a) => {
             Checked::ApiKeyBody(api_key_body(a, requester)?, api_key_body_is_form(a))
         }
         _ => Checked::Other,
@@ -522,7 +533,7 @@ pub(crate) fn check(
             ..Default::default()
         }),
         Checked::Pool(pool) => Some(pool.option()),
-        Checked::ApiKeyBody(..) | Checked::Sigv4(_) | Checked::Other => None,
+        Checked::ApiKeyBody(..) | Checked::Sigv4(_) | Checked::Hmac(_) | Checked::Other => None,
     };
     Ok(option.map(|o| (o.header, o.name)))
 }
@@ -618,7 +629,7 @@ fn declaration_id(a: &Value, declarations: &mut Vec<Value>) -> usize {
     })
 }
 
-/// Compile requester `q`'s `authenticator`, if any. A selective declaration
+/// Compile requester `q`'s `request_auth`, if any. A selective declaration
 /// resolves to its selected child here. `declarations` holds the token
 /// declarations compiled so far, so identical ones share a token.
 pub(super) fn compile(
@@ -626,8 +637,8 @@ pub(super) fn compile(
     secrets: &SecretRefs,
     context: &Context<'_>,
     declarations: &mut Vec<Value>,
-) -> Result<Option<Authenticator>> {
-    let Some(a) = q.get("authenticator") else {
+) -> Result<Option<RequestAuth>> {
+    let Some(a) = q.get("request_auth") else {
         return Ok(None);
     };
     let a = effective(a, context.config)?;
@@ -635,15 +646,15 @@ pub(super) fn compile(
     let dynamic = |declarations: &mut Vec<Value>| declaration_id(a, declarations);
     Ok(
         match checked(a, &Requester::of(q), context.config, &is_secret)? {
-            Checked::Jwt(inner) => Some(Authenticator::Jwt(Arc::new(Dynamic {
+            Checked::Jwt(inner) => Some(RequestAuth::Jwt(Arc::new(Dynamic {
                 id: dynamic(declarations),
                 inner,
             }))),
-            Checked::Session(inner) => Some(Authenticator::Session(Arc::new(Dynamic {
+            Checked::Session(inner) => Some(RequestAuth::Session(Arc::new(Dynamic {
                 id: dynamic(declarations),
                 inner,
             }))),
-            Checked::Legacy(inner) => Some(Authenticator::Legacy(Arc::new(Dynamic {
+            Checked::Legacy(inner) => Some(RequestAuth::Legacy(Arc::new(Dynamic {
                 // Legacy URLs are relative to the requester. Raw declaration equality
                 // alone does not identify the provider that issued this session.
                 id: declaration_id(
@@ -652,13 +663,14 @@ pub(super) fn compile(
                 ),
                 inner,
             }))),
-            Checked::Sigv4(inner) => Some(Authenticator::Sigv4(Arc::new(inner))),
-            Checked::Pool(inner) => Some(Authenticator::TokenPool(Arc::new(
+            Checked::Sigv4(inner) => Some(RequestAuth::Sigv4(Arc::new(inner))),
+            Checked::Hmac(inner) => Some(RequestAuth::Hmac(Arc::new(inner))),
+            Checked::Pool(inner) => Some(RequestAuth::TokenPool(Arc::new(
                 inner.with_id(dynamic(declarations)),
             ))),
             Checked::ApiKeyBody(field, form) => {
                 fields_of(a, "ApiKey")?;
-                Some(Authenticator::ApiKeyBody {
+                Some(RequestAuth::ApiKeyBody {
                     key: secret_key(a, "api_token", secrets)?,
                     field,
                     form,
@@ -672,9 +684,9 @@ pub(super) fn compile(
 /// A static credential a file download sends in one request header. Only the forms that need no
 /// token cache compile for files: an API key in a header, basic and bearer.
 #[derive(Clone)]
-pub(crate) struct FileCredential(Authenticator);
+pub(crate) struct FileCredential(RequestAuth);
 
-/// Compile a file requester's `authenticator` from the pipeline's config and secrets.
+/// Compile a file requester's `request_auth` from the pipeline's config and secrets.
 ///
 /// # Errors
 /// [`ExecutionError::Configuration`] for a form a file cannot use, and [`ExecutionError::Secret`]
@@ -697,19 +709,19 @@ pub(crate) fn compile_file_credential(
         state: &empty,
         now: chrono::DateTime::from_timestamp(0, 0).unwrap(),
     };
-    let query = serde_json::json!({ "authenticator": authenticator });
+    let query = serde_json::json!({ "request_auth": authenticator });
     match compile(&query, &secrets, &context, &mut Vec::new())? {
-        Some(auth @ (Authenticator::Basic { .. } | Authenticator::Bearer { .. })) => {
+        Some(auth @ (RequestAuth::Basic { .. } | RequestAuth::Bearer { .. })) => {
             Ok(FileCredential(auth))
         }
-        Some(auth @ Authenticator::ApiKey { .. }) if auth.is_header_api_key() => {
+        Some(auth @ RequestAuth::ApiKey { .. }) if auth.is_header_api_key() => {
             Ok(FileCredential(auth))
         }
         _ => Err(ExecutionError::Configuration),
     }
 }
 
-impl Authenticator {
+impl RequestAuth {
     /// An API key the request sends in a header, not in the URL or a body.
     fn is_header_api_key(&self) -> bool {
         matches!(self, Self::ApiKey { option, .. } if option.header)
@@ -728,7 +740,7 @@ impl FileCredential {
             crate::expression::scalar(value)
         };
         match &self.0 {
-            Authenticator::ApiKey { option, parts } => {
+            RequestAuth::ApiKey { option, parts } => {
                 let mut token = String::new();
                 for part in parts {
                     match part {
@@ -738,7 +750,7 @@ impl FileCredential {
                 }
                 Ok((option.name.clone(), token))
             }
-            Authenticator::Basic { username, password } => {
+            RequestAuth::Basic { username, password } => {
                 let user = match username {
                     BasicUser::Config(path) => secret(path)?,
                     BasicUser::Literal(text) => text.clone(),
@@ -753,7 +765,7 @@ impl FileCredential {
                     format!("Basic {}", BASE64_STANDARD.encode(format!("{user}:{pass}"))),
                 ))
             }
-            Authenticator::Bearer { token } => {
+            RequestAuth::Bearer { token } => {
                 Ok((authorization().name, format!("Bearer {}", secret(token)?)))
             }
             _ => Err(ExecutionError::Configuration),
@@ -765,12 +777,12 @@ impl FileCredential {
     ///
     /// # Errors
     /// [`ExecutionError::Configuration`] for a form a file cannot use, or a stream with none.
-    pub(super) fn inherit(authenticator: Authenticator) -> Result<Self> {
+    pub(super) fn inherit(authenticator: RequestAuth) -> Result<Self> {
         match authenticator {
-            Authenticator::Basic { .. }
-            | Authenticator::Bearer { .. }
-            | Authenticator::OAuth(_) => Ok(Self(authenticator)),
-            Authenticator::ApiKey { .. } if authenticator.is_header_api_key() => {
+            RequestAuth::Basic { .. } | RequestAuth::Bearer { .. } | RequestAuth::OAuth(_) => {
+                Ok(Self(authenticator))
+            }
+            RequestAuth::ApiKey { .. } if authenticator.is_header_api_key() => {
                 Ok(Self(authenticator))
             }
             _ => Err(ExecutionError::Configuration),
@@ -783,7 +795,7 @@ impl FileCredential {
     }
 
     /// The token authenticator a run acquires for this credential, when it has one.
-    pub(super) fn token_authenticator(&self) -> Option<&Authenticator> {
+    pub(super) fn token_authenticator(&self) -> Option<&RequestAuth> {
         self.is_dynamic().then_some(&self.0)
     }
 
@@ -791,7 +803,7 @@ impl FileCredential {
     /// OAuth requester. Its declaration is never fetched: the stage tests pass the tokens in.
     #[cfg(test)]
     pub(crate) fn supplied_for_tests() -> Self {
-        Self(Authenticator::OAuth(Arc::new(Dynamic {
+        Self(RequestAuth::OAuth(Arc::new(Dynamic {
             id: 0,
             inner: OAuth {
                 source: oauth::TokenSource::Supplied {
@@ -824,14 +836,14 @@ fn static_or_oauth(
     secrets: &SecretRefs,
     context: &Context<'_>,
     declarations: &mut Vec<Value>,
-) -> Result<Option<Authenticator>> {
+) -> Result<Option<RequestAuth>> {
     Ok(match a["type"].as_str() {
         Some("NoAuth") => {
             fields_of(a, "NoAuth")?;
             None
         }
-        Some("ApiKeyAuthenticator") => {
-            fields_of(a, "ApiKeyAuthenticator")?;
+        Some("ApiKeyAuth") => {
+            fields_of(a, "ApiKeyAuth")?;
             let parts = api_key_parts(&string(a, "api_token")?)
                 .filter(|parts| {
                     parts.iter().all(|part| match part {
@@ -853,13 +865,13 @@ fn static_or_oauth(
                     ..Default::default()
                 }
             };
-            Some(Authenticator::ApiKey {
+            Some(RequestAuth::ApiKey {
                 option: location,
                 parts,
             })
         }
-        Some("BasicHttpAuthenticator") => {
-            fields_of(a, "BasicHttpAuthenticator")?;
+        Some("BasicAuth") => {
+            fields_of(a, "BasicAuth")?;
             let password = match a
                 .get("password")
                 .and_then(Value::as_str)
@@ -895,16 +907,16 @@ fn static_or_oauth(
                     }
                     _ => Err(error),
                 })?;
-            Some(Authenticator::Basic { username, password })
+            Some(RequestAuth::Basic { username, password })
         }
-        Some("BearerAuthenticator") => {
-            fields_of(a, "BearerAuthenticator")?;
+        Some("BearerAuth") => {
+            fields_of(a, "BearerAuth")?;
             let token = secret_key(a, "api_token", secrets)?;
-            Some(Authenticator::Bearer { token })
+            Some(RequestAuth::Bearer { token })
         }
-        Some("OAuthAuthenticator") => {
+        Some("OAuth2Auth") => {
             let source = oauth::token_source(a, secrets, context)?;
-            Some(Authenticator::OAuth(Arc::new(Dynamic {
+            Some(RequestAuth::OAuth(Arc::new(Dynamic {
                 id: declaration_id(a, declarations),
                 inner: OAuth { source },
             })))
@@ -978,14 +990,21 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     /// waits; a missing/expired entry tells them to return capacity before refreshing.
     pub(super) fn try_authorize_cached(
         &mut self,
-        auth: Option<&Authenticator>,
+        auth: Option<&RequestAuth>,
         request: &mut HttpRequest,
     ) -> Result<CachedAuthorization> {
         // A signature is current only for its own time: signing again here gives the last
         // one before the send, after any budget wait.
-        if let Some(Authenticator::Sigv4(sigv4)) = auth {
-            sigv4.sign(request, &self.config, self.clock.now())?;
-            return Ok(CachedAuthorization::Ready(None));
+        match auth {
+            Some(RequestAuth::Sigv4(sigv4)) => {
+                sigv4.sign(request, &self.config, self.clock.now())?;
+                return Ok(CachedAuthorization::Ready(None));
+            }
+            Some(RequestAuth::Hmac(hmac)) => {
+                hmac.sign(request, &self.config, self.clock.now())?;
+                return Ok(CachedAuthorization::Ready(None));
+            }
+            _ => {}
         }
         let Some(auth) = auth.filter(|a| a.dynamic()) else {
             return Ok(CachedAuthorization::Ready(None));
@@ -1001,12 +1020,19 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     /// Set a token authenticator's credential, sharing one bounded acquisition with peers.
     pub(super) fn authorize(
         &mut self,
-        auth: Option<&Authenticator>,
+        auth: Option<&RequestAuth>,
         request: &mut HttpRequest,
     ) -> Result<Option<AuthReceipt>> {
-        if let Some(Authenticator::Sigv4(sigv4)) = auth {
-            sigv4.sign(request, &self.config, self.clock.now())?;
-            return Ok(None);
+        match auth {
+            Some(RequestAuth::Sigv4(sigv4)) => {
+                sigv4.sign(request, &self.config, self.clock.now())?;
+                return Ok(None);
+            }
+            Some(RequestAuth::Hmac(hmac)) => {
+                hmac.sign(request, &self.config, self.clock.now())?;
+                return Ok(None);
+            }
+            _ => {}
         }
         let Some(auth) = auth.filter(|a| a.dynamic()) else {
             return Ok(None);
@@ -1016,7 +1042,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         Ok(Some(receipt))
     }
 
-    fn acquire_auth_token(&mut self, auth: &Authenticator) -> Result<(Token, AuthReceipt)> {
+    fn acquire_auth_token(&mut self, auth: &RequestAuth) -> Result<(Token, AuthReceipt)> {
         let id = auth.token_id().ok_or(ExecutionError::Configuration)?;
         loop {
             self.before_effect()?;
@@ -1026,10 +1052,10 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 cache::Acquisition::Fetch(owner) => {
                     let now = self.clock.now();
                     let result = match auth {
-                        Authenticator::OAuth(d) => self.oauth_token(&d.inner),
-                        Authenticator::Jwt(d) => d.inner.sign(&self.context(), now),
-                        Authenticator::Session(d) => self.session_token(&d.inner),
-                        Authenticator::Legacy(d) => self.legacy_token(&d.inner),
+                        RequestAuth::OAuth(d) => self.oauth_token(&d.inner),
+                        RequestAuth::Jwt(d) => d.inner.sign(&self.context(), now),
+                        RequestAuth::Session(d) => self.session_token(&d.inner),
+                        RequestAuth::Legacy(d) => self.legacy_token(&d.inner),
                         _ => Err(ExecutionError::Configuration),
                     };
                     return owner.complete(result);
@@ -1084,18 +1110,18 @@ pub(crate) fn fragment_requester(object: &Map<String, Value>, path: &str) -> Val
 
 /// Set `auth`'s credential, built from `token`, on `request`.
 pub(super) fn apply_token(
-    auth: &Authenticator,
+    auth: &RequestAuth,
     token: &str,
     context: &Context<'_>,
     request: &mut HttpRequest,
 ) -> Result<()> {
     let value = match auth {
-        Authenticator::Jwt(d) => d.inner.prefixed(context, token)?,
-        Authenticator::Session(d) => match &d.inner.injection {
+        RequestAuth::Jwt(d) => d.inner.prefixed(context, token)?,
+        RequestAuth::Session(d) => match &d.inner.injection {
             Injection::ApiKey { template, .. } => template.render(token),
             Injection::Bearer => format!("Bearer {token}"),
         },
-        Authenticator::Legacy(_) => token.to_owned(),
+        RequestAuth::Legacy(_) => token.to_owned(),
         _ => format!("Bearer {token}"),
     };
     let option = auth.option().ok_or(ExecutionError::Configuration)?;

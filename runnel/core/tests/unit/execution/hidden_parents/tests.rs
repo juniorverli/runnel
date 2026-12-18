@@ -2,15 +2,15 @@ use super::*;
 use serde_json::json;
 
 fn stream(name: &str, path: &str) -> Value {
-    json!({"type":"DeclarativeStream", "name":name,
-        "retriever":{"type":"SimpleRetriever", "requester":{"path":path}}})
+    json!({"type":"ManifestStream", "name":name,
+        "reader":{"type":"PageReader", "request":{"path":path}}})
 }
 
 fn child(name: &str, parent: Value) -> Value {
     let mut child = stream(name, name);
-    child["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter", "parent_stream_configs":[{
-            "type":"ParentStreamConfig", "stream":parent,
+    child["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions", "parent_links":[{
+            "type":"ParentLink", "stream":parent,
             "parent_key":"id", "partition_field":"parent_id"
         }]
     });
@@ -18,25 +18,24 @@ fn child(name: &str, parent: Value) -> Value {
 }
 
 fn parent_of(stream: &Value) -> &Value {
-    &stream["retriever"]["partition_router"]["parent_stream_configs"][0]["stream"]
+    &stream["reader"]["partition_by"]["parent_links"][0]["stream"]
 }
 
 #[test]
 fn repeated_renamed_parent_is_added_once_and_each_child_points_to_it() {
     let mut unfiltered = stream("parents", "/parents");
     // A business field with this name is not a router flag.
-    unfiltered["schema_loader"] = json!({"schema":{"properties":{
+    unfiltered["schema_source"] = json!({"schema":{"properties":{
         "incremental_dependency":{"type":"boolean"}
     }}});
-    unfiltered["retriever"]["requester"]["request_parameters"] =
+    unfiltered["reader"]["request"]["request_parameters"] =
         json!({"incremental_dependency":"business-value"});
     let mut selected = unfiltered.clone();
-    selected["incremental_sync"] = json!({"cursor_field":"updated_at"});
+    selected["cursor_sync"] = json!({"cursor_field":"updated_at"});
     let mut declarations = vec![selected];
     declarations.extend((0..80).map(|i| child(&format!("child_{i}"), unfiltered.clone())));
-    let first_link =
-        declarations[1]["retriever"]["partition_router"]["parent_stream_configs"][0].clone();
-    declarations[1]["retriever"]["partition_router"]["parent_stream_configs"]
+    let first_link = declarations[1]["reader"]["partition_by"]["parent_links"][0].clone();
+    declarations[1]["reader"]["partition_by"]["parent_links"]
         .as_array_mut()
         .unwrap()
         .push(first_link);
@@ -46,12 +45,12 @@ fn repeated_renamed_parent_is_added_once_and_each_child_points_to_it() {
     assert_eq!(streams.len(), 82);
     let hidden = streams.last().unwrap();
     assert_eq!(hidden["name"], "parents__parent_1");
-    assert!(hidden.get("incremental_sync").is_none());
+    assert!(hidden.get("cursor_sync").is_none());
     for child in &streams[1..81] {
         assert_eq!(parent_of(child), hidden);
     }
     assert_eq!(
-        streams[1]["retriever"]["partition_router"]["parent_stream_configs"][1]["stream"],
+        streams[1]["reader"]["partition_by"]["parent_links"][1]["stream"],
         *hidden
     );
 }
@@ -62,9 +61,9 @@ fn reuse_preserves_distinct_nested_parent_contexts_and_link_options() {
     let right = child("shared", stream("grandparent", "/right"));
     let mut left_child = child("left_child", left.clone());
     let mut left_again = child("left_again", left);
-    left_child["retriever"]["partition_router"]["parent_stream_configs"][0]["extra_fields"] =
+    left_child["reader"]["partition_by"]["parent_links"][0]["extra_fields"] =
         json!([["left_scope"]]);
-    left_again["retriever"]["partition_router"]["parent_stream_configs"][0]["extra_fields"] =
+    left_again["reader"]["partition_by"]["parent_links"][0]["extra_fields"] =
         json!([["other_scope"]]);
     let source = json!({"streams":[
         stream("shared", "/selected"), left_child, child("right_child", right), left_again
@@ -75,20 +74,17 @@ fn reuse_preserves_distinct_nested_parent_contexts_and_link_options() {
     let right_parent = parent_of(&streams[2]);
     assert_eq!(left_parent["name"], parent_of(&streams[3])["name"]);
     assert_ne!(left_parent["name"], right_parent["name"]);
+    assert_eq!(parent_of(left_parent)["reader"]["request"]["path"], "/left");
     assert_eq!(
-        parent_of(left_parent)["retriever"]["requester"]["path"],
-        "/left"
-    );
-    assert_eq!(
-        parent_of(right_parent)["retriever"]["requester"]["path"],
+        parent_of(right_parent)["reader"]["request"]["path"],
         "/right"
     );
     assert_eq!(
-        streams[1]["retriever"]["partition_router"]["parent_stream_configs"][0]["extra_fields"],
+        streams[1]["reader"]["partition_by"]["parent_links"][0]["extra_fields"],
         json!([["left_scope"]])
     );
     assert_eq!(
-        streams[3]["retriever"]["partition_router"]["parent_stream_configs"][0]["extra_fields"],
+        streams[3]["reader"]["partition_by"]["parent_links"][0]["extra_fields"],
         json!([["other_scope"]])
     );
 }
@@ -125,8 +121,7 @@ fn incremental_dependency_keeps_legacy_aliases_for_repeated_parents() {
     for flag in [json!(true), Value::Null, json!("unrecognized")] {
         let parent = stream("parent", "/unfiltered");
         let mut dependent = child("dependent", parent.clone());
-        dependent["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
-            flag;
+        dependent["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] = flag;
         let source = json!({"streams":[
             stream("parent", "/selected"), child("earlier", parent), dependent
         ]});
@@ -143,7 +138,7 @@ fn hidden_aliases_avoid_occupied_descriptors_without_consuming_parent_numbers() 
     let parent = stream("parent", "/unfiltered");
     for dependency in [false, true] {
         let mut first = child("first", parent.clone());
-        first["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
+        first["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] =
             json!(dependency);
         let source = json!({"streams":[
             stream("parent", "/selected"),
@@ -171,8 +166,7 @@ fn alias_in_a_different_namespace_keeps_the_legacy_name() {
     let mut other = stream("parent__parent_1", "/other");
     other["namespace"] = json!("other");
     let mut dependent = child("dependent", stream("parent", "/unfiltered"));
-    dependent["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
-        json!(true);
+    dependent["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] = json!(true);
     let source = json!({"streams":[stream("parent", "/selected"), other, dependent]});
     let normalized = with_hidden_parents(&source).unwrap();
     assert_eq!(
@@ -189,7 +183,7 @@ fn over_bound_dependency_reuse_avoids_an_occupied_alias() {
         stream("parent__parent_1", "/occupied"),
     ];
     declarations.extend((0..=MAX_HIDDEN).map(|i| child(&format!("child_{i}"), parent.clone())));
-    declarations[MAX_HIDDEN + 2]["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
+    declarations[MAX_HIDDEN + 2]["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] =
         json!(true);
     let source = json!({"streams":declarations});
     let normalized = with_hidden_parents(&source).unwrap();
@@ -205,7 +199,7 @@ fn dependency_expansion_at_the_bound_keeps_the_legacy_last_alias() {
     let parent = stream("parent", "/unfiltered");
     let mut declarations = vec![stream("parent", "/selected")];
     declarations.extend((0..MAX_HIDDEN).map(|i| child(&format!("child_{i}"), parent.clone())));
-    declarations[MAX_HIDDEN]["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
+    declarations[MAX_HIDDEN]["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] =
         json!(true);
     let source = json!({"streams":declarations});
     let normalized = with_hidden_parents(&source).unwrap();
@@ -222,7 +216,7 @@ fn over_bound_dependency_graph_reuses_equivalent_parents_but_not_distinct_ones()
     let parent = stream("parent", "/unfiltered");
     let mut declarations = vec![stream("parent", "/selected")];
     declarations.extend((0..=MAX_HIDDEN).map(|i| child(&format!("child_{i}"), parent.clone())));
-    declarations[MAX_HIDDEN + 1]["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
+    declarations[MAX_HIDDEN + 1]["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] =
         json!(true);
     let source = json!({"streams":declarations});
     let normalized = with_hidden_parents(&source).unwrap();
@@ -231,7 +225,7 @@ fn over_bound_dependency_graph_reuses_equivalent_parents_but_not_distinct_ones()
     assert_eq!(parent_of(&streams[1]), parent_of(&streams[MAX_HIDDEN + 1]));
     assert_eq!(parent_of(&streams[1])["name"], "parent__parent_1");
     assert_eq!(
-        streams[MAX_HIDDEN + 1]["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"],
+        streams[MAX_HIDDEN + 1]["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"],
         true
     );
 
@@ -242,7 +236,7 @@ fn over_bound_dependency_graph_reuses_equivalent_parents_but_not_distinct_ones()
             stream("parent", &format!("/parent/{i}")),
         )
     }));
-    distinct[1]["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
+    distinct[1]["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] =
         json!(true);
     assert!(matches!(
         with_hidden_parents(&json!({"streams":distinct})),
@@ -254,8 +248,7 @@ fn over_bound_dependency_graph_reuses_equivalent_parents_but_not_distinct_ones()
 fn nested_router_flag_also_keeps_legacy_aliases() {
     let parent = stream("parent", "/unfiltered");
     let mut nested = child("middle", parent.clone());
-    nested["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
-        json!(true);
+    nested["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] = json!(true);
     let source = json!({"streams":[
         stream("parent", "/selected"), child("earlier", parent.clone()),
         child("again", parent), child("outer", nested)

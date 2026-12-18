@@ -10,7 +10,13 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
             allow_fields(
                 incremental,
                 path,
-                &["cursor_field", "start", "start_param", "inject_into"],
+                &[
+                    "cursor_field",
+                    "start",
+                    "start_param",
+                    "start_offset",
+                    "inject_into",
+                ],
             )?;
             require_fields(incremental, path, &["cursor_field"])?;
             if incremental.get("start").is_some_and(Value::is_object) {
@@ -26,7 +32,30 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
                     "inject_into applies to start_param; set start_param.",
                 ));
             }
-            let mut cursor = json!({"type": "IncrementingCountCursor"});
+            let start_offset = match incremental.get("start_offset") {
+                None => 0,
+                Some(offset) => match offset.as_u64() {
+                    Some(offset @ (0 | 1)) => offset,
+                    _ => {
+                        return Err(invalid(
+                            format!("{path}/start_offset"),
+                            "start_offset is 0 (the API filter includes the value sent) or 1 (it excludes it).",
+                        ));
+                    }
+                },
+            };
+            if start_offset != 0 && incremental.get("start_param").is_none() {
+                return Err(invalid(
+                    format!("{path}/start_offset"),
+                    "start_offset applies to start_param; set start_param.",
+                ));
+            }
+            let mut cursor = json!({"type": "CountCursor"});
+            // Zero is the default and stays out of the lowered cursor, so a manifest that spells
+            // it keeps the cursor identity of one that does not.
+            if start_offset != 0 {
+                cursor["start_offset"] = json!(start_offset);
+            }
             copy_fields(
                 incremental,
                 &mut cursor,
@@ -58,7 +87,7 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
                 .as_str()
                 .unwrap_or("request_parameter");
             let mut cursor = json!({
-                "type": "SyncTokenCursor",
+                "type": "TokenCursor",
                 "token_option": request_option(&incremental["token_param"], location),
             });
             copy_fields(
@@ -84,9 +113,10 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
             "token_param",
             "completion_condition",
             "initial_token",
+            "start_offset",
         ],
     )?;
-    let mut cursor = json!({"type": "DatetimeBasedCursor"});
+    let mut cursor = json!({"type": "DatetimeCursor"});
     copy_fields(
         incremental,
         &mut cursor,
@@ -97,6 +127,7 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
             ("step", "step"),
             ("granularity", "cursor_granularity"),
             ("lookback", "lookback_window"),
+            ("beyond", "beyond"),
             ("is_data_feed", "is_data_feed"),
             ("is_client_side_incremental", "is_client_side_incremental"),
         ],
@@ -113,12 +144,12 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
                 template.clone()
             } else if bound.is_object() {
                 let mut definition =
-                    json!({"type": "MinMaxDatetime", "datetime": bound["datetime"]});
+                    json!({"type": "DatetimeLimits", "datetime": bound["datetime"]});
                 copy_fields(bound, &mut definition, &[("format", "datetime_format")]);
                 definition
             } else {
                 json!({
-                    "type": "MinMaxDatetime", "datetime": bound, "datetime_format": incremental["format"]
+                    "type": "DatetimeLimits", "datetime": bound, "datetime_format": incremental["format"]
                 })
             };
         }

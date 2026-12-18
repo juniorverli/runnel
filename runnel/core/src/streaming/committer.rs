@@ -47,6 +47,9 @@ use std::time::{Duration, Instant};
 const POLL_SLICE: Duration = Duration::from_millis(100);
 /// How long a backoff sleeps between looks at cancellation.
 const SLEEP_SLICE: Duration = Duration::from_millis(20);
+/// The longest a reconnect waits on what the server asked for in `Retry-After`. The session's own
+/// duration still ends the wait sooner.
+const MAX_ASKED_WAIT: Duration = Duration::from_secs(3600);
 
 /// When a batch ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -581,7 +584,7 @@ impl<F: RecordFeed> Committer<F> {
                 if self.failures >= self.session.reconnect.attempts {
                     return Err(FeedError::Host(ExecutionError::StreamReconnectsExhausted));
                 }
-                if self.backoff(control, started) {
+                if self.backoff(control, started, None) {
                     return Ok(false);
                 }
                 self.owed = Owed::Nothing;
@@ -611,7 +614,9 @@ impl<F: RecordFeed> Committer<F> {
                     if self.failures >= self.session.reconnect.attempts {
                         return Err(FeedError::Host(ExecutionError::StreamReconnectsExhausted));
                     }
-                    if self.backoff(control, started) {
+                    // A server that said how long to wait is believed, as a request is.
+                    let asked = link.retry_after();
+                    if self.backoff(control, started, asked) {
                         return Ok(false);
                     }
                 }
@@ -620,9 +625,18 @@ impl<F: RecordFeed> Committer<F> {
         }
     }
 
-    /// Wait before the next reconnect: the longer, the more failures in a row. True when the
-    /// wait was cut short.
-    fn backoff(&mut self, control: &Control<'_>, started: Instant) -> bool {
+    /// Wait before the next reconnect: the longer, the more failures in a row, or exactly what
+    /// the server asked for (`asked`, from a `Retry-After`), never more than [`MAX_ASKED_WAIT`].
+    /// True when the wait was cut short.
+    fn backoff(
+        &mut self,
+        control: &Control<'_>,
+        started: Instant,
+        asked: Option<Duration>,
+    ) -> bool {
+        if let Some(asked) = asked {
+            return self.sleep_until(Instant::now() + asked.min(MAX_ASKED_WAIT), control, started);
+        }
         let reconnect = self.session.reconnect;
         let doubling = reconnect
             .initial

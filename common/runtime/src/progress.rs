@@ -18,6 +18,30 @@ const PARTITION_STATES_EVICTED_WARNING: &str = "Cursor entries were evicted to k
 /// What `runnel_partition_state_budget_exceeded` says to the operator.
 const PARTITION_STATE_BUDGET_WARNING: &str = "The stream's cursor state does not fit its size bound (one cursor value, or what must be kept, is larger than the bound, even with every evictable entry dropped), so the run failed. Narrow incremental.step or split the stream so fewer partitions are tracked at once.";
 
+/// What `runnel_cursor_beyond_ceiling` says to the operator, by what the stream does with such a
+/// record (`incremental.beyond`).
+fn cursor_beyond_warning(action: &str) -> &'static str {
+    match action {
+        "drop" => {
+            "Records dated after the cursor's ceiling (the earlier of incremental.end and the run's clock) were discarded. If the dates are real, set incremental.end to the real end of the data or choose incremental.beyond: clamp."
+        }
+        "fail" => {
+            "A record is dated after the cursor's ceiling (the earlier of incremental.end and the run's clock), so the run failed before moving the cursor. Fix the source's date, set incremental.end to the real end of the data, or choose incremental.beyond: clamp or drop."
+        }
+        _ => {
+            "Records dated after the cursor's ceiling (the earlier of incremental.end and the run's clock) were delivered, and the cursor stopped at the ceiling. With write_mode append they are delivered again by each run until the ceiling reaches their date; choose incremental.beyond: drop to discard them."
+        }
+    }
+}
+
+/// What `runnel_response_ignored` says when the read had not started paginating: the partition or
+/// window was skipped and gave no record.
+const RESPONSE_IGNORED_FIRST_PAGE_WARNING: &str = "A response filter of IGNORE dropped these responses at the first page, so the partitions or windows they answered were skipped and gave no record. A parent that answers 404 for good stays missing from the data until the source or the manifest changes.";
+
+/// What `runnel_response_ignored` says when the read had started paginating: the window is
+/// incomplete and the run fails.
+const RESPONSE_IGNORED_LATER_PAGE_WARNING: &str = "A response filter of IGNORE dropped a response after pagination had started, so the window is incomplete and the run fails with RNL-EXECUTION-INCOMPLETE-PAGINATION.";
+
 /// How often a stream reports without a checkpoint.
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -400,6 +424,27 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         self.report(stream_index);
     }
 
+    fn soft_stopped(&mut self, stream_index: usize, windows_left: usize) {
+        self.inner.soft_stopped(stream_index, windows_left);
+        #[cfg(feature = "otel")]
+        runnel_core::telemetry::soft_stop(&self.pipeline_id);
+        let mut event = serde_json::json!({
+            "severity": "INFO",
+            "message": "runnel_run_soft_stop",
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stream_index": stream_index,
+            "stream_sha256": self.stream_sha256.get(&stream_index),
+            "elapsed_seconds": self.started.elapsed().as_secs(),
+            "windows_left": windows_left,
+            "windows_remaining": true,
+        });
+        if let Some((stream, _, _)) = self.stream_context.get(&stream_index) {
+            event["stream"] = serde_json::json!(stream);
+        }
+        (self.emit)(event);
+    }
+
     fn source_schema_observations(
         &mut self,
         observations: &std::collections::BTreeMap<
@@ -408,6 +453,13 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         >,
     ) {
         self.inner.source_schema_observations(observations);
+    }
+
+    fn schema_validations(
+        &mut self,
+        validations: &std::collections::BTreeMap<usize, runnel_core::execution::SchemaValidation>,
+    ) {
+        self.inner.schema_validations(validations);
     }
 
     fn partition_states_evicted(&mut self, stream_index: usize, count: usize) {
@@ -466,6 +518,83 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         );
         event["limit_bytes"] = serde_json::json!(limit_bytes);
         event["warning"] = Value::String(PARTITION_STATE_BUDGET_WARNING.into());
+        (self.emit)(event);
+    }
+
+    fn cursor_beyond_ceiling(
+        &mut self,
+        stream_index: usize,
+        beyond: runnel_core::execution::CursorBeyondCeiling,
+    ) {
+        self.inner.cursor_beyond_ceiling(stream_index, beyond);
+        #[cfg(feature = "otel")]
+        runnel_core::telemetry::cursor_beyond_ceiling(
+            &self.pipeline_id,
+            beyond.action,
+            beyond.records,
+        );
+        let failed = beyond.action == "fail";
+        let mut event = serde_json::json!({
+            "severity": if failed { "ERROR" } else { "WARNING" },
+            "message": "runnel_cursor_beyond_ceiling",
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stream_index": stream_index,
+            "stream_sha256": self.stream_sha256.get(&stream_index),
+            "action": beyond.action,
+            "records": beyond.records,
+            "ceiling": beyond.ceiling.to_rfc3339(),
+            "observed_max": beyond.observed_max.to_rfc3339(),
+            "warning": cursor_beyond_warning(beyond.action),
+        });
+        if failed {
+            event["code"] = Value::String("RNL-EXECUTION-CURSOR-BEYOND-CEILING".into());
+        }
+        if let Some((stream, _, _)) = self.stream_context.get(&stream_index) {
+            event["stream"] = serde_json::json!(stream);
+        }
+        (self.emit)(event);
+    }
+
+    fn response_ignored(
+        &mut self,
+        stream_index: usize,
+        status_class: &str,
+        first_page: bool,
+        count: usize,
+    ) {
+        self.inner
+            .response_ignored(stream_index, status_class, first_page, count);
+        if count == 0 {
+            return;
+        }
+        #[cfg(feature = "otel")]
+        runnel_core::telemetry::responses_ignored(
+            &self.pipeline_id,
+            status_class,
+            first_page,
+            count,
+        );
+        let mut event = serde_json::json!({
+            "severity": "WARNING",
+            "message": "runnel_response_ignored",
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stream_index": stream_index,
+            "stream_sha256": self.stream_sha256.get(&stream_index),
+            "status_class": status_class,
+            "position": if first_page { "first_page" } else { "later_page" },
+            "count": count,
+        });
+        if let Some((stream, _, _)) = self.stream_context.get(&stream_index) {
+            event["stream"] = serde_json::json!(stream);
+        }
+        let warning = if first_page {
+            RESPONSE_IGNORED_FIRST_PAGE_WARNING
+        } else {
+            RESPONSE_IGNORED_LATER_PAGE_WARNING
+        };
+        event["warning"] = Value::String(warning.into());
         (self.emit)(event);
     }
 

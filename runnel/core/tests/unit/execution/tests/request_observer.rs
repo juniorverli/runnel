@@ -32,8 +32,8 @@ impl RequestObserver for Observer {
 
 fn observe(replies: Vec<(u16, Value)>, retry_after: Option<&str>) -> Vec<Event> {
     let (mut source, pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["path"] = json!("private?token=query-canary");
-    source["streams"][0]["retriever"]["requester"]["request_headers"] =
+    source["streams"][0]["reader"]["request"]["path"] = json!("private?token=query-canary");
+    source["streams"][0]["reader"]["request"]["request_headers"] =
         json!({"X-Private":"header-canary"});
     let mut plan = compile(&source, &pipeline).unwrap();
     let observer = Arc::new(Observer::default());
@@ -275,4 +275,68 @@ fn request_observer_measures_each_transport_attempt_with_the_injected_clock() {
         .collect();
     assert_eq!(durations, vec![Duration::from_millis(250); 2]);
     assert!(events.contains(&Event::Backoff("items".into(), Duration::from_secs(1))));
+}
+
+#[test]
+fn a_transport_failure_reaches_the_observer_with_its_closed_cause_and_never_a_stale_one() {
+    #[derive(Default)]
+    struct Causes(Mutex<Vec<(StatusClass, Option<TransportCause>)>>);
+    impl RequestObserver for Causes {
+        fn attempt_finished(&self, _: &str, status: StatusClass, _: Duration) {
+            self.0.lock().unwrap().push((status, None));
+        }
+        fn attempt_failed(&self, _: &str, cause: TransportCause, _: Duration) {
+            self.0
+                .lock()
+                .unwrap()
+                .push((StatusClass::TransportError, Some(cause)));
+        }
+        fn retry_scheduled(&self, _: &str, _: RetryReason, _: RetryAttempt) {}
+        fn backoff_waited(&self, _: &str, _: Duration) {}
+    }
+    // The first attempt fails for a reason the transport names; the second fails without one
+    // (the cause of the first was read), and the third is answered.
+    struct Flaky(usize);
+    impl HttpPort for Flaky {
+        fn send(&mut self, _: &HttpRequest, _: usize, _: Duration) -> Result<HttpResponse> {
+            self.0 += 1;
+            match self.0 {
+                1 => {
+                    note_transport_cause(TransportCause::Dns);
+                    Err(ExecutionError::Http)
+                }
+                2 => Err(ExecutionError::Http),
+                _ => Ok(HttpResponse {
+                    status: 200,
+                    headers: BTreeMap::new(),
+                    body: serde_json::to_vec(&json!({"items": []})).unwrap(),
+                }),
+            }
+        }
+    }
+    let (source, pipeline) = documents();
+    let mut plan = compile(&source, &pipeline).unwrap();
+    let observer = Arc::new(Causes::default());
+    plan.set_request_observer(Some(observer.clone()));
+    plan.execute(
+        &mut Flaky(0),
+        &mut Secrets::default(),
+        &mut Time::default(),
+        &mut Sink::default(),
+        &Limits {
+            retry_delay: Duration::from_secs(60),
+            ..Limits::default()
+        },
+        Mode::Extract,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        *observer.0.lock().unwrap(),
+        vec![
+            (StatusClass::TransportError, Some(TransportCause::Dns)),
+            (StatusClass::TransportError, Some(TransportCause::Other)),
+            (StatusClass::Success, None),
+        ]
+    );
 }

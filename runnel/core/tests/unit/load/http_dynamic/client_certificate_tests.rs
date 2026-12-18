@@ -3,8 +3,7 @@ use serde_json::json;
 
 #[test]
 fn a_client_certificate_is_refused_with_http_resolved_dynamic_streams() {
-    let source =
-        json!({"dynamic_streams":[{"components_resolver":{"type":"HttpComponentsResolver"}}]});
+    let source = json!({"dynamic_streams":[{"components_from":{"type":"HttpComponents"}}]});
     let with = json!({"network": {"client_certificate": "key"}});
     let failure = validate_dynamic_http_manifest(
         &source,

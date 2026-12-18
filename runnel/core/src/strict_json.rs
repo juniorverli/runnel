@@ -5,8 +5,8 @@
 //! instead of after the whole tree exists. Three walks share the parser:
 //!
 //! * [`parse_strict_json`] / [`parse_strict_json_guarded`]: the whole value;
-//! * [`stream_strict_json_items`]: the array a `JsonItemsDecoder` path names, item by item;
-//! * [`stream_strict_json_selection_probed`]: what a static `DpathExtractor` path addresses in
+//! * [`stream_strict_json_items`]: the array a `JsonItemsDecode` path names, item by item;
+//! * [`stream_strict_json_selection_probed`]: what a static `PathExtractor` path addresses in
 //!   an ordinary JSON document, record by record, and the values at the probe paths beside it
 //!   (see [`select`]).
 //!
@@ -217,9 +217,9 @@ where
 }
 
 enum Target<'a> {
-    /// The array a `JsonItemsDecoder` names; absent or not an array is an error.
+    /// The array a `JsonItemsDecode` names; absent or not an array is an error.
     Items(&'a [String]),
-    /// What a `DpathExtractor` path addresses; absent is an empty page.
+    /// What a `PathExtractor` path addresses; absent is an empty page.
     Select(&'a [String]),
 }
 

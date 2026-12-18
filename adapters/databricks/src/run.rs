@@ -258,11 +258,6 @@ pub fn run_databricks<O: ObjectPort>(
                         .get(&index)
                         .map(|output| output.stream.clone())
                         .ok_or_else(|| commit(CommitError::InvalidPreparedOutput))?;
-                    if pointer.cursor_states.get(&stream).is_some_and(|previous| {
-                        previous.identity != checkpoint.identity || previous.kind != checkpoint.kind
-                    }) {
-                        return Err(commit(CommitError::CursorIdentityMismatch));
-                    }
                     cursor_states.insert(stream, checkpoint);
                 }
 

@@ -292,16 +292,16 @@ fn percent_encode_query(value: &str) -> String {
     out
 }
 
-struct DetectedPaginator {
+struct DetectedPaging {
     label: &'static str,
     paginator: Value,
     verify_query: Option<Vec<(&'static str, String)>>,
 }
 
-fn detect_paginator(headers: &BTreeMap<String, String>, body: &Value) -> Option<DetectedPaginator> {
+fn detect_paginator(headers: &BTreeMap<String, String>, body: &Value) -> Option<DetectedPaging> {
     if has_link_next(headers) {
         let paginator = json!({ "type": "link_header" });
-        return Some(DetectedPaginator {
+        return Some(DetectedPaging {
             label: "Link rel=next",
             paginator,
             verify_query: None,
@@ -314,7 +314,7 @@ fn detect_paginator(headers: &BTreeMap<String, String>, body: &Value) -> Option<
             "expression": format!("{{{{ {expr} }}}}"),
             "stop_condition": format!("{{{{ not {expr} }}}}"),
         });
-        return Some(DetectedPaginator {
+        return Some(DetectedPaging {
             label: "body next URL",
             paginator,
             verify_query: None,
@@ -329,7 +329,7 @@ fn detect_paginator(headers: &BTreeMap<String, String>, body: &Value) -> Option<
             "param": param_name,
             "inject_into": "request_parameter",
         });
-        return Some(DetectedPaginator {
+        return Some(DetectedPaging {
             label: "cursor token",
             paginator,
             verify_query: Some(vec![(param_name, token_val)]),
@@ -344,7 +344,7 @@ fn detect_paginator(headers: &BTreeMap<String, String>, body: &Value) -> Option<
             "limit_param": "limit",
             "inject_into": "request_parameter",
         });
-        return Some(DetectedPaginator {
+        return Some(DetectedPaging {
             label: "offset/limit",
             paginator,
             verify_query: Some(vec![
@@ -362,7 +362,7 @@ fn detect_paginator(headers: &BTreeMap<String, String>, body: &Value) -> Option<
             "page_param": page_param,
             "inject_into": "request_parameter",
         });
-        return Some(DetectedPaginator {
+        return Some(DetectedPaging {
             label: "page increment",
             paginator,
             verify_query: Some(vec![(page_param, "2".to_owned())]),
@@ -551,6 +551,6 @@ mod tests {
         assert_eq!(native.paginator["page_size"], 25);
         assert_eq!(native.paginator["offset_param"], "offset");
         assert_eq!(native.paginator["limit_param"], "limit");
-        assert!(native.paginator.get("pagination_strategy").is_none());
+        assert!(native.paginator.get("paging_mode").is_none());
     }
 }

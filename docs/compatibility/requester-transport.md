@@ -1,6 +1,6 @@
-# Declarative requester transport controls
+# Request transport controls
 
-Runnel accepts a bounded set of `HttpRequester`
+Runnel accepts a bounded set of `Request`
 transport controls. The core validates one `HttpTransportOptions` value and
 carries it with the existing request; the HTTPS adapter applies it. Retry,
 checkpoint and publication behavior remain in the existing core.
@@ -17,8 +17,8 @@ false keepalive value is different from omission: it disables all three keepaliv
 settings. True requests 60-second idle, 10-second interval and six probes.
 
 ```yaml
-requester:
-  type: HttpRequester
+request:
+  type: Request
   url_base: https://api.example.invalid
   path: records
   connect_timeout_in_seconds: 5
@@ -55,7 +55,7 @@ every option. Existing OS/transport connection-failure controls still apply.
 
 Each requester has its own policy, including pagination/retries, async
 creation/polling/download/abort/deletion, schema/property fetchers and
-`SessionTokenAuthenticator.login_requester`. Internal OAuth and legacy session
+`SessionTokenAuth.login_request`. Internal OAuth and legacy session
 requests retain their defaults; they do not inherit a data requester's policy.
 
 Custom `HttpPort` implementations default to accepting only unspecified options.

@@ -527,6 +527,8 @@ pub(super) fn load_registered_source(
                 manifest_version: family_version.clone(),
                 manifest_sha256: source_semantic_sha256.clone(),
                 cursor_definition_sha256: stream_cursor,
+                cursor_meaning: None,
+                accepts: None,
             },
         );
     }

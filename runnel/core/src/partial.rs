@@ -343,7 +343,7 @@ pub(crate) fn partition(source: &mut Value, config: &Map<String, Value>) -> Stre
     support
 }
 
-/// Resolve every `SelectiveAuthenticator` whose selection the config settles: drop the unselected
+/// Resolve every `SelectiveAuth` whose selection the config settles: drop the unselected
 /// branches (only those that hold a Custom component when `only_custom`). A selection that does not
 /// resolve leaves the authenticator as it is. Returns how many branches were dropped.
 pub(crate) fn narrow_selective(
@@ -354,7 +354,7 @@ pub(crate) fn narrow_selective(
     let mut dropped = 0;
     match value {
         Value::Object(object) => {
-            if object.get("type").and_then(Value::as_str) == Some("SelectiveAuthenticator")
+            if object.get("type").and_then(Value::as_str) == Some("SelectiveAuth")
                 && let Ok((chosen, _)) =
                     crate::execution::selected_authenticator(&Value::Object(object.clone()), config)
             {

@@ -172,7 +172,7 @@ fn chained_local_references_resolve_and_cycles_fail_closed() {
         "streams": [{"$ref":"#/definitions/alias"}],
         "definitions": {
             "alias": {"$ref":"#/definitions/items"},
-            "items": {"type":"DeclarativeStream", "name":"items"},
+            "items": {"type":"ManifestStream", "name":"items"},
             "cycle_a": {"$ref":"#/definitions/cycle_b"},
             "cycle_b": {"$ref":"#/definitions/cycle_a"}
         }
@@ -215,21 +215,21 @@ fn oauth_secret_paths(source: &Value) -> Vec<String> {
 
 #[test]
 fn sync_token_structure_does_not_exempt_credentials_or_request_data() {
-    let cursor = json!({"type":"SyncTokenCursor", "token_path":["meta", "token"],
+    let cursor = json!({"type":"TokenCursor", "token_path":["meta", "token"],
         "token_option":{"type":"RequestOption", "inject_into":"header", "field_name":"x-sync"},
         "initial_token":"*"});
     assert!(oauth_secret_paths(&cursor).is_empty());
     let mut with_secret = cursor.clone();
     with_secret["client_secret"] = json!("literal-secret");
     assert_eq!(oauth_secret_paths(&with_secret), vec!["/client_secret"]);
-    let data = json!({"type":"HttpRequester", "request_body_json":cursor});
+    let data = json!({"type":"Request", "request_body_json":cursor});
     let paths = oauth_secret_paths(&data);
     assert!(paths.contains(&"/request_body_json/token_path".to_owned()));
     assert!(paths.contains(&"/request_body_json/initial_token".to_owned()));
 }
 
 fn oauth_structure(client_secret: &str) -> Value {
-    json!({"type":"OAuthAuthenticator",
+    json!({"type":"OAuth2Auth",
         "client_id":"{{ config['client_id'] }}",
         "client_secret":client_secret,
         "client_secret_name":"client_secret",
@@ -241,21 +241,21 @@ fn oauth_structure(client_secret: &str) -> Value {
         "refresh_token_error_status_codes":[400],
         "refresh_token_error_key":"error",
         "refresh_token_error_values":["invalid_grant"],
-        "refresh_token_updater":{"refresh_token_name":"refresh_token",
+        "token_rotation":{"refresh_token_name":"refresh_token",
             "refresh_token_config_path":["credentials","refresh_token"]},
         "refresh_request_body":{"app_secret":"{{ config['app_secret'] }}"}})
 }
 
 #[test]
 fn oauth_structure_is_not_an_inline_secret_but_its_credentials_are() {
-    // Authenticator positions: a requester's authenticator, directly or
+    // Auth positions: a requester's authenticator, directly or
     // in a root definition, and a root definition a requester references.
     let source = |auth: Value| {
-        json!({"type":"DeclarativeSource",
+        json!({"type":"ManifestSource",
             "definitions":{"auth":auth.clone(),
-                "requester":{"type":"HttpRequester","url":"https://x.invalid/","authenticator":auth.clone()}},
-            "streams":[{"type":"DeclarativeStream","retriever":{"type":"SimpleRetriever",
-                "requester":{"type":"HttpRequester","url":"https://x.invalid/","authenticator":auth}}}]})
+                "request":{"type":"Request","url":"https://x.invalid/","request_auth":auth.clone()}},
+            "streams":[{"type":"ManifestStream","reader":{"type":"PageReader",
+                "request":{"type":"Request","url":"https://x.invalid/","request_auth":auth}}}]})
     };
     assert!(
         oauth_secret_paths(&source(oauth_structure("{{ config['client_secret'] }}"))).is_empty()
@@ -265,8 +265,8 @@ fn oauth_structure_is_not_an_inline_secret_but_its_credentials_are() {
     let paths = oauth_secret_paths(&source(inline));
     for base in [
         "/definitions/auth",
-        "/definitions/requester/authenticator",
-        "/streams/0/retriever/requester/authenticator",
+        "/definitions/request/request_auth",
+        "/streams/0/reader/request/request_auth",
     ] {
         for field in ["client_secret", "refresh_request_body/app_secret"] {
             let path = format!("{base}/{field}");
@@ -280,10 +280,10 @@ fn oauth_structure_is_not_an_inline_secret_but_its_credentials_are() {
 fn oauth_inline_secret_exemptions_hold_only_for_known_fields_in_authenticator_positions() {
     // Probe: an OAuth look-alike in a request map is data, and every
     // credential-like key in it is scanned.
-    let requester = json!({"type":"HttpRequester","url":"https://x.invalid/",
-        "request_headers":{"type":"OAuthAuthenticator","X-Api-Token":"literal-secret",
+    let requester = json!({"type":"Request","url":"https://x.invalid/",
+        "request_headers":{"type":"OAuth2Auth","X-Api-Token":"literal-secret",
             "token_refresh_endpoint":"literal-secret"},
-        "request_body_json":{"type":"OAuthAuthenticator","password":"literal-secret"}});
+        "request_body_json":{"type":"OAuth2Auth","password":"literal-secret"}});
     assert_eq!(
         oauth_secret_paths(&requester),
         [
@@ -294,29 +294,30 @@ fn oauth_inline_secret_exemptions_hold_only_for_known_fields_in_authenticator_po
     );
     // Probe: unknown keys, a credential in the endpoint query or
     // userinfo, and a credential in the updater are all flagged.
-    let wrap = |auth: Value| json!({"type":"HttpRequester","url":"https://x.invalid/","authenticator":auth});
-    let oauth = json!({"type":"OAuthAuthenticator","access_token_value":"{{ config['a'] }}",
+    let wrap =
+        |auth: Value| json!({"type":"Request","url":"https://x.invalid/","request_auth":auth});
+    let oauth = json!({"type":"OAuth2Auth","access_token_value":"{{ config['a'] }}",
         "token_refresh_endpoint":"https://h.invalid/t?client_secret=literal",
         "api_token":"literal","private_key":"literal",
-        "refresh_token_updater":{"client_secret":"literal","refresh_token_name":"refresh_token"}});
+        "token_rotation":{"client_secret":"literal","refresh_token_name":"refresh_token"}});
     assert_eq!(
         oauth_secret_paths(&wrap(oauth)),
         [
-            "/authenticator/api_token",
-            "/authenticator/private_key",
-            "/authenticator/refresh_token_updater/client_secret",
-            "/authenticator/token_refresh_endpoint",
+            "/request_auth/api_token",
+            "/request_auth/private_key",
+            "/request_auth/token_refresh_endpoint",
+            "/request_auth/token_rotation/client_secret",
         ]
     );
-    let userinfo = json!({"type":"OAuthAuthenticator",
+    let userinfo = json!({"type":"OAuth2Auth",
         "token_refresh_endpoint":"https://client:literal@h.invalid/t"});
     assert_eq!(
         oauth_secret_paths(&wrap(userinfo)),
-        ["/authenticator/token_refresh_endpoint"]
+        ["/request_auth/token_refresh_endpoint"]
     );
     // OAuth outside an authenticator position is not exempt either.
-    let stray = json!({"type":"DeclarativeStream","name":"items",
-        "transformations":[{"type":"OAuthAuthenticator","token_refresh_endpoint":"https://h.invalid/t"}]});
+    let stray = json!({"type":"ManifestStream","name":"items",
+        "transformations":[{"type":"OAuth2Auth","token_refresh_endpoint":"https://h.invalid/t"}]});
     assert_eq!(
         oauth_secret_paths(&stray),
         ["/transformations/0/token_refresh_endpoint"]
@@ -357,12 +358,12 @@ fn a_stream_named_like_a_credential_and_a_pagination_literal_are_not_secrets() {
         inspect_inline_secrets(&value, "source", "", &mut errors);
         errors.iter().any(|e| e.code == "RNL-INLINE-SECRET")
     };
-    let stream = json!({"type":"DeclarativeStream","name":"api_keys","retriever":{}});
+    let stream = json!({"type":"ManifestStream","name":"api_keys","reader":{}});
     assert!(!flagged(
         json!({"definitions":{"streams":{"api_keys":stream}}})
     ));
     // What is inside the stream is still scanned.
-    let leaking = json!({"type":"DeclarativeStream","retriever":{"requester":{"authenticator":{"type":"ApiKeyAuthenticator","api_token":"canary"}}}});
+    let leaking = json!({"type":"ManifestStream","reader":{"request":{"request_auth":{"type":"ApiKeyAuth","api_token":"canary"}}}});
     assert!(flagged(
         json!({"definitions":{"streams":{"api_keys":leaking}}})
     ));
@@ -371,14 +372,14 @@ fn a_stream_named_like_a_credential_and_a_pagination_literal_are_not_secrets() {
         json!({"definitions":{"streams":{"api_key":{"value":"canary"}}}})
     ));
     for pagination in [
-        json!({"type":"CursorPagination","cursor_value":"{{ response.next }}","initial_token":"0"}),
-        json!({"type":"CursorPagination","cursor_value":"{{ response.next }}","token_field":"nextPaginationToken"}),
+        json!({"type":"CursorPaging","cursor_value":"{{ response.next }}","initial_token":"0"}),
+        json!({"type":"CursorPaging","cursor_value":"{{ response.next }}","token_field":"nextPaginationToken"}),
     ] {
         assert!(!flagged(json!({"definitions":{"pagination":pagination}})));
     }
     // Only a plain literal: a template in a pagination strategy is not exempt.
     assert!(flagged(
-        json!({"definitions":{"pagination":{"type":"PageIncrement","initial_token":{"a":"canary"}}}})
+        json!({"definitions":{"pagination":{"type":"PageNumberPaging","initial_token":{"a":"canary"}}}})
     ));
 }
 
@@ -387,12 +388,12 @@ fn component_filed_under_a_token_name_is_not_an_inline_secret() {
     // The shapes of three high-tier connectors' reusable filters: the name holds a component,
     // not a credential.
     let value = json!({"definitions":{
-        "response_filters":{
-            "token_expired":{"type":"HttpResponseFilter","action":"RETRY","http_codes":[401],"error_message":"Token expired","predicate":"{{ response.error == 'expired' }}"},
-            "sync_token_rejected":{"type":"HttpResponseFilter","action":"FAIL","http_codes":[401],"error_message":"Sync token rejected","predicate":"{{ response.error == 'rejected' }}"}
+        "response_rules":{
+            "token_expired":{"type":"ResponseRule","action":"RETRY","http_codes":[401],"error_message":"Token expired","predicate":"{{ response.error == 'expired' }}"},
+            "sync_token_rejected":{"type":"ResponseRule","action":"FAIL","http_codes":[401],"error_message":"Sync token rejected","predicate":"{{ response.error == 'rejected' }}"}
         },
         "error_filters":{
-            "oauth_token_rejected":{"type":"HttpResponseFilter","action":"IGNORE","http_codes":[400],"error_message":"OAuth token rejected","predicate":"{{ response.error == 'invalid_grant' }}"}
+            "oauth_token_rejected":{"type":"ResponseRule","action":"IGNORE","http_codes":[400],"error_message":"OAuth token rejected","predicate":"{{ response.error == 'invalid_grant' }}"}
         },
         "record_filters":{
             "api_token_valid":{"type":"RecordFilter","condition":"{{ record.active }}"}
@@ -411,17 +412,17 @@ fn literal_under_a_credential_key_is_still_refused() {
         (json!({"client_secret":true}), "/client_secret"),
         // An object with no `type`, or a `type` outside the component set, is not a component.
         (
-            json!({"definitions":{"response_filters":{"token_expired":{"value":"abc"}}}}),
-            "/definitions/response_filters/token_expired",
+            json!({"definitions":{"response_rules":{"token_expired":{"value":"abc"}}}}),
+            "/definitions/response_rules/token_expired",
         ),
         (
-            json!({"definitions":{"response_filters":{"token_expired":{"type":"NotAComponent"}}}}),
-            "/definitions/response_filters/token_expired",
+            json!({"definitions":{"response_rules":{"token_expired":{"type":"NotAComponent"}}}}),
+            "/definitions/response_rules/token_expired",
         ),
         // A component type inside a request body is data, not a component.
         (
-            json!({"definitions":{"streams":{"s":{"type":"DeclarativeStream","retriever":{"requester":{"type":"HttpRequester","request_body_json":{"password":{"type":"HttpRequester","value":"abc"}}}}}}}}),
-            "/definitions/streams/s/retriever/requester/request_body_json/password",
+            json!({"definitions":{"streams":{"s":{"type":"ManifestStream","reader":{"request":{"type":"Request","request_body_json":{"password":{"type":"Request","value":"abc"}}}}}}}}),
+            "/definitions/streams/s/reader/request/request_body_json/password",
         ),
     ] {
         let mut errors = Vec::new();
@@ -440,7 +441,7 @@ fn literal_under_a_credential_key_is_still_refused() {
 fn an_oauth_authenticator_filed_in_a_definitions_group_is_a_definition() {
     let oauth = |client_secret: &str| {
         json!({"definitions":{"authenticators":{"authorization_code":{
-            "type":"OAuthAuthenticator",
+            "type":"OAuth2Auth",
             "token_refresh_endpoint":"https://auth.example.invalid/token",
             "grant_type":"refresh_token",
             "client_id":"{{ config['credentials']['client_id'] }}",
@@ -450,7 +451,7 @@ fn an_oauth_authenticator_filed_in_a_definitions_group_is_a_definition() {
             "expires_in_name":"expires_at",
             "token_expiry_date_format":"%Y-%m-%dT%H:%M:%S%z",
             "refresh_token_error_key":"error",
-            "refresh_token_updater":{"refresh_token_name":"refresh_token",
+            "token_rotation":{"refresh_token_name":"refresh_token",
                 "access_token_config_path":["credentials","access_token"],
                 "refresh_token_config_path":["credentials","refresh_token"]}}}}})
     };
@@ -472,14 +473,14 @@ fn an_oauth_authenticator_filed_in_a_definitions_group_is_a_definition() {
 
 #[test]
 fn literal_inside_a_named_component_is_found_at_its_own_path() {
-    let value = json!({"definitions":{"response_filters":{"token_expired":{"type":"HttpResponseFilter","error_message":"x","password":"hunter2"}}}});
+    let value = json!({"definitions":{"response_rules":{"token_expired":{"type":"ResponseRule","error_message":"x","password":"hunter2"}}}});
     let mut errors = Vec::new();
     inspect_inline_secrets(&value, "source", "", &mut errors);
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert_eq!(errors[0].code, "RNL-INLINE-SECRET");
     assert_eq!(
         errors[0].path,
-        "/definitions/response_filters/token_expired/password"
+        "/definitions/response_rules/token_expired/password"
     );
     assert!(!serde_json::to_string(&errors).unwrap().contains("hunter2"));
 }
@@ -516,7 +517,7 @@ fn pipeline_schedule_accepts_google_cron_subset_and_rejects_invalid_values() {
 
 #[test]
 fn secret_values_are_never_in_diagnostics() {
-    let value = json!({"authenticator":{"api_token":"canary-secret-value"}});
+    let value = json!({"request_auth":{"api_token":"canary-secret-value"}});
     let mut errors = Vec::new();
     inspect_inline_secrets(&value, "source", "", &mut errors);
     assert_eq!(errors[0].code, "RNL-INLINE-SECRET");
@@ -529,15 +530,15 @@ fn secret_values_are_never_in_diagnostics() {
 
 #[test]
 fn cursor_identity_tracks_selected_cursor_subtree_in_any_sync_mode() {
-    let left = json!({"streams":[{"name":"items","incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"updated_at"}}]});
+    let left = json!({"streams":[{"name":"items","cursor_sync":{"type":"DatetimeCursor","cursor_field":"updated_at"}}]});
     let selection = json!([{"name":"items","sync_mode":"full_refresh"}]);
     let first = cursor_identity(&left, selection.as_array().unwrap()).unwrap();
-    let reordered = json!({"streams":[{"incremental_sync":{"cursor_field":"updated_at","type":"DatetimeBasedCursor"},"name":"items"}]});
+    let reordered = json!({"streams":[{"cursor_sync":{"cursor_field":"updated_at","type":"DatetimeCursor"},"name":"items"}]});
     assert_eq!(
         first,
         cursor_identity(&reordered, selection.as_array().unwrap()).unwrap()
     );
-    let changed = json!({"streams":[{"name":"items","incremental_sync":{"type":"DatetimeBasedCursor","cursor_field":"created_at"}}]});
+    let changed = json!({"streams":[{"name":"items","cursor_sync":{"type":"DatetimeCursor","cursor_field":"created_at"}}]});
     assert_ne!(
         first,
         cursor_identity(&changed, selection.as_array().unwrap()).unwrap()
@@ -583,7 +584,7 @@ fn incremental_overwrite_pair_is_rejected() {
 #[test]
 fn the_removed_output_options_are_unknown_destination_fields() {
     let source = json!({"streams":[{"name":"items", "primary_key":"id",
-        "schema_loader":{"schema":{"type":"object", "properties":{"id":{"type":"integer"}}}}}]});
+        "schema_source":{"schema":{"type":"object", "properties":{"id":{"type":"integer"}}}}}]});
     let pipeline = json!({"id":"layout", "streams":[{"name":"items", "sync_mode":"full_refresh"}]});
     let destination = json!({"type":"gcs", "bucket":"example-bucket", "format":"avro", "write_mode":"overwrite_deduped",
         "schema":{"type":"object", "properties":{"id":{"type":"integer"}}}});
@@ -603,8 +604,8 @@ fn destination_sync_mode_matrix_accepts_only_the_five_pairs() {
     let source = json!({"streams":[{
         "name":"items",
         "primary_key":"id",
-        "incremental_sync":{"type":"DatetimeBasedCursor"},
-        "schema_loader":{"schema":{"type":"object","properties":{"id":{"type":"integer"}}}}
+        "cursor_sync":{"type":"DatetimeCursor"},
+        "schema_source":{"schema":{"type":"object","properties":{"id":{"type":"integer"}}}}
     }]});
     let destination = |write_mode| {
         json!({
@@ -673,7 +674,7 @@ fn primary_key_paths_must_exist_in_the_source_schema() {
         "streams":[{
             "name":"items",
             "primary_key":[["tenant","code"],["id"]],
-            "schema_loader":{"schema":{
+            "schema_source":{"schema":{
                 "type":"object",
                 "properties":{
                     "id":{"type":"integer"},
@@ -710,7 +711,7 @@ fn primary_keys_are_validated_only_for_selected_streams_in_dedup_modes() {
         "definitions":{"items":{
             "name":"items",
             "primary_key":"id",
-            "schema_loader":{"schema":items_schema}
+            "schema_source":{"schema":items_schema}
         }},
         "streams":[
             {"name":"odd","primary_key":[""]},

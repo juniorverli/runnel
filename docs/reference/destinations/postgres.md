@@ -279,8 +279,10 @@ to temporary files.
 
 ## Limits
 
-* The commit unit is the run. Window checkpoints are accepted in configuration and published with
-  the run; a run that stops part way does not keep its earlier windows.
+* The commit unit is the run. With `commit_granularity: window` the run reads as many datetime
+  windows as its `limits.partitions` hold, publishes them with the cursor at the end of the last,
+  and reports that windows remain; a backfill of more windows than `max_partitions` is read over
+  chained runs. A run that stops part way does not keep its earlier windows.
 * The destination keeps no staging between processes. A run that fails before its commit is
   recorded as failed and the next run extracts again.
 * One table per stream. A stream that flattens to the name of another stream, or to

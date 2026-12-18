@@ -151,7 +151,7 @@ pub(crate) enum PageRoot {
     LastRecord,
     Parameters,
     Record,
-    /// `raw_schema`: the schema definition a `DynamicSchemaLoader` type mapping reads. It is
+    /// `raw_schema`: the schema definition a `DynamicSchema` type mapping reads. It is
     /// evaluated against the same value as `record` and is allowed in no other grammar.
     RawSchema,
     Config,

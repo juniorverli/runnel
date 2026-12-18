@@ -133,10 +133,13 @@ fn bigquery_record_collector_uses_validated_stream_selection_and_bounds_pages() 
             manifest_version: "0.1.0".into(),
             manifest_sha256: "c".repeat(64),
             cursor_definition_sha256: "d".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,
         value: serde_json::json!({"updated_at":"2026-09-29T11:00:00Z"}),
+        previous: None,
     };
     let staged = collector
         .into_staged_run(&std::collections::BTreeMap::from([(4, checkpoint.clone())]))

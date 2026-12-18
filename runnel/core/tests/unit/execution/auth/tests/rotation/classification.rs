@@ -4,9 +4,9 @@ use super::*;
 #[test]
 fn updater_classifier_matches_and_preserves_an_ambiguous_rotation_claim() {
     let mut auth = rotating();
-    auth["refresh_token_updater"]["refresh_token_error_status_codes"] = json!([418]);
-    auth["refresh_token_updater"]["refresh_token_error_key"] = json!("failure");
-    auth["refresh_token_updater"]["refresh_token_error_values"] = json!(["revoked"]);
+    auth["token_rotation"]["refresh_token_error_status_codes"] = json!([418]);
+    auth["token_rotation"]["refresh_token_error_key"] = json!("failure");
+    auth["token_rotation"]["refresh_token_error_values"] = json!(["revoked"]);
     let plan = plan(auth, GRANT_SECRETS);
     let clock = TestClock::default();
     let mut http = Http::new(
@@ -61,7 +61,7 @@ fn updater_classifier_matches_and_preserves_an_ambiguous_rotation_claim() {
 #[test]
 fn partial_updater_classifier_does_not_inherit_default_key_or_values() {
     let mut auth = rotating();
-    auth["refresh_token_updater"]["refresh_token_error_status_codes"] = json!([400]);
+    auth["token_rotation"]["refresh_token_error_status_codes"] = json!([400]);
     let plan = plan(auth, GRANT_SECRETS);
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![(400, json!({"error":"invalid_grant"}))]);
@@ -91,9 +91,9 @@ fn partial_updater_classifier_does_not_inherit_default_key_or_values() {
 #[test]
 fn updater_classifier_does_not_disrupt_a_successful_rotation() {
     let mut auth = rotating();
-    auth["refresh_token_updater"]["refresh_token_error_status_codes"] = json!([400]);
-    auth["refresh_token_updater"]["refresh_token_error_key"] = json!("error");
-    auth["refresh_token_updater"]["refresh_token_error_values"] = json!(["invalid_grant"]);
+    auth["token_rotation"]["refresh_token_error_status_codes"] = json!([400]);
+    auth["token_rotation"]["refresh_token_error_key"] = json!("error");
+    auth["token_rotation"]["refresh_token_error_values"] = json!(["invalid_grant"]);
     let plan = plan(auth, GRANT_SECRETS);
     let clock = TestClock::default();
     let mut http = Http::new(

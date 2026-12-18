@@ -34,7 +34,7 @@ pub(super) fn restart_pagination(
     emitted_rows: bool,
 ) -> Result<()> {
     let reset = stream
-        .pagination_reset
+        .paging_reset
         .as_ref()
         .ok_or(ExecutionError::Unsupported)?;
     if !reset.split_using_cursor {
@@ -91,7 +91,7 @@ pub(super) fn split_request_window(
     interval: &Map<String, Value>,
 ) -> Result<Option<SplitWindows>> {
     let policy = stream
-        .request_window_splitting
+        .window_split
         .as_ref()
         .ok_or(ExecutionError::Unsupported)?;
     let cursor = stream

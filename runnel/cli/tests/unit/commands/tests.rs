@@ -231,6 +231,67 @@ fn an_allow_list_admits_exactly_its_hosts() {
     }
 }
 
+#[cfg(all(feature = "http", feature = "gcs"))]
+#[test]
+fn applying_the_options_changes_nothing_when_they_are_refused() {
+    use clap::Parser;
+    use runnel_runtime::resources::ResourceArgs;
+
+    #[derive(Parser)]
+    struct Probe {
+        #[command(flatten)]
+        resources: ResourceArgs,
+    }
+
+    let parse = |arguments: &[&str]| {
+        Probe::try_parse_from(std::iter::once("probe").chain(arguments.iter().copied()))
+            .unwrap()
+            .resources
+    };
+    crate::register_destinations().unwrap();
+    let dir = std::env::temp_dir().join(format!("runnel-resources-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("source.json"),
+        r#"{"api_version":"runnel/v1","kind":"manifest","id":"resources-source","version":"0.1.0",
+            "base_url":"https://example.invalid/",
+            "check":{"stream_names":["items"]},
+            "streams":[{"name":"items","path":"items","primary_key":["id"],"records_path":["items"],
+              "schema":{"type":"object","properties":{"id":{"type":"integer"}}}}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("pipeline.yaml"),
+        "id: resources-test\nstreams:\n  - name: items\n    sync_mode: full_refresh\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("destination.yaml"),
+        "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\nschema: {\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"integer\"}}}\n",
+    )
+    .unwrap();
+    let mut plan = fixture_pipeline::load(
+        &dir.join("source.json"),
+        &dir.join("pipeline.yaml"),
+        &dir.join("destination.yaml"),
+    )
+    .unwrap()
+    .plan;
+    let _ = std::fs::remove_dir_all(&dir);
+    let before = plan.resources();
+    assert!(
+        parse(&["--memory-limit-bytes", "1048576"])
+            .apply(&mut plan, 1)
+            .is_err()
+    );
+    assert_eq!(plan.resources(), before);
+    parse(&[])
+        .with_pipeline_defaults(&serde_json::json!({"resources": {"batch_records": 10}}))
+        .apply(&mut plan, 1)
+        .unwrap();
+    assert_eq!(plan.resources().batch_records, 10);
+}
+
 #[test]
 fn retry_delay_flag_is_refused_for_all_four_commands() {
     use crate::commands::{

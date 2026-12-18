@@ -150,12 +150,62 @@ pub enum CursorStateKind {
     SyncToken,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What a stored cursor value means, and what the run that wrote it knew of the definition.
+///
+/// Only the meaning of the stored cursor value blocks a resume: `cursor_definition_sha256`, and
+/// the `cursor_meaning` it digests (built by `execution::cursor_meaning` from the stream's native
+/// manifest settings). `manifest_version` and `manifest_sha256` are recorded for `runnel status`
+/// and for the `runnel_stream_definition_changed` event; they never decide a resume, so editing
+/// authentication, headers, pagination, retries, windows or a version string never stops a run.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CursorIdentity {
+    /// Informational. Recorded, shown, never compared for a resume.
     pub manifest_version: String,
+    /// Informational digest of the stream's whole resolved definition.
     pub manifest_sha256: String,
+    /// Digest of `cursor_meaning` (bound to the pipeline's source identity label, when it has one).
     pub cursor_definition_sha256: String,
+    /// The canonical cursor meaning behind the digest, so a refusal can say what changed and a
+    /// compatible change (a new value format that still reads the stored value) can continue.
+    /// Absent on state written before the field existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_meaning: Option<serde_json::Value>,
+    /// A digest of an earlier form that this definition is the same cursor as: the one-time
+    /// acceptance of state written by 0.1.5 and earlier (see `state_identity_legacy`). Never
+    /// stored: the next commit writes the current form only.
+    #[serde(skip)]
+    pub accepts: Option<String>,
 }
+
+impl CursorIdentity {
+    /// The same cursor meaning: equal digests, an accepted earlier digest, or two meanings that
+    /// differ only in the format of the stored value (whether the stored value still reads under
+    /// the new format is checked before the run starts).
+    pub fn same_cursor(&self, other: &Self) -> bool {
+        if self.cursor_definition_sha256 == other.cursor_definition_sha256 {
+            return true;
+        }
+        if self.accepts.as_deref() == Some(other.cursor_definition_sha256.as_str())
+            || other.accepts.as_deref() == Some(self.cursor_definition_sha256.as_str())
+        {
+            return true;
+        }
+        match (&self.cursor_meaning, &other.cursor_meaning) {
+            (Some(left), Some(right)) => super::identity_change::format_only(left, right),
+            _ => false,
+        }
+    }
+}
+
+/// Identities are equal when they mean the same cursor; the manifest digest and version are
+/// informational and take no part.
+impl PartialEq for CursorIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_cursor(other)
+    }
+}
+
+impl Eq for CursorIdentity {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CursorCheckpoint {
@@ -176,6 +226,24 @@ pub struct CursorCheckpoint {
     /// and a checkpoint without validators is written as it always was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_validators: Option<HttpValidators>,
+    /// The checkpoint this one replaced when the meaning of the stream's cursor changed (its
+    /// field, kind, value format, scope, `start_offset` or partitions), so the earlier position
+    /// stays recoverable. One slot: the next change of the cursor replaces it, and an ordinary run
+    /// keeps it as it is (`carry_previous_cursor`). Absent in every checkpoint written before the
+    /// slot existed and in a stream whose cursor never changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<PreviousCursor>,
+}
+
+/// A checkpoint a change of the cursor replaced: its kind, the identity it was written under and
+/// its value. `value` is `null` when keeping it would have taken the checkpoint past
+/// [`MAX_CURSOR_STATE_BYTES`]; the identity then still says which cursor it belonged to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviousCursor {
+    #[serde(default)]
+    pub kind: CursorStateKind,
+    pub identity: CursorIdentity,
+    pub value: serde_json::Value,
 }
 
 /// What a server said about the response a stream last committed: its `ETag` and its

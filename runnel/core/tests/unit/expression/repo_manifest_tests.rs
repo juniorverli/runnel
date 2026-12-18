@@ -9,7 +9,7 @@ use std::path::PathBuf;
 /// The template sources the PokeAPI manifest may parse with the engine: none.
 const POKEAPI_ENGINE_SOURCES: &[&str] = &[];
 /// The template sources the PostgreSQL manifest may parse with the engine: none. It is not a
-/// `DeclarativeSource`, so it is checked by `load_manifest_config_schema`, which rejects it before any template.
+/// `ManifestSource`, so it is checked by `load_manifest_config_schema`, which rejects it before any template.
 const POSTGRES_ENGINE_SOURCES: &[&str] = &[];
 
 fn repo_path(relative: &str) -> PathBuf {
@@ -49,7 +49,7 @@ fn repository_manifests_need_no_engine() {
     reset();
     assert!(
         crate::load_manifest_config_schema(&repo_path("sources/postgres/manifest.yaml")).is_err(),
-        "sources/postgres/manifest.yaml is not a DeclarativeSource"
+        "sources/postgres/manifest.yaml is not a ManifestSource"
     );
     assert_engine_sources("sources/postgres/manifest.yaml", POSTGRES_ENGINE_SOURCES);
 }

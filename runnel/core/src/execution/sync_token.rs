@@ -18,7 +18,7 @@ pub(super) fn compile_cursor(
     context: &Context<'_>,
     is_secret: &dyn Fn(&str) -> bool,
 ) -> Result<super::cursor::Cursor> {
-    if value.get("type").and_then(Value::as_str) == Some("SyncTokenCursor") {
+    if value.get("type").and_then(Value::as_str) == Some("TokenCursor") {
         super::cursor::sync_token_cursor(compile(value, context, is_secret)?)
     } else {
         super::cursor::cursor(value, context)
@@ -46,8 +46,8 @@ pub(super) fn validate_stream(stream: &super::Stream, delegated: bool) -> Result
                         }
                 )
             })
-            || stream.pagination_reset.is_some()
-            || stream.request_window_splitting.is_some()
+            || stream.paging_reset.is_some()
+            || stream.window_split.is_some()
             || stream.rules.iter().any(|rule| {
                 matches!(
                     rule.action.as_str(),
@@ -73,7 +73,7 @@ pub(super) fn validate_parent(stream: &super::Stream) -> Result<()> {
 }
 
 #[derive(Clone)]
-pub(super) struct SyncTokenCursor {
+pub(super) struct TokenCursor {
     token_path: Vec<String>,
     pub(super) token_option: OptionField,
     completion: Option<Template>,
@@ -123,9 +123,9 @@ pub(super) fn compile(
     value: &Value,
     context: &Context<'_>,
     is_secret: &dyn Fn(&str) -> bool,
-) -> Result<SyncTokenCursor> {
-    fields_of(value, "SyncTokenCursor")?;
-    let parameters = match value.get("$parameters") {
+) -> Result<TokenCursor> {
+    fields_of(value, "TokenCursor")?;
+    let parameters = match value.get("$params") {
         None => Value::Object(Map::new()),
         Some(Value::Object(bag))
             if bag.len() <= 64
@@ -177,7 +177,7 @@ pub(super) fn compile(
         .get("cursor_field")
         .map(|value| render_config(value, context, &parameters, is_secret))
         .transpose()?;
-    let cursor = SyncTokenCursor {
+    let cursor = TokenCursor {
         token_path,
         token_option,
         completion,
@@ -191,7 +191,7 @@ pub(super) fn compile(
     Ok(cursor)
 }
 
-impl SyncTokenCursor {
+impl TokenCursor {
     /// Refuse a token that cannot be safely sent on a later pass.
     pub(super) fn validate_token(&self, token: &str) -> Result<()> {
         if token.len() > MAX_TOKEN_BYTES {

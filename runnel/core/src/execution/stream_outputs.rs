@@ -72,10 +72,10 @@ fn composition_transformations(value: &Value) -> super::Result<Value> {
     let mut clean = Vec::with_capacity(transforms.len());
     for transform in transforms {
         match transform.get("type").and_then(Value::as_str) {
-            Some("RemoveFields") => clean.push(json!({
-                "type": "RemoveFields", "field_pointers": transform.get("field_pointers")
+            Some("FieldRemove") => clean.push(json!({
+                "type": "FieldRemove", "field_pointers": transform.get("field_pointers")
             })),
-            Some("AddFields") => {
+            Some("FieldAdd") => {
                 let fields = transform
                     .get("fields")
                     .and_then(Value::as_array)
@@ -89,7 +89,7 @@ fn composition_transformations(value: &Value) -> super::Result<Value> {
                         })
                     })
                     .collect::<Vec<_>>();
-                clean.push(json!({"type":"AddFields", "fields": fields, "condition":transform.get("condition")}));
+                clean.push(json!({"type":"FieldAdd", "fields": fields, "condition":transform.get("condition")}));
             }
             _ => return Err(super::ExecutionError::Configuration),
         }
@@ -405,31 +405,15 @@ impl ExecutionPlan {
             {
                 return Err(super::ExecutionError::Configuration);
             }
-            if scope_bound {
-                // Only immutable references can bind authentication context across
-                // independent runs. Rotating refresh credentials would invalidate it.
-                let refs_ok = pipeline.get("secrets").is_none_or(|refs| {
-                    refs.as_object().is_some_and(|refs| {
-                        refs.values().all(|value| {
-                            value
-                                .as_str()
-                                .is_some_and(crate::secret_paths::immutable_secret_reference)
-                        })
-                    })
-                });
-                if !refs_ok
-                    || super::compile_common::source_contains_refresh_token_updater(source)
-                    || !scope_graph_safe(self, index, &mut Vec::new(), true)
-                {
-                    return Err(super::ExecutionError::Configuration);
-                }
+            if scope_bound && !scope_graph_safe(self, index, &mut Vec::new(), true) {
+                return Err(super::ExecutionError::Configuration);
             }
             let selector = declaration
-                .get("retriever")
-                .and_then(|r| r.get("record_selector"));
+                .get("reader")
+                .and_then(|r| r.get("record_select"));
             let record_filter = selector.and_then(|value| value.get("record_filter"));
             if record_filter
-                .and_then(|value| value.get("$parameters"))
+                .and_then(|value| value.get("$params"))
                 .is_some_and(|value| !value.as_object().is_some_and(|map| map.is_empty()))
             {
                 return Err(super::ExecutionError::Configuration);
@@ -448,58 +432,84 @@ impl ExecutionPlan {
             });
             let canonical = crate::mapping::lossless_json(&fragment)
                 .map_err(|_| super::ExecutionError::Configuration)?;
-            let (composition, legacy) = if scope_bound {
+            let (composition, predecessors) = if scope_bound {
+                // What the scoped output depends on is the partitions (their routers, the values
+                // of a list, the fields a parent copies into the slice, the cursor scope), the
+                // config and secret references its transformations read, and the composition
+                // itself. Authentication, requests, pagination and retries are not in it, so an
+                // edit of them keeps the committed partition outputs.
+                let used_keys =
+                    crate::source_identity::stream_referenced_config_keys(&fragment, true);
+                let secrets = pipeline.get("secrets");
+                if !secrets.is_none_or(|refs| {
+                    refs.as_object().is_some_and(|refs| {
+                        refs.iter()
+                            .filter(|(key, _)| used_keys.contains(key.as_str()))
+                            .all(|(_, value)| {
+                                value
+                                    .as_str()
+                                    .is_some_and(crate::secret_paths::immutable_secret_reference)
+                            })
+                    })
+                }) {
+                    return Err(super::ExecutionError::Configuration);
+                }
+                let context = json!({
+                    "partitions": self.partition_scope_of(index),
+                    "parents": self.parent_composition(declarations, index),
+                    "config": crate::source_identity::filter_object_keys(pipeline.get("config"), &used_keys),
+                    "secrets": crate::source_identity::filter_object_keys(secrets, &used_keys),
+                    "descriptor": declaration.get("name"),
+                    "namespace": declaration.get("namespace"),
+                    "composition": fragment,
+                });
+                let context = crate::mapping::lossless_json(&context)
+                    .map_err(|_| super::ExecutionError::Configuration)?;
+                let composition = json!({
+                    "policy": "partition-scope-composition-v4",
+                    "declarations_sha256": sha256_hex(context.as_bytes()),
+                });
+                // The forms 0.1.5 and earlier wrote: a view committed under one continues once.
                 let stream_definition =
                     crate::source_identity::stream_resolved_definition(source, declaration);
-                let all_keys =
-                    crate::source_identity::stream_referenced_config_keys(&stream_definition, true);
-                let scoped_keys = crate::source_identity::stream_referenced_config_keys(
-                    &stream_definition,
-                    false,
+                let predecessors = crate::state_identity_legacy::scope_compositions(
+                    &crate::state_identity_legacy::ScopeInputs {
+                        stream_definition: &stream_definition,
+                        config: pipeline.get("config"),
+                        secrets,
+                        name: declaration.get("name"),
+                        namespace: declaration.get("namespace"),
+                        fragment: &fragment,
+                    },
                 );
-                // Secret references always describe scope, even when read as tuning.
-                let scoped_secrets =
-                    crate::source_identity::filter_object_keys(pipeline.get("secrets"), &all_keys);
-                let context = |used_keys| {
-                    let context = json!({
-                        "stream": stream_definition,
-                        "config": crate::source_identity::filter_object_keys(pipeline.get("config"), used_keys),
-                        "secrets": scoped_secrets,
-                        "descriptor": declaration.get("name"),
-                        "namespace": declaration.get("namespace"),
-                        "composition": fragment,
-                    });
-                    let context = crate::mapping::lossless_json(&context)
-                        .map_err(|_| super::ExecutionError::Configuration)?;
-                    Ok::<_, super::ExecutionError>(json!({
-                        "policy": "partition-scope-composition-v3",
-                        "declarations_sha256": sha256_hex(context.as_bytes()),
-                    }))
-                };
-                let composition = context(&scoped_keys)?;
-                let legacy = context(&all_keys)?;
-                let legacy = (legacy != composition).then_some(legacy);
-                (composition, legacy)
+                (composition, predecessors)
             } else {
-                (
-                    json!({
-                        "policy": "partition-record-composition-v1",
-                        "declarations_sha256": sha256_hex(canonical.as_bytes()),
-                    }),
-                    None,
-                )
+                let composition = json!({
+                    "policy": "partition-record-composition-v1",
+                    "declarations_sha256": sha256_hex(canonical.as_bytes()),
+                });
+                let predecessors =
+                    crate::state_identity_legacy::record_composition(&fragment, &composition)
+                        .into_iter()
+                        .collect();
+                (composition, predecessors)
             };
             let mapper = self
                 .mapper_of(index)
                 .ok_or(super::ExecutionError::Configuration)?
                 .clone();
-            if let Some(legacy) = legacy {
-                let identity = mapper
-                    .clone()
-                    .with_partition_composition(&legacy)
-                    .map_err(|_| super::ExecutionError::Configuration)?
-                    .identity();
-                self.scope_tuning_predecessors.insert(index, identity);
+            let mut identities = Vec::new();
+            for predecessor in &predecessors {
+                identities.push(
+                    mapper
+                        .clone()
+                        .with_partition_composition(predecessor)
+                        .map_err(|_| super::ExecutionError::Configuration)?
+                        .identity(),
+                );
+            }
+            if !identities.is_empty() {
+                self.scope_tuning_predecessors.insert(index, identities);
             }
             let mapper = mapper
                 .with_partition_composition(&composition)
@@ -514,6 +524,36 @@ impl ExecutionPlan {
             self.stream_outputs.insert(index, (mapper, identity));
         }
         Ok(())
+    }
+
+    /// What the parents of the stream at `index` do to the records its partitions come from: the
+    /// transformations and the record filter of each, by the parent's stream key.
+    fn parent_composition(&self, declarations: &[Value], index: usize) -> Value {
+        let Some(partition) = self.streams[index].partition.as_ref() else {
+            return Value::Null;
+        };
+        Value::Array(
+            partition
+                .parent_indices()
+                .into_iter()
+                .filter_map(|parent| {
+                    let declaration = declarations.get(parent)?;
+                    let transformations = declaration.get("transformations").map(|raw| {
+                        composition_transformations(raw).unwrap_or_else(|_| raw.clone())
+                    });
+                    let record_filter = declaration
+                        .get("reader")
+                        .and_then(|reader| reader.get("record_select"))
+                        .and_then(|select| select.get("record_filter"))
+                        .and_then(|filter| filter.get("condition"));
+                    Some(json!({
+                        "stream": self.available_stream_keys.get(parent),
+                        "transformations": transformations,
+                        "record_filter": record_filter,
+                    }))
+                })
+                .collect(),
+        )
     }
 
     /// Give every stream of each name its own mapper, writer schema and output identity.

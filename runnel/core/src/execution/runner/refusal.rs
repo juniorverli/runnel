@@ -65,4 +65,39 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         }
         result
     }
+
+    /// A stream's partitions were being resolved, before any was read, when `error` ended the
+    /// run. When a budget did and the partition ceiling is what refused, the partitions passed
+    /// `limits.max_partitions`: tell the sink, as a refused window does, so the run's event names
+    /// the limit and its remedy.
+    pub(super) fn refuse_fan_out(
+        &mut self,
+        index: usize,
+        stream: &execution::Stream,
+        error: ExecutionError,
+    ) -> ExecutionError {
+        if matches!(error.primary_error(), ExecutionError::Budget)
+            && self.usage.take_fan_out_refusal()
+        {
+            let memory = Arc::clone(self.usage.memory());
+            let metrics = memory.metrics();
+            let refusal = execution::BudgetRefusal {
+                limit: execution::BudgetLimit::Partitions,
+                memory_limit_bytes: metrics.limit_bytes,
+                memory_held_bytes: memory.used(),
+                memory_peak_bytes: metrics.peak_bytes,
+                batch_bytes: self.plan.resources.batch_bytes,
+                record_bytes: self.plan.resources.record_bytes,
+                page_size: stream
+                    .pagination
+                    .as_ref()
+                    .and_then(super::super::pagination::Pagination::configured_size),
+                records: self.report.records,
+                pages: self.report.pages,
+                requests: self.report.requests,
+            };
+            self.sink.budget_refused(index, &refusal);
+        }
+        error
+    }
 }

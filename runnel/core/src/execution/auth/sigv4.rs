@@ -284,7 +284,7 @@ pub(in crate::execution) struct Sigv4 {
     content_type: Option<String>,
 }
 
-/// Check the SigV4 declaration `node` (`CustomAuthenticator` with `class_name` `runnel.ext.sigv4`)
+/// Check the SigV4 declaration `node` (`CustomAuth` with `class_name` `runnel.ext.sigv4`)
 /// offline. Validation and the compiler both call it.
 pub(in crate::execution) fn check(
     node: &Value,
@@ -425,7 +425,7 @@ impl Sigv4 {
 }
 
 /// A config value an authenticator reads: non-empty text, never echoed.
-fn config_text(config: &Map<String, Value>, key: &str) -> Result<String> {
+pub(super) fn config_text(config: &Map<String, Value>, key: &str) -> Result<String> {
     let held = crate::secret_paths::lookup(config, key).ok_or(ExecutionError::Secret)?;
     let text = scalar(held)?;
     if text.is_empty() {

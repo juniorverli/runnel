@@ -1,6 +1,8 @@
 # Coordinating rotating OAuth credentials
 
-Every `refresh_token_updater` exchange uses a GCS generation-guarded claim for the
+A native manifest declares the rotation with `rotate` on an `oauth2_refresh_token` auth (`rotate: true` reads the response field `refresh_token`; `rotate: {response_field: <name>}` names another one). It lowers to the `token_rotation` described below, with the config key of the grant's `refresh_token` as the secret it replaces. See [Rotating refresh tokens](../reference/runnel-manifest.md#rotating-refresh-tokens).
+
+Every `token_rotation` exchange uses a GCS generation-guarded claim for the
 Secret Manager secret, across `read`, `discover`, `execute`
 and scheduled runs. Set `RUNNEL_OAUTH_COORDINATION_BUCKET` to one shared bucket for
 every invocation using that credential. It defaults to `RUNNEL_CONTROL_BUCKET`.
@@ -25,7 +27,8 @@ resolved values and recorded pins advance together. An ordinary reference to an
 explicit numbered version remains pinned; sharing the secret name does not
 implicitly make that configuration path a rotating updater.
 The provider exchange makes one attempt, including on transport errors, 429, or
-5xx. Once a response supplies a replacement refresh token, persistence still
+5xx (the retry with `Retry-After` and backoff of the other token exchanges does
+not apply to it). Once a response supplies a replacement refresh token, persistence still
 precedes cancellation, deadline, lease-stop, and access-token validation.
 
 The guard lives at

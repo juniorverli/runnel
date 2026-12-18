@@ -41,8 +41,8 @@ fn run_with_reference(
     pins: &BTreeMap<String, String>,
 ) -> Result<()> {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"ApiKeyAuthenticator",
+    source["streams"][0]["reader"]["request"]["request_auth"] = json!({
+        "type":"ApiKeyAuth",
         "api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","inject_into":"header","field_name":"X-API-Key"}
     });

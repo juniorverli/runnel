@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 /// the component the migrated call now passes to `fields_of`.
 const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
     (
-        "DeclarativeSource",
+        "ManifestSource",
         &[
             "version",
             "check",
@@ -23,14 +23,14 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "DeclarativeStream",
+        "ManifestStream",
         &[
             "type",
             "name",
             "namespace",
-            "retriever",
-            "schema_loader",
-            "incremental_sync",
+            "reader",
+            "schema_source",
+            "cursor_sync",
             "primary_key",
             "transformations",
             "file_uploader",
@@ -38,23 +38,24 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "SimpleRetriever",
+        "PageReader",
         &[
-            "requester",
-            "record_selector",
-            "paginator",
-            "partition_router",
+            "request",
+            "record_select",
+            "paging_rule",
+            "partition_by",
             "decoder",
-            "pagination_reset",
-            "request_window_splitting",
+            "paging_reset",
+            "window_split",
             "page_size_reduction",
             "conditional_get",
+            "partition_concurrency",
         ],
     ),
     // compile.rs: the request body wrapper; the four body types share this list.
-    ("RequestBodyJsonObject", &["type", "value"]),
+    ("JsonBody", &["type", "value"]),
     (
-        "RecordSelector",
+        "RecordSelect",
         &[
             "extractor",
             "record_filter",
@@ -62,10 +63,10 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "schema_normalization",
         ],
     ),
-    ("RecordFilter", &["condition", "$parameters"]),
-    ("InlineSchemaLoader", &["schema"]),
+    ("RecordFilter", &["condition", "$params"]),
+    ("InlineSchema", &["schema"]),
     (
-        "CheckDynamicStream",
+        "DynamicStreamCheck",
         &[
             "type",
             "stream_count",
@@ -73,10 +74,10 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "config_overrides",
         ],
     ),
-    ("ResponseToFileExtractor", &["preserve_na_values"]),
-    ("DpathExtractor", &["field_path", "record_expander"]),
+    ("FileRecords", &["preserve_na_values"]),
+    ("PathExtractor", &["field_path", "record_expander"]),
     (
-        "CombinedExtractor",
+        "CombinedRecords",
         &["extractors", "mode", "skip_empty_records"],
     ),
     (
@@ -88,10 +89,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "property_selector",
         ],
     ),
-    (
-        "PropertiesFromEndpoint",
-        &["property_field_path", "retriever"],
-    ),
+    ("PropertiesFromEndpoint", &["property_field_path", "reader"]),
     (
         "PropertyChunking",
         &[
@@ -101,7 +99,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "record_merge_strategy",
         ],
     ),
-    ("GroupByKeyMergeStrategy", &["type", "key"]),
+    ("GroupMerge", &["type", "key"]),
     (
         "PropertyChunking",
         &[
@@ -111,31 +109,31 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "record_merge_strategy",
         ],
     ),
-    ("GroupByKeyMergeStrategy", &["type", "key"]),
+    ("GroupMerge", &["type", "key"]),
     ("JsonSchemaPropertySelector", &["transformations"]),
     ("TypesMap", &["current_type", "target_type", "condition"]),
-    ("PaginationReset", &["type", "action", "limits"]),
-    ("PaginationResetLimits", &["type", "number_of_records"]),
+    ("PagingReset", &["type", "action", "limits"]),
+    ("PagingResetLimits", &["type", "number_of_records"]),
     (
-        "RequestWindowSplitting",
+        "WindowSplit",
         &["type", "failure_message", "min_split_window"],
     ),
     (
-        "ListPartitionRouter",
+        "ListPartitions",
         &["values", "cursor_field", "request_option"],
     ),
     (
-        "GroupingPartitionRouter",
+        "GroupedPartitions",
         &["group_size", "underlying_partition_router", "deduplicate"],
     ),
     (
-        "ListPartitionRouter",
+        "ListPartitions",
         &["values", "cursor_field", "request_option"],
     ),
-    ("SubstreamPartitionRouter", &["parent_stream_configs"]),
-    ("SubstreamPartitionRouter", &["parent_stream_configs"]),
+    ("ParentPartitions", &["parent_links"]),
+    ("ParentPartitions", &["parent_links"]),
     (
-        "ParentStreamConfig",
+        "ParentLink",
         &[
             "stream",
             "parent_key",
@@ -146,7 +144,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "MinMaxDatetime",
+        "DatetimeLimits",
         &[
             "datetime",
             "datetime_format",
@@ -157,7 +155,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "DatetimeBasedCursor",
+        "DatetimeCursor",
         &[
             "cursor_field",
             "incremental_cursor",
@@ -170,6 +168,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "step",
             "cursor_granularity",
             "lookback_window",
+            "beyond",
             "start_time_option",
             "end_time_option",
             "is_client_side_incremental",
@@ -181,12 +180,13 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "IncrementingCountCursor",
+        "CountCursor",
         &[
             "cursor_field",
             "allow_catalog_defined_cursor_field",
             "start_value",
             "start_value_option",
+            "start_offset",
         ],
     ),
 ];
@@ -206,14 +206,14 @@ fn migrated_literals_equal_the_registry() {
             .unwrap()
             .unwrap_or_else(|| panic!("{component} is not in the registry"));
         assert_eq!(
-            without(literal, &["type", "$parameters"]),
-            without(registered, &["$parameters"]),
+            without(literal, &["type", "$params"]),
+            without(registered, &["$params"]),
             "{component}"
         );
         assert_eq!(
-            literal.contains(&"$parameters"),
-            registered.contains(&"$parameters"),
-            "{component}: $parameters"
+            literal.contains(&"$params"),
+            registered.contains(&"$params"),
+            "{component}: $params"
         );
     }
 }

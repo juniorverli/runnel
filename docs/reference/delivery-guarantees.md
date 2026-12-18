@@ -83,9 +83,12 @@ best-effort lease log in `<table_prefix>_lease_log`, both in the target database
   same run committed stay committed. Tests
   `cancellation_after_prepare_leaves_the_prepared_record_unreferenced` and
   `a_source_failure_after_checkpoints_keeps_them_and_a_new_key_completes`.
-- BigQuery does not commit a window on its own. It commits the state of all
-  windows with the run, so a failed BigQuery run keeps none of its windows, and
-  the next run reads them again.
+- BigQuery, PostgreSQL, MySQL, SQL Server, Snowflake and Redshift do not commit a
+  window on their own. With `commit_granularity: window` they commit the state of
+  all windows the run read with the run, so a failed run keeps none of its
+  windows, and the next run reads them again. A backfill of more windows than
+  `limits.partitions` holds is read over chained runs (`windows_remaining`), and
+  the windows of the runs that finished stay committed.
 - Staged objects of an uncommitted run can remain in storage. They are not part
   of the committed view.
 - A `full_refresh` stream with `write_mode: overwrite` that runs out of its
@@ -107,6 +110,21 @@ Exit code 0 with `windows_remaining: true` means that the run committed
 progress and that more windows remain to read. It does not mean that the
 pipeline has caught up. Run the pipeline again to continue. Test
 `hitting_a_run_limit_keeps_only_complete_parent_windows`.
+
+A run also ends this way at its soft stop. `limits.soft_stop` is the share of the run's deadline
+(`limits.deadline_seconds`) after which a stream that reads datetime request windows opens no new
+one: 0.8 unless the Pipeline sets another value from 0.1 to 1, and 1 turns it off. The run keeps the
+windows it read in full and ends the stream at the end of the last of them, so the cursor it commits
+never passes a window it did not read. The window being read is never cut short, and a stream reads at
+least one window, so a run that stops always moves its cursor forward and the next run does not repeat
+it. It applies to every destination, whether the windows are committed one by one (a stream with
+`commit_granularity: window`) or with the run. In the second case a run that reached its deadline in
+the middle of a backfill used to fail and commit nothing, and the next run started from the same
+cursor with the same budget; now it commits the windows it read. Streams without datetime windows
+(full refresh, partitions, sync tokens) are not affected and still fail at the deadline. `runnel run --max-runs`
+chains the runs. Event `runnel_run_soft_stop`, counter `runnel.run.soft_stop`; see
+[observability](../operations/observability.md#soft-stop). Test
+`a_run_at_its_soft_stop_ends_the_stream_after_the_last_window_it_read_in_full`.
 
 ## A commit whose outcome is unknown
 
@@ -152,7 +170,11 @@ already did before the run. Tests
 
 An `IGNORE` rule in a manifest error handler can treat the first response of a
 read as empty, for example a 404 for a resource that has no data. That read
-succeeds with no records. One exception: with `commit_granularity: window`, a
+succeeds with no records, and the run says so: the WARNING event
+`runnel_response_ignored` and the counter `runnel.responses.ignored` count the
+responses ignored by stream and status class, and `ignored_responses` in the run
+report is their total (see [Ignored responses](../operations/observability.md#ignored-responses)).
+One exception: with `commit_granularity: window`, a
 child stream reads its incremental parent window by window, and an `IGNORE`
 rule that matches even the first response of that parent read fails the read
 with `RNL-EXECUTION-RESPONSE`.
@@ -171,7 +193,7 @@ Earlier checkpoints of the run stay committed. Tests
 `data_integrity_ignored_later_page_cannot_checkpoint_a_window` and
 `data_integrity_ignored_child_page_cannot_advance_parent_floor`.
 
-A `RESET_PAGINATION` action whose `pagination_reset` uses `action: RESET`
+A `RESET_PAGINATION` action whose `paging_reset` uses `action: RESET`
 fails the read with `RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS` when it fires
 after the first page, after records of the window were written, or a second
 time in the same window. Reading from the first page again would stage the
@@ -198,6 +220,12 @@ Runnel cannot guarantee the following, because the source controls them:
   `is_data_feed`). A `lookback_window` that covers the delay reads the record.
   Tests `client_lookback_recovers_late_records_without_lowering_the_cursor` and
   `client_lookback_respects_start_end_missing_state_and_zero_duration`.
+- A record can carry a cursor value in the future (a mistyped date, a sentinel such as
+  `9999-12-31`). The cursor does not follow it: it stops at the earlier of the window end and the
+  run's clock (`incremental.beyond`, default `clamp`). The record is delivered, and with
+  `write_mode: append` a run delivers it again until the ceiling reaches its date; `drop` discards it
+  and `fail` stops the run. See [Cursor ceiling](../operations/observability.md#cursor-ceiling).
+  Test `a_record_dated_after_the_run_clock_does_not_move_the_cursor_past_it`.
 - A data feed (`is_data_feed`) stops after the first page whose last record has
   a cursor value before the lower bound of the window. A record that the source
   places on a later page out of order is not read. Test
@@ -505,8 +533,10 @@ call with the registry's not-compiled diagnostic (`RNL-TYPE-NOT-COMPILED`), nami
   `min_age_seconds`, see [automatic maintenance](../operations/automatic-maintenance.md)); a local directory has the
   same collector. S3 and Azure Blob Storage have none: the command is refused
   with `RNL-DESTINATION-OPERATION-UNSUPPORTED`, so there the operator deletes
-  the unreferenced parts by hand or with a lifecycle rule of the bucket or
-  container.
+  the unreferenced parts by hand. An age-based lifecycle rule on
+  `_runnel/staging/` is not safe, because committed views reference those
+  objects in place; see [S3](destinations/s3.md#leftover-staged-parts) and
+  [Azure Blob](destinations/azure_blob.md#leftover-staged-parts).
 - **Amazon S3 and S3-compatible stores.** The `s3` destination is built and tested against one emulator, but it is not verified against Amazon S3 or any other S3-compatible store in this release. See [Amazon S3 destination](#amazon-s3-destination).
 - **BigQuery control state trails the tables.** When the BigQuery job succeeds,
   its table changes are visible before Runnel publishes its control state. A
@@ -536,14 +566,14 @@ call with the registry's not-compiled diagnostic (`RNL-TYPE-NOT-COMPILED`), nami
   into the binary (`local`, `duckdb`, `gcs`, `s3`, `azure_blob`, `bigquery`, `databricks`,
   `postgres`, `mysql`, `mssql`, `snowflake`, and `redshift`).
 - **An empty suffix answered with 404 fails.** A source with an ascending
-  datetime cursor and a `pagination_reset` with `action: SPLIT_USING_CURSOR`
+  datetime cursor and a `paging_reset` with `action: SPLIT_USING_CURSOR`
   restarts its window at the last cursor value it read. If the source answers
   that request with an error that an `IGNORE` rule matches, such as a 404 for
   an empty range, the read fails with `RNL-EXECUTION-INCOMPLETE-PAGINATION`
   and nothing of that window is committed. A source that answers an empty range
   with 404 cannot use `SPLIT_USING_CURSOR` in this release.
 - **A record-limited reset fails when the window goes on past the limit.** A
-  `pagination_reset` with `action: RESET` and `limits.number_of_records` fails the
+  `paging_reset` with `action: RESET` and `limits.number_of_records` fails the
   read with `RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS` when the window reaches that
   number of records and another page follows, because a plain reset would read the
   same records again. A window that reaches the number of records on its last page
@@ -627,7 +657,7 @@ and `an_unreachable_store_ends_the_publication_at_its_budget_as_pending`.
   `commit_outcome_unknown` in the same way.
 - No test on this branch shows what a BigQuery reader sees between the
   committed table change and Runnel's control state.
-- An `IGNORE` rule that matches the first request after a `pagination_reset`
+- An `IGNORE` rule that matches the first request after a `paging_reset`
   with `action: SPLIT_USING_CURSOR` restarted the window fails the read. No test
   covers that case. An `IGNORE` rule that matches the first request of a half
   that `SPLIT_REQUEST_WINDOW` produced counts as an empty response, like any

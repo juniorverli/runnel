@@ -8,9 +8,7 @@ const MODES: [&str; 2] = ["is_client_side_incremental", "is_data_feed"];
 
 fn documents_for(mode: &str, lookback: &str) -> (Value, Value) {
     let (mut source, pipeline) = client_side_source();
-    let cursor = source["streams"][0]["incremental_sync"]
-        .as_object_mut()
-        .unwrap();
+    let cursor = source["streams"][0]["cursor_sync"].as_object_mut().unwrap();
     cursor.remove("is_client_side_incremental");
     cursor.insert(mode.into(), json!(true));
     cursor.insert("lookback_window".into(), json!(lookback));
@@ -18,11 +16,11 @@ fn documents_for(mode: &str, lookback: &str) -> (Value, Value) {
 }
 
 fn paginate(source: &mut Value) {
-    source["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"CursorPagination", "cursor_value":"{{ response.get('next') }}",
+    source["streams"][0]["reader"]["paging_rule"] = json!({
+        "type":"Paginator",
+        "paging_mode":{"type":"CursorPaging", "cursor_value":"{{ response.get('next') }}",
             "stop_condition":"{{ not response.get('next') }}"},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
     });
 }
 
@@ -34,8 +32,8 @@ fn ids(records: &[Value]) -> Vec<i64> {
 }
 
 fn partition_by_tenant(source: &mut Value, tenants: &[&str]) {
-    source["streams"][0]["retriever"]["partition_router"] = json!({
-        "type":"ListPartitionRouter", "values":tenants, "cursor_field":"tenant",
+    source["streams"][0]["reader"]["partition_by"] = json!({
+        "type":"ListPartitions", "values":tenants, "cursor_field":"tenant",
         "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"tenant"}
     });
 }
@@ -95,7 +93,7 @@ fn client_lookback_respects_start_end_missing_state_and_zero_duration() {
             (Some("2026-09-21"), "P0D", vec![25, 21]),
         ] {
             let (mut source, pipeline) = documents_for(mode, lookback);
-            source["streams"][0]["incremental_sync"]["end_datetime"] = json!("2026-09-25");
+            source["streams"][0]["cursor_sync"]["end_datetime"] = json!("2026-09-25");
             let plan = compile(&source, &pipeline).unwrap();
             let mut http = Http::new(vec![(
                 200,
@@ -120,7 +118,7 @@ fn client_lookback_uses_calendar_months_before_fixed_days() {
             ("P1Y", "2024-02-29", "2023-02-28", "2023-02-27"),
         ] {
             let (mut source, pipeline) = documents_for(mode, lookback);
-            source["streams"][0]["incremental_sync"]["start_datetime"] = json!("2020-01-01");
+            source["streams"][0]["cursor_sync"]["start_datetime"] = json!("2020-01-01");
             let plan = compile(&source, &pipeline).unwrap();
             let mut http = Http::new(vec![(
                 200,
@@ -140,13 +138,13 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
     for mode in MODES {
         let (mut source, pipeline) = documents_for(mode, "P2D");
         paginate(&mut source);
-        source["streams"][0]["incremental_sync"]["start_time_option"] = json!({
+        source["streams"][0]["cursor_sync"]["start_time_option"] = json!({
             "type":"RequestOption","inject_into":"request_parameter","field_name":"start"
         });
         for action in ["RESET", "SPLIT_USING_CURSOR"] {
-            source["streams"][0]["retriever"]["pagination_reset"] = json!({
-                "type":"PaginationReset","action":action,
-                "limits":{"type":"PaginationResetLimits","number_of_records":2}
+            source["streams"][0]["reader"]["paging_reset"] = json!({
+                "type":"PagingReset","action":action,
+                "limits":{"type":"PagingResetLimits","number_of_records":2}
             });
             assert!(
                 matches!(
@@ -156,11 +154,10 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
                 "{mode}, {action}: a limit must not count filtered records"
             );
         }
-        source["streams"][0]["retriever"]["pagination_reset"] =
-            json!({"type":"PaginationReset","action":"RESET"});
+        source["streams"][0]["reader"]["paging_reset"] =
+            json!({"type":"PagingReset","action":"RESET"});
         assert!(compile(&source, &pipeline).is_ok(), "{mode}: plain RESET");
-        source["streams"][0]["retriever"]["pagination_reset"]["action"] =
-            json!("SPLIT_USING_CURSOR");
+        source["streams"][0]["reader"]["paging_reset"]["action"] = json!("SPLIT_USING_CURSOR");
         if mode == "is_data_feed" {
             assert!(matches!(
                 compile(&source, &pipeline),
@@ -169,12 +166,12 @@ fn client_window_pagination_resets_reject_incompatible_limits_and_descending_spl
         } else {
             assert!(compile(&source, &pipeline).is_ok());
         }
-        source["streams"][0]["incremental_sync"]
+        source["streams"][0]["cursor_sync"]
             .as_object_mut()
             .unwrap()
             .remove(mode);
-        source["streams"][0]["retriever"]["pagination_reset"]["limits"] =
-            json!({"type":"PaginationResetLimits","number_of_records":2});
+        source["streams"][0]["reader"]["paging_reset"]["limits"] =
+            json!({"type":"PagingResetLimits","number_of_records":2});
         assert!(
             compile(&source, &pipeline).is_ok(),
             "ordinary ascending cursor"
@@ -215,7 +212,7 @@ fn data_feed_lookback_pages_through_the_inclusive_lower_boundary() {
 #[test]
 fn data_feed_continues_through_future_pages_with_a_configured_end() {
     let (mut source, pipeline) = documents_for("is_data_feed", "P2D");
-    source["streams"][0]["incremental_sync"]["end_datetime"] = json!("2026-09-26");
+    source["streams"][0]["cursor_sync"]["end_datetime"] = json!("2026-09-26");
     paginate(&mut source);
     let plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -291,7 +288,7 @@ fn data_feed_future_page_respects_the_paginator_and_page_budget() {
         "no next token ends pagination normally"
     );
 
-    source["streams"][0]["retriever"]["paginator"]["pagination_strategy"]["stop_condition"] =
+    source["streams"][0]["reader"]["paging_rule"]["paging_mode"]["stop_condition"] =
         json!("{{ response.get('stop', False) }}");
     let stopped_plan = compile(&source, &pipeline).unwrap();
     let mut http = Http::new(vec![
@@ -501,6 +498,8 @@ fn client_lookback_failure_keeps_the_published_cursor_and_retry_recovers_late_da
             manifest_version: "7.45.0".into(),
             manifest_sha256: "a".repeat(64),
             cursor_definition_sha256: "b".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         });
         let mut control = CommitStore::default();
         let execute = |control: &mut CommitStore, name: &str, replies| {

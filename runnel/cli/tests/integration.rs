@@ -34,6 +34,8 @@ mod enrich_command;
 mod evidence_page;
 #[path = "examples_validate.rs"]
 mod examples_validate;
+#[path = "exit_code_matrix.rs"]
+mod exit_code_matrix;
 #[path = "exit_codes.rs"]
 mod exit_codes;
 #[path = "experimental_destination_notice.rs"]
@@ -56,6 +58,8 @@ mod insecure_http;
 mod limits_in_pipeline;
 #[path = "log_level.rs"]
 mod log_level;
+#[path = "manifest.rs"]
+mod manifest;
 #[path = "manifest_bootstrap.rs"]
 mod manifest_bootstrap;
 #[path = "manifest_create.rs"]
@@ -76,6 +80,12 @@ mod pipeline_alone;
 mod pipeline_create;
 #[path = "pipeline_document_identity.rs"]
 mod pipeline_document_identity;
+#[path = "raw_files_destinations.rs"]
+mod raw_files_destinations;
+#[path = "raw_files_orphans.rs"]
+mod raw_files_orphans;
+#[path = "raw_files_run.rs"]
+mod raw_files_run;
 #[path = "release_image.rs"]
 mod release_image;
 #[path = "removed_location_flags.rs"]
@@ -84,10 +94,14 @@ mod removed_location_flags;
 mod repository_hygiene;
 #[path = "runnel_view_dedup.rs"]
 mod runnel_view_dedup;
+#[path = "schema_drift_local.rs"]
+mod schema_drift_local;
 #[path = "serve_multi.rs"]
 mod serve_multi;
 #[path = "serve_otlp.rs"]
 mod serve_otlp;
+#[path = "serve_readiness.rs"]
+mod serve_readiness;
 #[path = "serve_token_digest.rs"]
 mod serve_token_digest;
 #[path = "sigterm_exit.rs"]

@@ -19,6 +19,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "http_error_conformance/followup.rs"]
+mod followup;
+#[path = "http_error_conformance/operational.rs"]
+mod operational;
 #[path = "http_error_conformance/url_secret.rs"]
 mod url_secret;
 
@@ -61,6 +65,10 @@ impl Reply {
         reply.content_length = content_length;
         reply.allow_disconnect = true;
         reply
+    }
+    fn echoing_target(mut self) -> Self {
+        self.echo_target = true;
+        self
     }
     fn retry_after(mut self, seconds: u64) -> Self {
         self.retry_after = Some(seconds);
@@ -297,106 +305,89 @@ impl Fixture {
         }
     }
 
-    fn read(&self, handler: Option<Value>, path: Value, max_retries: usize) -> Output {
-        self.command(handler, path, max_retries, "read")
+    fn read(&self, retry: Option<Value>, path: Value, max_retries: usize) -> Output {
+        self.command(retry, path, max_retries, "read")
     }
 
     fn command(
         &self,
-        handler: Option<Value>,
+        retry: Option<Value>,
         path: Value,
         max_retries: usize,
         operation: &str,
     ) -> Output {
-        self.custom_command(handler, path, max_retries, operation, None, &[])
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn custom_command(
-        &self,
-        handler: Option<Value>,
-        path: Value,
-        max_retries: usize,
-        operation: &str,
-        authenticator: Option<Value>,
-        args: &[&str],
-    ) -> Output {
-        let mut requester = json!({"type":"HttpRequester", "url":self.url});
-        if let Some(authenticator) = authenticator {
-            requester["authenticator"] = authenticator;
-        }
-        if let Some(handler) = handler {
-            requester["error_handler"] = handler;
-        }
-        let mut source = json!({
-            "type":"DeclarativeSource", "version":"7.32.0",
-            "check":{"type":"CheckStream", "stream_names":["items"]},
-            "streams":[{"type":"DeclarativeStream", "name":"items", "retriever":{
-                "type":"SimpleRetriever", "requester":requester,
-                "record_selector":{"type":"RecordSelector", "extractor":{"type":"DpathExtractor", "field_path":path}}
-            }}]
-        });
-        if operation == "discover" {
-            // Static catalog discovery makes no request. A dynamic schema forces
-            // discovery through the real requester and HTTP error boundary.
-            source["streams"][0]["schema_loader"] = json!({
-                "type":"DynamicSchemaLoader",
-                "retriever":source["streams"][0]["retriever"].clone(),
-                "schema_type_identifier":{
-                    "schema_pointer":["fields"], "key_pointer":["name"],
-                    "type_pointer":["kind"]
-                }
-            });
-        }
-        source["spec"] = json!({"type":"Spec", "connection_specification":{
-            "type":"object", "properties":{"sensitive_canary":{"type":"string"}}
-        }});
-        self.run_source(source, max_retries, operation, args)
+        self.custom_command(retry, path, max_retries, operation, None, &[])
     }
 
     /// `check`, `discover` or `read` over a native manifest of the stream `items` at this
-    /// fixture, with the zero-second constant backoff of `fast_handler`.
-    fn native_command(&self, records_path: Value, max_retries: usize, operation: &str) -> Output {
-        let (origin, _) = self
-            .url
-            .rsplit_once("/items")
-            .expect("the fixture serves /items");
-        let stream = json!({
-            "name": "items", "path": "items", "records_path": records_path,
-            "retry": {"backoff": [{"constant": {"delay_seconds": 0}}]}
-        });
-        let mut manifest_extra = json!({});
+    /// fixture. `retry` is the native retry block of the stream, `auth` the manifest's
+    /// authentication, and `args` the limit flags a pipeline carries as `limits`.
+    #[allow(clippy::too_many_arguments)]
+    fn custom_command(
+        &self,
+        retry: Option<Value>,
+        records_path: Value,
+        max_retries: usize,
+        operation: &str,
+        auth: Option<Value>,
+        args: &[&str],
+    ) -> Output {
+        let mut source = self.plain_source(records_path, retry.clone());
+        if let Some(auth) = auth {
+            source["auth"] = auth;
+        }
         if operation == "discover" {
             // Static catalog discovery makes no request. A group of dynamic streams whose
             // instances are the records of a request sends it when the manifest loads, through
             // the real requester and HTTP error boundary. (A schema read from an endpoint,
             // `schema.from_endpoint`, is refused when the manifest loads.)
-            manifest_extra = json!({"dynamic_streams": [{
+            let mut request = json!({"path": "items", "records_path": ["items"]});
+            if let Some(retry) = retry {
+                request["retry"] = retry;
+            }
+            source["dynamic_streams"] = json!([{
                 "name": "listed",
-                "instances": {"request": {
-                    "path": "items", "records_path": ["items"],
-                    "retry": {"backoff": [{"constant": {"delay_seconds": 0}}]}
-                }},
+                "instances": {"request": request},
                 "template": {
                     "name": "item_{{ instance.id }}", "path": "items", "records_path": ["items"],
                     "schema": {"type": "object", "properties": {"id": {"type": "integer"}}}
                 }
-            }]});
+            }]);
         }
-        let source = json!({
+        self.run_source(source, max_retries, operation, args)
+    }
+
+    /// A native manifest of the one stream `items` at this fixture.
+    fn plain_source(&self, records_path: Value, retry: Option<Value>) -> Value {
+        let (origin, _) = self
+            .url
+            .rsplit_once("/items")
+            .expect("the fixture serves /items");
+        let mut stream = json!({"name": "items", "path": "items", "records_path": records_path});
+        if let Some(retry) = retry {
+            stream["retry"] = retry;
+        }
+        json!({
             "api_version": "runnel/v1", "kind": "manifest", "id": "http-conformance",
             "version": "0.1.0", "base_url": format!("{origin}/"),
             "config_schema": {"type": "object", "additionalProperties": false,
                 "properties": {"sensitive_canary": {"type": "string"}}},
             "check": {"stream_names": ["items"]},
             "streams": [stream]
-        });
-        let mut source = source;
-        source
-            .as_object_mut()
-            .unwrap()
-            .extend(manifest_extra.as_object().unwrap().clone());
-        self.run_source(source, max_retries, operation, &[])
+        })
+    }
+
+    /// `check`, `discover` or `read` over a native manifest of the stream `items` at this
+    /// fixture, with the zero-second constant backoff of `fast_handler`.
+    fn native_command(&self, records_path: Value, max_retries: usize, operation: &str) -> Output {
+        self.custom_command(
+            Some(fast_handler()),
+            records_path,
+            max_retries,
+            operation,
+            None,
+            &[],
+        )
     }
 
     fn run_source(
@@ -473,6 +464,15 @@ impl Fixture {
             .args(legacy_args::expand(&command_args))
             .env("RUNNEL_TEST_CA_CERT", self.dir.join("ca.pem"));
         bounded_output(&mut command)
+    }
+
+    fn session_authenticator(&self) -> Value {
+        json!({
+            "type": "session_token",
+            "login": {"url": self.url.replace("/items", "/login"), "method": "POST"},
+            "session_token_path": ["token"],
+            "inject": {"bearer": true}
+        })
     }
 
     fn observed_requests(&self) -> Vec<String> {
@@ -585,12 +585,11 @@ fn bounded_output(command: &mut Command) -> Output {
 }
 
 fn fast_handler() -> Value {
-    json!({"type":"DefaultErrorHandler", "backoff_strategies":[{"type":"ConstantBackoffStrategy", "backoff_time_in_seconds":0}]})
+    json!({"backoff": [{"constant": {"delay_seconds": 0}}]})
 }
 fn rule(status: u16, action: &str) -> Value {
     let mut handler = fast_handler();
-    handler["response_filters"] =
-        json!([{"type":"HttpResponseFilter", "http_codes":[status], "action":action}]);
+    handler["rules"] = json!([{"action": action.to_lowercase(), "http_codes": [status]}]);
     handler
 }
 fn safe_output(output: &Output) -> String {
@@ -624,6 +623,28 @@ fn failure(output: &Output) -> String {
         "failure emitted uncommitted records/state"
     );
     stderr
+}
+
+fn http_failure(
+    output: &Output,
+    status: u16,
+    category: &str,
+    action: &str,
+    attempts: u32,
+    exhausted: bool,
+) {
+    let stderr = failure(output);
+    assert!(
+        stderr.contains("RNL-SOURCE-HTTP:"),
+        "missing HTTP error: {stderr}"
+    );
+    let fields = format!(
+        "status={status} category={category} action={action} attempts={attempts} retry_exhausted={exhausted}"
+    );
+    assert!(
+        stderr.contains(&fields),
+        "expected {fields}, received {stderr}"
+    );
 }
 
 #[test]
@@ -723,6 +744,472 @@ fn no_response_is_a_transport_failure_in_every_native_output() {
     assert_eq!(fixture.attempts(), 2);
 }
 
+#[test]
+fn successful_statuses_emit_records_and_zero_byte_responses_emit_only_state() {
+    for status in [200, 201, 202] {
+        let fixture = Fixture::new(vec![Reply::new(status, RECORDS)]);
+        success(
+            &fixture.read(None, json!(["items"]), 1),
+            vec![json!({"id":7})],
+        );
+        assert_eq!(fixture.attempts(), 1);
+    }
+    for (status, body) in [
+        (200, b"".as_slice()),
+        (204, b"".as_slice()),
+        (200, b"{}".as_slice()),
+    ] {
+        for path in [json!([]), json!(["items"])] {
+            let fixture = Fixture::new(vec![Reply::new(status, body)]);
+            success(&fixture.read(None, path, 1), vec![]);
+            assert_eq!(fixture.attempts(), 1);
+        }
+    }
+}
+
+#[test]
+fn permanent_statuses_fail_without_retries_and_redirects_are_not_followed() {
+    for status in [400, 401, 403, 404, 405, 301, 302, 304, 307, 308] {
+        let fixture = Fixture::new(vec![Reply::error(status), Reply::new(200, RECORDS)]);
+        let category = if matches!(status, 401 | 403) {
+            "config_error"
+        } else {
+            "system_error"
+        };
+        http_failure(
+            &fixture.read(None, json!(["items"]), 1),
+            status,
+            category,
+            "FAIL",
+            1,
+            false,
+        );
+        assert_eq!(fixture.attempts(), 1, "status {status}");
+    }
+}
+
+#[test]
+fn transient_and_unmapped_errors_retry_then_recover_or_exhaust() {
+    for status in [408, 429, 500, 502, 503, 504, 409, 422, 501, 599, 600] {
+        let fixture = Fixture::new(vec![Reply::error(status), Reply::new(200, RECORDS)]);
+        success(
+            &fixture.read(Some(fast_handler()), json!(["items"]), 1),
+            vec![json!({"id":7})],
+        );
+        assert_eq!(fixture.attempts(), 2, "recovered status {status}");
+        let fixture = Fixture::new(vec![Reply::error(status)]);
+        let category = if matches!(status, 409 | 422 | 501 | 599 | 600) {
+            "system_error"
+        } else {
+            "transient_error"
+        };
+        let action = if status == 429 {
+            "RATE_LIMITED"
+        } else {
+            "RETRY"
+        };
+        http_failure(
+            &fixture.read(Some(fast_handler()), json!(["items"]), 1),
+            status,
+            category,
+            action,
+            2,
+            true,
+        );
+        assert_eq!(fixture.attempts(), 2, "exhausted status {status}");
+    }
+}
+
+#[test]
+fn default_handler_and_global_backoff_retry_known_and_unmapped_statuses() {
+    for status in [500, 409] {
+        let fixture = Fixture::new(vec![Reply::error(status), Reply::new(200, RECORDS)]);
+        success(
+            &fixture.read(None, json!(["items"]), 1),
+            vec![json!({"id":7})],
+        );
+        assert_eq!(fixture.attempts(), 2);
+    }
+}
+
+#[test]
+fn filters_and_composites_choose_the_pinned_actions() {
+    let fixture = Fixture::new(vec![Reply::error(404)]);
+    success(
+        &fixture.read(Some(rule(404, "IGNORE")), json!(["items"]), 1),
+        vec![],
+    );
+    assert_eq!(fixture.attempts(), 1);
+
+    let fixture = Fixture::new(vec![Reply::error(429), Reply::new(200, RECORDS)]);
+    http_failure(
+        &fixture.read(Some(rule(429, "FAIL")), json!(["items"]), 1),
+        429,
+        "transient_error",
+        "FAIL",
+        1,
+        false,
+    );
+    assert_eq!(fixture.attempts(), 1);
+
+    let fixture = Fixture::new(vec![Reply::error(429)]);
+    let mut configured = rule(429, "FAIL");
+    configured["rules"][0]["failure_type"] = json!("config_error");
+    http_failure(
+        &fixture.read(Some(configured), json!(["items"]), 1),
+        429,
+        "config_error",
+        "FAIL",
+        1,
+        false,
+    );
+    assert_eq!(fixture.attempts(), 1);
+
+    let fixture = Fixture::new(vec![Reply::error(429), Reply::new(200, RECORDS)]);
+    let composite = json!({"handlers": [rule(429, "FAIL"), rule(429, "RETRY")]});
+    success(
+        &fixture.read(Some(composite.clone()), json!(["items"]), 1),
+        vec![json!({"id":7})],
+    );
+    assert_eq!(fixture.attempts(), 2);
+
+    // Retry count belongs to the first child, even when a later child chooses RETRY.
+    let fixture = Fixture::new(vec![Reply::error(429), Reply::new(200, RECORDS)]);
+    let mut composite = composite;
+    composite["handlers"][0]["max_attempts"] = json!(1);
+    composite["handlers"][1]["max_attempts"] = json!(6);
+    http_failure(
+        &fixture.read(Some(composite), json!(["items"]), 5),
+        429,
+        "transient_error",
+        "RETRY",
+        1,
+        true,
+    );
+    assert_eq!(fixture.attempts(), 1);
+}
+
+#[test]
+fn malformed_nonempty_json_rejects_and_application_errors_need_a_predicate() {
+    for body in [
+        b"<html>upstream unavailable</html>".as_slice(),
+        b" ",
+        b"{\"items\":",
+    ] {
+        let fixture = Fixture::new(vec![Reply::new(200, body)]);
+        assert!(
+            failure(&fixture.read(None, json!(["items"]), 1)).contains("RNL-EXECUTION-RESPONSE")
+        );
+        assert_eq!(fixture.attempts(), 1);
+    }
+    let body = br#"{"error":"application failure","items":[{"id":7}]}"#;
+    let fixture = Fixture::new(vec![Reply::new(200, body)]);
+    success(
+        &fixture.read(None, json!(["items"]), 1),
+        vec![json!({"id":7})],
+    );
+    assert_eq!(fixture.attempts(), 1);
+    let fixture = Fixture::new(vec![Reply::new(200, body)]);
+    let mut handler = fast_handler();
+    handler["rules"] = json!([{"predicate": "{{ 'error' in response }}", "action": "fail", "error_message": CANARY}]);
+    http_failure(
+        &fixture.read(Some(handler), json!(["items"]), 1),
+        200,
+        "system_error",
+        "FAIL",
+        1,
+        false,
+    );
+    assert_eq!(fixture.attempts(), 1);
+}
+
+/// The JSON failure carries the original error and its safe context.
+fn context_failure(output: &Output, code: &str, diagnostic: Value) {
+    let message: Value = serde_json::from_str(&failure(output)).unwrap();
+    assert_eq!(message["http_error"], diagnostic);
+    // The machine code alone; the original reason with its safe context is the message.
+    assert_eq!(message["code"], code);
+    let reason = message["message"].as_str().unwrap().to_owned();
+    assert!(
+        reason.starts_with(&format!("{code}:")),
+        "original reason: {reason}"
+    );
+    let status = diagnostic["status"]
+        .as_u64()
+        .map_or_else(|| "none".to_owned(), |value| value.to_string());
+    let fields = format!(
+        "status={status} category={} action={} attempts={} retry_exhausted={} stop_reason={}",
+        diagnostic["category"].as_str().unwrap(),
+        diagnostic["action"].as_str().unwrap(),
+        diagnostic["attempts"],
+        diagnostic["retry_exhausted"],
+        diagnostic["stop_reason"].as_str().unwrap()
+    );
+    assert!(
+        reason.contains(&fields),
+        "expected {fields}, received {reason}"
+    );
+    assert!(!reason.contains("https://localhost"));
+}
+
+#[test]
+fn session_endpoint_refusal_exhaustion_and_token_failures_keep_the_primary_reason() {
+    for (reply, code, status, category, action, attempts, exhausted, stop) in [
+        (
+            Reply::error(400),
+            "RNL-EXECUTION-SESSION-LOGIN-ENDPOINT",
+            Some(400),
+            "system_error",
+            "FAIL",
+            1,
+            false,
+            "session_login_endpoint",
+        ),
+        (
+            Reply::error(401),
+            "RNL-EXECUTION-SESSION-LOGIN-ENDPOINT",
+            Some(401),
+            "config_error",
+            "FAIL",
+            1,
+            false,
+            "session_login_endpoint",
+        ),
+        (
+            Reply::error(403),
+            "RNL-EXECUTION-SESSION-LOGIN-ENDPOINT",
+            Some(403),
+            "config_error",
+            "FAIL",
+            1,
+            false,
+            "session_login_endpoint",
+        ),
+        (
+            Reply::error(429),
+            "RNL-EXECUTION-SESSION-LOGIN-ENDPOINT",
+            Some(429),
+            "transient_error",
+            "RATE_LIMITED",
+            2,
+            true,
+            "session_login_endpoint",
+        ),
+        (
+            Reply::error(503),
+            "RNL-EXECUTION-SESSION-LOGIN-ENDPOINT",
+            Some(503),
+            "transient_error",
+            "RETRY",
+            2,
+            true,
+            "session_login_endpoint",
+        ),
+        (
+            Reply::close_before_headers(),
+            "RNL-EXECUTION-SESSION-LOGIN-ENDPOINT",
+            None,
+            "transient_error",
+            "RETRY",
+            2,
+            true,
+            "session_login_endpoint",
+        ),
+        (
+            Reply::new(
+                200,
+                format!("{{\"token\":{{\"secret\":\"{CANARY}\"}}}}").as_bytes(),
+            ),
+            "RNL-EXECUTION-SESSION-TOKEN-MALFORMED",
+            Some(200),
+            "system_error",
+            "SUCCESS",
+            1,
+            false,
+            "session_token_malformed",
+        ),
+        (
+            Reply::new(200, format!("{{\"other\":\"{CANARY}\"}}").as_bytes()),
+            "RNL-EXECUTION-SESSION-TOKEN-MISSING",
+            Some(200),
+            "system_error",
+            "SUCCESS",
+            1,
+            false,
+            "session_token_missing",
+        ),
+    ] {
+        let fixture = Fixture::new(vec![reply]);
+        let output = fixture.custom_command(
+            Some(fast_handler()),
+            json!(["items"]),
+            1,
+            "check",
+            Some(fixture.session_authenticator()),
+            &[],
+        );
+        context_failure(
+            &output,
+            code,
+            json!({
+                "status":status, "category":category, "action":action, "attempts":attempts,
+                "retry_exhausted":exhausted, "stop_reason":stop
+            }),
+        );
+        assert_eq!(
+            fixture.observed_requests(),
+            vec!["POST /login HTTP/1.1"; attempts],
+            "auth refusal/exhaustion must prevent the data request"
+        );
+    }
+}
+
+#[test]
+fn session_endpoint_recovery_discards_failure_context() {
+    let fixture = Fixture::new(vec![
+        Reply::error(503),
+        Reply::new(200, format!("{{\"token\":\"{CANARY}\"}}").as_bytes()),
+        Reply::new(200, RECORDS),
+    ]);
+    let output = fixture.custom_command(
+        Some(fast_handler()),
+        json!(["items"]),
+        1,
+        "read",
+        Some(fixture.session_authenticator()),
+        &[],
+    );
+    success(&output, vec![json!({"id":7})]);
+    assert_eq!(
+        fixture.observed_requests(),
+        [
+            "POST /login HTTP/1.1",
+            "POST /login HTTP/1.1",
+            "GET /items HTTP/1.1"
+        ]
+    );
+}
+
+fn header_wait(max: Option<u64>) -> Value {
+    let mut strategy = json!({"header": "Retry-After"});
+    if let Some(max) = max {
+        strategy["max_wait_seconds"] = json!(max);
+    }
+    json!({"backoff": [{"from_header": strategy}]})
+}
+
+#[test]
+fn retry_stops_keep_http_evidence_without_a_prohibited_next_request() {
+    for (handler, args, code, stop) in [
+        (
+            fast_handler(),
+            vec!["--max-requests", "1"],
+            "RNL-RUN-BUDGET",
+            "budget",
+        ),
+        (
+            json!({"backoff": [{"constant": {"delay_seconds": 5}}]}),
+            vec!["--max-retry-delay-seconds", "0"],
+            "RNL-RUN-BUDGET",
+            "budget",
+        ),
+        (
+            header_wait(None),
+            vec!["--max-retry-delay-seconds", "0"],
+            "RNL-EXECUTION-WAIT-EXCEEDS-BUDGET",
+            "wait_exceeds_budget",
+        ),
+        (
+            header_wait(Some(5)),
+            vec![],
+            "RNL-EXECUTION-WAIT-EXCEEDS-MAXIMUM",
+            "wait_exceeds_maximum",
+        ),
+        (
+            json!({"backoff": [{"constant": {"delay_seconds": 30}}]}),
+            vec![
+                "--max-retry-delay-seconds",
+                "60",
+                "--deadline-seconds",
+                "20",
+            ],
+            "RNL-EXECUTION-DEADLINE",
+            "deadline",
+        ),
+        (
+            header_wait(None),
+            vec![
+                "--max-retry-delay-seconds",
+                "60",
+                "--deadline-seconds",
+                "20",
+            ],
+            "RNL-EXECUTION-WAIT-EXCEEDS-BUDGET",
+            "wait_exceeds_budget",
+        ),
+    ] {
+        let fixture = Fixture::new(vec![
+            Reply::error(429).retry_after(25),
+            Reply::new(200, RECORDS),
+        ]);
+        let output =
+            fixture.custom_command(Some(handler), json!(["items"]), 1, "check", None, &args);
+        context_failure(
+            &output,
+            code,
+            json!({"status":429, "category":"transient_error",
+                "action":"RATE_LIMITED", "attempts":1, "retry_exhausted":false, "stop_reason":stop}),
+        );
+        assert_eq!(
+            fixture.attempts(),
+            1,
+            "{code} must stop before another request"
+        );
+    }
+}
+
+#[test]
+fn oversized_responses_keep_their_fresh_status_in_native_json() {
+    for content_length in [true, false] {
+        for after_failure in [false, true] {
+            let status = if after_failure { 200 } else { 503 };
+            let mut replies = Vec::new();
+            if after_failure {
+                replies.push(Reply::error(503));
+            }
+            replies.push(Reply::oversized(status, content_length));
+            replies.push(Reply::new(200, RECORDS));
+            let fixture = Fixture::new(replies);
+            let output = fixture.custom_command(
+                Some(fast_handler()),
+                json!(["items"]),
+                1,
+                "check",
+                None,
+                &["--max-response-bytes", "256"],
+            );
+            let attempts = if after_failure { 2 } else { 1 };
+            context_failure(
+                &output,
+                "RNL-RUN-BUDGET",
+                json!({
+                    "status":status,
+                    "category":if after_failure {"system_error"} else {"transient_error"},
+                    "action":if after_failure {"SUCCESS"} else {"RETRY"},
+                    "attempts":attempts,
+                    "retry_exhausted":false,
+                    "stop_reason":"budget"
+                }),
+            );
+            assert_eq!(
+                fixture.attempts(),
+                attempts,
+                "body budget must stop before another request; content_length={content_length}, after_failure={after_failure}"
+            );
+        }
+    }
+}
+
 /// Registers the Secret Manager reference rules for this test process, as the binary does at
 /// start. The registry is process-wide and idempotent; a pin is fail-closed without it.
 fn register_rules() {
@@ -742,17 +1229,210 @@ fn register_rules() {
     register_syntax(std::sync::Arc::new(SECRET_MANAGER));
 }
 
+/// OAuth credentials use an injected SecretPort; transport is the production
+/// HTTPS adapter against this same TLS fixture. CLI projection is asserted
+/// separately by the source_failure unit tests, because subprocess
+/// execution deliberately has no local replacement for Google Secret Manager.
+#[test]
+fn oauth_https_auth_failures_and_budget_stops_keep_original_codes_and_context() {
+    register_rules();
+    use runnel_core::execution::{Limits, Mode, SystemClock};
+    for (reply, code, status, category, action, attempts, exhausted, stop, delay_budget) in [
+        (
+            Reply::error(401),
+            "RNL-EXECUTION-OAUTH-TOKEN-ENDPOINT",
+            401,
+            "config_error",
+            "FAIL",
+            1,
+            false,
+            "oauth_token_endpoint",
+            30,
+        ),
+        (
+            Reply::error(403),
+            "RNL-EXECUTION-OAUTH-TOKEN-ENDPOINT",
+            403,
+            "config_error",
+            "FAIL",
+            1,
+            false,
+            "oauth_token_endpoint",
+            30,
+        ),
+        (
+            Reply::error(429),
+            "RNL-EXECUTION-OAUTH-TOKEN-ENDPOINT",
+            429,
+            "transient_error",
+            "RATE_LIMITED",
+            2,
+            true,
+            "oauth_token_endpoint",
+            30,
+        ),
+        (
+            Reply::error(503),
+            "RNL-EXECUTION-OAUTH-TOKEN-ENDPOINT",
+            503,
+            "transient_error",
+            "RETRY",
+            2,
+            true,
+            "oauth_token_endpoint",
+            30,
+        ),
+        (
+            Reply::new(
+                200,
+                format!("{{\"access_token\":{{\"secret\":\"{CANARY}\"}}}}").as_bytes(),
+            ),
+            "RNL-EXECUTION-OAUTH-TOKEN-MALFORMED",
+            200,
+            "system_error",
+            "SUCCESS",
+            1,
+            false,
+            "oauth_token_malformed",
+            30,
+        ),
+        (
+            Reply::new(200, format!("{{\"other\":\"{CANARY}\"}}").as_bytes()),
+            "RNL-EXECUTION-OAUTH-TOKEN-MISSING",
+            200,
+            "system_error",
+            "SUCCESS",
+            1,
+            false,
+            "oauth_token_missing",
+            30,
+        ),
+        (
+            Reply::error(429),
+            "RNL-EXECUTION-WAIT-EXCEEDS-BUDGET",
+            429,
+            "transient_error",
+            "RATE_LIMITED",
+            1,
+            false,
+            "wait_exceeds_budget",
+            0,
+        ),
+    ] {
+        let fixture = Fixture::new(vec![reply]);
+        let mut http = runnel_http::HttpsClient::with_root_certificate_pem(
+            &std::fs::read(fixture.dir.join("ca.pem")).unwrap(),
+        )
+        .unwrap();
+        let plan = oauth_fixture_plan(&fixture);
+        let mut sink = CountOAuthRecords::default();
+        let mut secrets = OAuthFixtureSecrets::default();
+        let error = plan
+            .execute(
+                &mut http,
+                &mut secrets,
+                &mut SystemClock::default(),
+                &mut sink,
+                &Limits {
+                    retries: 1,
+                    retry_delay: Duration::from_secs(delay_budget),
+                    ..Limits::default()
+                },
+                Mode::Read,
+                &Default::default(),
+            )
+            .err()
+            .expect("OAuth failure must stop execution");
+        assert_eq!(error.primary_error().to_string(), code);
+        assert!(
+            error.to_string().starts_with(&format!("{code}:")),
+            "{error}"
+        );
+        assert_eq!(
+            serde_json::to_value(error.source_http_diagnostic().unwrap()).unwrap(),
+            json!({
+                "status":status, "category":category, "action":action, "attempts":attempts,
+                "retry_exhausted":exhausted, "stop_reason":stop
+            })
+        );
+        assert!(!format!("{error:?} {error}").contains(CANARY));
+        assert!(!format!("{error:?} {error}").contains("https://localhost"));
+        assert_eq!(
+            fixture.observed_requests(),
+            vec!["POST /token HTTP/1.1"; attempts],
+            "OAuth failure must prevent the data request"
+        );
+        assert_eq!(sink.0, 0);
+        assert_eq!(
+            secrets.0, 2,
+            "credentials are resolved only through the test port"
+        );
+    }
+}
+
+#[test]
+fn oauth_https_recovery_uses_the_token_and_discards_failure_context() {
+    register_rules();
+    use runnel_core::execution::{Limits, Mode, SystemClock};
+    let fixture = Fixture::new(vec![
+        Reply::error(503),
+        Reply::new(
+            200,
+            format!("{{\"access_token\":\"{CANARY}\",\"expires_in\":3600}}").as_bytes(),
+        ),
+        Reply::new(200, RECORDS),
+    ]);
+    let mut http = runnel_http::HttpsClient::with_root_certificate_pem(
+        &std::fs::read(fixture.dir.join("ca.pem")).unwrap(),
+    )
+    .unwrap();
+    let mut sink = CountOAuthRecords::default();
+    let outcome = oauth_fixture_plan(&fixture)
+        .execute(
+            &mut http,
+            &mut OAuthFixtureSecrets::default(),
+            &mut SystemClock::default(),
+            &mut sink,
+            &Limits {
+                retries: 1,
+                ..Limits::default()
+            },
+            Mode::Read,
+            &Default::default(),
+        )
+        .expect("OAuth endpoint recovers through the production HTTPS adapter");
+    assert_eq!(outcome.report.requests, 3);
+    assert_eq!(sink.0, 1);
+    assert_eq!(
+        fixture.observed_requests(),
+        [
+            "POST /token HTTP/1.1",
+            "POST /token HTTP/1.1",
+            "GET /items HTTP/1.1"
+        ]
+    );
+}
+
 fn oauth_fixture_plan(fixture: &Fixture) -> runnel_core::execution::ExecutionPlan {
+    let (origin, _) = fixture
+        .url
+        .rsplit_once("/items")
+        .expect("the fixture serves /items");
     let source = json!({
-        "type":"DeclarativeSource", "version":"7.32.0",
-        "check":{"type":"CheckStream", "stream_names":["items"]},
-        "streams":[{"type":"DeclarativeStream", "name":"items", "retriever":{
-            "type":"SimpleRetriever", "requester":{"type":"HttpRequester", "url":fixture.url,
-                "authenticator":{"type":"OAuthAuthenticator", "grant_type":"client_credentials",
-                    "client_id":"{{ config['client_id'] }}", "client_secret":"{{ config['client_secret'] }}",
-                    "token_refresh_endpoint":fixture.url.replace("/items", "/token")}},
-            "record_selector":{"type":"RecordSelector", "extractor":{"type":"DpathExtractor", "field_path":["items"]}}
-        }}]
+        "api_version": "runnel/v1", "kind": "manifest", "id": "oauth-conformance",
+        "version": "0.1.0", "base_url": format!("{origin}/"),
+        "config_schema": {"type": "object", "additionalProperties": false, "properties": {
+            "client_id": {"type": "string", "secret": true},
+            "client_secret": {"type": "string", "secret": true}
+        }},
+        "auth": {
+            "type": "oauth2_client_credentials",
+            "token_url": fixture.url.replace("/items", "/token"),
+            "client_id": "{{ config['client_id'] }}",
+            "client_secret": "{{ config['client_secret'] }}"
+        },
+        "check": {"stream_names": ["items"]},
+        "streams": [{"name": "items", "path": "items", "records_path": ["items"]}]
     });
     let pipeline = json!({
         "id":"oauth-conformance", "streams":[{"name":"items", "sync_mode":"full_refresh"}],
@@ -862,19 +1542,19 @@ fn postman_light_hardening_https_cli() {
     for (kind, strategy, lower, upper) in [
         (
             "constant",
-            json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0.1,"jitter_range_in_seconds":0.1}),
+            json!({"constant": {"delay_seconds": 0.1, "jitter_seconds": 0.1}}),
             0.1,
             0.3,
         ),
         (
             "exponential",
-            json!({"type":"ExponentialBackoffStrategy","factor":0.5,"jitter_range_in_seconds":0.1}),
+            json!({"exponential": {"factor": 0.5, "jitter_seconds": 0.1}}),
             1.0,
             1.2,
         ),
     ] {
         let fixture = Fixture::postman(address, &format!("{kind}-recover"));
-        let handler = json!({"type":"DefaultErrorHandler","backoff_strategies":[strategy]});
+        let handler = json!({"backoff": [strategy]});
         let output = fixture.read(Some(handler), json!(["items"]), 1);
         success(&output, vec![json!({"id":7})]);
         assert_eq!(fixture.attempts(), 2);
@@ -895,18 +1575,18 @@ fn postman_light_hardening_https_cli() {
     for (kind, strategy, expected_code) in [
         (
             "constant",
-            json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3,"jitter_range_in_seconds":1}),
+            json!({"constant": {"delay_seconds": 3, "jitter_seconds": 1}}),
             "RNL-RUN-BUDGET",
         ),
         (
             "exponential",
-            json!({"type":"ExponentialBackoffStrategy","factor":2,"jitter_range_in_seconds":1}),
+            json!({"exponential": {"factor": 2, "jitter_seconds": 1}}),
             "RNL-EXECUTION-WAIT-EXCEEDS-BUDGET",
         ),
     ] {
         for stop in ["budget", "deadline"] {
             let fixture = Fixture::postman(address, &format!("{kind}-stop"));
-            let handler = json!({"type":"DefaultErrorHandler","backoff_strategies":[strategy]});
+            let handler = json!({"backoff": [strategy]});
             let args = if stop == "budget" {
                 ["--max-retry-delay-seconds", "2"]
             } else {
@@ -981,12 +1661,7 @@ fn postman_light_hardening_https_cli() {
 
     #[cfg(feature = "duckdb")]
     {
-        let source = json!({"type":"DeclarativeSource","version":"7.32.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{
-            "type":"DeclarativeStream","name":"items","retriever":{
-                "type":"SimpleRetriever","requester":{"type":"HttpRequester","url":fixture.url},
-                "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
-            }
-        }]});
+        let source = fixture.plain_source(json!(["items"]), None);
         let published = fixture.local_run(&source);
         assert!(
             published.status.success(),
@@ -1009,22 +1684,24 @@ fn postman_light_hardening_https_cli() {
     #[cfg(feature = "duckdb")]
     for phase in ["create", "poll", "download"] {
         let fixture = Fixture::postman(address, &format!("async-{phase}-ignore"));
-        let endpoint = |operation: &str| fixture.url.replace("/items", &format!("/{operation}"));
-        let ignore = json!({"type":"DefaultErrorHandler","response_filters":[{"type":"HttpResponseFilter","action":"IGNORE","http_codes":[404]}]});
-        let source = json!({"type":"DeclarativeSource","version":"7.32.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[{
-            "type":"DeclarativeStream","name":"items","retriever":{
-                "type":"AsyncRetriever",
-                "creation_requester":{"type":"HttpRequester","url":endpoint("create"),"http_method":"POST","request_body_json":{"kind":"daily"},"error_handler":ignore},
-                "polling_requester":{"type":"HttpRequester","url":format!("{}?job={{{{ creation_response.id }}}}", endpoint("poll")),"request_headers":{"x-download-url":endpoint("download")},"error_handler":ignore},
-                "status_mapping":{"type":"AsyncJobStatusMap","running":["RUNNING"],"completed":["DONE"],"failed":["ERROR"],"timeout":["EXPIRED"]},
-                "status_extractor":{"type":"DpathExtractor","field_path":["status"]},
-                "download_target_extractor":{"type":"DpathExtractor","field_path":["download_url"]},
-                "download_extractor":{"type":"DpathExtractor","field_path":["records"]},
-                "download_requester":{"type":"HttpRequester","url":endpoint("download"),"error_handler":ignore},
-                "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["records"]}},
-                "download_decoder":{"type":"JsonDecoder"}
+        let ignore = json!({"rules": [{"action": "ignore", "http_codes": [404]}]});
+        let mut source = fixture.plain_source(json!(["items"]), None);
+        source["streams"][0] = json!({
+            "name": "items", "path": "items",
+            "job": {
+                "create": {"path": "create", "method": "POST", "body": {"kind": "daily"}, "retry": ignore},
+                "poll": {
+                    "request": {"path": "poll", "params": {"job": "{{ creation_response.id }}"}, "retry": ignore},
+                    "status_path": ["status"],
+                    "statuses": {"running": ["RUNNING"], "completed": ["DONE"], "failed": ["ERROR"], "timeout": ["EXPIRED"]}
+                },
+                "target_path": ["download_url"],
+                "download": {
+                    "request": {"path": "download", "retry": ignore},
+                    "records_path": ["records"], "decoder": "json"
+                }
             }
-        }]});
+        });
         let output = fixture.local_run(&source);
         assert!(
             output.status.success(),

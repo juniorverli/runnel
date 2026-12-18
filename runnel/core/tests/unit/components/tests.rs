@@ -4,14 +4,14 @@ use serde_json::json;
 #[test]
 fn dpath_config_validation_checks_json_schema_and_skips_missing_paths() {
     let mut source = json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "spec":{
             "type":"Spec",
             "connection_specification":{"type":"object"},
             "config_normalization_rules":{
                 "type":"ConfigNormalizationRules",
                 "validations":[{
-                    "type":"DpathValidator",
+                    "type":"PathValidator",
                     "field_path":["options","schema"],
                     "validation_strategy":{
                         "type":"ValidateAdheresToSchema",
@@ -81,18 +81,18 @@ fn dpath_config_validation_checks_json_schema_and_skips_missing_paths() {
 #[test]
 fn a_response_filter_message_and_failure_type_are_bounded_when_validated() {
     let check = |filter: Value| {
-        let source = json!({"type":"DeclarativeSource","streams":[{
-            "type":"DeclarativeStream","retriever":{"type":"SimpleRetriever",
-                "requester":{"type":"HttpRequester","error_handler":{
-                    "type":"DefaultErrorHandler","response_filters":[filter]}}}}]});
+        let source = json!({"type":"ManifestSource","streams":[{
+            "type":"ManifestStream","reader":{"type":"PageReader",
+                "request":{"type":"Request","error_rules":{
+                    "type":"ErrorRules","response_rules":[filter]}}}}]});
         let mut errors = Vec::new();
         validate_component_semantics(&source, "", &BTreeSet::new(), &Map::new(), &mut errors);
         errors
             .iter()
-            .all(|e| !e.path.ends_with("/response_filters/0"))
+            .all(|e| !e.path.ends_with("/response_rules/0"))
     };
     let filter = |extra: Value| {
-        let mut filter = json!({"type":"HttpResponseFilter","http_codes":[429],"action":"FAIL"});
+        let mut filter = json!({"type":"ResponseRule","http_codes":[429],"action":"FAIL"});
         filter
             .as_object_mut()
             .unwrap()
@@ -111,14 +111,14 @@ fn a_response_filter_message_and_failure_type_are_bounded_when_validated() {
 #[test]
 fn dpath_config_validation_supports_wildcard_values_and_rejects_templates() {
     let mut source = json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "spec":{
             "type":"Spec",
             "connection_specification":{"type":"object"},
             "config_normalization_rules":{
                 "type":"ConfigNormalizationRules",
                 "validations":[{
-                    "type":"DpathValidator",
+                    "type":"PathValidator",
                     "field_path":["schemas","*"],
                     "validation_strategy":{
                         "type":"ValidateAdheresToSchema",
@@ -168,25 +168,24 @@ fn dpath_config_validation_supports_wildcard_values_and_rejects_templates() {
 
 #[test]
 fn unsupported_component_is_found_recursively() {
-    let source =
-        json!({"streams":[{"type":"DeclarativeStream","retriever":{"type":"CustomRetriever"}}]});
+    let source = json!({"streams":[{"type":"ManifestStream","reader":{"type":"CustomReader"}}]});
     let mut errors = Vec::new();
     inspect_components(&source, "", &mut errors);
     assert_eq!(errors[0].code, "RNL-MANIFEST-COMPONENT-UNSUPPORTED");
-    assert_eq!(errors[0].path, "/streams/0/retriever");
+    assert_eq!(errors[0].path, "/streams/0/reader");
 }
 
 #[test]
 fn stream_group_components_are_accepted_by_the_runtime_allowlist() {
     let source = json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "version":"7.32.0",
-        "check":{"type":"CheckStream","stream_names":["items"]},
-        "streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":[]}}}}],
+        "check":{"type":"StreamCheck","stream_names":["items"]},
+        "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid"},"record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}}}],
         "stream_groups":{
             "shared_api":{
-                "streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid"},"record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":[]}}}}],
-                "action":{"type":"BlockSimultaneousSyncsAction"}
+                "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid"},"record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":[]}}}}],
+                "action":{"type":"BlockParallelRuns"}
             }
         }
     });
@@ -203,9 +202,9 @@ fn stream_group_components_are_accepted_by_the_runtime_allowlist() {
 #[test]
 fn api_key_reference_and_case_insensitive_header_collisions_are_checked() {
     let requester = json!({
-        "type":"HttpRequester", "url":"https://example.invalid/items", "http_method":"GET",
+        "type":"Request", "url":"https://example.invalid/items", "http_method":"GET",
         "request_headers":{"x-api-key":"duplicate"},
-        "authenticator":{"type":"ApiKeyAuthenticator", "api_token":"{{ config['api_key'] }}",
+        "request_auth":{"type":"ApiKeyAuth", "api_token":"{{ config['api_key'] }}",
             "inject_into":{"type":"RequestOption", "inject_into":"header", "field_name":"X-Api-Key"}}
     });
     let mut errors = Vec::new();
@@ -234,19 +233,19 @@ fn api_key_reference_and_case_insensitive_header_collisions_are_checked() {
 fn basic_and_bearer_require_secret_references_and_reserve_authorization() {
     for (auth, references) in [
         (
-            json!({"type":"BasicHttpAuthenticator","username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
+            json!({"type":"BasicAuth","username":"{{ config['username'] }}","password":"{{ config['password'] }}"}),
             BTreeSet::from(["username".to_owned(), "password".to_owned()]),
         ),
         (
-            json!({"type":"BearerAuthenticator","api_token":"{{ config['token'] }}"}),
+            json!({"type":"BearerAuth","api_token":"{{ config['token'] }}"}),
             BTreeSet::from(["token".to_owned()]),
         ),
     ] {
         let requester = json!({
-            "type":"HttpRequester",
+            "type":"Request",
             "url":"https://example.invalid/items",
             "http_method":"GET",
-            "authenticator":auth
+            "request_auth":auth
         });
         let mut errors = Vec::new();
         validate_component_semantics(&requester, "", &references, &Map::new(), &mut errors);
@@ -275,7 +274,7 @@ fn basic_and_bearer_require_secret_references_and_reserve_authorization() {
 }
 
 fn oauth_requester(auth: Value) -> Value {
-    json!({"type":"HttpRequester","url":"https://example.invalid/items","http_method":"GET","authenticator":auth})
+    json!({"type":"Request","url":"https://example.invalid/items","http_method":"GET","request_auth":auth})
 }
 
 fn oauth_codes(auth: Value, references: &[&str]) -> Vec<&'static str> {
@@ -293,7 +292,7 @@ fn oauth_codes(auth: Value, references: &[&str]) -> Vec<&'static str> {
 
 fn oauth_grant() -> Value {
     json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}",
         "refresh_token":"{{ config['refresh_token'] }}",
@@ -322,7 +321,7 @@ fn oauth_validation_accepts_the_three_forms_with_secret_references() {
         json!({"content-type":"application/x-www-form-urlencoded"});
     client_credentials["token_expiry_date_format"] = json!("%Y-%m-%d %H:%M:%S");
     let header_credentials = json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "grant_type":"client_credentials",
         "token_refresh_endpoint":"https://auth.example.invalid/token",
         "refresh_request_headers":{"Authorization":"Basic {{ config['basic'] }}"}
@@ -331,7 +330,7 @@ fn oauth_validation_accepts_the_three_forms_with_secret_references() {
         oauth_grant(),
         client_credentials,
         header_credentials,
-        json!({"type":"OAuthAuthenticator","access_token_value":"{{ config['access_token'] }}"}),
+        json!({"type":"OAuth2Auth","access_token_value":"{{ config['access_token'] }}"}),
     ] {
         assert!(
             oauth_codes(auth.clone(), OAUTH_SECRETS).is_empty(),
@@ -341,10 +340,10 @@ fn oauth_validation_accepts_the_three_forms_with_secret_references() {
 }
 
 #[test]
-fn a_refresh_token_updater_is_checked_by_the_rule_the_compiler_uses() {
+fn a_token_rotation_is_checked_by_the_rule_the_compiler_uses() {
     let with = |updater: Value| {
         let mut auth = oauth_grant();
-        auth["refresh_token_updater"] = updater;
+        auth["token_rotation"] = updater;
         let mut errors = Vec::new();
         validate_component_semantics(
             &oauth_requester(auth),
@@ -388,13 +387,13 @@ fn a_refresh_token_updater_is_checked_by_the_rule_the_compiler_uses() {
         let errors = with(updater.clone());
         assert_eq!(errors.len(), 1, "{updater}: {errors:?}");
         assert_eq!(errors[0].code, "RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER");
-        assert_eq!(errors[0].path, "/authenticator/refresh_token_updater");
+        assert_eq!(errors[0].path, "/request_auth/token_rotation");
         assert!(errors[0].message.contains("AD-7"));
     }
     // Only the refresh-token grant rotates.
     let mut credentials = oauth_grant();
     credentials["grant_type"] = json!("client_credentials");
-    credentials["refresh_token_updater"] = json!({"refresh_token_config_path":["refresh_token"]});
+    credentials["token_rotation"] = json!({"refresh_token_config_path":["refresh_token"]});
     assert_eq!(
         oauth_codes(credentials, OAUTH_SECRETS),
         ["RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER"]
@@ -405,8 +404,7 @@ fn a_refresh_token_updater_is_checked_by_the_rule_the_compiler_uses() {
             {
                 let mut auth = oauth_grant();
                 auth["refresh_token"] = json!("{{ config['credentials'] }}");
-                auth["refresh_token_updater"] =
-                    json!({"refresh_token_config_path":["credentials"]});
+                auth["token_rotation"] = json!({"refresh_token_config_path":["credentials"]});
                 auth
             },
             &[
@@ -432,7 +430,7 @@ fn oauth_validation_rejects_profile_assertion_and_unsupported_forms() {
     };
     for (auth, code) in [
         (
-            with("profile_assertion", json!({"type":"JwtAuthenticator"})),
+            with("profile_assertion", json!({"type":"JwtAuth"})),
             "RNL-AUTH-OAUTH-PROFILE-ASSERTION",
         ),
         (
@@ -539,13 +537,13 @@ fn oauth_validation_requires_secret_references_for_every_credential() {
     assert!(oauth_codes(client_credentials, OAUTH_SECRETS).contains(&required));
     assert!(
         oauth_codes(
-            json!({"type":"OAuthAuthenticator","access_token_value":"{{ config['access_token'] }}"}),
+            json!({"type":"OAuth2Auth","access_token_value":"{{ config['access_token'] }}"}),
             &[]
         )
         .contains(&required)
     );
     let header = json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "grant_type":"client_credentials",
         "token_refresh_endpoint":"https://auth.example.invalid/token",
         "refresh_request_headers":{"Authorization":"Basic literal"}
@@ -555,29 +553,25 @@ fn oauth_validation_requires_secret_references_for_every_credential() {
 
 #[test]
 fn cursor_pagination_token_options_are_classified_by_strategy() {
-    let paginator = |strategy: &str, token: Value| json!({"type":"DefaultPaginator","pagination_strategy":{"type":strategy,"cursor_value":"{{ response.next }}"},"page_token_option":token});
+    let paginator = |strategy: &str, token: Value| json!({"type":"Paginator","paging_mode":{"type":strategy,"cursor_value":"{{ response.next }}"},"paging_token":token});
     let option =
         |inject: &str| json!({"type":"RequestOption","inject_into":inject,"field_name":"cursor"});
     for (strategy, token, approved) in [
-        ("CursorPagination", json!({"type":"RequestPath"}), true),
-        ("CursorPagination", option("request_parameter"), true),
-        ("CursorPagination", option("header"), true),
-        ("CursorPagination", option("body_json"), true),
+        ("CursorPaging", json!({"type":"RequestPath"}), true),
+        ("CursorPaging", option("request_parameter"), true),
+        ("CursorPaging", option("header"), true),
+        ("CursorPaging", option("body_json"), true),
         // A form field is a request option, like a JSON one.
-        ("CursorPagination", option("body_data"), true),
-        ("CursorPagination", Value::Null, false),
-        ("PageIncrement", json!({"type":"RequestPath"}), false),
+        ("CursorPaging", option("body_data"), true),
+        ("CursorPaging", Value::Null, false),
+        ("PageNumberPaging", json!({"type":"RequestPath"}), false),
         // A page number is a number in the JSON body.
-        ("PageIncrement", option("body_json"), true),
-        ("PageIncrement", option("body_data"), true),
-        ("PageIncrement", option("request_parameter"), true),
-        ("PageIncrement", option("header"), true),
-        ("OffsetIncrement", option("header"), true),
-        (
-            "CustomPaginationStrategy",
-            option("request_parameter"),
-            false,
-        ),
+        ("PageNumberPaging", option("body_json"), true),
+        ("PageNumberPaging", option("body_data"), true),
+        ("PageNumberPaging", option("request_parameter"), true),
+        ("PageNumberPaging", option("header"), true),
+        ("OffsetPaging", option("header"), true),
+        ("CustomPaging", option("request_parameter"), false),
     ] {
         let mut errors = Vec::new();
         validate_component_semantics(
@@ -598,8 +592,7 @@ fn cursor_pagination_token_options_are_classified_by_strategy() {
 #[test]
 fn a_base_url_may_fall_back_with_or_when_its_config_key_is_absent() {
     let refused = |url: &str, config: Value| {
-        let requester =
-            json!({"type":"HttpRequester","url_base":url,"path":"/x","http_method":"GET"});
+        let requester = json!({"type":"Request","url_base":url,"path":"/x","http_method":"GET"});
         let mut errors = Vec::new();
         validate_component_semantics(
             &requester,
@@ -636,8 +629,8 @@ fn a_base_url_may_fall_back_with_or_when_its_config_key_is_absent() {
 #[test]
 fn a_basic_password_read_from_an_undefined_key_needs_no_secret_reference() {
     let requester = |password: &str| {
-        json!({"type":"HttpRequester","url_base":"https://api.example.invalid","path":"/x","http_method":"GET",
-        "authenticator":{"type":"BasicHttpAuthenticator","username":"{{ config['api_key'] }}","password":password}})
+        json!({"type":"Request","url_base":"https://api.example.invalid","path":"/x","http_method":"GET",
+        "request_auth":{"type":"BasicAuth","username":"{{ config['api_key'] }}","password":password}})
     };
     let refused = |password: &str, config: Value| {
         let mut errors = Vec::new();
@@ -661,8 +654,8 @@ fn a_basic_password_read_from_an_undefined_key_needs_no_secret_reference() {
 #[test]
 fn extension_nodes_pass_inspection_only_when_registered() {
     let extractor = |class_name: &str| {
-        json!({"streams":[{"retriever":{"record_selector":{"extractor":{
-            "type":"CustomRecordExtractor","class_name":class_name,"field_path":["items"]
+        json!({"streams":[{"reader":{"record_select":{"extractor":{
+            "type":"CustomRecords","class_name":class_name,"field_path":["items"]
         }}}}]})
     };
     let mut errors = Vec::new();
@@ -683,8 +676,8 @@ fn config_templates_in_a_field_path_are_checked_against_the_config_and_secrets()
     let mut secrets = BTreeSet::new();
     secrets.insert("api_key".to_owned());
     let source = |part: &str| {
-        json!({"streams":[{"retriever":{"record_selector":{"extractor":{
-            "type":"DpathExtractor","field_path":[part]
+        json!({"streams":[{"reader":{"record_select":{"extractor":{
+            "type":"PathExtractor","field_path":[part]
         }}}}]})
     };
     let mut errors = Vec::new();

@@ -48,7 +48,7 @@ older binaries do not consult it and cannot preserve this rotation-safe identity
 
 The download target comes from the provider's polling or target-lookup answer. A
 download request that carries a credential must not follow that answer to an
-arbitrary origin. A request counts as credentialed when its `download_requester`
+arbitrary origin. A request counts as credentialed when its `download_request`
 has an authenticator (static, OAuth, JWT or session), reads a secret reference
 in its headers, parameters, body or URL, or sets a header or parameter whose
 name looks like a credential (it contains `auth`, `token`, `key`, `secret`,

@@ -22,7 +22,7 @@ fn kept_bytes(rows: u64) -> usize {
 /// A child stream reading `parents` (name, extra field paths), with its path naming the extras.
 fn child(name: &str, parents: &[(&str, Value)], path: &str) -> Value {
     let mut stream = stream(name);
-    stream["retriever"]["requester"]["path"] = json!(path);
+    stream["reader"]["request"]["path"] = json!(path);
     let configs: Vec<Value> = parents
         .iter()
         .map(|(parent, extras)| {
@@ -31,8 +31,8 @@ fn child(name: &str, parents: &[(&str, Value)], path: &str) -> Value {
             config
         })
         .collect();
-    stream["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter","parent_stream_configs":configs
+    stream["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions","parent_links":configs
     });
     stream
 }
@@ -45,8 +45,8 @@ fn plan_of(children: Vec<Value>, parents: &[&str], budget: usize) -> ExecutionPl
     let mut streams = children;
     streams.extend(parents.iter().map(|name| stream(name)));
     let source = json!({
-        "type":"DeclarativeSource","version":"original-version",
-        "check":{"type":"CheckStream","stream_names":[streams[0]["name"]]},
+        "type":"ManifestSource","version":"original-version",
+        "check":{"type":"StreamCheck","stream_names":[streams[0]["name"]]},
         "streams":streams
     });
     let pipeline = json!({"id":"test","streams":selected});
@@ -329,8 +329,8 @@ fn diamond_stream(layer: usize, side: &str) -> Value {
             config
         })
         .collect();
-    definition["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter","parent_stream_configs":configs
+    definition["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions","parent_links":configs
     });
     definition
 }
@@ -345,8 +345,8 @@ fn diamond_plan(layers: usize) -> ExecutionPlan {
     }
     let top = format!("n{layers}a");
     let source = json!({
-        "type":"DeclarativeSource","version":"original-version",
-        "check":{"type":"CheckStream","stream_names":[top]},
+        "type":"ManifestSource","version":"original-version",
+        "check":{"type":"StreamCheck","stream_names":[top]},
         "streams":streams
     });
     let pipeline = json!({"id":"test","streams":[{"name":top,"sync_mode":"full_refresh"}]});
@@ -491,13 +491,13 @@ fn derived_partition_fields_are_constructed_one_at_a_time() {
 fn paged_parent_fields_can_exceed_the_derived_partition_memory_budget() {
     use crate::execution::ResourceLimits;
     let mut child = child("c1", &[("parent_a", json!([["blob"]]))], "c1");
-    child["retriever"]["partition_router"]["parent_stream_configs"][0]["stream"]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"PageIncrement","page_size":10,"start_from_page":1},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
+    child["reader"]["partition_by"]["parent_links"][0]["stream"]["reader"]["paging_rule"] = json!({
+        "type":"Paginator",
+        "paging_mode":{"type":"PageNumberPaging","page_size":10,"start_from_page":1},
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
     });
-    let source = json!({"type":"DeclarativeSource","version":"original-version",
-        "check":{"type":"CheckStream","stream_names":["c1"]},"streams":[child]});
+    let source = json!({"type":"ManifestSource","version":"original-version",
+        "check":{"type":"StreamCheck","stream_names":["c1"]},"streams":[child]});
     let pipeline = json!({"id":"test","streams":[{"name":"c1","sync_mode":"full_refresh"}]});
     let mut plan = compile(&source, &pipeline).unwrap();
     plan.set_resources(ResourceLimits {
@@ -535,30 +535,30 @@ fn paged_parent_fields_can_exceed_the_derived_partition_memory_budget() {
 /// cursor value, so that field is kept with the key, and the rest of each parent row is not.
 fn incremental_child_plan(budget: usize) -> ExecutionPlan {
     let mut parent = stream("parent_a");
-    parent["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"updated","datetime_format":"%Y-%m-%d",
+    parent["cursor_sync"] = json!({
+        "type":"DatetimeCursor","cursor_field":"updated","datetime_format":"%Y-%m-%d",
         "start_datetime":"2024-01-01",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"since"}
     });
-    parent["schema_loader"]["schema"]["properties"]["updated"] = json!({"type":"string"});
+    parent["schema_source"]["schema"]["properties"]["updated"] = json!({"type":"string"});
     let mut child = stream("c1");
-    child["retriever"]["requester"]["path"] = json!("child/{{ stream_partition.item_id }}");
-    child["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%dT%H:%M:%S.%fZ",
+    child["reader"]["request"]["path"] = json!("child/{{ stream_partition.item_id }}");
+    child["cursor_sync"] = json!({
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%dT%H:%M:%S.%fZ",
         "cursor_datetime_formats":["%Y-%m-%dT%H:%M:%S%z"],
         "start_datetime":"2024-01-01T00:00:00Z",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"after"}
     });
-    child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-    child["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter","parent_stream_configs":[{
-            "type":"ParentStreamConfig","stream":parent.clone(),"parent_key":"id",
+    child["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
+    child["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions","parent_links":[{
+            "type":"ParentLink","stream":parent.clone(),"parent_key":"id",
             "partition_field":"item_id","incremental_dependency":true
         }]
     });
     let source = json!({
-        "type":"DeclarativeSource","version":"original-version",
-        "check":{"type":"CheckStream","stream_names":["c1"]},
+        "type":"ManifestSource","version":"original-version",
+        "check":{"type":"StreamCheck","stream_names":["c1"]},
         "streams":[child, parent]
     });
     let pipeline = json!({"id":"test","streams":[{"name":"c1","sync_mode":"incremental"}]});

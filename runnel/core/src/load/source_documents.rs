@@ -211,9 +211,9 @@ pub(super) fn has_http_dynamic_streams(source: &Value) -> bool {
         .and_then(Value::as_array)
         .is_some_and(|items| {
             items.iter().any(|item| {
-                item.pointer("/components_resolver/type")
+                item.pointer("/components_from/type")
                     .and_then(Value::as_str)
-                    == Some("HttpComponentsResolver")
+                    == Some("HttpComponents")
             })
         })
 }

@@ -231,10 +231,13 @@ fn checkpoint(version: &str) -> CursorCheckpoint {
             manifest_version: "v1".into(),
             manifest_sha256: "b".repeat(64),
             cursor_definition_sha256: version.into(),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,
         value: serde_json::json!("2026-09-27"),
+        previous: None,
     }
 }
 
@@ -931,7 +934,7 @@ mod execution_boundary {
               "base_url":"https://example.invalid/",
               "check":{"stream_names":["items"]},
               "streams":[{"name":"items","path":"items","records_path":["items"],
-                "incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2026-09-01"},
+                "incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2026-09-01","beyond":"allow"},
                 "schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string"}}}}]
             }"#,
         )
@@ -1124,6 +1127,7 @@ mod execution_boundary {
                     sync_mode: SourceSyncMode::Incremental,
                     kind: runnel_core::commit::CursorStateKind::Datetime,
                     value: json!("2026-09-20"),
+                    previous: None,
                 },
             );
             let timeout = std::time::Duration::from_secs(1);
@@ -1863,7 +1867,7 @@ fn cursor_selection(
         cursor: format.map(|format| runnel_core::dedup::SourceCursor {
             field: "updated_at".into(),
             input_formats: vec![format.into()],
-            path: "/streams/0/incremental_sync/cursor_field".into(),
+            path: "/streams/0/cursor_sync/cursor_field".into(),
         }),
     }
 }
@@ -1877,7 +1881,7 @@ fn bigquery_dedup_requires_the_cursor_as_a_typed_destination_column() {
         errors.iter().any(|error| {
             error.code == code
                 && error.document == "source"
-                && error.path == "/streams/0/incremental_sync/cursor_field"
+                && error.path == "/streams/0/cursor_sync/cursor_field"
         })
     };
     let contract = BigQueryDestinationContract;

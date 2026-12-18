@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-873 codes in 106 families.
+877 codes in 106 families.
 
 ## adapter
 
@@ -35,7 +35,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-API-BUDGET-POLICY-INVALID` | An API budget policy has an unsupported type, or an invalid period, call limit, rate, or matcher weight. | Use a supported policy type with a valid period and call limit, and keep every matcher weight at or below its limit. |
 | `RNL-API-BUDGET-REGEX-INVALID` | An API budget url_path_pattern does not compile within Runnel's limits, or uses look-around or backreferences. | Use a url_path_pattern of at most 512 bytes that the Rust regex engine compiles, without look-around or backreferences. |
 | `RNL-API-BUDGET-TEMPLATE-UNSUPPORTED` | An API budget rate limit or matcher weight template reads a clock, stream, or secret value, or does not render to a positive integer. | Build the template from non-secret pipeline config only, so that it renders to a positive integer. |
-| `RNL-API-BUDGET-UNSUPPORTED` | The api_budget block is not an HTTPAPIBudget within its policy, header name, and status code limits. | Set api_budget to an HTTPAPIBudget with at most 64 policies, and no field other than the supported ones. |
+| `RNL-API-BUDGET-UNSUPPORTED` | The api_budget block is not an RequestBudget within its policy, header name, and status code limits. | Set api_budget to an RequestBudget with at most 64 policies, and no field other than the supported ones. |
 
 ## append
 
@@ -83,19 +83,20 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-AUTH-API-KEY-BODY-UNSUPPORTED` | API-key body injection is not body_json injection with a static field_name on a POST requester. | Use inject_into body_json with a static field_name, on a POST requester whose body, if any, is a JSON object. |
 | `RNL-AUTH-HEADER-UNSAFE` | An authenticator's credential header is not an RFC 9110 token, or is a header Runnel never sets. | Use an RFC 9110 header name other than Host, Content-Length, Transfer-Encoding, Content-Type, or Connection. |
+| `RNL-AUTH-HMAC-UNSUPPORTED` | An HMAC signer uses a field, value or text to sign outside the supported subset, or runs where it cannot sign. | Give a secret, a signature_header and a string_to_sign that reads a request placeholder; set only the documented fields; keep it off jobs. |
 | `RNL-AUTH-JWT-SECRET-TEMPLATE` | A JWT header, claim, or header_prefix template reads a secret, which would be sent in cleartext. | Build JWT templates from non-secret config only, and keep the signing key out of them. |
 | `RNL-AUTH-JWT-UNSUPPORTED` | A JWT authenticator uses an algorithm, token_duration, template, or request option outside the supported subset. | Use a supported JWT algorithm and a token_duration of 1 to 86400 seconds, with config-only templates. |
 | `RNL-AUTH-LEGACY-SESSION-UNSUPPORTED` | A session token authenticator of the older form lacks a required field, or sets a field it does not allow. | Set a sendable header name, a static session_token_response_key, and session_token or a username and password, and no other field. |
 | `RNL-AUTH-OAUTH-ENDPOINT-CONFIG-UNSAFE` | A config value in the OAuth token_refresh_endpoint has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-OAUTH-ENDPOINT-UNSAFE` | The OAuth token_refresh_endpoint is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set token_refresh_endpoint to an https URL without query, userinfo, or fragment, built from non-secret config only. |
-| `RNL-AUTH-OAUTH-PROFILE-ASSERTION` | An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuthenticator`. |  |
-| `RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER` | An OAuth refresh_token_updater is malformed, or its refresh_token_config_path is not the grant's refresh_token secret. | Set refresh_token_name and the config paths to strings on a refresh_token grant, naming the grant's refresh_token secret. |
+| `RNL-AUTH-OAUTH-PROFILE-ASSERTION` | An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuth`. |  |
+| `RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER` | An OAuth token_rotation is malformed, or its refresh_token_config_path is not the grant's refresh_token secret. | Set refresh_token_name and the config paths to strings on a refresh_token grant, naming the grant's refresh_token secret. |
 | `RNL-AUTH-OAUTH-UNSUPPORTED` | An OAuth authenticator uses a field, header, or template outside the supported refresh-token, client-credentials, and access-token forms. | Use a supported OAuth form, refresh-token, client-credentials, or access-token, with only its supported fields. |
 | `RNL-AUTH-OPTION-COLLISION` | Token authentication conflicts with a request option; remove one of the duplicate fields. |  |
 | `RNL-AUTH-SELECTIVE-CHILD-UNSUPPORTED` | The authenticator a selective authenticator selects is one Runnel does not run, such as a custom or rate-limited one. | Select an authenticator Runnel runs; custom and rate-limited multiple-token authenticators are rejected. |
-| `RNL-AUTH-SELECTIVE-SELECTION-MISSING` | The authenticator_selection_path names no value in the pipeline's non-secret config. | Add a non-secret config value at authenticator_selection_path, or correct the path. |
-| `RNL-AUTH-SELECTIVE-SELECTION-UNKNOWN` | The value at authenticator_selection_path names no entry of the selective authenticator's authenticators map. | Set the config value at authenticator_selection_path to a key of authenticators. |
-| `RNL-AUTH-SELECTIVE-UNSUPPORTED` | A selective authenticator lacks a non-empty authenticator_selection_path or an authenticators map, or sets another field. | Give the selective authenticator a non-empty authenticator_selection_path of strings and an authenticators map, and no other field. |
+| `RNL-AUTH-SELECTIVE-SELECTION-MISSING` | The auth_selection_path names no value in the pipeline's non-secret config. | Add a non-secret config value at auth_selection_path, or correct the path. |
+| `RNL-AUTH-SELECTIVE-SELECTION-UNKNOWN` | The value at auth_selection_path names no entry of the selective authenticator's authenticators map. | Set the config value at auth_selection_path to a key of authenticators. |
+| `RNL-AUTH-SELECTIVE-UNSUPPORTED` | A selective authenticator lacks a non-empty auth_selection_path or an authenticators map, or sets another field. | Give the selective authenticator a non-empty auth_selection_path of strings and an authenticators map, and no other field. |
 | `RNL-AUTH-SESSION-ENDPOINT-CONFIG-UNSAFE` | A config value in a session login or validation URL has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-SESSION-ENDPOINT-UNSAFE` | A session login or validation URL is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set the login and validation URLs to https URLs without query, userinfo, or fragment, built from non-secret config only. |
 | `RNL-AUTH-SESSION-HOST-INVALID` | A config value that supplies a session API's address does not hold an https URL with a bare host (letters, digits, dots, hyphens) and an optional port. | Set the option to an https URL with a host of letters, digits, dots and hyphens, an optional port, and a plain path. |
@@ -196,7 +197,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-COMMIT-APPEND-IDENTITY-MISMATCH` | An append would write under an output-schema or format identity other than the committed one, so nothing is committed. | Reset the stream with runnel state reset --pipeline <file> --stream-key <key> --confirm <key>. For a separate publication, use a new output location. |
+| `RNL-COMMIT-APPEND-IDENTITY-MISMATCH` | An append would write under an output-schema or format identity other than the committed one; the stream's schema_drift policy decides which changes continue. | Set schema_drift to apply additive changes, or run runnel state reset --pipeline <file> --stream-key <key> --confirm <key>, or use a new location. |
 | `RNL-COMMIT-ARCHIVE-ENTRY-TOO-LARGE` | One history, outcome or audit entry is too large for any archive segment, so the commit pointer cannot shed it. |  |
 | `RNL-COMMIT-CANCELLED` | The commit was cancelled before its conditional write, so nothing was published. |  |
 | `RNL-COMMIT-CONCURRENT-MODIFICATION` | The commit pointer changed between this run's read and its conditional write, so the write was refused. | Run again; the next run starts from the committed state. |
@@ -205,7 +206,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-COMMIT-DURABILITY-UNCONFIRMED` | A local store holds a write whose directory entry could not be confirmed on disk, and this read-only handle cannot recover it, so it returns no object. | Run a writable command on the local store, such as runnel run, so a writer syncs it and clears the marker. If the sync keeps failing, check the disk. |
 | `RNL-COMMIT-FENCED-OWNER` | The run no longer owns the pipeline's lease, so its write is refused. | Run again once no other run holds the pipeline. |
 | `RNL-COMMIT-FULL-REFRESH-ONLY` | The requested commit applies only to a full_refresh stream. |  |
-| `RNL-COMMIT-GRANULARITY-INVALID` | commit_granularity window needs a stream that is not a child or partitioned by routers, with a stepped datetime cursor (incremental_sync with a step). |  |
+| `RNL-COMMIT-GRANULARITY-INVALID` | commit_granularity window needs a stream that is not a child or partitioned by routers, with a stepped datetime cursor (cursor_sync with a step). |  |
 | `RNL-COMMIT-HISTORY-READ-CANCELLED` | Reading the commit history was cancelled before it finished. |  |
 | `RNL-COMMIT-HISTORY-READ-DEADLINE-EXCEEDED` | Reading the commit history did not finish within its deadline. | Retry, or narrow the range of history the command reads. |
 | `RNL-COMMIT-HISTORY-READ-INVALID-SEGMENT` | A segment of the commit history fails verification or cannot be decoded. |  |
@@ -219,7 +220,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-COMMIT-LEASE-ALREADY-HELD` | Another run holds the pipeline's lease. | Wait for that run to end, or for its lease to expire. |
 | `RNL-COMMIT-LEASE-EXPIRED` | The run's lease expired before its commit, so the commit is refused. | Run again; the next run starts from the committed state. |
 | `RNL-COMMIT-OUTCOME-UNKNOWN` | A conditional commit pointer write may have landed, but its result could not be verified. | Verify the run with `runnel status` before retrying. |
-| `RNL-COMMIT-POINTER-TOO-LARGE` | The commit pointer would exceed its size limit. |  |
+| `RNL-COMMIT-POINTER-TOO-LARGE` | The commit pointer would exceed its size limit. | At preflight, standard error names the pointer's bytes and the streams with the largest cursor states: select fewer incremental streams, or split the pipeline. |
 | `RNL-COMMIT-PROVIDER-RECONCILIATION-REQUIRED` | The destination holds the effect of an earlier run that control state does not record yet; it must be reconciled first. |  |
 | `RNL-COMMIT-RENEWAL-TOO-EARLY` | A lease renewal was requested before its renewal interval had passed. |  |
 | `RNL-COMMIT-RUN-ALREADY-TERMINAL` | The run already has a terminal outcome, which a later write cannot change. |  |
@@ -479,6 +480,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-EXECUTION-COLLISION` | Two values claim the same request field, secret, pin, or state, so the run refuses to merge them. |  |
 | `RNL-EXECUTION-CONCURRENCY` | A worker task panicked during a bounded concurrent run, so the run stops. |  |
 | `RNL-EXECUTION-CONFIGURATION` | A source or pipeline field has a value Runnel does not accept, such as a wrong type, an out-of-range value, or a missing required option. |  |
+| `RNL-EXECUTION-CURSOR-BEYOND-CEILING` | A record is dated after the cursor ceiling (the earlier of the window end and the run clock); incremental.beyond is fail, so the run stops. | Set incremental.end to the real end of the data, fix the source's date, or choose incremental.beyond: clamp or drop. |
 | `RNL-EXECUTION-DEADLINE` | The run's time limit ran out before its work finished, so the run stops. |  |
 | `RNL-EXECUTION-DEDUP-BUFFER-EXCEEDED` | The in-memory dedup buffer is full: the rows of a deduplicating stream passed its budget (64 MiB at 512 MiB of instance memory) with no spill directory set. | Set RUNNEL_DEDUP_SPILL_DIR to an absolute writable directory on a mounted volume or disk, so the deduplicating merge spills to disk instead of memory. |
 | `RNL-EXECUTION-DEDUP-SPILL-CAP-EXCEEDED` | The opt-in dedup spill files would pass their byte cap, so the run stops before publishing; the spill directory is removed. | Raise RUNNEL_DEDUP_SPILL_MAX_BYTES within the disk the spill directory has, or append and deduplicate in the warehouse. |
@@ -911,7 +913,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-PARTITION-DATE-INVALID` | A record cannot be placed in a daily partition: its partition date is null or invalid, or it already has the partition column. | Fix the source date value, or set fallback_invalid to true to use the extraction day for null or invalid values. |
 | `RNL-PARTITION-RETRY-CONFIG-INVALID` | The partition_retry block of a stream is malformed: unknown field, duration or count out of range, or initial_backoff above max_backoff. | Correct the partition_retry block to match schemas/runnel-pipeline.schema.json; each diagnostic path names the field. |
-| `RNL-PARTITION-RETRY-UNSUPPORTED` | A stream declares partition_retry but is not an incremental child read once per parent record with a datetime cursor and no step. | Remove partition_retry, or declare it on a child with one SubstreamPartitionRouter parent, incremental_dependency and no extra_fields. |
+| `RNL-PARTITION-RETRY-UNSUPPORTED` | A stream declares partition_retry but is not an incremental child read once per parent record with a datetime cursor and no step. | Remove partition_retry, or declare it on a child with one ParentPartitions parent, incremental_dependency and no extra_fields. |
 
 ## pipeline
 
@@ -928,7 +930,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-PIPELINE-ID-INVALID` | Pipeline requires a valid id. |  |
 | `RNL-PIPELINE-ID-REQUIRED` | Source execution requires a stable pipeline identity. |  |
 | `RNL-PIPELINE-INTERACTIVE-REFUSED` | pipeline create was asked to ask (--interactive) but stdin is not a terminal. | Run it on a terminal, or give every value with --source-value, --source-secret, --destination-value and --destination-secret and pass --yes. |
-| `RNL-PIPELINE-LIMITS-INVALID` | A pipeline's limits block has a field Runnel does not know, or a value outside its allowed range. | Set only the limits fields the message names, each as a whole number within its range. |
+| `RNL-PIPELINE-LIMITS-INVALID` | A pipeline's limits block has a field Runnel does not know, or a value outside its allowed range. | Set only the limits fields the message names, each as a whole number within its range (soft_stop as a fraction from 0.1 to 1). |
 | `RNL-PIPELINE-RAW-NAME-DUPLICATE` | Two selected streams of the pipeline would publish to the same raw folder. | Give one of the streams its own raw_name. |
 | `RNL-PIPELINE-RAW-NAME-INVALID` | A stream's raw_name is not one path segment of letters, digits, dots, underscores or hyphens starting with a letter or a digit. | Set raw_name to a name such as conversations, or remove it to use the stream's name. |
 | `RNL-PIPELINE-STREAM-INVALID` | A --stream names no stream of the manifest, an unsupported sync mode, a stream of several namespaces without its namespace, or the same stream twice. | Run `runnel source describe <id>` for the streams and their sync modes, and name each stream once. |
@@ -1020,6 +1022,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-QUALITY-MIN-RECORDS-FAILED` | The commit unit holds fewer records than min_records. | Check why the source returned fewer records, or lower min_records, or set on_fail to warn. |
 | `RNL-QUALITY-NOT-NULL-FAILED` | At least one record of the commit unit leaves a not_null field null or absent. | Fix the source data, or remove the field from not_null, or set on_fail to warn. |
 | `RNL-QUALITY-SOURCE-UNSUPPORTED` | A stream of a source with its own document format, such as a files source, declares a quality block, which that source does not run. | Remove the quality block from the stream, or read the data through a manifest source. |
+| `RNL-QUALITY-VALID-RECORDS-FAILED` | The share of records of the commit unit that do not match the stream's declared schema or had a value written as null is above valid_records.max_invalid_ratio. | Read the runnel_quality_checks and runnel_schema_validation events, fix the source or the declared schema, raise max_invalid_ratio, or set on_fail to warn. |
 
 ## read
 
@@ -1156,9 +1159,10 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-SCHEMA-BUNDLE-READ` | The directory of the manifest's schema files could not be read. |  |
 | `RNL-SCHEMA-DRIFT-ADDITIVE` | A stream's schema has a new nullable field (experimental). The run adds the column, or refuses when schema_drift.additive is refuse. | Leave schema_drift.additive at apply, or set refuse and reset the stream with runnel state reset. |
 | `RNL-SCHEMA-DRIFT-BREAKING` | A stream's schema changed a type in a lossy way, added a required field, or changed the key or cursor (experimental). The run is refused before any write. | Run runnel state reset for the stream as a refresh, or write it under a new stream name. |
-| `RNL-SCHEMA-DRIFT-POLICY-INVALID` | A schema_drift value is not a mapping of additive (apply or refuse), removal (keep or refuse) and widening (refuse or apply). | Use only those keys and values in the output block and in an item of streams. |
+| `RNL-SCHEMA-DRIFT-POLICY-INVALID` | A schema_drift value is not a mapping of additive, removal, widening (apply, keep or refuse as each allows) and undeclared (ignore, warn or refuse). | Use only those keys and values in the output block and in an item of streams. |
 | `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED` | A schema_drift value asks for a behaviour the destination type does not support. | Remove the value or choose one the destination supports; docs/reference/schema-drift.md lists them. |
 | `RNL-SCHEMA-DRIFT-REMOVAL` | A stream's schema no longer declares a field of the committed output (experimental). The column stays and gets null, or the run is refused. | Declare the field again, keep schema_drift.removal at keep, or reset the stream with runnel state reset. |
+| `RNL-SCHEMA-DRIFT-UNDECLARED` | A commit unit's records carry a top-level field the schema does not declare and schema_drift.undeclared is refuse (experimental): no commit, cursor not moved. | Declare the field in the stream's schema (runnel manifest infer-schema --write reads it from a sample), or set schema_drift.undeclared to warn or ignore. |
 | `RNL-SCHEMA-DRIFT-WIDENING` | A stream's field changed to a type that holds every earlier value (experimental). Refused unless schema_drift.widening is apply and the destination allows it. | Set schema_drift.widening to apply, declare the old type again, or reset the stream with runnel state reset. |
 | `RNL-SCHEMA-FILE-INVALID` | Bundled JSON schema loader requires a relative file path. |  |
 | `RNL-SCHEMA-FILE-MALFORMED` | Bundled schema file must contain valid JSON. |  |
@@ -1254,7 +1258,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-STATE-IDENTITY-MISMATCH` | The committed state was written under another cursor identity, so the run does not resume from it. | Reset the state of the pipeline with runnel state reset, then run again. |
+| `RNL-STATE-IDENTITY-MISMATCH` | A stream's cursor meaning changed. The run went on from the stored value, or started the stream again, and removed nothing. A new source_identity refuses it. | The warning names the change. To cover the gap, run runnel repair plan or set a lookback. To read it again, run runnel state reset, or restore the setting. |
 | `RNL-STATE-RESET-CONFIRMATION-REQUIRED` | state reset was not confirmed: --confirm-stream is missing or does not equal --stream-key, so nothing was reset. | Repeat the stream key in --confirm-stream, exactly as --stream-key has it. |
 | `RNL-STATE-RESET-SCOPE-INVALID` | state reset was given an empty --pipeline or --stream-key, so it has no stream to reset. | Name the Pipeline document and the one stream to reset. |
 

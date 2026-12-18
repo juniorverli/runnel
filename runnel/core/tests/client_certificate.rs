@@ -1,9 +1,234 @@
 //! A Source's `network.client_certificate` names one secret: the client certificate chain and its
-//! private key as one PEM bundle. The pipeline schema declares it as a bounded string.
+//! private key as one PEM bundle. A run installs that bundle on its transport once, before the
+//! first request, and fails before any request when the transport cannot present it.
 mod common;
 
+use runnel_core::execution::{
+    DiscardSink, ExecutionError, ExecutionOutcome, ExecutionPlan, HttpPort, HttpRequest,
+    HttpResponse, Limits, Mode, SecretBackend, SecretValue, SystemClock,
+};
+use runnel_core::load_source_execution;
 use serde_json::{Value, json};
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+type Outcome<T> = Result<T, ExecutionError>;
+
+/// Appears only inside the private key of the test bundle. No URL, header, state, diagnostic or
+/// error may carry it.
+const CANARY: &str = "CANARY-PRIVATE-KEY-7f3a91";
+const SECRET: &str = "projects/p/secrets/client/versions/latest";
+
+/// A certificate chain, then one private key, as one buffer.
+fn bundle(version: u32) -> String {
+    format!(
+        "-----BEGIN CERTIFICATE-----\nMIIB-CERT-{version}\n-----END CERTIFICATE-----\n\
+         -----BEGIN PRIVATE KEY-----\n{CANARY}-{version}\n-----END PRIVATE KEY-----\n"
+    )
+}
+
+/// The manifest's config schema declares the secret field, so the config validator accepts the
+/// value a run puts into `config`.
+fn manifest() -> Value {
+    json!({
+        "api_version": "runnel/v1",
+        "kind": "manifest",
+        "id": "mtls-source",
+        "version": "0.1.0",
+        "base_url": "https://api.example.invalid/",
+        "config_schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {"client_pem": {"type": "string", "secret": true}}
+        },
+        "check": {"stream_names": ["items"]},
+        "streams": [{
+            "name": "items",
+            "path": "items",
+            "records_path": ["results"],
+            "schema": {"type": "object", "properties": {"name": {"type": "string"}}}
+        }]
+    })
+}
+
+fn pipeline(with_certificate: bool) -> Value {
+    let mut pipeline = json!({
+        "id": "mtls-example",
+        "streams": [{"name": "items", "sync_mode": "full_refresh"}],
+        "secrets": {"client_pem": SECRET}
+    });
+    if with_certificate {
+        pipeline["network"]["client_certificate"] = json!("client_pem");
+    } else {
+        pipeline
+            .as_object_mut()
+            .expect("a pipeline is an object")
+            .remove("secrets");
+    }
+    pipeline
+}
+
+/// Compiles the pipeline against a manifest written under the test's own directory.
+fn load(name: &str, pipeline: Value) -> ExecutionPlan {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("client-certificate")
+        .join(name);
+    std::fs::create_dir_all(&dir).expect("a test directory");
+    let path = dir.join("manifest.json");
+    std::fs::write(&path, manifest().to_string()).expect("a test manifest");
+    load_source_execution(&path, pipeline)
+        .unwrap_or_else(|failure| panic!("the fixture must load: {:?}", failure.0))
+        .plan
+}
+
+/// Everything a fake transport saw, in order.
+#[derive(Default)]
+struct Seen {
+    /// `install` or `send <url>`, one entry per call.
+    calls: Vec<String>,
+    /// The bytes each `install_client_identity` call received.
+    identities: Vec<Vec<u8>>,
+    /// Every request header as `name: value`.
+    headers: Vec<String>,
+}
+
+fn answer(seen: &mut Seen, request: &HttpRequest) -> HttpResponse {
+    seen.calls.push(format!("send {}", request.url));
+    seen.headers.extend(
+        request
+            .headers
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}")),
+    );
+    HttpResponse {
+        status: 200,
+        headers: BTreeMap::new(),
+        body: br#"{"results":[]}"#.to_vec(),
+    }
+}
+
+/// Presents a client identity: overrides `install_client_identity` and records it.
+#[derive(Default)]
+struct Presenting {
+    seen: Seen,
+}
+
+impl HttpPort for Presenting {
+    fn send(
+        &mut self,
+        request: &HttpRequest,
+        _max_bytes: usize,
+        _timeout: Duration,
+    ) -> Outcome<HttpResponse> {
+        Ok(answer(&mut self.seen, request))
+    }
+
+    fn install_client_identity(&mut self, pem: &[u8]) -> Outcome<()> {
+        self.seen.calls.push("install".into());
+        self.seen.identities.push(pem.to_vec());
+        Ok(())
+    }
+}
+
+/// Keeps the default `install_client_identity`, which refuses.
+#[derive(Default)]
+struct Plain {
+    seen: Seen,
+}
+
+impl HttpPort for Plain {
+    fn send(
+        &mut self,
+        request: &HttpRequest,
+        _max_bytes: usize,
+        _timeout: Duration,
+    ) -> Outcome<HttpResponse> {
+        Ok(answer(&mut self.seen, request))
+    }
+}
+
+/// Keeps every version it is given. `latest` resolves to the highest version.
+#[derive(Default)]
+struct Vault {
+    versions: BTreeMap<u32, String>,
+}
+
+impl SecretBackend for Vault {
+    fn access(&mut self, resource: &str, _timeout: Duration) -> Outcome<SecretValue> {
+        let version = if resource.ends_with("/versions/latest") {
+            *self
+                .versions
+                .keys()
+                .next_back()
+                .ok_or(ExecutionError::Secret)?
+        } else {
+            resource
+                .rsplit('/')
+                .next()
+                .and_then(|version| version.parse().ok())
+                .ok_or(ExecutionError::Secret)?
+        };
+        let value = self
+            .versions
+            .get(&version)
+            .ok_or(ExecutionError::Secret)?
+            .clone();
+        Ok(SecretValue {
+            version: format!("projects/p/secrets/client/versions/{version}"),
+            value,
+        })
+    }
+}
+
+fn run<T: HttpPort>(
+    plan: &ExecutionPlan,
+    http: &mut T,
+    vault: &mut Vault,
+    pins: &BTreeMap<String, String>,
+) -> Outcome<ExecutionOutcome> {
+    let mut clock = SystemClock::default();
+    plan.execute(
+        http,
+        vault,
+        &mut clock,
+        &mut DiscardSink,
+        &Limits::default(),
+        Mode::Extract,
+        pins,
+    )
+}
+
+/// The outcome of a run that must complete.
+fn ran(result: Outcome<ExecutionOutcome>, what: &str) -> ExecutionOutcome {
+    result.unwrap_or_else(|error| panic!("{what}: {error:?}"))
+}
+
+fn vault_with(version: u32) -> Vault {
+    let mut vault = Vault::default();
+    vault.versions.insert(version, bundle(version));
+    vault
+}
+
+/// The canary appears in no request, header, state document or error text.
+fn assert_no_canary(
+    seen: &Seen,
+    outcome: Option<&ExecutionOutcome>,
+    error: Option<&ExecutionError>,
+) {
+    for text in seen.calls.iter().chain(&seen.headers) {
+        assert!(!text.contains(CANARY), "{text}");
+    }
+    if let Some(outcome) = outcome {
+        let state = serde_json::to_string(&outcome.next_cursor_states).expect("state");
+        assert!(!state.contains(CANARY), "{state}");
+        let report = format!("{:?}", outcome.report);
+        assert!(!report.contains(CANARY), "{report}");
+    }
+    if let Some(error) = error {
+        assert!(!format!("{error:?}").contains(CANARY));
+    }
+}
 
 #[test]
 fn the_pipeline_schema_declares_the_field_as_a_bounded_string() {
@@ -32,4 +257,96 @@ fn the_pipeline_schema_declares_the_field_as_a_bounded_string() {
     for refused in [json!(7), json!(""), json!("a".repeat(129))] {
         assert!(!validator.is_valid(&document(refused.clone())), "{refused}");
     }
+}
+
+#[test]
+fn run_installs_the_identity_once_before_the_first_request() {
+    common::register_objects();
+    let plan = load("installs-once", pipeline(true));
+    let mut vault = vault_with(1);
+    let mut http = Presenting::default();
+
+    let first = ran(
+        run(&plan, &mut http, &mut vault, &BTreeMap::new()),
+        "first run",
+    );
+    assert_eq!(http.seen.calls.first().map(String::as_str), Some("install"));
+    assert_eq!(
+        http.seen
+            .calls
+            .iter()
+            .filter(|call| *call == "install")
+            .count(),
+        1
+    );
+    assert_eq!(http.seen.identities, vec![bundle(1).into_bytes()]);
+    assert!(http.seen.calls.iter().any(|call| call.starts_with("send ")));
+    assert_eq!(
+        first.secret_pins.get("client_pem").map(String::as_str),
+        Some("projects/p/secrets/client/versions/1")
+    );
+    assert_no_canary(&http.seen, Some(&first), None);
+
+    // A rotation after the first run: the second run pins the version the first run used.
+    vault.versions.insert(2, bundle(2));
+    let pins = first.secret_pins.clone();
+    let second = ran(run(&plan, &mut http, &mut vault, &pins), "second run");
+    assert_eq!(http.seen.identities.len(), 2, "one install per run");
+    assert_eq!(http.seen.identities[1], bundle(1).into_bytes());
+    assert_eq!(second.secret_pins, pins);
+    assert_no_canary(&http.seen, Some(&second), None);
+}
+
+#[test]
+fn run_without_identity_support_fails_before_any_request() {
+    common::register_objects();
+    let plan = load("refuses", pipeline(true));
+    let mut vault = vault_with(1);
+    let mut http = Plain::default();
+
+    let error = run(&plan, &mut http, &mut vault, &BTreeMap::new())
+        .err()
+        .expect("a transport that cannot present the certificate fails the run");
+    assert_eq!(error, ExecutionError::Unsupported);
+    assert!(
+        http.seen
+            .calls
+            .iter()
+            .all(|call| !call.starts_with("send ")),
+        "no request leaves without the identity: {:?}",
+        http.seen.calls
+    );
+    assert_no_canary(&http.seen, None, Some(&error));
+}
+
+#[test]
+fn no_field_means_no_install() {
+    common::register_objects();
+    let plan = load("no-field", pipeline(false));
+    let mut vault = Vault::default();
+
+    let mut presenting = Presenting::default();
+    ran(
+        run(&plan, &mut presenting, &mut vault, &BTreeMap::new()),
+        "a pipeline without the field runs",
+    );
+    assert!(
+        presenting.seen.calls.iter().all(|call| call != "install"),
+        "{:?}",
+        presenting.seen.calls
+    );
+    assert!(presenting.seen.identities.is_empty());
+
+    let mut plain = Plain::default();
+    ran(
+        run(&plan, &mut plain, &mut vault, &BTreeMap::new()),
+        "a transport without identity support runs such a pipeline",
+    );
+    assert!(
+        plain
+            .seen
+            .calls
+            .iter()
+            .any(|call| call.starts_with("send "))
+    );
 }

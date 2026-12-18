@@ -1,4 +1,4 @@
-//! Bundled JSON schema files referenced by `JsonFileSchemaLoader` components.
+//! Bundled JSON schema files referenced by `FileSchema` components.
 use crate::diagnostics::{ValidationFailure, diagnostic};
 use serde_json::Value;
 use std::io::Read;
@@ -12,7 +12,7 @@ pub(crate) fn hydrate_json_file_schemas(
 ) -> Result<(), ValidationFailure> {
     fn hydrate(value: &mut Value, root: &Path, path: &str) -> Result<(), ValidationFailure> {
         if let Some(object) = value.as_object_mut() {
-            if object.get("type").and_then(Value::as_str) == Some("JsonFileSchemaLoader") {
+            if object.get("type").and_then(Value::as_str) == Some("FileSchema") {
                 if object
                     .keys()
                     .any(|key| !["type", "file_path"].contains(&key.as_str()))
@@ -125,7 +125,7 @@ pub(crate) fn hydrate_json_file_schemas(
                     )]));
                 }
                 *value = serde_json::json!({
-                    "type": "InlineSchemaLoader",
+                    "type": "InlineSchema",
                     "schema": schema,
                 });
                 return Ok(());

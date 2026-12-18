@@ -3,11 +3,15 @@ use super::{ExecutionError, Result};
 use crate::expression::{Context, Page, Template, scalar};
 use serde_json::{Map, Value};
 
-pub(super) fn normalize_record(record: &mut Value, schema: &Value) {
-    normalize_value(record, schema, schema, 0);
+/// Convert the values of `record` to the types `schema` declares (`schema_normalization:
+/// default`), and return how many values were converted. A value that cannot be converted
+/// without loss stays as it is, for the mapper to null or refuse in the open.
+pub(super) fn normalize_record(record: &mut Value, schema: &Value) -> usize {
+    normalize_value(record, schema, schema, 0)
 }
 
-fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth: usize) {
+fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth: usize) -> usize {
+    let mut converted = 0;
     // Local references are common in hand-authored schemas. Bound recursion so
     // malformed self-references cannot prevent a record from being processed.
     if depth < 64
@@ -15,14 +19,14 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
         && let Some(pointer) = reference.strip_prefix("#/")
         && let Some(referenced_schema) = root_schema.pointer(&format!("/{}", pointer))
     {
-        normalize_value(value, referenced_schema, root_schema, depth + 1);
+        converted += normalize_value(value, referenced_schema, root_schema, depth + 1);
     }
     if let Some(properties) = schema.get("properties").and_then(Value::as_object)
         && let Some(object) = value.as_object_mut()
     {
         for (name, child_schema) in properties {
             if let Some(child) = object.get_mut(name) {
-                normalize_value(child, child_schema, root_schema, depth + 1);
+                converted += normalize_value(child, child_schema, root_schema, depth + 1);
             }
         }
     }
@@ -30,7 +34,7 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
         && let Some(array) = value.as_array_mut()
     {
         for item in array {
-            normalize_value(item, items, root_schema, depth + 1);
+            converted += normalize_value(item, items, root_schema, depth + 1);
         }
     }
     let types = schema.get("type").and_then(|ty| match ty {
@@ -38,12 +42,14 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
         Value::Array(names) => Some(names.iter().filter_map(Value::as_str).collect()),
         _ => None,
     });
-    let Some(types) = types else { return };
+    let Some(types) = types else {
+        return converted;
+    };
     let candidates: Vec<_> = types.into_iter().filter(|ty| *ty != "null").collect();
     if candidates.len() != 1 {
-        return;
+        return converted;
     }
-    let converted = match (candidates[0], &*value) {
+    let result = match (candidates[0], &*value) {
         ("string", Value::Number(number)) => Some(Value::String(number.to_string())),
         ("string", Value::Bool(boolean)) => Some(Value::String(boolean.to_string())),
         ("integer", Value::String(text)) => text
@@ -52,11 +58,7 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
             .or_else(|_| text.parse::<u64>().map(Into::into))
             .ok(),
         ("integer", Value::Number(number)) => number.as_i64().map(Into::into),
-        ("number", Value::String(text)) => text
-            .parse::<f64>()
-            .ok()
-            .and_then(serde_json::Number::from_f64)
-            .map(Into::into),
+        ("number", Value::String(text)) => exact_number(text),
         ("boolean", Value::String(text)) => match text.trim().to_ascii_lowercase().as_str() {
             "y" | "yes" | "t" | "true" | "on" | "1" => Some(Value::Bool(true)),
             "n" | "no" | "f" | "false" | "off" | "0" => Some(Value::Bool(false)),
@@ -64,30 +66,60 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
         },
         _ => None,
     };
-    if let Some(converted) = converted {
-        *value = converted;
+    // A value already of the declared type reads back as itself: that is no conversion.
+    if let Some(result) = result
+        && result != *value
+    {
+        *value = result;
+        converted += 1;
     }
+    converted
+}
+
+/// The most significant decimal digits a binary64 holds without rounding: a decimal text of this
+/// many digits or fewer reads back as itself.
+const EXACT_DECIMAL_DIGITS: usize = 15;
+
+/// The number `text` spells, only when a binary64 holds it without rounding. A text that
+/// carries more significant digits than that (`0.1234567890123456789`), one that is not finite
+/// and one a binary64 reads as zero or subnormal stay text: converting them would write another
+/// number than the source sent.
+fn exact_number(text: &str) -> Option<Value> {
+    let parsed = text.parse::<f64>().ok()?;
+    let number = serde_json::Number::from_f64(parsed)?;
+    let mantissa = text.split(['e', 'E']).next().unwrap_or_default();
+    let digits = mantissa
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect::<String>();
+    let significant = digits.trim_matches('0').len();
+    let read_back = if significant == 0 {
+        parsed == 0.0
+    } else {
+        parsed.is_normal()
+    };
+    (significant <= EXACT_DECIMAL_DIGITS && read_back).then_some(Value::Number(number))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum RecordTransform {
-    KeysToLower,
-    KeysToSnakeCase,
-    KeysReplace {
+    LowerKeys,
+    SnakeKeys,
+    ReplaceKeys {
         old: String,
         new: String,
     },
-    RemoveFields {
+    FieldRemove {
         paths: Vec<Vec<String>>,
     },
-    AddFields {
+    FieldAdd {
         fields: Vec<AddedField>,
         condition: Option<Template>,
     },
-    FlattenFields {
+    FieldFlatten {
         flatten_lists: bool,
     },
-    DpathFlattenFields {
+    PathFieldFlatten {
         path: Vec<String>,
         delete_origin_value: bool,
         replace_record: bool,
@@ -121,8 +153,8 @@ impl RecordTransform {
     /// eligible for the initial partition-composition identity contract.
     pub(super) fn partition_composition_safe(&self) -> bool {
         match self {
-            Self::RemoveFields { .. } => true,
-            Self::AddFields { fields, condition } => {
+            Self::FieldRemove { .. } => true,
+            Self::FieldAdd { fields, condition } => {
                 condition
                     .as_ref()
                     .is_none_or(Template::partition_record_only)
@@ -145,8 +177,8 @@ impl RecordTransform {
 
     fn partition_composition_safe_with(&self, allowed: fn(&Template) -> bool) -> bool {
         match self {
-            Self::RemoveFields { .. } => true,
-            Self::AddFields { fields, condition } => {
+            Self::FieldRemove { .. } => true,
+            Self::FieldAdd { fields, condition } => {
                 condition
                     .as_ref()
                     .is_none_or(Template::partition_record_only)
@@ -162,7 +194,7 @@ impl RecordTransform {
     /// [`Template::may_read_whole_page`]).
     pub(super) fn reads_whole_page(&self) -> bool {
         match self {
-            Self::AddFields { fields, condition } => {
+            Self::FieldAdd { fields, condition } => {
                 condition
                     .as_ref()
                     .is_some_and(Template::may_read_whole_page)
@@ -174,13 +206,13 @@ impl RecordTransform {
 
     pub(super) fn compile(value: &Value) -> Result<Self> {
         let object = value.as_object().ok_or(ExecutionError::Configuration)?;
-        // A stream's `$parameters` (`name`, `primary_key`, `path`) copied onto the transformation
+        // A stream's `$params` (`name`, `primary_key`, `path`) copied onto the transformation
         // are inert: none of them is read there.
         let cleaned: Map<String, Value> = object
             .iter()
             .filter(|(key, value)| {
-                // `field_path` is DpathFlattenFields' own field; only a key no transformation
-                // declares and a stream's `$parameters` could have put there is dropped.
+                // `field_path` is PathFieldFlatten' own field; only a key no transformation
+                // declares and a stream's `$params` could have put there is dropped.
                 [
                     "type",
                     "old",
@@ -193,7 +225,7 @@ impl RecordTransform {
                     "delete_origin_value",
                     "replace_record",
                     "key_transformation",
-                    "$parameters",
+                    "$params",
                 ]
                 .contains(&key.as_str())
                     || !crate::manifest::inert_stray_field(key, value)
@@ -214,19 +246,19 @@ impl RecordTransform {
                 "delete_origin_value",
                 "replace_record",
                 "key_transformation",
-                "$parameters",
+                "$params",
             ]
             .contains(&key.as_str())
         }) {
             return Err(ExecutionError::Unsupported);
         }
-        if object.contains_key("$parameters") {
+        if object.contains_key("$params") {
             return Err(ExecutionError::Unsupported);
         }
         match object.get("type").and_then(Value::as_str) {
-            Some("KeysToLower") if object.len() == 1 => Ok(Self::KeysToLower),
-            Some("KeysToSnakeCase") if object.len() == 1 => Ok(Self::KeysToSnakeCase),
-            Some("KeysReplace")
+            Some("LowerKeys") if object.len() == 1 => Ok(Self::LowerKeys),
+            Some("SnakeKeys") if object.len() == 1 => Ok(Self::SnakeKeys),
+            Some("ReplaceKeys")
                 if object.len() == 3
                     && ["type", "old", "new"]
                         .iter()
@@ -244,12 +276,12 @@ impl RecordTransform {
                     .and_then(Value::as_str)
                     .filter(|value| !value.contains("{{") && !value.contains("}}"))
                     .ok_or(ExecutionError::Unsupported)?;
-                Ok(Self::KeysReplace {
+                Ok(Self::ReplaceKeys {
                     old: old.to_owned(),
                     new: new.to_owned(),
                 })
             }
-            Some("RemoveFields") if object.len() == 2 => {
+            Some("FieldRemove") if object.len() == 2 => {
                 let paths = object
                     .get("field_pointers")
                     .and_then(Value::as_array)
@@ -271,9 +303,9 @@ impl RecordTransform {
                             .collect()
                     })
                     .collect::<Result<Vec<Vec<String>>>>()?;
-                Ok(Self::RemoveFields { paths })
+                Ok(Self::FieldRemove { paths })
             }
-            Some("AddFields")
+            Some("FieldAdd")
                 if (2..=3).contains(&object.len())
                     && object
                         .keys()
@@ -287,15 +319,14 @@ impl RecordTransform {
                     .iter()
                     .map(|field| {
                         let field = field.as_object().ok_or(ExecutionError::Configuration)?;
-                        if field.get("type").and_then(Value::as_str) != Some("AddedFieldDefinition")
-                        {
+                        if field.get("type").and_then(Value::as_str) != Some("FieldSpec") {
                             return Err(ExecutionError::Configuration);
                         }
                         if field.iter().any(|(key, value)| {
-                            !["type", "path", "value", "value_type", "$parameters"]
+                            !["type", "path", "value", "value_type", "$params"]
                                 .contains(&key.as_str())
                                 && !crate::manifest::inert_stray_field(key, value)
-                        }) || field.contains_key("$parameters")
+                        }) || field.contains_key("$params")
                         {
                             return Err(ExecutionError::Unsupported);
                         }
@@ -347,9 +378,9 @@ impl RecordTransform {
                 {
                     return Err(ExecutionError::Unsupported);
                 }
-                Ok(Self::AddFields { fields, condition })
+                Ok(Self::FieldAdd { fields, condition })
             }
-            Some("FlattenFields")
+            Some("FieldFlatten")
                 if object
                     .keys()
                     .all(|key| ["type", "flatten_lists"].contains(&key.as_str())) =>
@@ -364,9 +395,9 @@ impl RecordTransform {
                 {
                     return Err(ExecutionError::Configuration);
                 }
-                Ok(Self::FlattenFields { flatten_lists })
+                Ok(Self::FieldFlatten { flatten_lists })
             }
-            Some("DpathFlattenFields") => compile_dpath_flatten(object),
+            Some("PathFieldFlatten") => compile_dpath_flatten(object),
             _ => Err(ExecutionError::Unsupported),
         }
     }
@@ -381,7 +412,7 @@ impl RecordTransform {
         last_record: &Value,
         page_record_count: usize,
     ) -> Result<()> {
-        if let Self::AddFields { fields, condition } = self {
+        if let Self::FieldAdd { fields, condition } = self {
             if let Some(condition) = condition {
                 let page = record_page(record, response, headers, last_record, page_record_count);
                 match condition.page_value(context, &page)? {
@@ -401,12 +432,12 @@ impl RecordTransform {
             }
             return Ok(());
         }
-        if let Self::FlattenFields { flatten_lists } = self {
+        if let Self::FieldFlatten { flatten_lists } = self {
             let original = std::mem::replace(record, Value::Null);
             *record = flatten_record(original, *flatten_lists)?;
             return Ok(());
         }
-        if let Self::DpathFlattenFields {
+        if let Self::PathFieldFlatten {
             path,
             delete_origin_value,
             replace_record,
@@ -424,7 +455,7 @@ impl RecordTransform {
             )?;
             return Ok(());
         }
-        if let Self::RemoveFields { paths } = self {
+        if let Self::FieldRemove { paths } = self {
             if !record.is_object() {
                 return Err(ExecutionError::Response);
             }
@@ -436,10 +467,10 @@ impl RecordTransform {
         let object = record.as_object_mut().ok_or(ExecutionError::Response)?;
         let mut renamed = serde_json::Map::new();
         for (key, mut value) in std::mem::take(object) {
-            // `KeysToLower` renames the record's own keys
-            // only; `KeysToSnakeCase` and `KeysReplace` also descend into nested
+            // `LowerKeys` renames the record's own keys
+            // only; `SnakeKeys` and `ReplaceKeys` also descend into nested
             // objects, never into arrays.
-            if !matches!(self, Self::KeysToLower) && value.is_object() {
+            if !matches!(self, Self::LowerKeys) && value.is_object() {
                 self.apply(
                     &mut value,
                     context,
@@ -450,12 +481,12 @@ impl RecordTransform {
                 )?;
             }
             let key = match self {
-                Self::KeysToLower => key.to_lowercase(),
-                Self::KeysToSnakeCase => snake_case(&key),
-                Self::KeysReplace { old, new } => key.replace(old, new),
-                Self::RemoveFields { .. } => unreachable!("handled before key transformation"),
-                Self::AddFields { .. } => unreachable!("handled before key transformation"),
-                Self::FlattenFields { .. } | Self::DpathFlattenFields { .. } => {
+                Self::LowerKeys => key.to_lowercase(),
+                Self::SnakeKeys => snake_case(&key),
+                Self::ReplaceKeys { old, new } => key.replace(old, new),
+                Self::FieldRemove { .. } => unreachable!("handled before key transformation"),
+                Self::FieldAdd { .. } => unreachable!("handled before key transformation"),
+                Self::FieldFlatten { .. } | Self::PathFieldFlatten { .. } => {
                     unreachable!("handled before key transformation")
                 }
             };
@@ -507,7 +538,7 @@ fn compile_dpath_flatten(object: &serde_json::Map<String, Value>) -> Result<Reco
             if transformation
                 .keys()
                 .any(|key| !["type", "prefix", "suffix"].contains(&key.as_str()))
-                || transformation.get("type").and_then(Value::as_str) != Some("KeyTransformation")
+                || transformation.get("type").and_then(Value::as_str) != Some("KeyTransform")
             {
                 return Err(ExecutionError::Unsupported);
             }
@@ -526,7 +557,7 @@ fn compile_dpath_flatten(object: &serde_json::Map<String, Value>) -> Result<Reco
         }
         Some(_) => return Err(ExecutionError::Configuration),
     };
-    Ok(RecordTransform::DpathFlattenFields {
+    Ok(RecordTransform::PathFieldFlatten {
         path,
         delete_origin_value: boolean("delete_origin_value")?,
         replace_record: boolean("replace_record")?,

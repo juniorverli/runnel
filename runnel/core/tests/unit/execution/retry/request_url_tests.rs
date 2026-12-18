@@ -36,9 +36,9 @@ fn request_url_sanitization_keeps_the_normalized_path_and_drops_sensitive_parts(
 
 #[test]
 fn url_predicates_use_the_sanitized_sent_url_with_status_or_and_filter_order() {
-    let handler = json!({"type":"DefaultErrorHandler", "response_filters":[
-        {"type":"HttpResponseFilter", "http_codes":[418], "predicate":"{{ request_url.endswith('/items') and response.get('reason') == 'gone' and headers['x-reason'] == 'gone' }}", "action":"IGNORE"},
-        {"type":"HttpResponseFilter", "predicate":"{{ request_url.endswith('/items') }}", "action":"RETRY"}
+    let handler = json!({"type":"ErrorRules", "response_rules":[
+        {"type":"ResponseRule", "http_codes":[418], "predicate":"{{ request_url.endswith('/items') and response.get('reason') == 'gone' and headers['x-reason'] == 'gone' }}", "action":"IGNORE"},
+        {"type":"ResponseRule", "predicate":"{{ request_url.endswith('/items') }}", "action":"RETRY"}
     ]});
     let compiled = rules(&handler, &Map::new(), &|_| false).unwrap();
     let body = br#"{"reason":"gone"}"#;
@@ -78,8 +78,8 @@ fn url_predicates_use_the_sanitized_sent_url_with_status_or_and_filter_order() {
 
 #[test]
 fn url_only_predicate_is_independent_of_an_unrepresentable_response_number() {
-    let handler = json!({"type":"DefaultErrorHandler", "response_filters":[
-        {"type":"HttpResponseFilter", "predicate":"{{ request_url.endswith('/items') }}", "action":"IGNORE"}
+    let handler = json!({"type":"ErrorRules", "response_rules":[
+        {"type":"ResponseRule", "predicate":"{{ request_url.endswith('/items') }}", "action":"IGNORE"}
     ]});
     let compiled = rules(&handler, &Map::new(), &|_| false).unwrap();
     let response = response(404, br#"{"n":184467440737095516160000000000000000000000000000000000000000000000000000000000000}"#);
@@ -96,9 +96,9 @@ fn url_only_predicate_is_independent_of_an_unrepresentable_response_number() {
 
 #[test]
 fn redirect_predicate_reads_sent_url_not_location_and_diagnostic_stays_safe() {
-    let handler = json!({"type":"DefaultErrorHandler", "response_filters":[
-        {"type":"HttpResponseFilter", "predicate":"{{ request_url.endswith('/original-CANARY') }}", "action":"RETRY"},
-        {"type":"HttpResponseFilter", "predicate":"{{ request_url.endswith('/redirect-CANARY') }}", "action":"IGNORE"}
+    let handler = json!({"type":"ErrorRules", "response_rules":[
+        {"type":"ResponseRule", "predicate":"{{ request_url.endswith('/original-CANARY') }}", "action":"RETRY"},
+        {"type":"ResponseRule", "predicate":"{{ request_url.endswith('/redirect-CANARY') }}", "action":"IGNORE"}
     ]});
     let compiled = rules(&handler, &Map::new(), &|_| false).unwrap();
     let mut response = response(302, b"{}");
@@ -121,8 +121,8 @@ fn redirect_predicate_reads_sent_url_not_location_and_diagnostic_stays_safe() {
 #[test]
 fn mixed_url_and_response_predicates_retain_jinja_integer_bound() {
     let handler = |predicate| {
-        json!({"type":"DefaultErrorHandler", "response_filters":[
-            {"type":"HttpResponseFilter", "predicate":predicate, "action":"IGNORE"}
+        json!({"type":"ErrorRules", "response_rules":[
+            {"type":"ResponseRule", "predicate":predicate, "action":"IGNORE"}
         ]})
     };
     let mixed = rules(

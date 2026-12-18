@@ -6,11 +6,11 @@ use serde_json::json;
 #[test]
 fn sync_token_retains_inherited_and_local_parameters_for_its_expression_contexts() {
     let source = json!({
-        "type":"DeclarativeStream",
-        "$parameters":{"inherited":"yes"},
-        "incremental_sync":{
-            "type":"SyncTokenCursor",
-            "$parameters":{"local":"ready"},
+        "type":"ManifestStream",
+        "$params":{"inherited":"yes"},
+        "cursor_sync":{
+            "type":"TokenCursor",
+            "$params":{"local":"ready"},
             "token_path":["{{ config.path }}"],
             "token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sync"},
             "initial_token":"prefix-{{ parameters.inherited }}",
@@ -18,9 +18,9 @@ fn sync_token_retains_inherited_and_local_parameters_for_its_expression_contexts
         }
     });
     let resolved = super::super::resolve(&source).unwrap();
-    let cursor = &resolved["incremental_sync"];
+    let cursor = &resolved["cursor_sync"];
     assert_eq!(
-        cursor["$parameters"],
+        cursor["$params"],
         json!({"inherited":"yes", "local":"ready"})
     );
     let config = json!({"path":"token"}).as_object().unwrap().clone();
@@ -30,7 +30,7 @@ fn sync_token_retains_inherited_and_local_parameters_for_its_expression_contexts
 #[test]
 fn sync_token_audit_rejects_unavailable_context_and_secret_reads() {
     let source = json!({
-        "type":"SyncTokenCursor",
+        "type":"TokenCursor",
         "token_path":["token"],
         "token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"sync"},
         "completion_condition":"{{ record.ok }}"
@@ -52,12 +52,12 @@ fn response_wait_keeps_inherited_and_local_bags_for_aliased_and_dynamic_reads() 
         "{{ parameters[config['delay_key']] }}",
     ] {
         let source = json!({
-            "type":"DefaultErrorHandler", "$parameters":{"delay":3, "inherited":8},
-            "backoff_strategies": [{"type":"WaitTimeFromResponse", "wait_time_in_seconds":expression,
-                      "$parameters":{"delay":7, "local":9}}]
+            "type":"ErrorRules", "$params":{"delay":3, "inherited":8},
+            "backoffs": [{"type":"WaitFromResponse", "wait_time_in_seconds":expression,
+                      "$params":{"delay":7, "local":9}}]
         });
         let resolved = super::super::resolve(&source).unwrap();
-        let bag = &resolved["backoff_strategies"][0]["$parameters"];
+        let bag = &resolved["backoffs"][0]["$params"];
         assert_eq!(bag, &json!({"delay":7, "inherited":8, "local":9}));
         let template = Template::parse_response_backoff(expression).unwrap();
         let config = Map::from_iter([("delay_key".into(), json!("delay"))]);
@@ -95,13 +95,13 @@ fn response_wait_keeps_inherited_and_local_bags_for_aliased_and_dynamic_reads() 
 fn triage_openai_ads_list_bag_fills_a_request_parameter() {
     let stream = |request_parameters: Value| {
         json!({
-            "type":"DeclarativeStream",
+            "type":"ManifestStream",
             "name":"insights",
-            "$parameters":{"fields":["metadata.readable_time","ad_account.id"]},
-            "retriever":{
-                "type":"SimpleRetriever",
-                "requester":{
-                    "type":"HttpRequester",
+            "$params":{"fields":["metadata.readable_time","ad_account.id"]},
+            "reader":{
+                "type":"PageReader",
+                "request":{
+                    "type":"Request",
                     "url_base":"https://api.example.com",
                     "path":"/insights",
                     "request_parameters": request_parameters
@@ -111,7 +111,7 @@ fn triage_openai_ads_list_bag_fills_a_request_parameter() {
     };
     let resolved =
         super::super::resolve(&stream(json!({"fields[]":"{{ parameters[\"fields\"] }}"}))).unwrap();
-    let entry = resolved["retriever"]["requester"]["request_parameters"]["fields[]"]
+    let entry = resolved["reader"]["request"]["request_parameters"]["fields[]"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -142,13 +142,13 @@ fn triage_openai_ads_list_bag_fills_a_request_parameter() {
 fn triage_openai_ads_get_with_empty_list_default() {
     let stream = |bag: Value| {
         json!({
-            "type":"DeclarativeStream",
+            "type":"ManifestStream",
             "name":"insights",
-            "$parameters": bag,
-            "retriever":{
-                "type":"SimpleRetriever",
-                "requester":{
-                    "type":"HttpRequester",
+            "$params": bag,
+            "reader":{
+                "type":"PageReader",
+                "request":{
+                    "type":"Request",
                     "url_base":"https://api.example.com",
                     "path":"/insights",
                     "request_parameters":{"segments[]":"{{ parameters.get(\"segments\", []) }}"}
@@ -158,7 +158,7 @@ fn triage_openai_ads_get_with_empty_list_default() {
     };
     let entry = |bag: Value| {
         let resolved = super::super::resolve(&stream(bag)).unwrap();
-        resolved["retriever"]["requester"]["request_parameters"]["segments[]"].clone()
+        resolved["reader"]["request"]["request_parameters"]["segments[]"].clone()
     };
     assert_eq!(
         entry(json!({"segments":["platform"],"level":"campaign"})),

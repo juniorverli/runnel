@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn a_numeric_field_path_segment_indexes_a_list_without_extending_it() {
     let mut stream = serde_json::json!({
-        "transformations":[{"type":"AddFields","fields":[{"path":["a"],"value":""}]}]
+        "transformations":[{"type":"FieldAdd","fields":[{"path":["a"],"value":""}]}]
     });
     let path = |text: &str| text.split('/').map(str::to_owned).collect::<Vec<_>>();
     set_dynamic_path(

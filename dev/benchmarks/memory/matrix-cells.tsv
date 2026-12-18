@@ -1,5 +1,5 @@
 # Cells of the size matrix (dev/scripts/memory-matrix.sh). name<TAB>MX_* variables.
-# Base cell: 200 B flat records, JsonDecoder with a static path, 1000 per page, offset pagination,
+# Base cell: 200 B flat records, JsonDecode with a static path, 1000 per page, offset pagination,
 # append, Parquet, runnel column profile.
 #
 # A: records per stream

@@ -82,6 +82,51 @@ fn every_run_scoped_event_carries_run_id() {
         ),
         "runnel_quality_checks",
     );
+    let mut undeclared = runnel_core::schema_drift::UndeclaredFields::default();
+    undeclared.observe(0, ["extra"]);
+    assert_run_id(
+        &crate::commands::telemetry::schema_undeclared_event(
+            "run-1",
+            "conn",
+            &undeclared
+                .diagnostic("memos", runnel_core::schema_drift::UndeclaredPolicy::Warn)
+                .expect("a field was observed"),
+        ),
+        "runnel_schema_undeclared",
+    );
+    assert_run_id(
+        &crate::commands::telemetry::schema_coerced_event("run-1", "conn", "memos", 3),
+        "runnel_schema_coerced",
+    );
+    assert_run_id(
+        &crate::commands::telemetry::stream_definition_changed_event(
+            "run-1",
+            "conn",
+            &runnel_core::commit::identity_change::DefinitionChange {
+                stream: "memos".to_owned(),
+                previous_version: "1".to_owned(),
+                current_version: "2".to_owned(),
+                previous_digest: "aaaaaaaaaaaa".to_owned(),
+                current_digest: "bbbbbbbbbbbb".to_owned(),
+                cursor: "unchanged",
+                changed_parts: Vec::new(),
+            },
+        ),
+        "runnel_stream_definition_changed",
+    );
+    assert_run_id(
+        &crate::commands::telemetry::state_identity_migrated_event("run-1", "conn", "memos"),
+        "runnel_state_identity_migrated",
+    );
+    assert_run_id(
+        &crate::commands::schema_validation::event(
+            "run-1",
+            "conn",
+            "[null,\"items\"]",
+            &runnel_core::execution::SchemaValidation::default(),
+        ),
+        "runnel_schema_validation",
+    );
     assert_run_id(
         &run_resources_event("run-1", None, ResourceLimits::default()),
         "runnel_run_resources",
@@ -199,6 +244,48 @@ fn evicted_and_unfit_cursor_states_are_events_with_their_fields_at_the_top_level
     assert_eq!(exceeded["limit_bytes"], 65_536);
 }
 
+/// A response an `IGNORE` rule dropped is an event with its closed fields at the top level of the
+/// line, the first page and a later one apart, and a count of nothing reports nothing.
+#[cfg(feature = "gcs")]
+#[test]
+fn ignored_responses_are_events_with_their_fields_at_the_top_level() {
+    use runnel_core::execution::RecordSink;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    let mut sink = progress::ProgressSink::new(
+        Discard,
+        "run-1",
+        "conn",
+        [(3, "[null,\"items\"]")],
+        Box::new(move |event| captured.borrow_mut().push(event)),
+    )
+    .with_stream_context([(3, "items".to_owned(), "path".to_owned(), "raw".to_owned())]);
+    sink.response_ignored(3, "4xx", true, 12);
+    sink.response_ignored(3, "4xx", true, 0);
+    sink.response_ignored(3, "5xx", false, 1);
+    let events = events.borrow();
+    assert_eq!(events.len(), 2, "one event each: {events:?}");
+    assert_run_id(&events[0], "runnel_response_ignored");
+    let first = runnel_runtime::log::format_event(&events[0]);
+    assert_eq!(first["event"], "runnel_response_ignored");
+    assert_eq!(first["severity"], "WARNING");
+    assert_eq!(first["pipeline_id"], "conn");
+    assert_eq!(first["stream"], "items");
+    assert_eq!(first["status_class"], "4xx");
+    assert_eq!(first["position"], "first_page");
+    assert_eq!(first["count"], 12);
+    let later = runnel_runtime::log::format_event(&events[1]);
+    assert_eq!(later["status_class"], "5xx");
+    assert_eq!(later["position"], "later_page");
+    assert_eq!(later["count"], 1);
+    assert!(
+        later["warning"]
+            .as_str()
+            .unwrap()
+            .contains("RNL-EXECUTION-INCOMPLETE-PAGINATION")
+    );
+}
+
 #[test]
 fn at_error_level_a_successful_run_is_silent_and_a_failed_run_is_kept() {
     let succeeded = lifecycle("succeeded", None);
@@ -254,6 +341,7 @@ fn failed_lifecycle_event_carries_component_step_and_diagnostic_without_values()
         file_key: None,
         storage_class: None,
         worker_errors: 0,
+        record: None,
     };
     let with_step = run_lifecycle_event(
         "conn",
@@ -318,6 +406,7 @@ fn run_terminal_event_emits_counts_duration_and_transport_kind() {
         file_key: None,
         storage_class: None,
         worker_errors: 0,
+        record: None,
     };
     let failed = run_terminal_event(
         "conn",
@@ -391,6 +480,7 @@ fn landing_failure(
         file_key: file_key.map(str::to_owned),
         storage_class: None,
         worker_errors: 0,
+        record: None,
     }
 }
 
@@ -501,4 +591,29 @@ fn a_terminal_event_leaves_out_a_class_that_is_not_a_token_and_a_count_of_zero()
     assert!(!failed.to_string().contains("canary"), "{failed}");
     let other = failed_terminal(Some(&landing_failure(None, None)));
     assert!(other.get("storage_class").is_none(), "{other}");
+}
+
+#[test]
+fn a_refused_record_names_its_stream_field_and_ordinal_and_no_value() {
+    let mut noted = landing_failure(None, None);
+    noted.code = "RNL-MAPPING-INCOMPATIBLE".to_owned();
+    noted.record = Some(runnel_core::sources::failure::RecordLocation {
+        stream: "orders".to_owned(),
+        field: "/items/0/id".to_owned(),
+        ordinal: 41,
+    });
+    let failed = failed_terminal(Some(&noted));
+    assert_eq!(failed["diagnostic"], "RNL-MAPPING-INCOMPATIBLE");
+    assert_eq!(failed["stream"], "orders");
+    assert_eq!(failed["field"], "/items/0/id");
+    assert_eq!(failed["record_ordinal"], 41);
+    // A refusal of the whole record has no field; any other failure has none of the three.
+    noted.record.as_mut().expect("a record").field.clear();
+    let whole = failed_terminal(Some(&noted));
+    assert!(whole.get("field").is_none(), "{whole}");
+    assert_eq!(whole["record_ordinal"], 41);
+    let other = failed_terminal(Some(&landing_failure(None, None)));
+    for key in ["stream", "field", "record_ordinal"] {
+        assert!(other.get(key).is_none(), "{key}: {other}");
+    }
 }

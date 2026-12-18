@@ -32,9 +32,9 @@ fn d03_410_413_414_and_415_fail_at_once_without_spending_the_retry_budget() {
 
 #[test]
 fn d03_a_manifest_filter_can_still_ask_for_a_retry_of_those_statuses() {
-    let handler = json!({"type":"DefaultErrorHandler","max_retries":2,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[410,413,414,415],"action":"RETRY"}],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]});
+    let handler = json!({"type":"ErrorRules","max_retries":2,
+        "response_rules":[{"type":"ResponseRule","http_codes":[410,413,414,415],"action":"RETRY"}],
+        "backoffs":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]});
     for status in [410, 413, 414, 415] {
         let run = drive(Some(handler.clone()), vec![error_reply(status), ok_step()]);
         assert_eq!(
@@ -61,8 +61,8 @@ fn d03_a_certificate_error_is_not_retried() {
 // --- D-02: five retries per request, twenty per run -------------------------------------------
 
 fn flat(max_retries: u64) -> Value {
-    json!({"type":"DefaultErrorHandler","max_retries":max_retries,
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]})
+    json!({"type":"ErrorRules","max_retries":max_retries,
+        "backoffs":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]})
 }
 
 #[test]
@@ -79,8 +79,8 @@ fn d02_one_request_retries_at_most_five_times_whatever_the_manifest_declares() {
     // The default handler declares five.
     let run = drive_with(
         manifest(
-            Some(json!({"type":"DefaultErrorHandler",
-                "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]})),
+            Some(json!({"type":"ErrorRules",
+                "backoffs":[{"type":"ConstantBackoff","backoff_time_in_seconds":1}]})),
             false,
         ),
         steps(),
@@ -126,8 +126,8 @@ fn d02_the_run_cap_and_the_delay_budget_stay_configurable() {
     assert_eq!(run.requests(), 5);
     assert_diagnostic(&run, Some(503), TransientError, Retry, 1, true);
     // The 30-second delay budget still ends a run that waits too long, however few retries it made.
-    let handler = json!({"type":"DefaultErrorHandler","max_retries":5,
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":12}]});
+    let handler = json!({"type":"ErrorRules","max_retries":5,
+        "backoffs":[{"type":"ConstantBackoff","backoff_time_in_seconds":12}]});
     let run = drive(
         Some(handler),
         vec![
@@ -276,4 +276,65 @@ fn h33_the_default_backoff_waits_one_two_four_eight_seconds_and_the_next_does_no
     let run = drive_with(manifest(None, false), steps, &limits);
     assert_eq!(waits(&run), [0.0, 1.0, 3.0, 7.0, 15.0, 31.0]);
     assert_diagnostic(&run, Some(503), TransientError, Retry, 6, true);
+}
+
+// --- A manifest may raise the retry-wait budget -----------------------------------------------
+
+#[test]
+fn d07_a_manifest_wait_budget_raises_the_default_and_the_pipeline_wins() {
+    let handler = |budget: Option<u64>| {
+        let mut handler = json!({"type":"ErrorRules","max_retries":5,
+            "backoffs":[{"type":"ExponentialBackoff","factor":2}]});
+        if let Some(seconds) = budget {
+            handler["max_total_wait_seconds"] = json!(seconds);
+        }
+        handler
+    };
+    let persistent = || (0..8).map(|_| error_reply(503)).collect::<Vec<_>>();
+    let limits = |retry_delay: u64| Limits {
+        retry_delay: Duration::from_secs(retry_delay),
+        elapsed: Duration::from_secs(600),
+        ..Limits::default()
+    };
+    // Factor 2 waits 4, 8, 16, 32 s: with the engine's 30 s only three retries fit (4 + 8 + 16).
+    for declared in [None, Some(5)] {
+        let run = drive_with(
+            manifest(Some(handler(declared)), false),
+            persistent(),
+            &limits(30),
+        );
+        assert_eq!(waits(&run), [0.0, 4.0, 12.0, 28.0], "{declared:?}");
+        assert!(matches!(
+            run.error().primary_error(),
+            ExecutionError::WaitExceedsBudget
+        ));
+    }
+    // A manifest that declares 180 s gets all five retries (4 + 8 + 16 + 32 + 64 = 124 s).
+    let run = drive_with(
+        manifest(Some(handler(Some(180))), false),
+        persistent(),
+        &limits(30),
+    );
+    assert_eq!(waits(&run), [0.0, 4.0, 12.0, 28.0, 60.0, 124.0]);
+    assert_diagnostic(&run, Some(503), TransientError, Retry, 6, true);
+    // A Pipeline that fixes `limits.max_retry_delay_seconds` decides alone, higher or lower.
+    let run = drive_with(
+        manifest(Some(handler(Some(180))), false),
+        persistent(),
+        &limits(20),
+    );
+    assert_eq!(waits(&run), [0.0, 4.0, 12.0]);
+    let run = drive_with(
+        manifest(Some(handler(Some(180))), false),
+        persistent(),
+        &limits(200),
+    );
+    assert_eq!(waits(&run).len(), 6);
+    // The server's own wait fits too: a `Retry-After` of 60 s needs the larger budget.
+    let mut from_header = handler(Some(120));
+    from_header["backoffs"] = json!([{"type":"WaitFromHeader","header":"Retry-After"}]);
+    let steps = vec![reply(429, &[("retry-after", "60")], "{}"), ok_step()];
+    let run = drive_with(manifest(Some(from_header), false), steps, &limits(30));
+    assert_eq!(waits(&run), [0.0, 60.0]);
+    assert_eq!(run.records(), 2);
 }

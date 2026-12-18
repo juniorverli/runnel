@@ -15,6 +15,7 @@ use hyper::HeaderMap;
 use hyper::body::Incoming;
 use runnel_core::execution::{
     CancellationPort, RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass,
+    TransportCause,
 };
 use runnel_runtime::result::Collect;
 use serde_json::{Value, json};
@@ -106,6 +107,12 @@ impl RequestObserver for ServeObserver {
         }
     }
 
+    fn attempt_failed(&self, stream: &str, cause: TransportCause, duration: Duration) {
+        if let Some(inner) = &self.inner {
+            inner.attempt_failed(stream, cause, duration);
+        }
+    }
+
     fn retry_scheduled(&self, stream: &str, reason: RetryReason, attempt: RetryAttempt) {
         if let Some(inner) = &self.inner {
             inner.retry_scheduled(stream, reason, attempt);
@@ -133,6 +140,12 @@ impl RequestObserver for ServeObserver {
     fn files_landed(&self, stream: &str, status: &'static str, count: u64) {
         if let Some(inner) = &self.inner {
             inner.files_landed(stream, status, count);
+        }
+    }
+
+    fn pages_read(&self, stream: &str, count: u64) {
+        if let Some(inner) = &self.inner {
+            inner.pages_read(stream, count);
         }
     }
 

@@ -27,6 +27,8 @@ const PASSWORD: &str = "SENHA_SINTETICA_F3";
 const CLIENT_SECRET: &str = "SEGREDO_CLIENTE_F3";
 const REFRESH_TOKEN: &str = "REFRESH_SINTETICO_F3";
 const HMAC_SECRET: &str = "SEGREDO_HMAC_F3";
+/// What the signer of `/hmac` signs: the method, the request target, the time and the body digest.
+const HMAC_TEXT: &str = "{{ request.method }}\n{{ request.path_and_query }}\n{{ timestamp }}\n{{ request.body_sha256 }}";
 const PATH_KEY: &str = "CHAVE_NO_CAMINHO_F3";
 const WRONG: &str = "ERRADA_F3_9f3a7c";
 
@@ -51,8 +53,10 @@ struct ApiState {
 ///   `/bearer`    `Authorization: Bearer TOKEN_SINTETICO_F3`
 ///   `/apikey-h`  `X-Api-Key: CHAVE_SINTETICA_F3`      `/apikey-q`  `?api_key=CHAVE_SINTETICA_F3`
 ///   `/basic`     Basic `usuario_f3:SENHA_SINTETICA_F3`
-///   `/cc`, `/rt` a bearer issued by `POST /oauth/token`, valid for the configured time
+///   `/cc`, `/rt` a bearer issued by `POST /oauth/token`, valid for the configured time;
+///                `POST /oauth/basic-token` issues it too, but accepts the client only by Basic
 ///   `/sess`      `X-Session-Token` issued by `POST /session/login`
+///   `/hmac`      `X-Signature`, the HMAC-SHA256 of the method, the target, `X-Timestamp` and the body digest
 ///   `/path/<CHAVE_NO_CAMINHO_F3>/items`  the credential is a path segment
 ///   `/redir/items`  302 to `/bearer/items`
 /// A refused request echoes its target in the error body.
@@ -71,6 +75,25 @@ fn respond(request: tiny_http::Request, status: u16, body: &Value) {
                 .expect("header"),
         );
     let _ = request.respond(response);
+}
+
+/// The signature the manifest's text gives for a request with no body, computed from RFC 2104
+/// over the SHA-256 the test crate already has.
+fn hmac_signature(secret: &str, method: &str, target: &str, timestamp: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut block = [0u8; 64];
+    block[..secret.len()].copy_from_slice(secret.as_bytes());
+    let text = format!(
+        "{method}\n{target}\n{timestamp}\n{}",
+        hex::encode(Sha256::new().finalize())
+    );
+    let mut inner = Sha256::new();
+    inner.update(block.map(|byte| byte ^ 0x36));
+    inner.update(text.as_bytes());
+    let mut outer = Sha256::new();
+    outer.update(block.map(|byte| byte ^ 0x5c));
+    outer.update(inner.finalize());
+    hex::encode(outer.finalize())
 }
 
 fn form_or_json(content_type: &str, body: &[u8]) -> HashMap<String, String> {
@@ -135,14 +158,21 @@ fn serve(state: &Mutex<ApiState>, mut request: tiny_http::Request) {
         let field = |name: &str| fields.get(name).map(String::as_str);
         let mut state = state.lock().unwrap();
         return match path {
-            "/oauth/token" => {
+            "/oauth/token" | "/oauth/basic-token" => {
+                let basic_only = path == "/oauth/basic-token";
                 let basic = authorization
                     .strip_prefix("Basic ")
                     .and_then(|encoded| STANDARD.decode(encoded).ok())
                     .and_then(|bytes| String::from_utf8(bytes).ok());
+                if basic_only && (field("client_id").is_some() || field("client_secret").is_some())
+                {
+                    state.bump("client_in_form");
+                    return respond(request, 400, &json!({"error": "invalid_request"}));
+                }
                 let (client, secret) = match basic.as_deref().and_then(|pair| pair.split_once(':'))
                 {
                     Some((client, secret)) => (Some(client), Some(secret)),
+                    None if basic_only => (None, None),
                     None => (field("client_id"), field("client_secret")),
                 };
                 if client != Some("cliente_f3") || secret != Some(CLIENT_SECRET) {
@@ -202,6 +232,15 @@ fn serve(state: &Mutex<ApiState>, mut request: tiny_http::Request) {
                     .is_some_and(|token| state.valid(token)),
             ),
             "sess" => Some(state.valid(&header(&request, "X-Session-Token"))),
+            "hmac" => Some(
+                header(&request, "X-Signature")
+                    == hmac_signature(
+                        HMAC_SECRET,
+                        request.method().as_str(),
+                        &target,
+                        &header(&request, "X-Timestamp"),
+                    ),
+            ),
             "path" if parts.len() == 3 => Some(parts[1] == PATH_KEY),
             "redir" => {
                 drop(state);
@@ -323,6 +362,8 @@ enum Mechanism {
     ApiKeyQuery,
     Basic,
     ClientCredentials,
+    /// Client credentials at a token endpoint that takes the client only by HTTP Basic.
+    ClientCredentialsBasic,
     RefreshToken,
     Session,
     Hmac,
@@ -341,7 +382,7 @@ impl Mechanism {
             Self::ApiKeyHeader => "apikey-h",
             Self::ApiKeyQuery => "apikey-q",
             Self::Basic => "basic",
-            Self::ClientCredentials => "cc",
+            Self::ClientCredentials | Self::ClientCredentialsBasic => "cc",
             Self::RefreshToken => "rt",
             Self::Session => "sess",
             Self::Hmac => "hmac",
@@ -410,6 +451,17 @@ impl Mechanism {
                 vec![("client_secret", CLIENT_SECRET)],
                 vec![("client_id", "cliente_f3")],
             ),
+            Self::ClientCredentialsBasic => {
+                let mut auth = oauth("oauth2_client_credentials");
+                auth["token_url"] = json!(format!("{base}oauth/basic-token"));
+                auth["client_auth"] = json!("basic");
+                (
+                    auth,
+                    items,
+                    vec![("client_secret", CLIENT_SECRET)],
+                    vec![("client_id", "cliente_f3")],
+                )
+            }
             Self::RefreshToken => {
                 let mut auth = oauth("oauth2_refresh_token");
                 auth["refresh_token"] = json!("{{ config.refresh_token }}");
@@ -445,10 +497,11 @@ impl Mechanism {
             ),
             Self::Hmac => (
                 json!({
-                    "type": "hmac_sha256",
+                    "type": "hmac",
                     "secret": "{{ config.secret }}",
                     "signature_header": "X-Signature",
                     "timestamp_header": "X-Timestamp",
+                    "string_to_sign": HMAC_TEXT,
                 }),
                 items,
                 vec![("secret", HMAC_SECRET)],
@@ -597,7 +650,7 @@ const LONG_LIVED: Duration = Duration::from_secs(3600);
 
 /// The mechanisms that run with a right and a wrong credential, each with the counter the API
 /// bumps when it refuses the wrong one.
-const WITH_CREDENTIAL: [(&str, Mechanism, &str); 7] = [
+const WITH_CREDENTIAL: [(&str, Mechanism, &str); 8] = [
     ("10-bearer", Mechanism::Bearer, "bearer_401"),
     ("11-apikey-header", Mechanism::ApiKeyHeader, "apikey-h_401"),
     ("12-apikey-query", Mechanism::ApiKeyQuery, "apikey-q_401"),
@@ -605,6 +658,7 @@ const WITH_CREDENTIAL: [(&str, Mechanism, &str); 7] = [
     ("20-oauth-cc", Mechanism::ClientCredentials, "token_denied"),
     ("21-oauth-refresh", Mechanism::RefreshToken, "token_denied"),
     ("22-session", Mechanism::Session, "login_denied"),
+    ("23-hmac", Mechanism::Hmac, "hmac_401"),
 ];
 
 /// A succeeded run that read the 25 rows in six requests (five pages of 5 and an empty one).
@@ -620,9 +674,9 @@ fn assert_read_everything(finished: &Finished, kind: &str, context: &str) {
     );
 }
 
-/// Cases `01` and `10` to `22` with the right credential: anonymous, bearer, API key in a
-/// header and in the query, Basic, OAuth client credentials and refresh token, and a session
-/// token. Each reads the 25 rows; the token mechanisms authenticate once.
+/// Cases `01` and `10` to `23` with the right credential: anonymous, bearer, API key in a
+/// header and in the query, Basic, OAuth client credentials and refresh token, a session
+/// token and an HMAC signature. Each reads the 25 rows; the token mechanisms authenticate once.
 #[test]
 fn every_mechanism_reads_everything_with_the_right_credential() {
     let anonymous = run_case(
@@ -651,7 +705,7 @@ fn every_mechanism_reads_everything_with_the_right_credential() {
     }
 }
 
-/// Cases `10` to `22` with a wrong credential: the run fails with exit 3 and
+/// Cases `10` to `23` with a wrong credential: the run fails with exit 3 and
 /// `execution_failed` after one refusal, with no record, and the wrong credential (which the
 /// API echoes in its error body when it is in the URL) is in no output.
 #[test]
@@ -676,32 +730,53 @@ fn every_mechanism_fails_closed_with_a_wrong_credential() {
     }
 }
 
-/// Case `23`: `hmac_sha256` is in the manifest schema and the runtime refuses it as invalid
-/// configuration (exit 2) before any request, with the right and with a wrong secret
-/// (the schema and the runtime disagree here).
+/// Case `24`: `client_auth: basic` against a token endpoint that takes the client only by HTTP
+/// Basic, with a client ID that is plain config. The right secret reads the 25 rows after one
+/// token request and sends no client in the form; a wrong secret is refused once, with no record.
 #[test]
-fn hmac_authentication_is_refused_as_configuration() {
-    for wrong in [None, Some(WRONG)] {
-        let finished = run_case(
-            "23-hmac",
-            Mechanism::Hmac,
-            wrong,
-            LONG_LIVED,
-            NO_DELAY,
-            false,
-        );
-        assert_eq!(finished.outcome.exit, Some(2), "{:?}", finished.outcome);
-        assert!(
-            finished.outcome.has_code("configuration_invalid"),
-            "{:?}",
-            finished.outcome
-        );
-        assert!(
-            finished.api.stats().is_empty(),
-            "{:?}",
-            finished.api.stats()
-        );
-    }
+fn oauth_client_auth_basic_reaches_a_basic_only_token_endpoint() {
+    let name = "24-oauth-cc-basic";
+    let finished = run_case(
+        name,
+        Mechanism::ClientCredentialsBasic,
+        None,
+        LONG_LIVED,
+        NO_DELAY,
+        false,
+    );
+    assert_read_everything(&finished, "cc", name);
+    assert_eq!(
+        finished.api.stat("token_issued"),
+        1,
+        "{:?}",
+        finished.api.stats()
+    );
+    assert_eq!(
+        finished.api.stat("client_in_form"),
+        0,
+        "{:?}",
+        finished.api.stats()
+    );
+    let name = "24-oauth-cc-basic-wrong";
+    let finished = run_case(
+        name,
+        Mechanism::ClientCredentialsBasic,
+        Some(WRONG),
+        LONG_LIVED,
+        NO_DELAY,
+        false,
+    );
+    finished
+        .outcome
+        .assert_failed_with("execution_failed", name);
+    assert_eq!(finished.outcome.records(), 0, "{name}");
+    assert_eq!(
+        finished.api.stat("token_denied"),
+        1,
+        "{:?}",
+        finished.api.stats()
+    );
+    assert_eq!(finished.api.stat("cc_200"), 0, "{name}");
 }
 
 /// Cases `30` to `32`: a token valid for 2 s against pages that take 0.8 s. The run renews the

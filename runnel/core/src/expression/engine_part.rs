@@ -23,7 +23,7 @@ thread_local! {
 
 /// The names every template may read.
 const REQUEST_NAMES: &[&str] = &[
-    // A component's `$parameters`: empty where none were declared, so a read of one reads nothing
+    // A component's `$params`: empty where none were declared, so a read of one reads nothing
     // (one provider's `parameters.path`, another's `parameters['name']`).
     "parameters",
     "next_page_token",

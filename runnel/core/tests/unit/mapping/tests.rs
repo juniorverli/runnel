@@ -449,6 +449,9 @@ fn mapping_failures_are_safe_and_located() {
         assert_eq!(error.stream_index(), 2);
         assert_eq!(error.record_index(), 4);
         assert!(!error.to_string().contains("secret-canary"));
+        // A run records the refusal under its own code, never the generic one.
+        assert_eq!(error.run_code(), Some(code));
+        assert!(is_run_code(code));
     }
     let slash_field = Mapper::compile(
         &json!({
@@ -555,6 +558,36 @@ fn metadata_column_names_cannot_collide_with_source_properties() {
 }
 
 #[test]
+fn a_declared_column_name_must_be_an_avro_name_in_avro_only() {
+    for name in ["Content-Type", "@odata.type", "1st", "with space"] {
+        let schema = json!({
+            "type":"object",
+            "properties":{ name: {"type":"string"} }
+        });
+        let error = match Mapper::compile_with_metadata(&schema, "avro") {
+            Ok(_) => panic!("{name:?} is not an Avro name and avro must refuse it"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.code(),
+            "RNL-DESTINATION-MAPPING-UNSUPPORTED",
+            "{name:?}"
+        );
+        for format in ["parquet", "csv", "orc"] {
+            assert!(
+                Mapper::compile_with_metadata(&schema, format).is_ok(),
+                "{name:?} is a column of {format}"
+            );
+        }
+    }
+    let schema = json!({
+        "type":"object",
+        "properties":{"_a1":{"type":"string"}, "Camel_Case9":{"type":"integer"}}
+    });
+    assert!(Mapper::compile_with_metadata(&schema, "avro").is_ok());
+}
+
+#[test]
 fn a_value_an_optional_column_cannot_hold_is_nulled_and_recorded_in_the_meta() {
     let schema = json!({
         "type": "object",
@@ -614,6 +647,52 @@ fn a_value_an_optional_column_cannot_hold_is_nulled_and_recorded_in_the_meta() {
     let plain = Mapper::compile(&schema, "avro").unwrap();
     let error = plain
         .map_record(0, 3, &json!({"id": 3, "amount": "n/a"}))
+        .unwrap_err();
+    assert_eq!(error.code(), "RNL-MAPPING-INCOMPATIBLE");
+}
+
+#[test]
+fn the_counted_mapping_names_the_fields_it_wrote_as_null_and_never_a_value() {
+    let schema = json!({
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+            "id": {"type": "integer"},
+            "amount": {"type": "number"},
+            "note": {"type": "integer"}
+        }
+    });
+    let mapper = Mapper::compile_with_metadata(&schema, "avro").unwrap();
+    let at = chrono::Utc::now();
+    let (mapped, nulled) = mapper
+        .map_record_with_metadata_counted(
+            0,
+            0,
+            &json!({"id": 1, "amount": "12.50", "note": "x"}),
+            at,
+            &["id"],
+        )
+        .unwrap();
+    assert_eq!(nulled, ["amount".to_owned(), "note".to_owned()]);
+    assert!(mapped.get("amount").is_none() && mapped.get("note").is_none());
+    // The plain mapping of the same record is the same row: counting changes nothing else.
+    let plain = mapper
+        .map_record_with_metadata(
+            0,
+            0,
+            &json!({"id": 1, "amount": "12.50", "note": "x"}),
+            at,
+            &["id"],
+        )
+        .unwrap();
+    assert_eq!(plain, mapped);
+    // A clean record reports nothing nulled; a key column is never nulled, so its record fails.
+    let (_, clean) = mapper
+        .map_record_with_metadata_counted(0, 1, &json!({"id": 2, "amount": 1.5}), at, &["id"])
+        .unwrap();
+    assert!(clean.is_empty());
+    let error = mapper
+        .map_record_with_metadata_counted(0, 2, &json!({"id": 3, "note": "x"}), at, &["id", "note"])
         .unwrap_err();
     assert_eq!(error.code(), "RNL-MAPPING-INCOMPATIBLE");
 }
@@ -680,4 +759,33 @@ fn a_nulled_value_is_added_to_the_field_changes_the_meta_already_lists() {
         serde_json::from_str(mapped["_runnel_metadata_json"].as_str().unwrap()).unwrap();
     assert_eq!(meta["field_changes"].as_array().unwrap().len(), 2);
     assert_eq!(meta["field_changes"][1]["field_name"], "amount");
+}
+
+#[test]
+fn only_the_mapping_codes_are_recorded_as_a_run_outcome() {
+    let error = MappingError::new("RNL-PARTITION-DATE-INVALID", 0, 0, "/at");
+    assert_eq!(error.run_code(), None);
+    let error = MappingError::new("RNL-DEDUP-PRIMARY-KEY-MISSING", 0, 0, "/id");
+    assert_eq!(error.run_code(), None);
+    assert_eq!(RUN_CODES.len(), 7);
+    assert!(
+        RUN_CODES
+            .iter()
+            .all(|code| code.starts_with("RNL-MAPPING-"))
+    );
+}
+
+#[test]
+fn undeclared_fields_are_the_top_level_names_no_column_holds() {
+    let mapper = Mapper::compile(
+        &json!({"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"}}}),
+        "parquet",
+    )
+    .unwrap();
+    let record = json!({"id": 1, "name": "a", "region": "eu", "nested": {"id": 2}});
+    let mut undeclared = mapper.undeclared_fields(&record).collect::<Vec<_>>();
+    undeclared.sort_unstable();
+    assert_eq!(undeclared, ["nested", "region"]);
+    assert_eq!(mapper.undeclared_fields(&json!({"id": 1})).count(), 0);
+    assert_eq!(mapper.undeclared_fields(&json!([1, 2])).count(), 0);
 }

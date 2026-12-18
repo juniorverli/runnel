@@ -13,13 +13,13 @@ impl RecordSink for Rows {
 
 fn plan(metadata: bool, native: bool) -> ExecutionPlan {
     let source = json!({
-        "type":"DeclarativeSource", "version":"7.28.0",
-        "check":{"type":"CheckStream","stream_names":["items"]},
-        "streams":[{"type":"DeclarativeStream","name":"items","primary_key":"id",
-            "retriever":{"type":"SimpleRetriever",
-                "requester":{"type":"HttpRequester","url":"https://example.invalid/items"},
-                "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}},
-            "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{"id":{"type":"integer"},"amount":{"type":"number"}}}}
+        "type":"ManifestSource", "version":"7.28.0",
+        "check":{"type":"StreamCheck","stream_names":["items"]},
+        "streams":[{"type":"ManifestStream","name":"items","primary_key":"id",
+            "reader":{"type":"PageReader",
+                "request":{"type":"Request","url":"https://example.invalid/items"},
+                "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},
+            "schema_source":{"type":"InlineSchema","schema":{"type":"object","properties":{"id":{"type":"integer"},"amount":{"type":"number"}}}}
         }]
     });
     let pipeline = json!({"id":"native", "streams":[{"name":"items","sync_mode":"full_refresh"}]});

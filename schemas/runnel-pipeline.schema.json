@@ -319,7 +319,7 @@
             }
           },
           "partition_retry": {
-            "description": "Read again, on later runs, the partitions of a child stream that were not ready: a parent record whose child answered 202 or nothing, or whose file ended deferred, failed, expired or skipped with no_url. The owed set rides in the stream's committed state, so it advances only with committed data. Only for an incremental stream read once per record of one parent (SubstreamPartitionRouter with incremental_dependency, no extra_fields) with a datetime cursor and no step. See docs/architecture/survey-memos-retry-2026-11-21.md.",
+            "description": "Read again, on later runs, the partitions of a child stream that were not ready: a parent record whose child answered 202 or nothing, or whose file ended deferred, failed, expired or skipped with no_url. The owed set rides in the stream's committed state, so it advances only with committed data. Only for an incremental stream read once per record of one parent (ParentPartitions with incremental_dependency, no extra_fields) with a datetime cursor and no step. See docs/architecture/survey-memos-retry-2026-11-21.md.",
             "type": "object",
             "additionalProperties": false,
             "properties": {
@@ -479,6 +479,28 @@
                     "default": "fail"
                   }
                 }
+              },
+              "valid_records": {
+                "description": "The share of the commit unit's records that do not match the stream's declared schema, or had a value written as null because its JSON type is not the column's, stays at or below max_invalid_ratio. Counted from the schema validation of the run (the runnel_schema_validation event). The short form valid_records: {} allows no invalid record.",
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "max_invalid_ratio": {
+                    "description": "The most invalid records a commit unit may hold, as a share of the records it was judged on, from 0 to 1. Default 0: no record may be invalid.",
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1,
+                    "default": 0
+                  },
+                  "on_fail": {
+                    "description": "What a failed check does. fail (default) stops the commit: the previous committed result and the cursor stay. warn records the failure in the run's results and lets the commit go on.",
+                    "enum": [
+                      "fail",
+                      "warn"
+                    ],
+                    "default": "fail"
+                  }
+                }
               }
             }
           },
@@ -506,6 +528,14 @@
                 "enum": [
                   "refuse",
                   "apply"
+                ]
+              },
+              "undeclared": {
+                "description": "A top-level field the stream's records carry that its schema does not declare, so no column holds it and it is kept in the raw payload only. ignore (default) says nothing; warn reports the field names at the end of each commit unit and goes on; refuse ends the run before that unit is committed, so the cursor does not move. Not accepted by a destination that writes no typed columns.",
+                "enum": [
+                  "ignore",
+                  "warn",
+                  "refuse"
                 ]
               }
             }
@@ -634,6 +664,14 @@
                 "refuse",
                 "apply"
               ]
+            },
+            "undeclared": {
+              "description": "A top-level field the stream's records carry that its schema does not declare, so no column holds it and it is kept in the raw payload only. ignore (default) says nothing; warn reports the field names at the end of each commit unit and goes on; refuse ends the run before that unit is committed, so the cursor does not move. Not accepted by a destination that writes no typed columns.",
+              "enum": [
+                "ignore",
+                "warn",
+                "refuse"
+              ]
             }
           }
         }
@@ -680,7 +718,7 @@
       }
     },
     "limits": {
-      "description": "Run limits for this pipeline. Each value is a whole number in the range shown; the loader refuses values outside it.",
+      "description": "Run limits for this pipeline. Each value is a whole number in the range shown, except soft_stop, a fraction; the loader refuses values outside it.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -728,6 +766,13 @@
           "type": "integer",
           "minimum": 20,
           "maximum": 86400
+        },
+        "soft_stop": {
+          "description": "The share of the run's deadline after which a stream with datetime request windows opens no new window: the run keeps the windows it read in full, ends the stream at the end of the last of them and reports windows_remaining, so the next run (or the next of a --max-runs chain) continues from there instead of this one failing at its deadline with nothing committed. A stream always reads at least one window. 1 turns it off.",
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 1,
+          "default": 0.8
         }
       }
     },

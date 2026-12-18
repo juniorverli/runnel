@@ -88,6 +88,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         !window.parent && matches!(self.mode, Mode::Extract | Mode::Read)
     }
 
+    /// One page of `stream` was read: it counts in the run's report and, with an observer, in the
+    /// per-stream page counter. Only the stream name crosses the observer port.
+    fn note_page(&mut self, stream: &Stream) {
+        self.report.pages += 1;
+        if let Some(observer) = &self.plan.request_observer {
+            observer.pages_read(&stream.metric_stream, 1);
+        }
+    }
+
     /// Read one window to its last page. A window split by the source queues its two halves
     /// at the front of `intervals`; a parent's records are collected into `collected`.
     pub(super) fn read_window_pages(
@@ -167,6 +176,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         Err(error) if replay.records != 0 => return Err(error),
                         Err(error) => match self.page_request_failed(
                             error,
+                            index,
                             stream,
                             interval,
                             split_depth,
@@ -198,7 +208,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                             }
                             ignored |= window.parent && body.status == 202;
                             if self.note_partition_accepted(window.index, body.status) {
-                                self.report.pages += 1;
+                                self.note_page(stream);
                                 break None;
                             }
                             self.note_validators(
@@ -250,7 +260,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 records_since_reset = records_since_reset
                     .checked_add(page.page_records)
                     .ok_or(ExecutionError::Budget)?;
-                self.report.pages += 1;
+                self.note_page(stream);
                 match self.after_page(
                     window,
                     interval,
@@ -266,6 +276,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         headers: &page.headers,
                         last_record: &page.last_record,
                         records: page.response_record_count,
+                        items: page.response_item_count,
                     },
                 )? {
                     PageFlow::Reread => {
@@ -349,7 +360,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         stream.request(&context, &page_state, Some(chunk_index))?
                     };
                     let response = self.send_stream_request(stream, request)?;
-                    self.report.pages += 1;
+                    self.note_page(stream);
                     let mut expanded_bytes = 0;
                     let json = stream.decoder.decode(
                         &response.body,
@@ -453,7 +464,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         Ok(Sent::Buffered(response)) => {
                             ignored |= window.parent && response.status == 202;
                             if self.note_partition_accepted(window.index, response.status) {
-                                self.report.pages += 1;
+                                self.note_page(stream);
                                 break 'pages;
                             }
                             self.note_validators(
@@ -471,6 +482,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         Ok(Sent::Streamed(_)) => return Err(ExecutionError::Configuration),
                         Err(error) => match self.page_request_failed(
                             error,
+                            index,
                             stream,
                             interval,
                             split_depth,
@@ -596,7 +608,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         crate::sources::failure::set_step("extract");
-        let extracted_records = stream.extraction.extract(
+        let (extracted_records, response_item_count) = stream.extraction.extract_counted(
             &json,
             self.limits.records.saturating_sub(self.usage.records()),
         )?;
@@ -629,7 +641,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .property_chunks()
                 .is_some_and(|(chunks, _)| chunks.len() > 1)
         {
-            self.report.pages += 1;
+            self.note_page(stream);
         }
         let _ = record_count;
         let flow = self.after_page(
@@ -645,6 +657,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 headers: &response.headers,
                 last_record: &last_record,
                 records: response_record_count,
+                items: response_item_count,
             },
         )?;
         if matches!(flow, PageFlow::Done)
@@ -735,6 +748,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let mut originals = originals.into_iter();
         let Some(mapper) = self.plan.mapper_of(index) else {
             let mut records = records;
+            for record in &mut records {
+                crate::mapping::take_as_sent(record);
+            }
             execution::file_stage::attach_columns(&mut records, file_columns);
             return Ok(records);
         };
@@ -803,12 +819,26 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .checked_add(records.len())
             .ok_or(ExecutionError::Budget)?;
         self.mapped_record_ordinals.insert(index, next_ordinal);
+        // `schema_drift.undeclared`: the field names the records carry that no column holds are
+        // counted for the commit unit, which decides when it ends. Names only, never a value.
+        if self.plan.schema_drift_of(index).undeclared
+            != crate::schema_drift::UndeclaredPolicy::Ignore
+        {
+            let undeclared = self.report.undeclared_fields.entry(index).or_default();
+            for (offset, record) in records.iter().enumerate() {
+                undeclared.observe(first_ordinal + offset, mapper.undeclared_fields(record));
+            }
+        }
         crate::sources::failure::set_step("map");
-        records
+        let mut nulled = execution::NulledValues::default();
+        let mapped = records
             .into_iter()
             .enumerate()
             .map(|(offset, mut record)| {
                 let original = originals.next();
+                // The text of a record a normalization converted, as the source sent it: the raw
+                // payload keeps it. Off the record before anything else reads the record.
+                let as_sent = crate::mapping::take_as_sent(&mut record);
                 if let Some(policy) = partition_policy {
                     let context = context.as_ref().expect("partition context checked");
                     if let Some(original) = original.as_ref() {
@@ -830,30 +860,41 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     }
                 }
                 let record = &record;
-                if let Some(context) = &context {
-                    mapper.map_record_with_context(
+                let (mapped, nulled_fields) = if let Some(context) = &context {
+                    mapper.map_record_with_context_as_sent(
                         index,
                         first_ordinal + offset,
                         record,
                         context,
                         &key_fields,
+                        as_sent.as_deref(),
                     )
                 } else {
-                    mapper.map_record_with_metadata(
+                    mapper.map_record_with_metadata_as_sent(
                         index,
                         first_ordinal + offset,
                         record,
                         self.now,
                         &key_fields,
+                        as_sent.as_deref(),
                     )
                 }
-                .map_err(ExecutionError::Mapping)
+                .map_err(ExecutionError::Mapping)?;
+                nulled.note_row(&nulled_fields);
+                Ok::<_, ExecutionError>(mapped)
             })
-            .collect::<Result<Vec<Value>>>()
-            .map(|mut mapped| {
-                execution::file_stage::attach_columns(&mut mapped, file_columns);
-                mapped
-            })
+            .collect::<Result<Vec<Value>>>()?;
+        // Values written as null are counted for the run's result, event and metrics.
+        if !nulled.is_empty() {
+            self.report
+                .nulled_values
+                .entry(index)
+                .or_default()
+                .merge(&nulled);
+        }
+        let mut mapped = mapped;
+        execution::file_stage::attach_columns(&mut mapped, file_columns);
+        Ok(mapped)
     }
 }
 
@@ -926,7 +967,7 @@ impl Judge<'_> {
         };
         let splits_by_cursor = stream.cursor.is_some()
             && stream
-                .pagination_reset
+                .paging_reset
                 .as_ref()
                 .is_some_and(|reset| reset.split_using_cursor);
         // Only a split reset reads the record as the API sent it, after transformations.
@@ -1013,7 +1054,7 @@ impl Judge<'_> {
             original
         };
         if let (Some(reset), Some(cursor), Some(original)) =
-            (&stream.pagination_reset, stream.cursor.as_ref(), &original)
+            (&stream.paging_reset, stream.cursor.as_ref(), &original)
             && reset.split_using_cursor
         {
             let value = record

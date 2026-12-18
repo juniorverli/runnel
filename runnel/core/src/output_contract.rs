@@ -29,9 +29,11 @@ pub const CONTRACT_VERSION: u32 = 2;
 /// The key of the contract version in the metadata of Parquet and Avro files.
 pub const VERSION_METADATA_KEY: &str = "runnel.output_contract_version";
 
-/// The prefix of every column the writer adds, with no exception. A schema column that takes it
-/// is refused. A source field named `payload_json` or `_runnel_meta` (the names of contract
-/// version 1) is an ordinary field now and keeps its name.
+/// The prefix of every column the writer adds, with no exception. The validation refuses only a
+/// schema column named like the payload column or like a control column (see
+/// `MetadataNames::all`); any other name with the prefix, such as a `_runnel_scope_*` window label,
+/// is an ordinary column. A source field named `payload_json` or `_runnel_meta` (the names of
+/// contract version 1) is an ordinary field now and keeps its name.
 pub const COLUMN_PREFIX: &str = "_runnel_";
 
 /// The prefix reserved for the fields of change capture. A schema column that takes it is

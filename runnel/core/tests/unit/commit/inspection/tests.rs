@@ -187,6 +187,60 @@ fn a_stream_with_only_a_cursor_still_appears_and_has_no_last_commit() {
 }
 
 #[test]
+fn the_cursor_a_change_replaced_is_shown_and_redacted_with_the_current_one() {
+    let mut store = MemoryStore::default();
+    let key = r#"[null,"items"]"#;
+    let mut current = checkpoint(&"2".repeat(64));
+    current.value = serde_json::json!("2026-10-01");
+    current.previous = Some(PreviousCursor {
+        kind: CursorStateKind::Incrementing,
+        identity: checkpoint(&"1".repeat(64)).identity,
+        value: serde_json::json!("earlier-cursor-41"),
+    });
+    let pointer = CommitPointer {
+        schema_version: POINTER_SCHEMA_VERSION,
+        cursor_states: BTreeMap::from([(key.to_owned(), current)]),
+        ..CommitPointer::default()
+    };
+    store.objects.insert(
+        "pipelines/conn/commit-pointer.json".into(),
+        VersionedObject {
+            bytes: serde_json::to_vec(&pointer).unwrap(),
+            generation: 1,
+        },
+    );
+    store.next_generation = 1;
+    let mut view = inspect_pipeline_state(&mut store, "conn", TIMEOUT, &mut context())
+        .unwrap()
+        .unwrap();
+    let previous = view.streams[0]
+        .cursor
+        .as_ref()
+        .unwrap()
+        .previous
+        .clone()
+        .unwrap();
+    assert_eq!(previous.kind, "incrementing");
+    assert_eq!(previous.definition, "1".repeat(12));
+    assert_eq!(previous.manifest_version, "v1");
+    assert_eq!(previous.value, Some(serde_json::json!("earlier-cursor-41")));
+    assert!(previous.value_kept && !previous.redacted);
+
+    view.redact_cursor_values();
+    let previous = view.streams[0]
+        .cursor
+        .as_ref()
+        .unwrap()
+        .previous
+        .clone()
+        .unwrap();
+    assert_eq!(previous.value, None);
+    assert!(previous.redacted);
+    let text = serde_json::to_string(&view).unwrap();
+    assert!(!text.contains("earlier-cursor-41"), "{text}");
+}
+
+#[test]
 fn recent_runs_come_newest_first_with_outcome_and_a_limit() {
     let mut store = MemoryStore::default();
     finished_run(

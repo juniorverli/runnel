@@ -196,7 +196,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     )?;
                     // A token pool takes its credential and its call from its own run state.
                     let (authorization, pooled) = match stream.auth.as_ref() {
-                        Some(execution::auth::Authenticator::TokenPool(pool)) => {
+                        Some(execution::auth::RequestAuth::TokenPool(pool)) => {
                             let index = self.acquire_pooled_call(pool, &mut request)?;
                             (None, Some((pool, index)))
                         }
@@ -213,7 +213,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     };
                     // A byte or API wait can consume the old timeout or lease.
                     self.before_effect()?;
-                    let timeout = self.remaining()?.min(execution::limits::REQUEST_TIMEOUT);
+                    let timeout = self.remaining()?.min(request.transport.attempt_ceiling());
                     usage.reserve_request(self.limits.requests)?;
                     break (reservation, authorization, pooled, timeout);
                 };
@@ -236,6 +236,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                             .map(Arrival::Whole)
                     }
                 };
+                // A cause left by an earlier attempt of this thread is not this attempt's.
+                let _ = execution::take_transport_cause();
                 #[cfg(feature = "otel")]
                 let sent = crate::telemetry::request(
                     &stream.metric_stream,
@@ -266,11 +268,14 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         }
                         Err(_) => execution::StatusClass::TransportError,
                     };
-                    observer.attempt_finished(
-                        &stream.metric_stream,
-                        status,
-                        self.clock.elapsed().saturating_sub(started),
-                    );
+                    let duration = self.clock.elapsed().saturating_sub(started);
+                    if matches!(sent, Err(ExecutionError::Http)) {
+                        let cause = execution::take_transport_cause()
+                            .unwrap_or(execution::TransportCause::Other);
+                        observer.attempt_failed(&stream.metric_stream, cause, duration);
+                    } else {
+                        observer.attempt_finished(&stream.metric_stream, status, duration);
+                    }
                 }
                 let sent = match sent {
                     Ok(sent) => sent,
@@ -368,10 +373,10 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 // last commit: the read ends with no record, as an ignored response ends it, and
                 // the run reports the stream as not modified. A `304` to any other request is
                 // the failure every redirect status is.
-                let action = if stream.conditional_get
+                let not_modified = stream.conditional_get
                     && response.status == 304
-                    && execution::conditional_get::carries_validators(&request)
-                {
+                    && execution::conditional_get::carries_validators(&request);
+                let action = if not_modified {
                     self.report
                         .not_modified
                         .insert(stream.metric_stream.clone());
@@ -434,7 +439,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                             }),
                         });
                     }
-                    "IGNORE" => return Err(ExecutionError::ResponseIgnored),
+                    "IGNORE" => {
+                        // The read counts the response (`page_request_failed`); a `304` to a
+                        // conditional request is counted as `not_modified` instead.
+                        self.report.last_ignored_status =
+                            (!not_modified).then_some(response.status);
+                        return Err(ExecutionError::ResponseIgnored);
+                    }
                     // The token was rejected: drop it, log in again and send the request once more.
                     // A second rejection after a refresh is a bad credential, not an expired one.
                     "REFRESH_TOKEN_THEN_RETRY" => {
@@ -802,17 +813,22 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             let mut combined_len = 1usize;
             for router in p.routers() {
                 if stream.cursor.is_none() && matches!(router, Partition::Parent { .. }) {
-                    let lazy = self.lazy_parent_router(router)?;
+                    let lazy = self
+                        .lazy_parent_router(router)
+                        .map_err(|error| self.refuse_fan_out(index, &stream, error))?;
                     if combined_len.saturating_mul(lazy.values.len().max(1))
                         > self.limits.partitions
                     {
-                        return Err(ExecutionError::Budget);
+                        let error = self.usage.note_fan_out_refusal();
+                        return Err(self.refuse_fan_out(index, &stream, error));
                     }
                     combined_len = combined_len.saturating_mul(lazy.values.len());
                     routers.push(lazy);
                     continue;
                 }
-                let (values, field) = self.router_values(router)?;
+                let (values, field) = self
+                    .router_values(router)
+                    .map_err(|error| self.refuse_fan_out(index, &stream, error))?;
                 let values = if stream.cursor.is_some()
                     && matches!(router, Partition::Parent { .. } | Partition::List { .. })
                 {
@@ -830,7 +846,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     values
                 };
                 if combined_len.saturating_mul(values.len().max(1)) > self.limits.partitions {
-                    return Err(ExecutionError::Budget);
+                    let error = self.usage.note_fan_out_refusal();
+                    return Err(self.refuse_fan_out(index, &stream, error));
                 }
                 combined_len = combined_len.saturating_mul(values.len());
                 routers.push(RouterValues {
@@ -933,6 +950,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         collected: &mut ParentRows,
     ) -> Result<bool> {
         const ACCEPTED_BATCH: usize = 64;
+        // A stream that asks for a pool reads its partitions in batches, taken in partition order.
+        let pool = self.partition_pool_size(stream, index, reads, owed.is_some());
+        if pool > 1 && product.len() > 1 {
+            self.read_partitions_in_parallel(stream, index, product, pool)?;
+            return Ok(false);
+        }
         let delay = owed
             .as_ref()
             .and_then(|_| self.accepted_reprobe_delay(index));
@@ -1060,7 +1083,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         Ok((stop, false))
     }
 
-    fn read_partition_windows(
+    pub(super) fn read_partition_windows(
         &mut self,
         stream: &Stream,
         index: usize,
@@ -1119,8 +1142,14 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             repair: None,
             projection,
         };
-        let mut parallel = self.parallel_windows(&window);
+        let parallel = self.parallel_windows(&window);
+        // The end of the last window read in full: where the stream ends when the run's soft stop
+        // (`limits.soft_stop`) calls for it before the windows left.
+        let mut completed_end: Option<Value> = None;
         while let Some((mut interval, split_depth)) = intervals.pop_front() {
+            if self.soft_stop_before(&window, completed_end.as_ref(), intervals.len() + 1)? {
+                return Ok(false);
+            }
             if checkpointed {
                 if self.read_window_group(
                     &window,
@@ -1132,6 +1161,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     return Ok(true);
                 }
                 self.checkpoint_interval(index, stream, partition, &interval)?;
+                completed_end = interval.get("end_time").cloned();
             } else {
                 let records_before = self.report.records;
                 match self.read_window(
@@ -1155,13 +1185,21 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     {
                         return Err(ExecutionError::RequestWindowSplitAfterDelivery);
                     }
-                    WindowRead::Read { .. } => (),
+                    WindowRead::Read { split, .. } => {
+                        if !split {
+                            completed_end = interval.get("end_time").cloned();
+                        }
+                    }
                 }
             }
             // The first window ran here (its authentication is now cached); the rest of a
             // backfill's windows can be read by a pool.
-            if parallel && intervals.len() > 1 {
-                parallel = self.read_windows_in_parallel(&window, &mut intervals)?;
+            if parallel
+                && intervals.len() > 1
+                && !self.read_windows_in_parallel(&window, &mut intervals, completed_end.take())?
+            {
+                // The pool stopped at the soft stop: the stream ended at the last window it read.
+                return Ok(false);
             }
         }
         // The windows this run could hold are read; the rest are for the next run, which

@@ -10,7 +10,7 @@ fn extension_class_in_a_published_manifest_is_forbidden() {
         "api_version": "runnel/v1", "kind": "manifest", "id": "items", "version": "1.0.0",
         "base_url": "https://example.com/",
         "streams": [{"name": "items", "path": "items", "auth": {"type": "custom", "raw": {
-            "type": "CustomAuthenticator", "class_name": "runnel.ext.object_values"}}}]
+            "type": "CustomAuth", "class_name": "runnel.ext.object_values"}}}]
     });
     let stream_level = serde_json::to_vec(&manifest).unwrap();
     let auth = manifest["streams"][0]["auth"].take();

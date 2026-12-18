@@ -7,7 +7,7 @@ use super::plan::{PaginationResetPlan, RequestWindowSplittingPlan};
 use super::{ExecutionError, Result};
 use serde_json::Value;
 
-/// `pagination_reset` of a retriever. The supported record-count limit requires
+/// `paging_reset` of a retriever. The supported record-count limit requires
 /// unfiltered records; cursor splitting additionally requires ascending delivery.
 pub(super) fn pagination_reset_plan(
     retriever: &Value,
@@ -15,10 +15,10 @@ pub(super) fn pagination_reset_plan(
     record_filter_present: bool,
 ) -> Result<Option<PaginationResetPlan>> {
     retriever
-        .get("pagination_reset")
+        .get("paging_reset")
         .map(|reset| {
-            fields_of(reset, "PaginationReset")?;
-            if reset.get("type").and_then(Value::as_str) != Some("PaginationReset") {
+            fields_of(reset, "PagingReset")?;
+            if reset.get("type").and_then(Value::as_str) != Some("PagingReset") {
                 return Err(ExecutionError::Unsupported);
             }
             let split_using_cursor = match reset.get("action").and_then(Value::as_str) {
@@ -39,8 +39,8 @@ pub(super) fn pagination_reset_plan(
                 .get("limits")
                 .filter(|limits| !limits.is_null())
                 .map(|limits| {
-                    fields_of(limits, "PaginationResetLimits")?;
-                    if limits.get("type").and_then(Value::as_str) != Some("PaginationResetLimits") {
+                    fields_of(limits, "PagingResetLimits")?;
+                    if limits.get("type").and_then(Value::as_str) != Some("PagingResetLimits") {
                         return Err(ExecutionError::Unsupported);
                     }
                     limits["number_of_records"]
@@ -64,17 +64,17 @@ pub(super) fn pagination_reset_plan(
         .transpose()
 }
 
-/// `request_window_splitting` of a retriever: it needs a stepped datetime
+/// `window_split` of a retriever: it needs a stepped datetime
 /// cursor that sends both bounds of its window.
 pub(super) fn request_window_splitting_plan(
     retriever: &Value,
     cursor: Option<&Cursor>,
 ) -> Result<Option<RequestWindowSplittingPlan>> {
     retriever
-        .get("request_window_splitting")
+        .get("window_split")
         .map(|policy| {
-            fields_of(policy, "RequestWindowSplitting")?;
-            if policy.get("type").and_then(Value::as_str) != Some("RequestWindowSplitting") {
+            fields_of(policy, "WindowSplit")?;
+            if policy.get("type").and_then(Value::as_str) != Some("WindowSplit") {
                 return Err(ExecutionError::Unsupported);
             }
             let failure_message = policy

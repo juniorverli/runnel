@@ -637,7 +637,7 @@ impl Template {
             || matches!(self.0.as_slice(), [Part::Expression(expr @ Expr::Concat(..))] if operand(expr))
     }
     /// As `record_filter_context_ok`, and the condition may read the
-    /// `$parameters` its filter carries.
+    /// `$params` its filter carries.
     pub(crate) fn record_filter_condition_ok(&self) -> bool {
         self.context_ok(true)
     }
@@ -689,7 +689,7 @@ impl Template {
             ) || (parameters && matches!(expression, Expr::Page(PageRoot::Parameters, _)))
         })
     }
-    /// Whether a `HttpResponseFilter.predicate` reads only the response, headers and request URL,
+    /// Whether a `ResponseRule.predicate` reads only the response, headers and request URL,
     /// with literals and operators. It is given no config, state or record.
     pub(crate) fn response_predicate_ok(&self) -> bool {
         if let Some(engine) = self.engine() {

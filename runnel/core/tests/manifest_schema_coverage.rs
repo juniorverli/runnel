@@ -289,6 +289,29 @@ fn cases() -> BTreeMap<String, Value> {
             extra,
         ))
     };
+    let signed_sigv4 = |extra: Value| {
+        auth(with(
+            json!({
+                "type": "sigv4",
+                "access_key_id": "{{ config['client_id'] }}",
+                "secret_access_key": SECRET,
+                "region": "eu-west-1",
+                "service": "execute-api"
+            }),
+            extra,
+        ))
+    };
+    let signed_hmac = |extra: Value| {
+        auth(with(
+            json!({
+                "type": "hmac",
+                "secret": "{{ config['signing_secret'] }}",
+                "signature_header": "X-Signature",
+                "string_to_sign": "{{ request.method }}\n{{ request.path_and_query }}\n{{ request.body_sha256 }}"
+            }),
+            extra,
+        ))
+    };
     let login = |extra: Value| session(json!({"login": with(session_login.clone(), extra)}));
     let jwt = |extra: Value| {
         auth(with(
@@ -366,6 +389,26 @@ fn cases() -> BTreeMap<String, Value> {
         (
             "/properties/retry".into(),
             top(json!({"retry": {"max_attempts": 3}})),
+        ),
+        (
+            "/properties/timeout_seconds".into(),
+            top(json!({"timeout_seconds": 60})),
+        ),
+        (
+            "/properties/timeout".into(),
+            top(json!({"timeout": {"connect_seconds": 5}})),
+        ),
+        (
+            "/$defs/timeout/properties/connect_seconds".into(),
+            top(json!({"timeout": {"connect_seconds": 5}})),
+        ),
+        (
+            "/$defs/timeout/properties/read_seconds".into(),
+            top(json!({"timeout": {"read_seconds": 30}})),
+        ),
+        (
+            "/$defs/timeout/properties/total_seconds".into(),
+            top(json!({"timeout": {"total_seconds": 120}})),
         ),
         (
             "/properties/api_budget".into(),
@@ -537,6 +580,57 @@ fn cases() -> BTreeMap<String, Value> {
             format!("{AUTH}/default_rest_seconds"),
             pool(json!({"default_rest_seconds": 30, "header": "X-Api-Key", "prefix": ""})),
         ),
+        // Request signing and refresh-token rotation.
+        (format!("{AUTH}/type=sigv4"), signed_sigv4(json!({}))),
+        (format!("{AUTH}/access_key_id"), signed_sigv4(json!({}))),
+        (format!("{AUTH}/secret_access_key"), signed_sigv4(json!({}))),
+        (
+            format!("{AUTH}/session_token"),
+            signed_sigv4(json!({"session_token": "{{ config['refresh_token'] }}"})),
+        ),
+        (format!("{AUTH}/region"), signed_sigv4(json!({}))),
+        (format!("{AUTH}/service"), signed_sigv4(json!({}))),
+        (
+            format!("{AUTH}/content_type"),
+            signed_sigv4(json!({"content_type": "application/x-amz-json-1.1"})),
+        ),
+        (format!("{AUTH}/type=hmac"), signed_hmac(json!({}))),
+        (format!("{AUTH}/secret"), signed_hmac(json!({}))),
+        (format!("{AUTH}/signature_header"), signed_hmac(json!({}))),
+        (format!("{AUTH}/string_to_sign"), signed_hmac(json!({}))),
+        (
+            format!("{AUTH}/timestamp_header"),
+            signed_hmac(json!({"timestamp_header": "X-Timestamp"})),
+        ),
+        (
+            format!("{AUTH}/encoding"),
+            signed_hmac(json!({"encoding": "hex"})),
+        ),
+        (
+            format!("{AUTH}/encoding=hex"),
+            signed_hmac(json!({"encoding": "hex"})),
+        ),
+        (
+            format!("{AUTH}/encoding=base64"),
+            signed_hmac(json!({"encoding": "base64", "algorithm": "sha512"})),
+        ),
+        (
+            format!("{AUTH}/rotate"),
+            oauth(
+                json!({"refresh_token": "{{ config['refresh_token'] }}", "rotate": true}),
+                "oauth2_refresh_token",
+            ),
+        ),
+        (
+            format!("{AUTH}/rotate/oneOf/1/properties/response_field"),
+            oauth(
+                json!({
+                    "refresh_token": "{{ config['refresh_token'] }}",
+                    "rotate": {"response_field": "new_refresh_token"}
+                }),
+                "oauth2_refresh_token",
+            ),
+        ),
         // `custom` carries an authenticator an import could not express; it runs when the carried
         // component is one the runtime has.
         (
@@ -602,6 +696,22 @@ fn cases() -> BTreeMap<String, Value> {
             client(json!({"refresh_request_body": {"audience": "api"}})),
         ),
         (
+            format!("{AUTH}/client_auth"),
+            client(json!({"client_auth": "basic"})),
+        ),
+        (
+            format!("{AUTH}/client_auth=body"),
+            client(json!({"client_auth": "body"})),
+        ),
+        (
+            format!("{AUTH}/client_auth=basic"),
+            client(json!({"client_auth": "basic"})),
+        ),
+        (
+            format!("{AUTH}/token_headers"),
+            client(json!({"client_auth": "basic", "token_headers": {"X-Tenant": "acme"}})),
+        ),
+        (
             format!("{AUTH}/access_token_name"),
             client(json!({"access_token_name": "token"})),
         ),
@@ -617,6 +727,10 @@ fn cases() -> BTreeMap<String, Value> {
         (
             format!("{RETRY}/max_attempts"),
             top(json!({"retry": {"max_attempts": 3}})),
+        ),
+        (
+            format!("{RETRY}/max_total_wait_seconds"),
+            top(json!({"retry": {"max_attempts": 6, "max_total_wait_seconds": 180}})),
         ),
         // Streams.
         (
@@ -704,6 +818,16 @@ fn cases() -> BTreeMap<String, Value> {
         (
             format!("{STREAM}/retry"),
             stream(json!({"retry": {"max_attempts": 2}})),
+        ),
+        (
+            format!("{STREAM}/timeout_seconds"),
+            stream(json!({"timeout_seconds": 60})),
+        ),
+        (
+            format!("{STREAM}/timeout"),
+            stream(
+                json!({"timeout": {"connect_seconds": 5, "read_seconds": 30, "total_seconds": 120}}),
+            ),
         ),
         (
             format!("{STREAM}/pagination"),
@@ -863,8 +987,32 @@ fn cases() -> BTreeMap<String, Value> {
             incremental(json!({"step": "P1D", "granularity": "PT1S"})),
         ),
         (
+            format!("{INCREMENTAL}/beyond"),
+            incremental(json!({"beyond": "clamp"})),
+        ),
+        (
+            format!("{INCREMENTAL}/beyond=clamp"),
+            incremental(json!({"beyond": "clamp"})),
+        ),
+        (
+            format!("{INCREMENTAL}/beyond=drop"),
+            incremental(json!({"beyond": "drop"})),
+        ),
+        (
+            format!("{INCREMENTAL}/beyond=fail"),
+            incremental(json!({"beyond": "fail"})),
+        ),
+        (
+            format!("{INCREMENTAL}/beyond=allow"),
+            incremental(json!({"beyond": "allow"})),
+        ),
+        (
             format!("{INCREMENTAL}/start_param"),
             incremental(json!({"start_param": "since"})),
+        ),
+        (
+            format!("{INCREMENTAL}/start_offset"),
+            counting(json!({"start_param": "after", "start_offset": 1})),
         ),
         (
             format!("{INCREMENTAL}/end_param"),
@@ -1140,6 +1288,39 @@ fn cases() -> BTreeMap<String, Value> {
             ),
         ),
         (
+            format!("{PARTITIONS}/0/properties/resolve/properties/scope"),
+            child(
+                json!({"resolve": {"parent_stream": "items", "parent_key": "id", "param": "user_id", "scope": "partition"}}),
+            ),
+        ),
+        (
+            format!("{PARTITIONS}/0/properties/resolve/properties/scope=partition"),
+            child(
+                json!({"resolve": {"parent_stream": "items", "parent_key": "id", "param": "user_id", "scope": "partition"}}),
+            ),
+        ),
+        (
+            format!("{PARTITIONS}/0/properties/resolve/properties/scope=stream"),
+            manifest(|manifest| {
+                manifest["streams"].as_array_mut().unwrap().push(json!({
+                    "name": "details",
+                    "path": "details",
+                    "partitions": {"resolve": {
+                        "parent_stream": "items", "parent_key": "id", "param": "user_id",
+                        "scope": "stream"
+                    }},
+                    "incremental": {
+                        "cursor_field": "updated_at",
+                        "format": "%Y-%m-%dT%H:%M:%SZ",
+                        "start": "2026-01-01T00:00:00Z"
+                    },
+                    "schema": {"type": "object", "properties": {
+                        "id": {"type": "integer"}, "updated_at": {"type": "string"}
+                    }}
+                }));
+            }),
+        ),
+        (
             format!("{PARTITIONS}/0/properties/resolve/properties/extra_fields"),
             child(
                 json!({"resolve": {"parent_stream": "items", "parent_key": "id", "param": "user_id", "extra_fields": [["org_id"]]}}),
@@ -1294,6 +1475,10 @@ fn cases() -> BTreeMap<String, Value> {
         (
             format!("{HANDLER}/max_attempts"),
             handlers(json!({"max_attempts": 2})),
+        ),
+        (
+            format!("{HANDLER}/max_total_wait_seconds"),
+            handlers(json!({"max_attempts": 6, "max_total_wait_seconds": 180})),
         ),
         (
             format!("{HANDLER}/backoff"),
@@ -1565,6 +1750,10 @@ fn cases() -> BTreeMap<String, Value> {
             ),
         ),
         (
+            format!("{PARTITIONS}/0/properties/concurrency"),
+            child(json!({"values": ["a", "b"], "param": "kind", "concurrency": 2})),
+        ),
+        (
             format!("{PARTITIONS}/0/properties/inject_into"),
             child(json!({"values": ["a"], "param": "kind", "inject_into": "header"})),
         ),
@@ -1722,10 +1911,14 @@ fn add_job_cases(cases: &mut Vec<(String, Value)>) {
             "body": {"scope": "all"},
             "auth": {"type": "api_key", "header": "X-Api-Key", "token": SECRET},
             "auth_header_shorthand": true,
-            "retry": {"max_attempts": 2}
+            "retry": {"max_attempts": 2},
+            "timeout_seconds": 30
         },
         "poll": {
-            "request": {"base_url": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}"},
+            "request": {
+                "base_url": "https://api.example.com/", "path": "jobs/{{ creation_response.id }}",
+                "timeout": {"read_seconds": 20}
+            },
             "status_path": ["status"],
             "statuses": {
                 "running": ["PENDING"], "completed": ["READY"], "failed": ["ERROR"],
@@ -1779,6 +1972,8 @@ fn add_job_cases(cases: &mut Vec<(String, Value)>) {
                 "auth",
                 "auth_header_shorthand",
                 "retry",
+                "timeout_seconds",
+                "timeout",
             ],
         ),
         ("job_poll", &["timeout_minutes"]),
@@ -1885,6 +2080,8 @@ fn add_quality_cases(cases: &mut Vec<(String, Value)>) {
     let min_records = json!({"count": 10});
     let not_null = json!({"fields": ["id"]});
     let freshness = json!({"field": "updated_at", "max_age": "PT6H"});
+    // The short form: no record may be invalid.
+    let valid_records = json!({});
     cases.push((
         "/$defs/stream/properties/quality".into(),
         stream(json!({"quality": {"min_records": min_records.clone()}})),
@@ -1893,6 +2090,7 @@ fn add_quality_cases(cases: &mut Vec<(String, Value)>) {
         ("min_records", min_records),
         ("not_null", not_null),
         ("freshness", freshness),
+        ("valid_records", valid_records),
     ] {
         cases.push((
             format!("/$defs/quality/properties/{check}"),
@@ -1909,6 +2107,10 @@ fn add_quality_cases(cases: &mut Vec<(String, Value)>) {
             ));
         }
     }
+    cases.push((
+        "/$defs/quality/properties/valid_records/properties/max_invalid_ratio".into(),
+        stream(json!({"quality": {"valid_records": {"max_invalid_ratio": 0.01}}})),
+    ));
 }
 
 fn with_on_fail(block: &Value, on_fail: &str) -> Value {

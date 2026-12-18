@@ -32,6 +32,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         response: Option<&HttpResponse>,
         diagnostic: Option<SourceHttpDiagnostic>,
     ) -> Result<()> {
+        // What the server asked for is kept before any budget can refuse the wait: a streaming
+        // reconnect that follows a failed open honours it.
+        self.usage.note_server_wait(
+            response
+                .and_then(|response| super::retry_after_seconds(response, self.clock.now()))
+                .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
+        );
         let exhausted = || {
             diagnostic
                 .clone()
@@ -43,6 +50,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             return Err(exhausted());
         }
         let (delay, constant, reason) = self.retry_wait(rule, *attempts, response)?;
+        let budget = self.limits.wait_budget(rule.wait_budget);
         let mut retry_delay = self
             .retry_delay
             .lock()
@@ -50,7 +58,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let total = retry_delay.checked_add(delay);
         if constant {
             let total = total.ok_or(ExecutionError::Budget)?;
-            if total > self.limits.retry_delay {
+            if total > budget {
                 return Err(ExecutionError::Budget);
             }
             if delay >= self.work_remaining()? {
@@ -59,7 +67,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             *retry_delay = total;
         } else {
             let total = total
-                .filter(|total| *total <= self.limits.retry_delay)
+                .filter(|total| *total <= budget)
                 .ok_or(ExecutionError::WaitExceedsBudget)?;
             if delay >= self.work_remaining()? {
                 return Err(ExecutionError::WaitExceedsBudget);
@@ -121,7 +129,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     }
 
     /// The wait before retry number `attempts + 1`, and whether it is a
-    /// constant one (`ConstantBackoffStrategy`). With no declared strategy,
+    /// constant one (`ConstantBackoff`). With no declared strategy,
     /// or none that yields, the default exponential backoff applies.
     fn retry_wait(
         &self,

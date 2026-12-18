@@ -58,10 +58,10 @@ impl HttpPort for Server {
 fn fixture() -> (Value, Value) {
     let (mut source, mut pipeline) = documents();
     source["version"] = json!("7.45.0");
-    source["streams"][0]["incremental_sync"] = json!({
-        "type":"IncrementingCountCursor", "cursor_field":"id", "start_value":0
+    source["streams"][0]["cursor_sync"] = json!({
+        "type":"CountCursor", "cursor_field":"id", "start_value":0
     });
-    source["streams"][0]["retriever"]["conditional_get"] = json!(true);
+    source["streams"][0]["reader"]["conditional_get"] = json!(true);
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     (source, pipeline)
 }
@@ -74,6 +74,8 @@ fn committed_plan(source: &Value, pipeline: &Value) -> ExecutionPlan {
         manifest_version: "7.45.0".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan
 }
@@ -286,21 +288,21 @@ fn the_compiler_refuses_a_conditional_stream_that_is_not_one_request_of_an_incre
     };
     // A page after the first.
     refused(&|source, _| {
-        source["streams"][0]["retriever"]["paginator"] = json!({
-            "type":"DefaultPaginator",
-            "pagination_strategy":{"type":"CursorPagination","cursor_value":"{{ response.get('next') }}",
+        source["streams"][0]["reader"]["paging_rule"] = json!({
+            "type":"Paginator",
+            "paging_mode":{"type":"CursorPaging","cursor_value":"{{ response.get('next') }}",
                 "stop_condition":"{{ not response.get('next') }}"},
-            "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
+            "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
         });
     });
     // A request that is not a GET.
     refused(&|source, _| {
-        source["streams"][0]["retriever"]["requester"]["http_method"] = json!("POST");
+        source["streams"][0]["reader"]["request"]["http_method"] = json!("POST");
     });
     // Any cursor but the incrementing one.
     refused(&|source, _| {
-        source["streams"][0]["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor", "cursor_field":"date",
+        source["streams"][0]["cursor_sync"] = json!({
+            "type":"DatetimeCursor", "cursor_field":"date",
             "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01"
         });
     });
@@ -308,17 +310,17 @@ fn the_compiler_refuses_a_conditional_stream_that_is_not_one_request_of_an_incre
         source["streams"][0]
             .as_object_mut()
             .unwrap()
-            .remove("incremental_sync");
+            .remove("cursor_sync");
     });
     // A secret in the URL, which the digest of the URL would hold.
     refused(&|source, _| {
-        source["streams"][0]["retriever"]["requester"]["path"] =
+        source["streams"][0]["reader"]["request"]["path"] =
             json!("items?key={{ config['api_key'] }}");
     });
     // A credential the request carries in its query.
     refused(&|source, _| {
-        source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-            "type":"ApiKeyAuthenticator",
+        source["streams"][0]["reader"]["request"]["request_auth"] = json!({
+            "type":"ApiKeyAuth",
             "api_token":"{{ config['api_key'] }}",
             "inject_into":{"type":"RequestOption","inject_into":"request_parameter","field_name":"key"}
         });
@@ -329,18 +331,18 @@ fn the_compiler_refuses_a_conditional_stream_that_is_not_one_request_of_an_incre
 fn a_header_credential_is_allowed_and_the_flag_must_be_a_boolean() {
     let (mut source, mut pipeline) = fixture();
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
-    source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-        "type":"ApiKeyAuthenticator",
+    source["streams"][0]["reader"]["request"]["request_auth"] = json!({
+        "type":"ApiKeyAuth",
         "api_token":"{{ config['api_key'] }}",
         "inject_into":{"type":"RequestOption","inject_into":"header","field_name":"x-api-key"}
     });
     assert!(compile(&source, &pipeline).is_ok());
-    source["streams"][0]["retriever"]["conditional_get"] = json!("yes");
+    source["streams"][0]["reader"]["conditional_get"] = json!("yes");
     assert_eq!(
         compile(&source, &pipeline).err(),
         Some(ExecutionError::Configuration)
     );
     // `false` is the absence of the flag.
-    source["streams"][0]["retriever"]["conditional_get"] = json!(false);
+    source["streams"][0]["reader"]["conditional_get"] = json!(false);
     assert!(compile(&source, &pipeline).is_ok());
 }

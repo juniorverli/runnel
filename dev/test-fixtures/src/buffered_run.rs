@@ -27,18 +27,35 @@ pub(crate) type RunResult = Result<(RunManifest, bool), RunFailure>;
 /// The host the stand-in source answers for. Every other URL is the destination's.
 pub(crate) const SOURCE_HOST: &str = "https://fake.example/";
 
-/// A clock that moves one second at every reading, from a fixed first instant. A run reads it at
-/// its start and again when its load begins, so the two instants always differ, and a later run
-/// always starts after an earlier one.
+/// A clock that moves at every reading, from a fixed first instant: one second for
+/// [`SteppingClock::from_seconds`], ten milliseconds for [`SteppingClock::fine_from_seconds`]. A
+/// run reads it at its start and again when its load begins, so the two instants always differ,
+/// and a later run always starts after an earlier one.
+///
+/// A whole run reads the clock about a dozen times for each request window, and the engine reads
+/// it once more for every page. A run that holds a lease for at most its deadline (60 s) would
+/// spend that on the readings alone with a one-second step, so a test that reads several windows
+/// takes the fine step: the lease then measures the readings in hundredths of a second.
 pub(crate) struct SteppingClock {
     next: AtomicI64,
+    step_millis: i64,
     origin: std::time::Instant,
 }
 
 impl SteppingClock {
     pub(crate) fn from_seconds(seconds: i64) -> Self {
+        Self::stepping(seconds, 1_000)
+    }
+
+    /// The same first instant, and ten milliseconds between readings.
+    pub(crate) fn fine_from_seconds(seconds: i64) -> Self {
+        Self::stepping(seconds, 10)
+    }
+
+    fn stepping(seconds: i64, step_millis: i64) -> Self {
         Self {
-            next: AtomicI64::new(seconds),
+            next: AtomicI64::new(seconds * 1_000),
+            step_millis,
             origin: std::time::Instant::now(),
         }
     }
@@ -46,8 +63,8 @@ impl SteppingClock {
 
 impl Clock for SteppingClock {
     fn now(&self) -> DateTime<Utc> {
-        let seconds = self.next.fetch_add(1, Ordering::SeqCst);
-        Utc.timestamp_opt(seconds, 0).unwrap()
+        let millis = self.next.fetch_add(self.step_millis, Ordering::SeqCst);
+        Utc.timestamp_millis_opt(millis).unwrap()
     }
 
     fn elapsed(&self) -> Duration {

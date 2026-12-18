@@ -15,10 +15,7 @@ pub(super) fn lower_body(body: &Value, path: &str) -> Result<(&'static str, Valu
                     "Form body must be an object mapping field names to string values.",
                 ));
             }
-            return Ok((
-                "request_body",
-                json!({"type": "RequestBodyUrlEncodedForm", "value": form}),
-            ));
+            return Ok(("request_body", json!({"type": "FormBody", "value": form})));
         }
         if object.len() == 1 && object.contains_key("graphql") {
             let graphql = &object["graphql"];
@@ -34,7 +31,7 @@ pub(super) fn lower_body(body: &Value, path: &str) -> Result<(&'static str, Valu
             }
             return Ok((
                 "request_body",
-                json!({"type": "RequestBodyGraphQL", "value": graphql}),
+                json!({"type": "GraphqlBody", "value": graphql}),
             ));
         }
         return Ok(("request_body_json", body.clone()));
@@ -47,16 +44,16 @@ pub(super) fn lower_decoder(
     path: &str,
 ) -> Result<Option<Value>, Diagnostic> {
     let Some(decoder) = decoder else {
-        return Ok(Some(json!({"type": "JsonDecoder"})));
+        return Ok(Some(json!({"type": "JsonDecode"})));
     };
     if let Some(kind) = decoder.as_str() {
         return match kind {
             "default" => Ok(None),
-            "json" => Ok(Some(json!({"type": "JsonDecoder"}))),
-            "jsonl" => Ok(Some(json!({"type": "JsonlDecoder"}))),
-            "csv" => Ok(Some(json!({"type": "CsvDecoder"}))),
-            "xml" => Ok(Some(json!({"type": "XmlDecoder"}))),
-            "iterable" => Ok(Some(json!({"type": "IterableDecoder"}))),
+            "json" => Ok(Some(json!({"type": "JsonDecode"}))),
+            "jsonl" => Ok(Some(json!({"type": "JsonlDecode"}))),
+            "csv" => Ok(Some(json!({"type": "CsvDecode"}))),
+            "xml" => Ok(Some(json!({"type": "XmlDecode"}))),
+            "iterable" => Ok(Some(json!({"type": "IterableDecode"}))),
             _ => Err(invalid(path, "Unknown decoder type.")),
         };
     }
@@ -68,7 +65,7 @@ pub(super) fn lower_decoder(
             allow_fields(decoder, path, &["type", "items_path"])?;
             require_fields(decoder, path, &["items_path"])?;
             Ok(Some(json!({
-                "type": "JsonItemsDecoder",
+                "type": "JsonItemsDecode",
                 "items_path": object["items_path"],
             })))
         }
@@ -78,7 +75,7 @@ pub(super) fn lower_decoder(
                 path,
                 &["type", "delimiter", "encoding", "set_values_to_none"],
             )?;
-            let mut lowered = json!({"type": "CsvDecoder"});
+            let mut lowered = json!({"type": "CsvDecode"});
             copy_fields(
                 decoder,
                 &mut lowered,
@@ -127,7 +124,7 @@ pub(super) fn lower_decoder(
             let inner = lower_decoder(Some(&object["decoder"]), &format!("{path}/decoder"))?
                 .ok_or_else(|| invalid(format!("{path}/decoder"), "Unknown decoder type."))?;
             Ok(Some(json!({
-                "type": if kind == "gzip" { "GzipDecoder" } else { "ZipfileDecoder" },
+                "type": if kind == "gzip" { "GzipDecode" } else { "ZipfileDecode" },
                 "decoder": inner,
             })))
         }
@@ -155,7 +152,7 @@ pub(super) fn lower_transformations(
                         "Added field path segments must be non-empty.",
                     ));
                 }
-                let mut field = json!({"type": "AddedFieldDefinition", "path": segments});
+                let mut field = json!({"type": "FieldSpec", "path": segments});
                 let (raw_value, value_type) = if let Some(obj) = value.as_object() {
                     allow_fields(
                         value,
@@ -186,7 +183,7 @@ pub(super) fn lower_transformations(
             })
             .collect::<Result<Vec<_>, _>>()?;
         if !fields.is_empty() {
-            let mut add_fields = json!({"type": "AddFields", "fields": fields});
+            let mut add_fields = json!({"type": "FieldAdd", "fields": fields});
             if let Some(condition) = transforms.get("add_fields_condition") {
                 add_fields["condition"] = condition.clone();
             }
@@ -216,15 +213,15 @@ pub(super) fn lower_transformations(
                 Ok(json!(segments))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        lowered.push(json!({"type": "RemoveFields", "field_pointers": pointers}));
+        lowered.push(json!({"type": "FieldRemove", "field_pointers": pointers}));
     }
     if let Some(flatten) = transforms.get("flatten") {
-        let mut node = json!({"type": "FlattenFields"});
+        let mut node = json!({"type": "FieldFlatten"});
         copy_fields(flatten, &mut node, &[("flatten_lists", "flatten_lists")]);
         lowered.push(node);
     }
     if let Some(flatten) = transforms.get("flatten_object") {
-        let mut node = json!({"type": "DpathFlattenFields", "field_path": flatten["path"]});
+        let mut node = json!({"type": "PathFieldFlatten", "field_path": flatten["path"]});
         copy_fields(
             flatten,
             &mut node,
@@ -234,7 +231,7 @@ pub(super) fn lower_transformations(
             ],
         );
         if flatten.get("prefix").is_some() || flatten.get("suffix").is_some() {
-            let mut keys = json!({"type": "KeyTransformation"});
+            let mut keys = json!({"type": "KeyTransform"});
             copy_fields(
                 flatten,
                 &mut keys,
@@ -246,14 +243,14 @@ pub(super) fn lower_transformations(
     }
     if let Some(keys) = transforms.get("keys") {
         if keys["to_lower"] == true {
-            lowered.push(json!({"type": "KeysToLower"}));
+            lowered.push(json!({"type": "LowerKeys"}));
         }
         if keys["to_snake_case"] == true {
-            lowered.push(json!({"type": "KeysToSnakeCase"}));
+            lowered.push(json!({"type": "SnakeKeys"}));
         }
         if let Some(replace) = keys.get("replace") {
             lowered
-                .push(json!({"type": "KeysReplace", "old": replace["old"], "new": replace["new"]}));
+                .push(json!({"type": "ReplaceKeys", "old": replace["old"], "new": replace["new"]}));
         }
     }
     if let Some(expand) = transforms.get("expand") {
@@ -283,13 +280,13 @@ pub(super) fn lower_transformations(
                     .collect(),
             );
         }
-        stream["retriever"]["record_selector"]["extractor"]["record_expander"] = node;
+        stream["reader"]["record_select"]["extractor"]["record_expander"] = node;
     }
     if !lowered.is_empty() {
         stream["transformations"] = json!(lowered);
     }
     if let Some(condition) = transforms.get("filter") {
-        stream["retriever"]["record_selector"]["record_filter"] = json!({
+        stream["reader"]["record_select"]["record_filter"] = json!({
             "type": "RecordFilter", "condition": condition
         });
     }

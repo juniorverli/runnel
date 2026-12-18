@@ -334,6 +334,11 @@ impl ClientPolicies {
         if !options.validate() {
             return Err(ExecutionError::Unsupported);
         }
+        // The total timeout is applied per request by the engine, so it is not part of the key.
+        let options = &HttpTransportOptions {
+            total_timeout: None,
+            ..*options
+        };
         let mut clients = self.clients.lock().map_err(|_| ExecutionError::Http)?;
         if let Some(index) = clients.iter().position(|(key, _)| key == options) {
             let entry = clients.remove(index).ok_or(ExecutionError::Http)?;

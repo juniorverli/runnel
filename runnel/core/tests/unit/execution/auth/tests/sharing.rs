@@ -8,12 +8,12 @@ use std::sync::{
 #[test]
 fn delegated_authentication_never_reuses_an_unrelated_outer_provider_token() {
     let (mut source, mut pipeline) = documents(refresh_grant(), GRANT_SECRETS);
-    let cursor = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
+    let cursor = json!({"type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
     let mut full = stream("items", &json!({"type":"NoAuth"}));
-    full["incremental_sync"] = cursor.clone();
+    full["cursor_sync"] = cursor.clone();
     let mut incremental = stream("items", &refresh_grant());
-    incremental["incremental_sync"] = cursor;
-    source["streams"][0] = json!({"type":"StateDelegatingStream","name":"items","full_refresh_stream":full,"incremental_stream":incremental});
+    incremental["cursor_sync"] = cursor;
+    source["streams"][0] = json!({"type":"StateSwitchStream","name":"items","full_refresh_stream":full,"incremental_stream":incremental});
     let mut second_auth = refresh_grant();
     second_auth["token_refresh_endpoint"] = json!("https://second-auth.example.invalid/token");
     source["streams"]
@@ -178,8 +178,8 @@ fn parallel_streams_share_one_token_and_keep_the_three_request_budget() {
 #[test]
 fn parallel_windows_share_initial_and_expired_token_acquisitions() {
     let (mut source, mut pipeline) = documents(refresh_grant(), GRANT_SECRETS);
-    source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+    source["streams"][0]["cursor_sync"] = json!({
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01","end_datetime":"2026-09-05",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
@@ -377,10 +377,10 @@ fn matching_nested_declarations_reuse_tokens_but_same_provider_distinct_scopes_d
     for distinct in [false, true] {
         let (mut source, mut pipeline) = documents(refresh_grant(), GRANT_SECRETS);
         let mut full = stream("items", &json!({"type":"NoAuth"}));
-        full["incremental_sync"] = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
+        full["cursor_sync"] = json!({"type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
         let mut incremental = full.clone();
-        incremental["retriever"]["requester"]["authenticator"] = refresh_grant();
-        source["streams"][0] = json!({"type":"StateDelegatingStream","name":"items","full_refresh_stream":full,"incremental_stream":incremental});
+        incremental["reader"]["request"]["request_auth"] = refresh_grant();
+        source["streams"][0] = json!({"type":"StateSwitchStream","name":"items","full_refresh_stream":full,"incremental_stream":incremental});
         let mut other = refresh_grant();
         if distinct {
             other["scopes"] = json!(["different-scope"]);
@@ -497,7 +497,7 @@ fn a_late_401_reuses_the_newer_peer_token_without_a_third_provider_grant() {
         .unwrap()
         .push(stream("other", &refresh_grant()));
     for stream in source["streams"].as_array_mut().unwrap() {
-        stream["retriever"]["requester"]["error_handler"] = json!({"type":"DefaultErrorHandler","response_filters":[{"type":"HttpResponseFilter","http_codes":[401],"action":"REFRESH_TOKEN_THEN_RETRY"}]});
+        stream["reader"]["request"]["error_rules"] = json!({"type":"ErrorRules","response_rules":[{"type":"ResponseRule","http_codes":[401],"action":"REFRESH_TOKEN_THEN_RETRY"}]});
     }
     source["check"]["stream_names"] = json!(["items", "other"]);
     source["concurrency_level"] = json!({"type":"ConcurrencyLevel","default_concurrency":2});
@@ -632,7 +632,7 @@ fn overlapping_session_acquisitions_use_one_login_and_two_parallel_data_requests
             }))
         }
     }
-    let session = json!({"type":"SessionTokenAuthenticator","login_requester":{"type":"HttpRequester","url":"https://auth.example.invalid/login"},"session_token_path":["token"],"expiration_duration":"PT2M","request_authentication":{"type":"Bearer"}});
+    let session = json!({"type":"SessionTokenAuth","login_request":{"type":"Request","url":"https://auth.example.invalid/login"},"session_token_path":["token"],"expiration_duration":"PT2M","request_authentication":{"type":"Bearer"}});
     let (mut source, pipeline) = documents(session.clone(), &[]);
     source["streams"]
         .as_array_mut()

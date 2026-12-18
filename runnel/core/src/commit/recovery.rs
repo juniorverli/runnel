@@ -344,9 +344,11 @@ pub(super) fn valid_terminal_error_code(code: &str) -> bool {
             | "cancelled"
             | "empty_overwrite_rejected"
             | crate::quality::CODE_CHECK_FAILED
-    ) || crate::schema_drift::DriftClass::ALL
-        .iter()
-        .any(|class| class.code() == code)
+            | crate::schema_drift::CODE_UNDECLARED
+    ) || crate::mapping::is_run_code(code)
+        || crate::schema_drift::DriftClass::ALL
+            .iter()
+            .any(|class| class.code() == code)
 }
 
 /// Fence a failed checkpoint against the exact generation its publication could still change.

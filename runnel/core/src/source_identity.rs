@@ -156,9 +156,9 @@ pub(crate) fn stream_referenced_config_keys(
             }
             Value::Object(map) => {
                 let kind = map.get("type").and_then(Value::as_str);
-                if kind == Some("SelectiveAuthenticator")
+                if kind == Some("SelectiveAuth")
                     && let Some(first) = map
-                        .get("authenticator_selection_path")
+                        .get("auth_selection_path")
                         .and_then(Value::as_array)
                         .and_then(|path| path.first())
                         .and_then(Value::as_str)
@@ -174,7 +174,7 @@ pub(crate) fn stream_referenced_config_keys(
                     }
                     if matches!(
                         (kind, key.as_str()),
-                        (Some("InlineSchemaLoader"), "schema")
+                        (Some("InlineSchema"), "schema")
                             | (Some("ValidateAdheresToSchema"), "base_schema")
                     ) {
                         continue;
@@ -182,16 +182,15 @@ pub(crate) fn stream_referenced_config_keys(
                     if !include_tuning
                         && matches!(
                             (kind, key.as_str()),
-                            (
-                                Some("DeclarativeSource" | "DeclarativeStream"),
-                                "api_budget"
-                            ) | (
-                                Some("CursorPagination" | "PageIncrement" | "OffsetIncrement"),
-                                "page_size"
-                            ) | (
-                                Some("DatetimeBasedCursor"),
-                                "end_datetime" | "lookback_window" | "step"
-                            )
+                            (Some("ManifestSource" | "ManifestStream"), "api_budget")
+                                | (
+                                    Some("CursorPaging" | "PageNumberPaging" | "OffsetPaging"),
+                                    "page_size"
+                                )
+                                | (
+                                    Some("DatetimeCursor"),
+                                    "end_datetime" | "lookback_window" | "step"
+                                )
                         )
                     {
                         continue;

@@ -13,7 +13,7 @@ The three fields are `refresh_token_error_status_codes`,
 - If all three are omitted or empty in both locations, use status `400`, key
   `error`, and values `invalid_grant` and `invalid_permissions`.
 - If any field is nonempty on the authenticator, use that entire triple.
-- The deprecated fields inside `refresh_token_updater` select their entire
+- The deprecated fields inside `token_rotation` select their entire
   triple when any is nonempty there. Nonempty fields in both locations are a
   configuration error, even when the values agree.
 - Missing parts of a selected triple are empty; they do not inherit defaults.
@@ -52,7 +52,7 @@ execution diagnostics. It does not trigger secret resolution.
 Runnel always emits its fixed canonical OAuth failure message. A configured
 message selected by provider-code/description/error keys, with provider detail
 appended, is outside Runnel's supported subset, consistent with its existing
-`HttpResponseFilter.error_message` policy. Accepting the map does not claim
+`ResponseRule.error_message` policy. Accepting the map does not claim
 custom-message output parity.
 
 ## Evidence and reference

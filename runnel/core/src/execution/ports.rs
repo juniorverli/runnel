@@ -21,6 +21,10 @@ pub struct HttpTransportOptions {
     pub connect_timeout: Option<Duration>,
     pub read_timeout: Option<Duration>,
     pub tcp_keepalive: Option<bool>,
+    /// The longest one attempt may take, from the first byte sent to the last byte read. It never
+    /// exceeds the engine's per-attempt ceiling or what remains of the run. It is read by the
+    /// engine at each send, not by the transport, so it plays no part in client selection.
+    pub total_timeout: Option<Duration>,
 }
 impl HttpTransportOptions {
     /// Whether these values are within the supported requester transport bounds.
@@ -29,6 +33,17 @@ impl HttpTransportOptions {
             .into_iter()
             .flatten()
             .all(|value| !value.is_zero() && value <= Duration::from_secs(1_000_000))
+            && self
+                .total_timeout
+                .is_none_or(|value| !value.is_zero() && value <= super::limits::REQUEST_TIMEOUT)
+    }
+
+    /// The most one attempt may take: the declared total, else the engine's ceiling.
+    pub(crate) fn attempt_ceiling(&self) -> Duration {
+        self.total_timeout
+            .map_or(super::limits::REQUEST_TIMEOUT, |total| {
+                total.min(super::limits::REQUEST_TIMEOUT)
+            })
     }
 }
 
@@ -199,7 +214,7 @@ pub trait SecretBackend {
 pub use self::SecretBackend as SecretPort;
 
 /// Adds a version to an existing secret. Never used by a run that has no
-/// `refresh_token_updater`.
+/// `token_rotation`.
 pub trait SecretWritePort {
     /// Claim the credential across processes, verify that rotation can be persisted, and read
     /// its freshest version while holding that claim. Implementations must fail closed unless
@@ -471,6 +486,13 @@ pub trait RecordSink {
     /// The stream read the windows its run could hold and leaves the rest for the next run.
     fn windows_remaining(&mut self, _stream_index: usize) {}
 
+    /// The stream stopped opening request windows because the run used its soft share of the
+    /// deadline (`limits.soft_stop`), leaving `windows_left` for the next run (at least, when it
+    /// also holds back windows past its partition limit). Called once per such stream, after
+    /// [`Self::windows_remaining`], when the extraction ends. A sink that does not report keeps
+    /// the default.
+    fn soft_stopped(&mut self, _stream_index: usize, _windows_left: usize) {}
+
     /// Cumulative observations for this extraction. Replaces the previous snapshot;
     /// called before checkpoints and once after successful extraction.
     fn source_schema_observations(
@@ -478,6 +500,13 @@ pub trait RecordSink {
         _observations: &BTreeMap<usize, super::SourceSchemaObservation>,
     ) {
     }
+
+    /// What the run validated of each stream so far: the source observations and the values the
+    /// mapper wrote as null, cumulative for the run. Replaces the previous snapshot; called with
+    /// [`Self::source_schema_observations`], before a commit unit ends and once after a successful
+    /// extraction. Counters and declared field names only; a sink that does not read them keeps
+    /// the default.
+    fn schema_validations(&mut self, _validations: &BTreeMap<usize, super::SchemaValidation>) {}
 
     /// Successful extraction evicted cursor entries that may be replayed next run.
     /// Only safe counts are passed; adapters persist them with their publication.
@@ -504,6 +533,30 @@ pub trait RecordSink {
         _stream_index: usize,
         _state_bytes: usize,
         _limit_bytes: usize,
+    ) {
+    }
+
+    /// Records of this stream were dated after its cursor's ceiling (the earlier of the window end
+    /// and the run's clock), and `incremental.beyond` held the cursor to it (`clamp`), discarded
+    /// them (`drop`) or failed the run (`fail`, called once before the failure). Called once per
+    /// stream after a successful extraction for `clamp` and `drop`. A sink that does not report
+    /// keeps the default.
+    fn cursor_beyond_ceiling(&mut self, _stream_index: usize, _beyond: super::CursorBeyondCeiling) {
+    }
+
+    /// A response filter of `IGNORE` dropped `count` responses of this stream whose status was of
+    /// `status_class` (`1xx` to `5xx`, or `other`). `first_page` says whether the read had not
+    /// started paginating, so the partition or window was skipped with no record, or had, so
+    /// the read stopped incomplete and the run fails. The first kind is called once for each
+    /// class after a successful extraction, with the count; the second at once, with a count
+    /// of one, from the thread that reads the page. No partition key or response value is
+    /// passed. A sink that does not report keeps the default.
+    fn response_ignored(
+        &mut self,
+        _stream_index: usize,
+        _status_class: &str,
+        _first_page: bool,
+        _count: usize,
     ) {
     }
 

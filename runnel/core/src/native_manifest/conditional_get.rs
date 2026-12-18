@@ -39,6 +39,6 @@ pub(super) fn lower(stream: &Value, lowered: &mut Value, path: &str) -> Result<(
             "conditional_get needs an incrementing_count cursor: the validators are stored in the same checkpoint as its value.",
         ));
     }
-    lowered["retriever"]["conditional_get"] = Value::Bool(true);
+    lowered["reader"]["conditional_get"] = Value::Bool(true);
     Ok(())
 }

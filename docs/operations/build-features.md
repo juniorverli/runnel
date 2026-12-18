@@ -19,6 +19,7 @@ telemetry hooks to no-ops.
 | ---------- | ----------------------------------------------------------------------- | ------------------------------------------------------ |
 | `gcp` | `secrets` and `cloud-control`: Secret Manager and the GCS control store | Bucket-based cloud inspection/mutation |
 | `secrets` | `runnel-secret-manager`: Secret Manager resolution and the cloud secret backend | `sm:` references fail at validation; only `env:` and local-file references resolve |
+| `aws-secrets` | `runnel-aws-secrets`: AWS Secrets Manager references (`awssm:`), read with one signed `GetSecretValue` call and the standard AWS credential chain, through `runnel-http` and the S3 client's signer (no AWS SDK); opt-in, read-only: rotation of a refresh token still needs `secrets`; see [AWS Secrets Manager references](deployment-contract.md#aws-secrets-manager-references) | `awssm:` references fail at validation |
 | `cloud-control` | `runnel-gcs` with `runnel-gcs-client`: the GCS control store that `status`, `state` and `serve` read | Bucket-based inspection and mutation fail closed |
 | `local` | HTTP, DuckDB and the local directory destination, without GCP when defaults are disabled | Cloud destinations/control and managed secret rotation |
 | `http`     | `runnel-http`, the HTTPS client for declarative API sources              | Declarative API sources fail validation |
@@ -126,7 +127,7 @@ boundary.
 Concurrent execution currently requires independent streams. With a level above
 one, parent-derived partition streams and dynamic schema/property resolution
 fail before source or secret effects. `stream_groups` and their
-`BlockSimultaneousSyncsAction` are rejected during manifest validation with
+`BlockParallelRuns` are rejected during manifest validation with
 `RNL-MANIFEST-COMPONENT-UNSUPPORTED`; they are not silently run without their
 mutual-exclusion semantics. There is no separate Cargo feature to enable or
 disable these rules.
@@ -180,7 +181,7 @@ Errors contain no file contents, paths or secret values. Local rotation is
 unsupported: the port exposes no writer, and `run` reports
 `RNL-SECRET-WRITER-UNAVAILABLE` before destination or source effects. This does not supply AWS managed
 secrets, nor an alternative cloud credential mechanism. An `awssm:` reference is refused in every
-build. A run missing its local
+build without `aws-secrets`. A run missing its local
 references reports `RNL-SECRET-BACKEND-UNAVAILABLE` before opening DuckDB;
 source operations also return safe secret errors through their existing ports.
 
@@ -380,6 +381,7 @@ The shared `runnel-runtime` crate composes destination and service adapters for 
 | `runnel-gcp-auth` | `common/gcp-auth` | The ADC token provider and its port, the lazily built blocking runtime, the loopback endpoint check | Cloud features that use ADC, including `secrets`, `cloud-control`, `gcs`, `bigquery`, `sheets` and `postgres-iam` |
 | `runnel-gcs-client` | `common/gcs-client` | The Cloud Storage client port and its Google SDK implementation | `cloud-control`, `gcs` |
 | `runnel-secret-manager` | `common/secret-manager` | Secret Manager access with version pins, the reference syntax, the credential rotation guard | `secrets` |
+| `runnel-aws-secrets` | `providers/aws/secrets` | AWS Secrets Manager reads with version pins and the `awssm:` reference syntax | `aws-secrets` |
 | `runnel-pubsub` | `common/pubsub` | The domain-event publisher | `events` |
 | `runnel-gcs` | `destinations/gcs` | The GCS destination contract, object store, control store, binary transfer and attachment backup | `cloud-control`, `gcs` |
 | `runnel-bigquery` | `destinations/bigquery` | The BigQuery REST client, planner, publication and control records | `bigquery` |
@@ -399,6 +401,7 @@ rules, which `runnel-gcs` cannot link, so a build with `events` installs them wi
 - `secrets`: Cloud Secret Manager composition (`dep:runnel-secret-manager`). `gcp` is a
   compatibility alias of it.
 - `gcp`: compatibility alias of `secrets`.
+- `aws-secrets`: AWS Secrets Manager composition (`dep:runnel-aws-secrets`): `awssm:` references. It adds no Google Cloud crate and no rotation.
 - `gcs`: GCS client and dedup staging helpers (`dep:runnel-formats`, `dep:runnel-gcs`, `dep:runnel-gcs-client`, `dep:runnel-gcp-auth`).
 - `iceberg-rest`: Iceberg pre-run field IDs and snapshot publication through a REST catalog (`object`, `runnel-iceberg/publish`, `runnel-iceberg/rest`, `runnel-iceberg/sigv4`). No Google Cloud crate.
 - `biglake`: the BigLake catalog on top of `iceberg-rest` (`gcs`, `runnel-iceberg/biglake`).

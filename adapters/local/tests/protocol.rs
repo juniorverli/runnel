@@ -279,9 +279,12 @@ fn checkpoint() -> CursorCheckpoint {
             manifest_version: "v1".into(),
             manifest_sha256: "b".repeat(64),
             cursor_definition_sha256: "cursor-a".into(),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         value: serde_json::json!("2026-11-19"),
+        previous: None,
     }
 }
 

@@ -299,7 +299,10 @@ fn run(invocation: RunInvocation<'_>) -> RunResult {
         IO,
     )?;
     let mut publisher = store.publisher();
-    let sink = Sink::new(store.db.clone(), config, &loaded.plan, &loaded.pipeline_id)?;
+    let sink = Sink::new(store.db.clone(), config, &loaded.plan, &loaded.pipeline_id)?
+        .with_window_checkpoints(
+            loaded.commit_granularity == runnel_core::CommitGranularity::Window,
+        );
     let result = loaded
         .plan
         .execute_or_resume_selected_streams_with_destination_pins(

@@ -27,11 +27,11 @@ impl execution::RecordSink for CaptureSink {
 fn cursor_observation_error_releases_charged_original_sidecar() {
     let (mut source, mut pipeline) = crate::execution::tests::documents();
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
-    source["streams"][0]["incremental_sync"] =
-        json!({"type":"IncrementingCountCursor","cursor_field":"revision","start_value":0});
+    source["streams"][0]["cursor_sync"] =
+        json!({"type":"CountCursor","cursor_field":"revision","start_value":0});
     source["streams"][0]["transformations"] =
-        json!([{"type":"RemoveFields","field_pointers":[["modified"]]}]);
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"] =
+        json!([{"type":"FieldRemove","field_pointers":[["modified"]]}]);
+    source["streams"][0]["reader"]["record_select"]["record_filter"] =
         json!({"type":"RecordFilter","condition":"{{ record['keep'] == true }}"});
     let plan = execution::compile::compile(&source, &pipeline).unwrap();
     let empty = Map::new();
@@ -203,11 +203,10 @@ fn sidecar_anchor_keeps_a_large_filtered_batch_charged_until_vector_drop() {
 fn filter_before_transform_drops_row_without_reserving_original_snapshot() {
     let (mut source, pipeline) = crate::execution::tests::documents();
     source["streams"][0]["transformations"] =
-        json!([{"type":"RemoveFields","field_pointers":[["modified"]]}]);
-    source["streams"][0]["retriever"]["record_selector"]["record_filter"] =
+        json!([{"type":"FieldRemove","field_pointers":[["modified"]]}]);
+    source["streams"][0]["reader"]["record_select"]["record_filter"] =
         json!({"type":"RecordFilter", "condition":"{{ record['keep'] == true }}"});
-    source["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"] =
-        json!(false);
+    source["streams"][0]["reader"]["record_select"]["transform_before_filtering"] = json!(false);
     let plan = execution::compile::compile(&source, &pipeline).unwrap();
     let empty = Map::new();
     let context = Context {

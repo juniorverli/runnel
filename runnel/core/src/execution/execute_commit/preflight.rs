@@ -57,7 +57,10 @@ impl ExecutionPlan {
         stream.streaming.as_ref()?.position_field()
     }
 
-    fn expected_cursor_kind(&self, index: usize) -> Option<crate::commit::CursorStateKind> {
+    pub(in crate::execution) fn expected_cursor_kind(
+        &self,
+        index: usize,
+    ) -> Option<crate::commit::CursorStateKind> {
         use crate::commit::CursorStateKind;
         if let Some(plan) = &self.source_document_plan {
             return match plan.streams.get(index)?.cursor_kind? {
@@ -130,6 +133,16 @@ impl ExecutionPlan {
         if self.destination_write_modes.len() != self.selected.len() {
             return Err(crate::commit::CommitError::InvalidPreparedOutput);
         }
+        // The pointer must have room for the cursor states this run commits, so a run that
+        // cannot fit fails here and not after it has read everything.
+        let incremental: Vec<&str> = self
+            .selected_modes
+            .iter()
+            .zip(&self.selected_stream_keys)
+            .filter(|(mode, _)| matches!(**mode, SyncMode::Incremental))
+            .map(|(_, key)| key.as_str())
+            .collect();
+        crate::commit::preflight_pointer_capacity(store, pipeline_id, &incremental, timeout)?;
         let mut recorded = std::collections::BTreeSet::new();
         let mut result = Vec::with_capacity(self.selected.len());
         for (position, index) in self.selected.iter().copied().enumerate() {
@@ -165,7 +178,6 @@ impl ExecutionPlan {
                     mode,
                     super::drift::Current {
                         identity,
-                        cursor: self.cursor_identity_of(index),
                         definition: &definition,
                         policy: &self.schema_drift_of(index),
                     },
@@ -178,7 +190,9 @@ impl ExecutionPlan {
                         store,
                         pipeline_id,
                         identity,
-                        self.scope_tuning_predecessors.get(&index),
+                        self.scope_tuning_predecessors
+                            .get(&index)
+                            .map_or(&[][..], Vec::as_slice),
                         timeout,
                         |store, identity| {
                             crate::commit::preflight_full_refresh(
@@ -214,7 +228,9 @@ impl ExecutionPlan {
                         store,
                         pipeline_id,
                         identity,
-                        self.scope_tuning_predecessors.get(&index),
+                        self.scope_tuning_predecessors
+                            .get(&index)
+                            .map_or(&[][..], Vec::as_slice),
                         timeout,
                         |store, identity| {
                             crate::commit::preflight_incremental(
@@ -227,11 +243,24 @@ impl ExecutionPlan {
                             )
                         },
                     )?;
-                    if preflight.checkpoint.as_ref().is_some_and(|checkpoint| {
-                        Some(checkpoint.kind) != self.expected_cursor_kind(index)
-                    }) {
-                        return Err(crate::commit::CommitError::CursorIdentityMismatch);
-                    }
+                    // A changed cursor never stops the stream: the stored checkpoint is continued
+                    // from when it reads under the current cursor, and dropped (the stream starts
+                    // again from its start) when it does not. The checkpoint it replaces stays in
+                    // the pointer until this run commits its own.
+                    let checkpoint = match preflight.checkpoint {
+                        Some(checkpoint) => {
+                            let kind_changed =
+                                Some(checkpoint.kind) != self.expected_cursor_kind(index);
+                            self.continue_from(
+                                index,
+                                stream_key,
+                                checkpoint,
+                                cursor_identity,
+                                kind_changed,
+                            )?
+                        }
+                        None => None,
+                    };
                     let previous_objects = if mode == crate::commit::WriteMode::AppendDeduped
                         && !crate::destinations::skips_previous_reads(&self.manifest_inputs)
                     {
@@ -285,7 +314,7 @@ impl ExecutionPlan {
                         index,
                         crate::commit::SourceSyncMode::Incremental,
                         preflight.pointer_generation,
-                        preflight.checkpoint,
+                        checkpoint,
                         if appends_delta {
                             Vec::new()
                         } else {

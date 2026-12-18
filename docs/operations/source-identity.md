@@ -34,7 +34,7 @@ never echoes the rejected value.
 Set `source_identity` whenever a pipeline's `config` chooses which tenant,
 account, environment, or region it reads (for example, setting `source_identity`
 to the configured region on a multi-region source). Each selected stream's cursor
-identity hashes its own `incremental_sync` definition (bound to `source_identity`)
+identity hashes its own `cursor_sync` definition (bound to `source_identity`)
 and its own resolved stream definition (plus the `#/...` shared definitions it
 actually references), so changing other streams, `spec`, or unreferenced
 definitions leaves unrelated streams' cursors valid, while changing `config`
@@ -55,8 +55,10 @@ every selected stream of the pipeline.
   definition digest and legacy checkpoint behavior.
 - **Added, changed, or removed**: if an incremental checkpoint already exists in
   the commit pointer, cursor preflight refuses the run before ordinary
-  extraction with the same cursor-identity mismatch refusal used when a stream's
-  `incremental_sync` definition changes. Existing state and output stay intact;
+  extraction with `RNL-STATE-IDENTITY-MISMATCH`. This is the one change of a stored cursor
+  that still refuses: a change of the meaning of the cursor (its field, kind, format or
+  partitions) continues from the stored value when it still reads and starts the stream again
+  when it does not, with a warning. Existing state and output stay intact;
   an unbound checkpoint is never silently adopted.
 - **Adopting on an existing pipeline**: pause scheduled runs and verify that
   any existing destination output belongs to the same logical source. Then
@@ -79,6 +81,12 @@ Herbarium surveys group were run offline against the committed state of the one 
 | 7de99657 to 744e20c8 (identity fix) | `survey_aggregates` | Both identities changed, refused (`AppendIdentityMismatch`). The other three streams stay valid. |
 | 744e20c8 to 8245759b (scope columns) | `survey_details_query` | Both identities changed (`interval_scope` added to its definition, two typed columns declared), refused with `AppendIdentityMismatch`. A reset of its cursor alone does not clear the refusal. `survey_aggregates`, `survey_memos` and `user_details` stay valid. |
 | 8245759b to the aligned analytics bodies | `survey_aggregates` and `survey_details_query` | Both refused. Changing a request body field changes the resolved definition, so the cursor identity changes too. `survey_memos` and `user_details` stay valid. |
+
+Since 0.1.6 the cursor identity is the meaning of the stored cursor (see
+[cursor identity](../reference/schema-drift.md#cursor-identity)), not the resolved definition. The
+two cursor refusals in the second and third rows no longer happen: a changed request body, a new
+scope column or an edit of authentication, pagination or retries resumes from the stored cursor.
+The output identity of those rows is unchanged and still decides, by the `schema_drift` policy.
 
 What this means for an upgrade on an existing pipeline:
 

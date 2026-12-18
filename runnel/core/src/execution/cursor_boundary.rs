@@ -3,21 +3,41 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
-use super::cursor::{Cursor, parse_cursor_datetime};
+use super::cursor::{Cursor, CursorKind, integer_cursor_value, parse_cursor_datetime};
 use crate::commit::MAX_BOUNDARY_RECORD_DIGESTS;
 use crate::digest::canonical_sha256_hex;
 
+/// Where a record or a committed value sits on its cursor: a date for a datetime cursor, a
+/// number for an incrementing one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum BoundaryPoint {
+    Time(DateTime<Utc>),
+    Count(i128),
+}
+
+/// The point `value` marks on `cursor`, or none when it is not a value of the cursor's kind (a
+/// sync token has no order, so no boundary).
+pub(super) fn boundary_point(cursor: &Cursor, value: &Value) -> Option<BoundaryPoint> {
+    match cursor.kind {
+        CursorKind::Datetime => parse_cursor_datetime(cursor, value)
+            .ok()
+            .map(BoundaryPoint::Time),
+        CursorKind::Incrementing => integer_cursor_value(value).ok().map(BoundaryPoint::Count),
+        CursorKind::SyncToken => None,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct CursorBoundary {
-    latest: Option<DateTime<Utc>>,
+    latest: Option<BoundaryPoint>,
     published: BTreeMap<String, u32>,
-    replay_at: Option<DateTime<Utc>>,
+    replay_at: Option<BoundaryPoint>,
     remaining: BTreeMap<String, u32>,
     complete: bool,
 }
 
 impl CursorBoundary {
-    pub(super) fn restore(timestamp: DateTime<Utc>, published: BTreeMap<String, u32>) -> Self {
+    pub(super) fn restore(timestamp: BoundaryPoint, published: BTreeMap<String, u32>) -> Self {
         Self {
             latest: Some(timestamp),
             replay_at: Some(timestamp),
@@ -30,7 +50,7 @@ impl CursorBoundary {
     pub(super) fn retain(&mut self, cursor: &Cursor, record: &Value, payload: &Value) -> bool {
         let Some(timestamp) = record
             .get(&cursor.field)
-            .and_then(|value| parse_cursor_datetime(cursor, value).ok())
+            .and_then(|value| boundary_point(cursor, value))
         else {
             return true;
         };
@@ -73,7 +93,7 @@ impl CursorBoundary {
         true
     }
 
-    pub(super) fn records_at(&self, timestamp: DateTime<Utc>) -> BTreeMap<String, u32> {
+    pub(super) fn records_at(&self, timestamp: BoundaryPoint) -> BTreeMap<String, u32> {
         if self.complete && self.latest == Some(timestamp) {
             self.published.clone()
         } else {

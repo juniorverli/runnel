@@ -1,4 +1,4 @@
-//! A parent stream written inline in a `SubstreamPartitionRouter` that no entry of `streams`
+//! A parent stream written inline in a `ParentPartitions` that no entry of `streams`
 //! declares (or declares differently): it is built from the inline definition and never
 //! lists it. Compilation reads parents by stream index, so each such parent becomes one more
 //! entry of the compiled list, reachable only from the router that names it. The catalog,
@@ -22,7 +22,7 @@ fn uses_incremental_dependency(value: &Value) -> bool {
             return false;
         };
         if router
-            .get("parent_stream_configs")
+            .get("parent_links")
             .and_then(Value::as_array)
             .is_some_and(|parents| {
                 parents.iter().any(|parent| {
@@ -42,8 +42,8 @@ fn uses_incremental_dependency(value: &Value) -> bool {
             .is_some_and(router_uses_dependency)
     }
     value
-        .get("retriever")
-        .and_then(|retriever| retriever.get("partition_router"))
+        .get("reader")
+        .and_then(|retriever| retriever.get("partition_by"))
         .is_some_and(router_uses_dependency)
         || ["full_refresh_stream", "incremental_stream"]
             .iter()
@@ -159,15 +159,15 @@ fn normalize(source: &Value, deduplicate: bool) -> Result<Cow<'_, Value>> {
     Ok(Cow::Owned(owned))
 }
 
-/// Every `ParentStreamConfig` of the stream's own routers (a nested parent is visited when its
+/// Every `ParentLink` of the stream's own routers (a nested parent is visited when its
 /// own entry is).
 fn for_each_parent(
     stream: &mut Value,
     visit: &mut dyn FnMut(&mut Value) -> Result<()>,
 ) -> Result<()> {
     let Some(router) = stream
-        .get_mut("retriever")
-        .and_then(|retriever| retriever.get_mut("partition_router"))
+        .get_mut("reader")
+        .and_then(|retriever| retriever.get_mut("partition_by"))
     else {
         return Ok(());
     };
@@ -176,7 +176,7 @@ fn for_each_parent(
         other => vec![other],
     };
     for router in routers {
-        if let Some(Value::Array(parents)) = router.get_mut("parent_stream_configs") {
+        if let Some(Value::Array(parents)) = router.get_mut("parent_links") {
             for parent in parents {
                 if parent.get("stream").is_some_and(Value::is_object) {
                     visit(parent)?;

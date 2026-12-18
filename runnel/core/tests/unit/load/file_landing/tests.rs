@@ -13,13 +13,13 @@ fn files() -> Value {
 
 fn declared(namespace: &str, filename: &str) -> Value {
     json!({
-        "type": "DeclarativeStream",
+        "type": "ManifestStream",
         "name": "memo_files",
         "namespace": namespace,
         "file_uploader": {
             "type": "FileUploader",
-            "requester": {"type": "HttpRequester", "url_base": "{{ download_target }}", "http_method": "GET"},
-            "download_target_extractor": {"type": "DpathExtractor", "field_path": ["uri"]},
+            "request": {"type": "Request", "url_base": "{{ download_target }}", "http_method": "GET"},
+            "download_target_extractor": {"type": "PathExtractor", "field_path": ["uri"]},
             "filename_extractor": filename
         }
     })

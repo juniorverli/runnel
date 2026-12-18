@@ -100,6 +100,8 @@ pub(super) fn opened(content_type: &str, body: Pipe) -> OpenedStream {
 pub(super) struct ScriptLink {
     pub(super) opens: Vec<Option<String>>,
     pub(super) answers: VecDeque<Result<OpenedStream, FeedError>>,
+    /// The waits the server asked for, one per failed open that is asked about.
+    pub(super) asked: VecDeque<Duration>,
 }
 
 impl FeedLink for ScriptLink {
@@ -108,6 +110,10 @@ impl FeedLink for ScriptLink {
         self.answers
             .pop_front()
             .unwrap_or(Err(FeedError::Disconnected))
+    }
+
+    fn retry_after(&mut self) -> Option<Duration> {
+        self.asked.pop_front()
     }
 }
 

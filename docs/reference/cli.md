@@ -15,9 +15,11 @@ pipeline), it probes the executable with `--version --json`: its product must be
 | 0 | Command succeeded. |
 | 1 | A non-run operation was unsuccessful or returned a negative result, such as an operator lookup that found nothing or a failed `runnel-transform develop` command. |
 | 2 | Invalid configuration or a command refused before it could start. |
-| 3 | A run or run-like operation started and failed. |
+| 3 | A run or run-like operation started and failed. It also covers a run whose outcome is unknown (`commit_outcome_unknown`): the exit code does not tell the two apart, so read `status` in the `--json` result. A failed run needs a new idempotency key; an unknown outcome needs the same key again, after `runnel status` shows what the commit did. A failed `runnel run --json` says in `retryable` and `retry_class` whether running it again can end differently ([Can this failure be retried](../operations/run-status-and-logs.md#can-this-failure-be-retried)); the code is the same either way. |
 | 4 | A run was cancelled. |
 | 64 | The argument parser rejected the command line. |
+| 75 | A run was refused because another run holds the pipeline (`pipeline_active`): nothing started, so retry later with the same idempotency key. |
+| 101 | An uncaught panic on the main thread. It writes `runnel_panic` on standard error and stores no outcome; the run's lease expires and a later run recovers it. |
 
 ## Commands by noun
 
@@ -207,6 +209,18 @@ answered `304 Not Modified` is named in the result: `--json` adds `not_modified`
 names, and the text output prints `Not modified at the source: <stream>` after the result. Only a
 succeeded run reports it, and a run that read nothing else is idle (`idle: true`).
 
+A run that has used `limits.soft_stop` of its deadline (0.8 unless the Pipeline sets it, from 0.1 to 1;
+1 turns it off) opens no new request window of a stream that reads datetime windows. It keeps the
+windows it read in full, ends that stream at the end of the last of them and succeeds with
+`windows_remaining: true` (exit code 0), instead of failing at its deadline with nothing committed.
+`--max-runs` on `runnel run` then runs again from there. A stream always reads at least one window, and
+the window being read when the soft stop is passed is read to its end. See
+[delivery guarantees](delivery-guarantees.md#exit-codes-and-windows_remaining).
+
+With `--max-runs` above 1 and `--json`, one object is printed for the whole chain: the result of the
+last run, with `runs` (how many ran) and `run_ids` (the id of each, in order). A chain that fails
+prints the error object of the failing run with the same `run_ids`, so the runs before it are named.
+
 `--idempotency-key <key>` names a run: a run started again with the same key returns the outcome of
 the first instead of running twice. The key has 1 to 128 ASCII letters, digits, `.`, `_`, `:` or `-`.
 
@@ -236,8 +250,11 @@ neither reads the pipeline's data.
 - `runnel state show --pipeline <file> [--redact-cursors] [--json]` prints the committed state of
   each stream: the last committed run (`run_id`, `attempt_id`, write and source mode), the output
   schema and format digests (the schema version of what the stream wrote), and the cursor (kind,
-  sync mode, the manifest version it was saved under, and its value). `--redact-cursors` removes
-  the cursor values, which can be business data; the MCP tool `state_show` always does.
+  sync mode, the manifest version it was saved under, its definition digest prefix, and its value),
+  and, after a change of the cursor made the stream continue or restart, the previous cursor the
+  change replaced (kind, manifest version, definition, value). `--redact-cursors` removes the
+  cursor values, the previous one included, which can be business data; the MCP tool
+  `state_show` always does.
 
 Both exit 0 on success, 2 when the pipeline has no commit pointer under its destination
 (`pipeline_not_found`) or the control store cannot be read (`RNL-STATUS-UNAVAILABLE`), and 64 for

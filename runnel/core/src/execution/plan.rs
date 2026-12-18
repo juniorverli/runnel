@@ -1,6 +1,6 @@
 //! The compiled execution plan and its stream model: selection, destination
 //! settings, the accessors adapters read, and the offline request preflight.
-use super::auth::Authenticator;
+use super::auth::RequestAuth;
 use super::budget::ApiBudget;
 use super::cursor::{Cursor, CursorKind, Partition};
 use super::pagination::Pagination;
@@ -61,15 +61,17 @@ pub(super) struct Stream {
     pub(super) decoder: super::decode::Decoder,
     pub(super) query: Vec<(String, QueryParameter)>,
     pub(super) headers: Vec<(String, Template)>,
-    pub(super) auth: Option<Authenticator>,
+    pub(super) auth: Option<RequestAuth>,
     pub(super) extraction: super::extractor::RecordExtractor,
     pub(super) pagination: Option<Pagination>,
     pub(super) rules: Vec<Rule>,
-    pub(super) pagination_reset: Option<PaginationResetPlan>,
-    pub(super) request_window_splitting: Option<RequestWindowSplittingPlan>,
+    pub(super) paging_reset: Option<PaginationResetPlan>,
+    pub(super) window_split: Option<RequestWindowSplittingPlan>,
     /// The stream sends the validators of its last committed response and ends its read on a `304`.
     pub(super) conditional_get: bool,
     pub(super) partition: Option<Partition>,
+    /// How many partitions the stream reads at once (`partitions.concurrency`); 1 reads them in turn.
+    pub(super) partition_concurrency: usize,
     pub(super) cursor: Option<Cursor>,
     pub(super) primary_key: Vec<Vec<String>>,
     pub(super) schema: Option<Arc<jsonschema::Validator>>,
@@ -77,10 +79,10 @@ pub(super) struct Stream {
     pub(super) schema_normalization: SchemaNormalization,
     pub(super) transformations: Vec<super::transform::RecordTransform>,
     pub(super) record_filter: Option<Template>,
-    /// The `$parameters` a filter condition reads as `parameters.key`.
+    /// The `$params` a filter condition reads as `parameters.key`.
     pub(super) record_filter_parameters: Value,
     pub(super) transform_before_filtering: bool,
-    pub(super) async_retriever: Option<Box<AsyncRetrieverPlan>>,
+    pub(super) async_retriever: Option<Box<JobReaderPlan>>,
     pub(super) dynamic_schema: Option<Box<DynamicSchemaPlan>>,
     /// Set when the server keeps the connection open and sends records over time.
     pub(super) streaming: Option<Box<super::streaming_read::StreamingPlan>>,
@@ -121,11 +123,11 @@ pub(super) struct TypeMapping {
     pub(super) condition: Option<Template>,
 }
 
-/// The explicitly supported, restart-safe AsyncRetriever lifecycle. Requester
+/// The explicitly supported, restart-safe JobReader lifecycle. Requester
 /// plans reuse ordinary compiled HTTP request construction; only the provider
 /// job ID and validated download URL cross an attempt boundary.
 #[derive(Clone)]
-pub(super) struct AsyncRetrieverPlan {
+pub(super) struct JobReaderPlan {
     pub(super) creation: Box<Stream>,
     pub(super) polling: Box<Stream>,
     pub(super) abort_requester: Option<Box<Stream>>,
@@ -135,7 +137,7 @@ pub(super) struct AsyncRetrieverPlan {
     /// Where a credentialed download may go: its target comes from the provider.
     pub(super) download_origins: super::download_origin::DownloadOrigins,
     pub(super) response_decoder: super::decode::Decoder,
-    pub(super) statuses: super::source_job::AsyncJobStatusMap,
+    pub(super) statuses: super::source_job::JobStatusMap,
     pub(super) creation_id_path: Vec<String>,
     pub(super) status_path: Vec<String>,
     /// Where the polling (or target) response names the download target; none when the finished
@@ -261,14 +263,14 @@ pub struct ExecutionPlan {
     pub(super) destination_identity: Option<crate::mapping::OutputIdentity>,
     /// The streams the destination gives a schema of their own: mapper and output identity.
     /// Earlier output identities computed with this same configuration, including tuning keys.
-    pub(super) scope_tuning_predecessors: BTreeMap<usize, crate::mapping::OutputIdentity>,
+    pub(super) scope_tuning_predecessors: BTreeMap<usize, Vec<crate::mapping::OutputIdentity>>,
     /// What the pipeline does about a change of a stream's schema, and each stream's own policy.
     pub(super) schema_drift: crate::schema_drift::DriftPolicies,
     pub(super) stream_outputs: BTreeMap<usize, (Mapper, crate::mapping::OutputIdentity)>,
     pub(super) destination_write_modes: Vec<crate::commit::WriteMode>,
     /// Resolved `concurrency_level`; the executor enforces this pool.
     pub(super) concurrency_level: usize,
-    /// The secret keys an OAuth `refresh_token_updater` rotates (AD-7): the run needs the
+    /// The secret keys an OAuth `token_rotation` rotates (AD-7): the run needs the
     /// secret write port and reads its streams in order.
     pub(super) rotating_keys: BTreeSet<String>,
     /// Group index for each source stream; members of one group are serialized.
@@ -294,6 +296,9 @@ pub struct ExecutionPlan {
     pub(super) interval: Option<crate::interval::IntervalConfig>,
     /// Effective run deadline in seconds from `limits.deadline_seconds` or the run default.
     pub(super) run_deadline_seconds: u64,
+    /// The share of the run's deadline after which a stream opens no new request window
+    /// (`limits.soft_stop`; 1 means never).
+    pub(super) soft_stop: f64,
     /// Validated `maintenance` block, when it is present and enabled.
     pub(super) maintenance: Option<crate::maintenance::MaintenanceConfig>,
     /// The streams that land raw files (`files` in the pipeline, `file_uploader` in the manifest).
@@ -302,6 +307,8 @@ pub struct ExecutionPlan {
     pub(super) partition_retry: BTreeMap<usize, crate::partition_retry::PartitionRetryConfig>,
     /// The data-quality checks of the selected streams (`quality`), and what the latest run evaluated.
     pub(super) quality: crate::quality::QualityPlan,
+    /// What the latest run validated of each selected stream, by source index.
+    pub(super) schema_validation: super::SchemaValidationSlot,
     /// The sessions of the streams read as streams, kept from run to run.
     pub(super) streaming: super::streaming_read::StreamingSessions,
 }
@@ -465,10 +472,12 @@ impl ExecutionPlan {
             continuation: None,
             interval: None,
             run_deadline_seconds: super::Limits::run_default().elapsed.as_secs(),
+            soft_stop: super::DEFAULT_SOFT_STOP,
             maintenance: None,
             file_landing: super::FileLanding::default(),
             partition_retry: BTreeMap::new(),
             quality: Default::default(),
+            schema_validation: Default::default(),
         })
     }
 
@@ -705,7 +714,7 @@ impl ExecutionPlan {
         cursor_states: &BTreeMap<usize, Value>,
         now: DateTime<Utc>,
     ) -> bool {
-        // StateDelegatingStream is an implementation detail of incremental sync.
+        // StateSwitchStream is an implementation detail of incremental sync.
         // An explicitly full-refresh pipeline must always use its full branch,
         // even if an older incremental checkpoint is still present.
         if !self
@@ -917,6 +926,7 @@ impl ExecutionPlan {
             .ok()
             .flatten();
         self.run_deadline_seconds = crate::interval::run_deadline_seconds(pipeline);
+        self.soft_stop = super::pipeline_soft_stop(pipeline);
         self.maintenance =
             crate::maintenance::parse_maintenance_config(pipeline, self.run_deadline_seconds)
                 .ok()
@@ -936,6 +946,12 @@ impl ExecutionPlan {
     /// Effective run deadline in seconds for this pipeline.
     pub fn run_deadline_seconds(&self) -> u64 {
         self.run_deadline_seconds
+    }
+
+    /// The share of the run's deadline after which a stream opens no new request window
+    /// (`limits.soft_stop`, 0.8 when the pipeline sets none; 1 turns it off).
+    pub fn soft_stop(&self) -> f64 {
+        self.soft_stop
     }
 
     /// Returns `Some((interval_seconds, deadline_seconds))` when the interval is shorter than
@@ -1072,6 +1088,7 @@ impl ExecutionPlan {
                     identity: identity.clone(),
                     sync_mode: crate::commit::SourceSyncMode::Incremental,
                     value: value.clone(),
+                    previous: None,
                 },
             );
         }

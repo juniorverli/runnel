@@ -137,20 +137,36 @@ fn record_scope_tuning_transition(
     }
 }
 
+/// `preflight` under `identity`; when the committed view was written under one of `predecessors`
+/// (the forms of the same composition an earlier release wrote), the transition is recorded once
+/// and `preflight` runs again under `identity`.
 pub(crate) fn preflight_with_scope_tuning<S: CommitControlPort, T>(
     store: &mut S,
     pipeline_id: &str,
     identity: &OutputIdentity,
-    predecessor: Option<&OutputIdentity>,
+    predecessors: &[OutputIdentity],
     timeout: std::time::Duration,
     preflight: impl Fn(&mut S, &OutputIdentity) -> Result<T, CommitError>,
 ) -> Result<T, CommitError> {
     match preflight(store, identity) {
-        Err(CommitError::AppendIdentityMismatch) if predecessor.is_some() => {
-            let predecessor = predecessor.ok_or(CommitError::AppendIdentityMismatch)?;
-            preflight(store, predecessor)?;
-            record_scope_tuning_transition(store, pipeline_id, predecessor, identity, timeout)?;
-            preflight(store, identity)
+        Err(CommitError::AppendIdentityMismatch) if !predecessors.is_empty() => {
+            for predecessor in predecessors {
+                match preflight(store, predecessor) {
+                    Ok(_) => {
+                        record_scope_tuning_transition(
+                            store,
+                            pipeline_id,
+                            predecessor,
+                            identity,
+                            timeout,
+                        )?;
+                        return preflight(store, identity);
+                    }
+                    Err(CommitError::AppendIdentityMismatch) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            Err(CommitError::AppendIdentityMismatch)
         }
         result => result,
     }
@@ -196,16 +212,26 @@ pub fn evolution_allowed<S: CommitControlPort + ?Sized>(
     )? {
         return Ok(true);
     }
-    if !same_columns_under_composition(&old, &new)
-        || old["composition"]["policy"] != "partition-scope-composition-v3"
-        || new["composition"]["policy"] != "partition-scope-composition-v3"
-    {
+    if !same_columns_under_composition(&old, &new) || !tuning_policy(&old) || !tuning_policy(&new) {
         return Ok(false);
     }
     let path = scope_tuning_transition_path(pipeline_id, previous, current)?;
     Ok(store
         .read(&path, timeout)?
         .is_some_and(|proof| proof.bytes == SCOPE_TUNING_TRANSITION))
+}
+
+/// Whether the schema document is a partition composition whose identity an earlier release
+/// computed another way: the policies a one-time transition may join.
+fn tuning_policy(document: &Value) -> bool {
+    matches!(
+        document["composition"]["policy"].as_str(),
+        Some(
+            "partition-scope-composition-v3"
+                | "partition-scope-composition-v4"
+                | "partition-record-composition-v1"
+        )
+    )
 }
 
 /// Whether a view that an operator state reset released may continue under `current`. The

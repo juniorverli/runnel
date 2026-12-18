@@ -490,6 +490,23 @@ impl ExecutionPlan {
                             crate::quality::CODE_CHECK_FAILED,
                         )
                     }
+                    ExecutionError::Mapping(mapping)
+                        if mapping.code() == crate::schema_drift::CODE_UNDECLARED =>
+                    {
+                        (
+                            crate::commit::TerminalStatus::Failed,
+                            crate::schema_drift::CODE_UNDECLARED,
+                        )
+                    }
+                    ExecutionError::Mapping(mapping)
+                        if mapping.run_code().is_some()
+                            && error.source_http_diagnostic().is_none() =>
+                    {
+                        (
+                            crate::commit::TerminalStatus::Failed,
+                            mapping.run_code().unwrap_or("execution_failed"),
+                        )
+                    }
                     _ => (crate::commit::TerminalStatus::Failed, "execution_failed"),
                 };
                 control

@@ -264,11 +264,11 @@ fn ca_file_on_windows_requires_a_drive_root_or_unc_share() {
 
 fn manifest(url_base: &str) -> Value {
     json!({
-        "type": "DeclarativeSource",
+        "type": "ManifestSource",
         "spec": {"connection_specification": {"$schema": "http://json-schema.org/draft-07/schema#"}},
         "streams": [{
-            "retriever": {"requester": {"url_base": url_base, "path": "items"}},
-            "schema_loader": {"schema": {"$schema": "http://json-schema.org/draft-07/schema#"}}
+            "reader": {"request": {"url_base": url_base, "path": "items"}},
+            "schema_source": {"schema": {"$schema": "http://json-schema.org/draft-07/schema#"}}
         }]
     })
 }
@@ -284,13 +284,13 @@ fn refused(source: &Value, pipeline: &Value) -> Vec<String> {
 fn a_plain_http_url_for_an_unlisted_host_is_refused_at_its_path() {
     assert_eq!(
         refused(&manifest("http://assets.example.internal/api"), &json!({})),
-        ["/streams/0/retriever/requester/url_base"]
+        ["/streams/0/reader/request/url_base"]
     );
     let listed = json!({"network": {"insecure_http_hosts": ["assets.example.internal"]}});
     assert!(refused(&manifest("http://assets.example.internal/api"), &listed).is_empty());
     assert_eq!(
         refused(&manifest("http://other.internal/api"), &listed),
-        ["/streams/0/retriever/requester/url_base"]
+        ["/streams/0/reader/request/url_base"]
     );
     // HTTPS is never touched, and the JSON Schema URI of a spec or schema is data.
     assert!(refused(&manifest("https://assets.example.internal/api"), &json!({})).is_empty());
@@ -299,9 +299,9 @@ fn a_plain_http_url_for_an_unlisted_host_is_refused_at_its_path() {
 #[test]
 fn a_field_named_url_in_a_body_or_a_parameter_is_data_not_a_request_url() {
     let mut source = manifest("https://assets.example.internal/api");
-    source["streams"][0]["retriever"]["requester"]["request_body_json"] =
+    source["streams"][0]["reader"]["request"]["request_body_json"] =
         json!({"url": "http://callback.example/hook"});
-    source["streams"][0]["retriever"]["requester"]["request_parameters"] =
+    source["streams"][0]["reader"]["request"]["request_parameters"] =
         json!({"url": "http://callback.example/hook"});
     assert!(refused(&source, &json!({})).is_empty());
 }
@@ -322,7 +322,7 @@ fn a_templated_url_is_checked_through_the_pipeline_config() {
             &source,
             &pipeline("http://assets.example.internal", json!([]))
         ),
-        ["/streams/0/retriever/requester/url_base"]
+        ["/streams/0/reader/request/url_base"]
     );
     assert!(
         refused(

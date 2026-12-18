@@ -25,7 +25,7 @@ pub(super) fn lower_files(
             "A list of files takes url_path, the URL of each file in its element: it takes no request.",
         ));
     }
-    let mut requester = json!({"type": "HttpRequester"});
+    let mut requester = json!({"type": "Request"});
     let mut inherit = false;
     if files.get("method").is_some() && url_path.is_none() {
         return Err(invalid(
@@ -74,23 +74,23 @@ pub(super) fn lower_files(
             inherit = true;
         }
         Some(auth) => {
-            requester["authenticator"] = lower_auth(auth, &format!("{path}/auth"), false)?;
+            requester["request_auth"] = lower_auth(auth, &format!("{path}/auth"), false)?;
         }
     }
     let mut uploader = json!({
         "type": "FileUploader",
-        "requester": requester,
+        "request": requester,
         "filename_extractor": files["filename"]
     });
     if let Some(url_path) = url_path {
         uploader["download_target_extractor"] =
-            json!({"type": "DpathExtractor", "field_path": url_path});
+            json!({"type": "PathExtractor", "field_path": url_path});
     }
     if let Some(list_path) = list_path {
-        uploader["list_extractor"] = json!({"type": "DpathExtractor", "field_path": list_path});
+        uploader["list_extractor"] = json!({"type": "PathExtractor", "field_path": list_path});
     }
     if inherit {
-        uploader["inherit_authenticator"] = json!(true);
+        uploader["inherit_auth"] = json!(true);
     }
     crate::files::FileUploader::parse(&uploader, path).map_err(|errors| {
         let diagnostic = &errors[0];
@@ -103,12 +103,12 @@ pub(super) fn lower_files(
             invalid(format!("{path}/url_path"), "Use a list of literal record field names.")
         } else if diagnostic.path.contains("/list_extractor") {
             invalid(format!("{path}/list_path"), "Use a list of literal record field names, and a url_path for each file.")
-        } else if diagnostic.path.contains("/authenticator") {
+        } else if diagnostic.path.contains("/request_auth") {
             invalid(
                 format!("{path}/auth"),
                 "Use an API key in a header, basic or bearer for a file, or inherit the stream's own.",
             )
-        } else if diagnostic.path.contains("/requester/url_base") {
+        } else if diagnostic.path.contains("/request/url_base") {
             invalid(
                 format!("{path}/request/url"),
                 "Use a URL template that reads record, with a literal scheme and host.",

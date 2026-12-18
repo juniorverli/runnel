@@ -1,8 +1,8 @@
-//! The paginator: compiled from the manifest's `paginator`, it decides which
+//! The paginator: compiled from the manifest's `paging_rule`, it decides which
 //! request options each page carries and when the page loop stops.
 //!
-//! `PageIncrement` and `OffsetIncrement` count pages or records.
-//! `CursorPagination` follows a token read from the decoded response, its
+//! `PageNumberPaging` and `OffsetPaging` count pages or records.
+//! `CursorPaging` follows a token read from the decoded response, its
 //! headers, or the last record, injected as a request option, a top-level
 //! JSON body field, or (`RequestPath`) as the whole next-page URL. Token and
 //! URL values never appear in errors: diagnostics name the failure only.
@@ -49,9 +49,12 @@ enum Strategy {
         start: usize,
         offset: bool,
         first: bool,
-        /// None when the manifest names no `page_token_option`: the count is never sent, so
+        /// None when the manifest names no `paging_token`: the count is never sent, so
         /// a second page would repeat the request (the cursor's `Unsent`).
         token: Option<OptionField>,
+        /// A `stop_condition` that ends the pagination after the page it holds for (a total
+        /// the response reports), as a cursor's does.
+        stop: Option<Template>,
     },
     Cursor {
         value: Template,
@@ -68,7 +71,7 @@ enum TokenOption {
     /// A JSON body field: one name, or a path of names (`variables.after`).
     Body(Vec<String>, bool),
     Path,
-    /// No `page_token_option`: the token is never sent, so a second page would repeat the
+    /// No `paging_token`: the token is never sent, so a second page would repeat the
     /// request. Only a first page (or a stop) is possible; asking for more fails the run.
     Unsent,
 }
@@ -171,7 +174,11 @@ pub(super) struct PageResponse<'a> {
     pub(super) body: &'a Value,
     pub(super) headers: &'a BTreeMap<String, String>,
     pub(super) last_record: &'a Value,
+    /// The records the extractor yielded (after an expander fanned the items out).
     pub(super) records: usize,
+    /// The items the response held before an expander: what count-based strategies measure a
+    /// page and an offset by. Equal to `records` for a stream without an expander.
+    pub(super) items: usize,
     /// The stream's resolved base URL, which a `RequestPath` token joins.
     pub(super) base: &'a url::Url,
 }
@@ -189,26 +196,26 @@ fn stop_holds(value: &Value) -> bool {
     }
 }
 
-/// Compile the retriever's `paginator`, if any.
+/// Compile the retriever's `paging_rule`, if any.
 pub(super) fn compile(
     retriever: &Value,
     context: &Context<'_>,
     secrets: &super::secret_refs::SecretRefs,
 ) -> Result<Option<Pagination>> {
-    let Some(p) = retriever.get("paginator") else {
+    let Some(p) = retriever.get("paging_rule") else {
         return Ok(None);
     };
-    if p["type"] == "NoPagination" {
-        fields_of(p, "NoPagination")?;
+    if p["type"] == "NoPaging" {
+        fields_of(p, "NoPaging")?;
         return Ok(None);
     }
-    fields_of(p, "DefaultPaginator")?;
-    let s = &p["pagination_strategy"];
-    let cursor = s["type"] == "CursorPagination";
+    fields_of(p, "Paginator")?;
+    let s = &p["paging_mode"];
+    let cursor = s["type"] == "CursorPaging";
     if cursor {
-        fields_of(s, "CursorPagination")?;
+        fields_of(s, "CursorPaging")?;
     } else {
-        fields_of(s, "PageIncrement")?;
+        fields_of(s, "PageNumberPaging")?;
     }
     let size = s
         .get("page_size")
@@ -224,7 +231,7 @@ pub(super) fn compile(
     // A page size is a number in a JSON body.
     // An option named by a config key nothing sets reads as undefined, the empty name: a template engine
     // would send a nameless parameter the API ignores, and Runnel sends no page size at all.
-    let unnamed = p["page_size_option"]["field_name"]
+    let unnamed = p["paging_size"]["field_name"]
         .as_str()
         .and_then(|name| crate::expression::Template::parse(name).ok())
         .is_some_and(|template| {
@@ -235,14 +242,14 @@ pub(super) fn compile(
                     .iter()
                     .all(|key| !context.config.contains_key(key))
                 // Nothing but the read itself: no text around it that would name a parameter.
-                && p["page_size_option"]["field_name"]
+                && p["paging_size"]["field_name"]
                     .as_str()
                     .is_some_and(|name| template.sole_config_read().is_some() && name.starts_with("{{"))
         });
     let size_option = if unnamed {
         None
     } else {
-        optional_option(p, "page_size_option")?.map(|o| OptionField {
+        optional_option(p, "paging_size")?.map(|o| OptionField {
             number: !o.body.is_empty() && !o.form,
             ..o
         })
@@ -250,17 +257,19 @@ pub(super) fn compile(
     let strategy = if cursor {
         cursor_strategy(p, s, size, secrets)?
     } else {
-        let token = optional_option(p, "page_token_option")?;
+        let token = optional_option(p, "paging_token")?;
         // A page or an offset is a number in a JSON body.
         let token = token.map(|token| OptionField {
             number: !token.body.is_empty() && !token.form,
             ..token
         });
+        let stop = count_stop(s, size, secrets)?;
         Strategy::Increment {
             start: s["start_from_page"].as_u64().unwrap_or(0) as usize,
-            offset: s["type"] == "OffsetIncrement",
+            offset: s["type"] == "OffsetPaging",
             first: s["inject_on_first_request"].as_bool().unwrap_or(false),
             token,
+            stop,
         }
     };
     let reduction = retriever
@@ -278,7 +287,7 @@ pub(super) fn compile(
 impl PageSizeReduction {
     /// `page_size_reduction` of the `runnel/v1` manifest schema. A smaller page must leave the position
     /// where it is, so only a cursor token (which does not depend on the size) or an offset
-    /// (counted in records) qualifies: `PageIncrement` would move every later page boundary and
+    /// (counted in records) qualifies: `PageNumberPaging` would move every later page boundary and
     /// skip records, and a `RequestPath` token is a URL the API built with the old size in it.
     fn compile(
         policy: &Value,
@@ -346,6 +355,34 @@ impl PageSizeReduction {
     }
 }
 
+/// The `stop_condition` of a count strategy, when it declares one: the cursor's page expression
+/// grammar and checks, on the page the count was read from.
+fn count_stop(
+    s: &Value,
+    size: Option<usize>,
+    secrets: &super::secret_refs::SecretRefs,
+) -> Result<Option<Template>> {
+    let Some(stop) = s.get("stop_condition") else {
+        return Ok(None);
+    };
+    let stop = stop
+        .as_str()
+        .ok_or(ExecutionError::Configuration)
+        .and_then(Template::parse_page)?;
+    if stop.config_keys().iter().any(|k| secrets.contains_key(k)) {
+        return Err(ExecutionError::UnsafeRequest);
+    }
+    // The pagination context holds no `stream_slice`.
+    if stop.reads_stream_slice() {
+        return Err(ExecutionError::Template);
+    }
+    // `page_size` is bound only when the strategy declares it.
+    if size.is_none() && stop.reads_page_size() {
+        return Err(ExecutionError::Configuration);
+    }
+    Ok(Some(stop))
+}
+
 fn cursor_strategy(
     paginator: &Value,
     s: &Value,
@@ -378,12 +415,12 @@ fn cursor_strategy(
             return Err(ExecutionError::Configuration);
         }
     }
-    let parameters = match s.get("$parameters") {
+    let parameters = match s.get("$params") {
         Some(Value::Object(bag)) => Value::Object(bag.clone()),
         Some(_) => return Err(ExecutionError::Configuration),
         None => Value::Object(Map::new()),
     };
-    let Some(o) = paginator.get("page_token_option") else {
+    let Some(o) = paginator.get("paging_token") else {
         return Ok(Strategy::Cursor {
             value,
             stop,
@@ -468,17 +505,17 @@ impl Pagination {
         token.into_iter().chain(self.size_option.as_ref())
     }
 
-    /// The cursor templates, for the offline context checks.
+    /// The cursor and stop templates, for the offline context checks.
     pub(super) fn templates(&self) -> impl Iterator<Item = &Template> {
         let (value, stop) = match &self.strategy {
             Strategy::Cursor { value, stop, .. } => (Some(value), stop.as_ref()),
-            Strategy::Increment { .. } => (None, None),
+            Strategy::Increment { stop, .. } => (None, stop.as_ref()),
         };
         value.into_iter().chain(stop)
     }
 
     /// The `response` paths the cursor templates read, when every read is an object-key path
-    /// (`None` otherwise). An increment paginator reads none.
+    /// (`None` otherwise). An increment paginator reads only those of its `stop_condition`.
     pub(super) fn response_probe_paths(&self) -> Option<ProbeSet> {
         let mut paths = Vec::new();
         for template in self.templates() {
@@ -487,7 +524,7 @@ impl Pagination {
         Some(ProbeSet::new(paths))
     }
 
-    /// Whether the cursor templates read the page's last record.
+    /// Whether the cursor or stop templates read the page's last record.
     pub(super) fn reads_last_record(&self) -> bool {
         self.templates().any(Template::may_read_last_record)
     }
@@ -553,6 +590,7 @@ impl Pagination {
                 offset,
                 first,
                 token,
+                ..
             } => {
                 if let Some(token) = token
                     && (state.page > 0 || *first)
@@ -672,8 +710,9 @@ impl Pagination {
 
     /// Advance past the page just read. Returns `false` when it was the last
     /// page. Increments stop on an empty page or one shorter than
-    /// `page_size`. A cursor stops on a true stop condition or a missing,
-    /// null, or empty token, whatever the page held: a cursor
+    /// `page_size`, counted in the response's items, not in the records an expander made of
+    /// them; a true `stop_condition` ends them too. A cursor stops on a true stop condition or a
+    /// missing, null, or empty token, whatever the page held: a cursor
     /// strategy follows a token past a page whose
     /// records were all filtered out. Its `page_size` only sizes requests.
     /// A token already seen in this partition (for
@@ -687,7 +726,7 @@ impl Pagination {
         follow_next: bool,
     ) -> Result<bool> {
         state.page += 1;
-        state.offset += page.records;
+        state.offset += page.items;
         // A page got through: the reductions that were needed to get it through are spent.
         state.reductions = 0;
         state.floor_retries = 0;
@@ -706,10 +745,32 @@ impl Pagination {
             token: option,
         } = &self.strategy
         else {
-            if page.records == 0 {
+            if page.items == 0 {
                 return Ok(false);
             }
-            let more = size.is_none_or(|s| page.records >= s);
+            let mut more = size.is_none_or(|s| page.items >= s);
+            // A stop condition ends the pagination after this page, as a cursor's does.
+            if more
+                && let Strategy::Increment {
+                    stop: Some(stop), ..
+                } = &self.strategy
+            {
+                let headers = template_headers(page.headers);
+                let parameters = Value::Object(Map::new());
+                let view = Page {
+                    response: page.body,
+                    headers: &headers,
+                    last_record: page.last_record,
+                    record: page.last_record,
+                    last_page_size: page.records,
+                    last_page_token_value: state.token.as_ref(),
+                    page_size: size,
+                    parameters: &parameters,
+                };
+                if stop_holds(&stop.page_value(context, &view)?) {
+                    more = false;
+                }
+            }
             // Another page without a place to send its count would be the same request again.
             if follow_next
                 && more
@@ -719,24 +780,7 @@ impl Pagination {
             }
             return Ok(more);
         };
-        // Header names are case-insensitive whatever case the port reports.
-        let mut lower: BTreeMap<String, String> = BTreeMap::new();
-        for (name, value) in page.headers {
-            lower
-                .entry(name.to_ascii_lowercase())
-                .and_modify(|joined| {
-                    joined.push_str(", ");
-                    joined.push_str(value);
-                })
-                .or_insert_with(|| value.clone());
-        }
-        let links = links(lower.get("link").map(String::as_str));
-        let mut headers: Map<String, Value> = lower
-            .into_iter()
-            .map(|(name, value)| (name, value.into()))
-            .collect();
-        headers.insert("link".into(), links);
-        let headers = Value::Object(headers);
+        let headers = template_headers(page.headers);
         let page_base = page.base;
         let page = Page {
             response: page.body,
@@ -789,6 +833,29 @@ impl Pagination {
         state.token = Some(token);
         Ok(true)
     }
+}
+
+/// The response headers as page templates read them: names in lower case, repeated ones joined
+/// with `", "`, and `link` parsed by relation.
+fn template_headers(received: &BTreeMap<String, String>) -> Value {
+    // Header names are case-insensitive whatever case the port reports.
+    let mut lower: BTreeMap<String, String> = BTreeMap::new();
+    for (name, value) in received {
+        lower
+            .entry(name.to_ascii_lowercase())
+            .and_modify(|joined| {
+                joined.push_str(", ");
+                joined.push_str(value);
+            })
+            .or_insert_with(|| value.clone());
+    }
+    let links = links(lower.get("link").map(String::as_str));
+    let mut headers: Map<String, Value> = lower
+        .into_iter()
+        .map(|(name, value)| (name, value.into()))
+        .collect();
+    headers.insert("link".into(), links);
+    Value::Object(headers)
 }
 
 /// Parse a `Link` header as Python `requests` does for

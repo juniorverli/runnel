@@ -6,11 +6,11 @@ pub(super) fn lower_retry(retry: &Value, path: &str) -> Result<Value, Diagnostic
     let Some(handlers) = retry.get("handlers") else {
         return lower_retry_handler(retry, path);
     };
-    for key in ["max_attempts", "backoff", "rules"] {
+    for key in ["max_attempts", "max_total_wait_seconds", "backoff", "rules"] {
         if retry.get(key).is_some() {
             return Err(invalid(
                 format!("{path}/{key}"),
-                "retry.handlers replaces retry.max_attempts, retry.backoff and retry.rules; set them inside each handler.",
+                "retry.handlers replaces retry.max_attempts, retry.max_total_wait_seconds, retry.backoff and retry.rules; set them inside each handler.",
             ));
         }
     }
@@ -21,16 +21,19 @@ pub(super) fn lower_retry(retry: &Value, path: &str) -> Result<Value, Diagnostic
         .enumerate()
         .map(|(index, handler)| lower_retry_handler(handler, &format!("{path}/handlers/{index}")))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({"type": "CompositeErrorHandler", "error_handlers": lowered}))
+    Ok(json!({"type": "ErrorRuleChain", "error_rule_chain": lowered}))
 }
 
 pub(super) fn lower_retry_handler(handler: &Value, path: &str) -> Result<Value, Diagnostic> {
-    let mut lowered = json!({"type": "DefaultErrorHandler"});
+    let mut lowered = json!({"type": "ErrorRules"});
     if let Some(attempts) = handler["max_attempts"].as_u64() {
         lowered["max_retries"] = json!(attempts - 1);
     }
+    if let Some(seconds) = handler["max_total_wait_seconds"].as_u64() {
+        lowered["max_total_wait_seconds"] = json!(seconds);
+    }
     if let Some(strategies) = handler.get("backoff").and_then(Value::as_array) {
-        lowered["backoff_strategies"] = Value::Array(
+        lowered["backoffs"] = Value::Array(
             strategies
                 .iter()
                 .map(lower_backoff)
@@ -38,7 +41,7 @@ pub(super) fn lower_retry_handler(handler: &Value, path: &str) -> Result<Value, 
         );
     }
     if let Some(rules) = handler.get("rules").and_then(Value::as_array) {
-        lowered["response_filters"] = Value::Array(
+        lowered["response_rules"] = Value::Array(
             rules
                 .iter()
                 .enumerate()
@@ -53,7 +56,7 @@ pub(super) fn lower_rule(rule: &Value, path: &str) -> Result<Value, Diagnostic> 
     let action = rule["action"]
         .as_str()
         .ok_or_else(|| invalid(path, "A rule needs an action."))?;
-    let mut filter = json!({"type": "HttpResponseFilter", "action": action.to_ascii_uppercase()});
+    let mut filter = json!({"type": "ResponseRule", "action": action.to_ascii_uppercase()});
     copy_fields(
         rule,
         &mut filter,
@@ -73,21 +76,21 @@ pub(super) fn lower_backoff(strategy: &Value) -> Result<Value, Diagnostic> {
     let (name, fields) = strategy.as_object().unwrap().iter().next().unwrap();
     let (kind, renames): (&str, &[(&str, &str)]) = match name.as_str() {
         "constant" => (
-            "ConstantBackoffStrategy",
+            "ConstantBackoff",
             &[
                 ("delay_seconds", "backoff_time_in_seconds"),
                 ("jitter_seconds", "jitter_range_in_seconds"),
             ],
         ),
         "exponential" => (
-            "ExponentialBackoffStrategy",
+            "ExponentialBackoff",
             &[
                 ("factor", "factor"),
                 ("jitter_seconds", "jitter_range_in_seconds"),
             ],
         ),
         "from_header" => (
-            "WaitTimeFromHeader",
+            "WaitFromHeader",
             &[
                 ("header", "header"),
                 ("regex", "regex"),
@@ -95,7 +98,7 @@ pub(super) fn lower_backoff(strategy: &Value) -> Result<Value, Diagnostic> {
             ],
         ),
         "until_header" => (
-            "WaitUntilTimeFromHeader",
+            "WaitUntilFromHeader",
             &[
                 ("header", "header"),
                 ("regex", "regex"),
@@ -104,7 +107,7 @@ pub(super) fn lower_backoff(strategy: &Value) -> Result<Value, Diagnostic> {
             ],
         ),
         _ => (
-            "WaitTimeFromResponse",
+            "WaitFromResponse",
             &[
                 ("wait_seconds", "wait_time_in_seconds"),
                 ("max_wait_seconds", "max_waiting_time_in_seconds"),
@@ -134,9 +137,9 @@ pub(super) fn lower_budget(budget: &Value, source: &mut Value) -> Result<(), Dia
                 ));
             }
             source["api_budget"] = json!({
-                "type": "HTTPAPIBudget",
+                "type": "RequestBudget",
                 "policies": [{
-                    "type": "FixedWindowCallRatePolicy",
+                    "type": "FixedWindowRate",
                     "call_limit": limit,
                     "period": format!("PT{seconds}S"),
                     "matchers": []
@@ -152,7 +155,7 @@ pub(super) fn lower_budget(budget: &Value, source: &mut Value) -> Result<(), Dia
                         lower_policy(policy, &format!("/api_budget/policies/{index}"))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
-                source["api_budget"] = json!({"type": "HTTPAPIBudget", "policies": lowered});
+                source["api_budget"] = json!({"type": "RequestBudget", "policies": lowered});
             }
         }
         _ => {
@@ -222,7 +225,7 @@ pub(super) fn lower_policy(policy: &Value, path: &str) -> Result<Value, Diagnost
                 &["max_requests", "window_seconds", "window", "matchers"],
             )?;
             Ok(json!({
-                "type": "FixedWindowCallRatePolicy",
+                "type": "FixedWindowRate",
                 "call_limit": policy["max_requests"],
                 "period": period,
                 "matchers": matchers,
@@ -237,11 +240,11 @@ pub(super) fn lower_policy(policy: &Value, path: &str) -> Result<Value, Diagnost
                 .iter()
                 .map(|rate| json!({"limit": rate["limit"], "interval": rate["window"]}))
                 .collect();
-            Ok(json!({"type": "MovingWindowCallRatePolicy", "rates": rates, "matchers": matchers}))
+            Ok(json!({"type": "MovingWindowRate", "rates": rates, "matchers": matchers}))
         }
         Some("unlimited") => {
             allow_fields(policy, path, &["matchers"])?;
-            Ok(json!({"type": "UnlimitedCallRatePolicy", "matchers": matchers}))
+            Ok(json!({"type": "UnlimitedRate", "matchers": matchers}))
         }
         _ => Err(invalid(
             format!("{path}/type"),

@@ -5,12 +5,12 @@ fn data_integrity_append_reports_evictions_and_replays_an_evicted_partition() {
     let (mut source, mut pipeline) = documents();
     let parent = stream("parents");
     let mut child = stream("child");
-    child["retriever"]["requester"]["path"] = json!("child/{{ stream_partition.parent_id }}");
-    child["incremental_sync"] = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+    child["reader"]["request"]["path"] = json!("child/{{ stream_partition.parent_id }}");
+    child["cursor_sync"] = json!({"type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2024-01-01","start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"since"}});
-    child["schema_loader"]["schema"]["properties"]["date"] = json!({"type":"string"});
-    child["retriever"]["partition_router"] = json!({"type":"SubstreamPartitionRouter","parent_stream_configs":[{
-        "type":"ParentStreamConfig","stream":parent.clone(),"parent_key":"id","partition_field":"parent_id"}]});
+    child["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
+    child["reader"]["partition_by"] = json!({"type":"ParentPartitions","parent_links":[{
+        "type":"ParentLink","stream":parent.clone(),"parent_key":"id","partition_field":"parent_id"}]});
     source["streams"] = json!([parent, child]);
     source["check"]["stream_names"] = json!(["child"]);
     pipeline["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);

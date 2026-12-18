@@ -1,5 +1,5 @@
 //! Dynamic streams: the `dynamic_streams` of a native manifest, lowered to the engine's
-//! `DynamicDeclarativeStream` entries and back.
+//! `DynamicManifestStream` entries and back.
 //!
 //! A group is a stream template and a list of instances. The list is written in the manifest
 //! (`values`), read from the Pipeline's config (`config_path`) or read from a request
@@ -132,7 +132,7 @@ fn mappings(
             let (rewritten, changed) = rewrite_reads(text);
             if changed {
                 found.push(json!({
-                    "type": "ComponentMappingDefinition",
+                    "type": "ComponentMapping",
                     "field_path": here,
                     "value": rewritten,
                     "value_type": "string"
@@ -216,10 +216,10 @@ pub(super) fn lower(
         }
         let resolver = lower_instances(&group["instances"], &path, mapped, &mut lower_stream)?;
         lowered.push(json!({
-            "type": "DynamicDeclarativeStream",
+            "type": "DynamicManifestStream",
             "name": name,
-            "stream_template": stream,
-            "components_resolver": resolver
+            "stream_pattern": stream,
+            "components_from": resolver
         }));
     }
     Ok(lowered)
@@ -233,19 +233,19 @@ fn lower_instances(
 ) -> Result<Value, Diagnostic> {
     if let Some(values) = instances.get("values") {
         return Ok(json!({
-            "type": "ParametrizedComponentsResolver",
-            "stream_parameters": {
-                "type": "StreamParametersDefinition",
+            "type": "ParamComponents",
+            "stream_params": {
+                "type": "StreamParams",
                 "list_of_parameters_for_stream": values
             },
-            "components_mapping": mapping
+            "component_map": mapping
         }));
     }
     if let Some(config_path) = instances.get("config_path") {
         return Ok(json!({
-            "type": "ConfigComponentsResolver",
-            "stream_config": {"type": "StreamConfig", "configs_pointer": config_path},
-            "components_mapping": mapping
+            "type": "ConfigComponents",
+            "config_streams": {"type": "ConfigStreams", "configs_pointer": config_path},
+            "component_map": mapping
         }));
     }
     // The request is lowered as the requests of a stream are, so it has the same keys, retry,
@@ -255,16 +255,16 @@ fn lower_instances(
     let mut pseudo = request.clone();
     pseudo["name"] = json!("dynamic-stream-instances");
     let lowered = lower_stream(&pseudo, &request_path)?;
-    let mut retriever = lowered["retriever"].clone();
+    let mut retriever = lowered["reader"].clone();
     // A request of instances has no partitions of its own.
     retriever
         .as_object_mut()
         .expect("a lowered retriever is an object")
-        .remove("partition_router");
+        .remove("partition_by");
     Ok(json!({
-        "type": "HttpComponentsResolver",
-        "retriever": retriever,
-        "components_mapping": mapping
+        "type": "HttpComponents",
+        "reader": retriever,
+        "component_map": mapping
     }))
 }
 
@@ -276,7 +276,7 @@ pub(super) fn check_configs(groups: &[Value]) -> Vec<Value> {
         .filter_map(|group| {
             let check = group.get("check")?;
             let mut config = json!({
-                "type": "DynamicStreamCheckConfig", "dynamic_stream_name": group["name"]
+                "type": "DynamicCheckSpec", "dynamic_stream_name": group["name"]
             });
             copy_fields(check, &mut config, &[("stream_count", "stream_count")]);
             Some(config)

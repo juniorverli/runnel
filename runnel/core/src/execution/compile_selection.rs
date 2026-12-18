@@ -158,7 +158,7 @@ pub(super) fn required_streams(
 }
 
 fn visit_stream_parents(stream: &Value, visit: &mut impl FnMut(&Value)) {
-    if let Some(router) = stream.pointer("/retriever/partition_router") {
+    if let Some(router) = stream.pointer("/reader/partition_by") {
         visit_router_parents(router, visit);
     }
     for branch in ["full_refresh_stream", "incremental_stream"] {
@@ -177,10 +177,7 @@ fn visit_router_parents(router: &Value, visit: &mut impl FnMut(&Value)) {
     if let Some(underlying) = router.get("underlying_partition_router") {
         visit_router_parents(underlying, visit);
     }
-    if let Some(parents) = router
-        .get("parent_stream_configs")
-        .and_then(Value::as_array)
-    {
+    if let Some(parents) = router.get("parent_links").and_then(Value::as_array) {
         for parent in parents {
             if let Some(stream) = parent.get("stream") {
                 visit(stream);

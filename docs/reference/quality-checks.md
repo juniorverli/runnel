@@ -1,7 +1,7 @@
 # Data-quality checks
 
 > [!NOTE]
-> **Experimental.** Quality checks are new in this release candidate. The three checks, the `quality` block and the result fields may change before 0.1.0. They are tested against the local directory and the Cloud Storage emulator of the regression battery, and against the core's unit tests. Other destinations see the same core code path and have no check-specific test of their own.
+> **Experimental.** Quality checks are new in this release candidate. The four checks, the `quality` block and the result fields may change before 0.1.0. They are tested against the local directory and the Cloud Storage emulator of the regression battery, and against the core's unit tests. Other destinations see the same core code path and have no check-specific test of their own.
 
 A stream can declare checks on what a run is about to commit. Runnel evaluates them in the core, before it publishes, so they behave the same for every destination. A check that fails either stops the commit or is recorded and lets the commit go on.
 
@@ -22,6 +22,8 @@ streams:
       freshness:
         field: updated_at
         max_age: PT6H
+      valid_records:
+        max_invalid_ratio: 0.01
 ```
 
 A manifest stream takes the same block as a default for every Pipeline that selects it. A check that the Pipeline declares replaces the manifest's check of the same name, as a whole: `on_fail` is not merged. The two schemas, `schemas/runnel-pipeline.schema.json` and `schemas/runnel-manifest.schema.json`, describe the block. A malformed block is refused by `runnel validate` with `RNL-QUALITY-CONFIG-INVALID`, and its path names the field.
@@ -31,6 +33,7 @@ A manifest stream takes the same block as a default for every Pipeline that sele
 | `min_records` | `count`: a whole number from 1 to 1000000000000 | The commit unit holds at least `count` records. |
 | `not_null` | `fields`: 1 to 32 field paths, each listed once | No record leaves any listed field null or absent. |
 | `freshness` | `field`: one field path. `max_age`: an ISO 8601 duration from `PT1S` to `P3660D`, with no months or years | The newest value of `field` in the commit unit is at most `max_age` older than the start of the run. A value more than 5 minutes after the start of the run is not counted (see below). |
+| `valid_records` | `max_invalid_ratio`: a number from 0 to 1, `0` unless given. `valid_records: {}` is the short form | At most `max_invalid_ratio` of the records of the commit unit are invalid (see [Valid records](#valid-records)). |
 
 Every check also takes `on_fail`:
 
@@ -38,6 +41,24 @@ Every check also takes `on_fail`:
 - `warn` records the failure in the results and lets the commit go on.
 
 A block declares at least one check and no other key.
+
+### Valid records
+
+`valid_records` judges the records against the stream's declared `schema`, the validation a run counts in the [schema validation](../operations/run-status-and-logs.md#schema-validation-of-a-run) of the stream. A record is invalid when it does not match the declared schema (the source observation) or when the mapper wrote a value of it as null because its JSON type is not the one its column declares. A value written as null comes from a type the schema rejects, so such a record is normally counted by both; the check takes the larger of the two counts as the invalid records, so it never counts one record twice. The ratio is the invalid records over the records the unit was judged on: those the destination received, or those the schema examined when more (a pipeline filter drops records after they are examined).
+
+```yaml
+streams:
+  - name: orders
+    quality:
+      valid_records: {}                # no record may be invalid
+  - name: events
+    quality:
+      valid_records:
+        max_invalid_ratio: 0.01        # up to 1 % of the unit's records
+        on_fail: warn
+```
+
+Without the check a run that finds a type that changed (a number sent as text, for example) still succeeds and writes a null in the typed column, and only the counts of the run's result, the `runnel_schema_validation` event and the metrics show it. With the check a unit above the ratio stops before its commit, with `RNL-QUALITY-VALID-RECORDS-FAILED`, and the cursor stays. The check reads counters the run keeps, so it adds no per-record work. A stream with no declared schema has nothing to match: its records never mismatch, and only the values the mapper wrote as null count. A run resumed from a continuation carries the source observations of the earlier attempt but not its values written as null.
 
 ### Native sources refuse a quality block
 
@@ -73,12 +94,12 @@ Each check of each unit gives one result:
 | Field | Meaning |
 | --- | --- |
 | `stream` | The stream key. |
-| `check` | `min_records`, `not_null` or `freshness`. |
+| `check` | `min_records`, `not_null`, `freshness` or `valid_records`. |
 | `unit` | The commit unit of the stream in this run, from 1. |
 | `status` | `pass`, `warn` or `fail`. |
 | `on_fail` | The setting of the check. |
-| `code` | For a result that is not `pass`: `RNL-QUALITY-MIN-RECORDS-FAILED`, `RNL-QUALITY-NOT-NULL-FAILED` or `RNL-QUALITY-FRESHNESS-FAILED`. |
-| `observed` | What the unit held: the count, the null count of each field, or the newest value and its age in seconds, with the counts of unreadable values and of values later than the allowance. |
+| `code` | For a result that is not `pass`: `RNL-QUALITY-MIN-RECORDS-FAILED`, `RNL-QUALITY-NOT-NULL-FAILED`, `RNL-QUALITY-FRESHNESS-FAILED` or `RNL-QUALITY-VALID-RECORDS-FAILED`. |
+| `observed` | What the unit held: the count, the null count of each field, or the newest value and its age in seconds, with the counts of unreadable values and of values later than the allowance, or for `valid_records` the records examined, those that did not match, the rows with a value written as null, the invalid records and their ratio. |
 | `expected` | The setting the check judged against. |
 
 They appear in four places:
@@ -102,6 +123,7 @@ The family is `RNL-QUALITY-*`. The [diagnostic reference](diagnostics.md#quality
 | `RNL-QUALITY-NOT-NULL-FAILED` | A record left a `not_null` field null or absent. |
 | `RNL-QUALITY-SOURCE-UNSUPPORTED` | A stream of a source with its own document format declares a `quality` block. |
 | `RNL-QUALITY-FRESHNESS-FAILED` | The newest value is older than `max_age`, or the unit has no readable timestamp. |
+| `RNL-QUALITY-VALID-RECORDS-FAILED` | The invalid records of a unit are above `max_invalid_ratio` of the records it was judged on. |
 
 A run that a check stopped exits with code 3. The run reports and records `RNL-QUALITY-CHECK-FAILED`. The specific failed checks appear in the error output and in the `runnel_quality_checks` event.
 

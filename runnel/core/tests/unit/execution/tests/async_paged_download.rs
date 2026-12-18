@@ -1,18 +1,18 @@
-//! An `AsyncRetriever` whose `download_paginator` pages through the finished job's results.
+//! A `JobReader` whose `download_paginator` pages through the finished job's results.
 use super::*;
 
 fn paginator(strategy: Value) -> Value {
     json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":strategy,
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"cursor"},
-        "page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"pageSize"}
+        "type":"Paginator",
+        "paging_mode":strategy,
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"cursor"},
+        "paging_size":{"type":"RequestOption","inject_into":"request_parameter","field_name":"pageSize"}
     })
 }
 
 fn cursor_paginator() -> Value {
     paginator(json!({
-        "type":"CursorPagination",
+        "type":"CursorPaging",
         "cursor_value":"{{ response.cursor }}",
         "stop_condition":"{{ not response.cursor }}",
         "page_size":2
@@ -21,7 +21,7 @@ fn cursor_paginator() -> Value {
 
 fn paged_documents(paginator: Value) -> (Value, Value) {
     let (mut source, pipeline) = async_documents();
-    source["streams"][0]["retriever"]["download_paginator"] = paginator;
+    source["streams"][0]["reader"]["download_paginator"] = paginator;
     (source, pipeline)
 }
 
@@ -154,10 +154,10 @@ fn a_cursor_paginator_reads_every_page_of_the_finished_job() {
 #[test]
 fn a_page_increment_paginator_stops_on_a_short_page() {
     let (source, pipeline) = paged_documents(paginator(json!({
-        "type":"PageIncrement","page_size":2,"start_from_page":1
+        "type":"PageNumberPaging","page_size":2,"start_from_page":1
     })));
     let mut source = source;
-    source["streams"][0]["retriever"]["download_paginator"]["page_token_option"]["field_name"] =
+    source["streams"][0]["reader"]["download_paginator"]["paging_token"]["field_name"] =
         json!("page");
     let (outcome, http, sink) = run(
         &source,
@@ -303,8 +303,7 @@ fn a_paged_download_still_honours_the_report_size_limit() {
 #[test]
 fn a_paginator_with_a_file_download_is_refused_at_compile_time() {
     let (mut source, pipeline) = paged_documents(cursor_paginator());
-    source["streams"][0]["retriever"]["download_extractor"] =
-        json!({"type":"ResponseToFileExtractor"});
+    source["streams"][0]["reader"]["download_extractor"] = json!({"type":"FileRecords"});
     assert_eq!(
         compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
@@ -316,10 +315,10 @@ fn a_paginator_with_a_file_download_is_refused_at_compile_time() {
 /// requester builds the URL from its own base.
 fn composed_documents() -> (Value, Value) {
     let (mut source, pipeline) = paged_documents(cursor_paginator());
-    let retriever = &mut source["streams"][0]["retriever"];
-    retriever["download_target_extractor"] = json!({"type":"DpathExtractor","field_path":["id"]});
-    retriever["download_requester"] = json!({
-        "type":"HttpRequester",
+    let retriever = &mut source["streams"][0]["reader"];
+    retriever["download_target_extractor"] = json!({"type":"PathExtractor","field_path":["id"]});
+    retriever["download_request"] = json!({
+        "type":"Request",
         "url_base":"https://api.example.invalid",
         "path":"/exports/{{ download_target }}/results",
         "request_headers":{"x-download-mode":"results"}
@@ -386,13 +385,13 @@ fn an_id_target_that_could_change_the_path_is_refused_before_any_download() {
 /// results are at the job's own id, which the creation response gave.
 fn creation_id_documents() -> (Value, Value) {
     let (mut source, pipeline) = paged_documents(cursor_paginator());
-    let retriever = &mut source["streams"][0]["retriever"];
+    let retriever = &mut source["streams"][0]["reader"];
     retriever
         .as_object_mut()
         .unwrap()
         .remove("download_target_extractor");
-    retriever["download_requester"] = json!({
-        "type":"HttpRequester",
+    retriever["download_request"] = json!({
+        "type":"Request",
         "url_base":"https://api.example.invalid",
         "path":"/exports/{{ creation_response.id }}/results"
     });
@@ -435,8 +434,8 @@ fn a_download_may_read_the_creation_response_and_need_no_target_extractor() {
 #[test]
 fn a_job_with_no_target_extractor_and_a_whole_url_download_is_refused() {
     let (mut source, pipeline) = creation_id_documents();
-    source["streams"][0]["retriever"]["download_requester"] =
-        json!({"type":"HttpRequester","url":"https://example.invalid/"});
+    source["streams"][0]["reader"]["download_request"] =
+        json!({"type":"Request","url":"https://example.invalid/"});
     assert_eq!(
         compile(&source, &pipeline).err(),
         Some(ExecutionError::Unsupported)
@@ -446,8 +445,8 @@ fn a_job_with_no_target_extractor_and_a_whole_url_download_is_refused() {
 #[test]
 fn a_whole_url_download_still_cannot_read_the_creation_response() {
     let (mut source, pipeline) = paged_documents(cursor_paginator());
-    source["streams"][0]["retriever"]["download_requester"] = json!({
-        "type":"HttpRequester",
+    source["streams"][0]["reader"]["download_request"] = json!({
+        "type":"Request",
         "url":"https://example.invalid/{{ creation_response.id }}"
     });
     assert_eq!(

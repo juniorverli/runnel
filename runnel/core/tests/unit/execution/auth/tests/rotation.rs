@@ -1,4 +1,4 @@
-//! OAuth `refresh_token_updater` (AD-7 option a): a rotated refresh token becomes a new Secret
+//! OAuth `token_rotation` (AD-7 option a): a rotated refresh token becomes a new Secret
 //! Manager version of the secret it came from, and nowhere else.
 use super::*;
 use crate::execution::{
@@ -11,7 +11,7 @@ const REFRESH_SECRET: &str = "projects/test/secrets/refresh_token";
 
 fn rotating() -> Value {
     let mut auth = refresh_grant();
-    auth["refresh_token_updater"] = json!({
+    auth["token_rotation"] = json!({
         "refresh_token_name":"refresh_token",
         "refresh_token_config_path":["refresh_token"]
     });
@@ -550,7 +550,7 @@ fn a_runtime_without_a_write_port_rejects_the_manifest_before_any_effect() {
 fn an_updater_must_name_a_secret_reference_the_grant_reads() {
     let with = |updater: Value| {
         let mut auth = refresh_grant();
-        auth["refresh_token_updater"] = updater;
+        auth["token_rotation"] = updater;
         let (source, pipeline) = documents(auth, GRANT_SECRETS);
         compile(&source, &pipeline).err()
     };
@@ -589,7 +589,7 @@ fn an_updater_must_name_a_secret_reference_the_grant_reads() {
     // Only the refresh-token grant rotates.
     let mut credentials = refresh_grant();
     credentials["grant_type"] = json!("client_credentials");
-    credentials["refresh_token_updater"] = json!({"refresh_token_config_path":["refresh_token"]});
+    credentials["token_rotation"] = json!({"refresh_token_config_path":["refresh_token"]});
     let (source, pipeline) = documents(credentials, GRANT_SECRETS);
     assert_eq!(compile(&source, &pipeline).err(), wrong);
 }
@@ -778,7 +778,7 @@ fn an_updater_path_naming_a_parent_of_a_reference_fails_compilation_too() {
     // pipeline is refused before the leaf rule is asked, so compile agrees with validation.
     let mut auth = refresh_grant();
     auth["refresh_token"] = json!("{{ config['credentials'] }}");
-    auth["refresh_token_updater"] = json!({"refresh_token_config_path":["credentials"]});
+    auth["token_rotation"] = json!({"refresh_token_config_path":["credentials"]});
     let (source, pipeline) = documents(
         auth,
         &[
@@ -971,7 +971,7 @@ fn rotating_aliases_advance_together_while_an_ordinary_numbered_alias_stays_pinn
     let (mut source, mut pipeline) = documents(rotating(), GRANT_SECRETS);
     let mut other_auth = rotating();
     other_auth["refresh_token"] = json!("{{ config['refresh_alias'] }}");
-    other_auth["refresh_token_updater"]["refresh_token_config_path"] = json!(["refresh_alias"]);
+    other_auth["token_rotation"]["refresh_token_config_path"] = json!(["refresh_alias"]);
     source["streams"]
         .as_array_mut()
         .unwrap()
@@ -1107,25 +1107,25 @@ fn a_fresh_rotation_read_does_not_repin_an_ordinary_numbered_alias() {
 fn auxiliary_and_delegated_updaters_retain_outer_rotation_preflight_metadata() {
     let (mut source, pipeline) = documents(rotating(), GRANT_SECRETS);
     let requester =
-        |url: &str, auth: Value| json!({"type":"HttpRequester","url":url,"authenticator":auth});
-    source["streams"][0]["retriever"] = json!({
-        "type":"AsyncRetriever",
-        "creation_requester":requester("https://api.example.invalid/create", rotating()),
-        "polling_requester":requester("https://api.example.invalid/{{ creation_response.id }}", json!({"type":"NoAuth"})),
-        "download_requester":requester("https://example.invalid/", json!({"type":"NoAuth"})),
-        "status_mapping":{"type":"AsyncJobStatusMap","running":["RUNNING"],"completed":["DONE"],"failed":["FAILED"],"timeout":[]},
-        "status_extractor":{"type":"DpathExtractor","field_path":["status"]},
-        "download_target_extractor":{"type":"DpathExtractor","field_path":["url"]},
-        "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}
+        |url: &str, auth: Value| json!({"type":"Request","url":url,"request_auth":auth});
+    source["streams"][0]["reader"] = json!({
+        "type":"JobReader",
+        "creation_request":requester("https://api.example.invalid/create", rotating()),
+        "polling_request":requester("https://api.example.invalid/{{ creation_response.id }}", json!({"type":"NoAuth"})),
+        "download_request":requester("https://example.invalid/", json!({"type":"NoAuth"})),
+        "status_mapping":{"type":"JobStatusMap","running":["RUNNING"],"completed":["DONE"],"failed":["FAILED"],"timeout":[]},
+        "status_extractor":{"type":"PathExtractor","field_path":["status"]},
+        "download_target_extractor":{"type":"PathExtractor","field_path":["url"]},
+        "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}
     });
     let async_plan = compile(&source, &pipeline).unwrap();
     assert!(async_plan.rotating_keys.contains("refresh_token"));
     let (mut source, mut pipeline) = documents(json!({"type":"NoAuth"}), GRANT_SECRETS);
     let mut full = source["streams"][0].clone();
-    full["incremental_sync"] = json!({"type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
+    full["cursor_sync"] = json!({"type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d","start_datetime":"2026-09-01"});
     let mut incremental = full.clone();
-    incremental["retriever"]["requester"]["authenticator"] = rotating();
-    source["streams"][0] = json!({"type":"StateDelegatingStream","name":"items","full_refresh_stream":full,"incremental_stream":incremental});
+    incremental["reader"]["request"]["request_auth"] = rotating();
+    source["streams"][0] = json!({"type":"StateSwitchStream","name":"items","full_refresh_stream":full,"incremental_stream":incremental});
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let delegate_plan = compile(&source, &pipeline).unwrap();
     assert!(delegate_plan.rotating_keys.contains("refresh_token"));

@@ -84,7 +84,7 @@ impl ExecutionPlan {
                     CODE_UNSUPPORTED,
                     "pipeline",
                     at,
-                    "partition_retry needs an incremental stream read once per record of one parent (a SubstreamPartitionRouter with incremental_dependency and no extra_fields) with a datetime cursor and no step.",
+                    "partition_retry needs an incremental stream read once per record of one parent (a ParentPartitions with incremental_dependency and no extra_fields) with a datetime cursor and no step.",
                 )]));
             };
             let stream = &self.streams[index];

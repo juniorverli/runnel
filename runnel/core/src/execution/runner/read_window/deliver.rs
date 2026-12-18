@@ -1,10 +1,13 @@
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use chrono::{DateTime, Utc};
+use serde_json::{Map, Value};
 
 use super::{Batch, Delivered, Runner, Window};
+use crate::execution::cursor::{Beyond, CursorKind, parse_cursor_datetime};
 use crate::execution::{
-    self, Clock, ExecutionError, HttpPort, HttpResponse, Mode, RecordSink, Result,
+    self, Clock, CursorBeyondCeiling, ExecutionError, HttpPort, HttpResponse, Mode, RecordSink,
+    Result, SyncMode,
 };
 
 impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
@@ -41,9 +44,18 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .rows_outside_range
                 .saturating_add(outside_range as u64);
         }
+        // Records dated after the cursor's ceiling are held to it, or dropped, before anything
+        // reads the cursor; the paginator still counts the ones dropped.
+        let ceiling = self.cursor_ceiling(window)?;
+        let dropped_beyond = match ceiling {
+            Some((at, beyond)) => {
+                self.hold_to_ceiling(window, at, beyond, &mut records, &mut originals.values)?
+            }
+            None => 0,
+        };
         // What the record selector yielded, as the paginator and pagination
         // tracker count it, with the records a split reset re-sent.
-        let page_records = records.len() + dropped_after_reset;
+        let page_records = records.len() + dropped_after_reset + dropped_beyond;
         if !parent && let Some(sample_limit) = self.sample_max_records {
             let remaining = sample_limit.saturating_sub(self.sample_records_taken);
             if records.len() > remaining {
@@ -53,11 +65,35 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         crate::sources::failure::set_step("normalize");
+        // The raw payload column says the record "as the source sent it": a record the
+        // normalization converted keeps its text from before, which rides to the mapper in the
+        // record under `AS_SENT_FIELD` and is taken off again before anything else sees it.
+        let keeps_as_sent = !parent
+            && matches!(self.mode, Mode::Extract)
+            && self
+                .plan
+                .mapper_of(index)
+                .is_some_and(|mapper| mapper.has_metadata());
+        let mut as_sent: Vec<Option<String>> = Vec::new();
         if stream.schema_normalization == execution::plan::SchemaNormalization::Default
             && let Some(schema) = &stream.schema_document
         {
+            let mut coerced = 0_usize;
             for record in &mut records {
-                execution::transform::normalize_record(record, schema);
+                let before = keeps_as_sent.then(|| record.clone());
+                let converted = execution::transform::normalize_record(record, schema);
+                coerced = coerced.saturating_add(converted);
+                if keeps_as_sent {
+                    as_sent.push(
+                        before
+                            .filter(|_| converted > 0)
+                            .and_then(|before| crate::mapping::lossless_json(&before).ok()),
+                    );
+                }
+            }
+            if coerced > 0 {
+                let total = self.report.coerced_values.entry(index).or_default();
+                *total = total.saturating_add(coerced);
             }
         }
         // Observe source output after source transformations/normalization, before
@@ -76,9 +112,24 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         });
         crate::sources::failure::set_step("cursor_candidate");
         let (page_cursor_candidate, evictions) = self
-            .page_cursor_candidate(index, parent, stream, partition, &records, carried)
+            .page_cursor_candidate(
+                index,
+                parent,
+                stream,
+                partition,
+                &records,
+                carried,
+                ceiling.map(|(at, _)| at),
+            )
             .map_err(|error| error.into_execution_error(&mut *self.sink, index))?;
         self.report.record_partition_evictions(index, evictions);
+        // The as-sent text of each converted record rides in the record itself, so it reaches
+        // the mapper wherever the mapping happens (here, or in the run for a worker's pages).
+        for (record, text) in records.iter_mut().zip(as_sent) {
+            if let (Some(text), Some(object)) = (text, record.as_object_mut()) {
+                object.insert(crate::mapping::AS_SENT_FIELD.into(), Value::String(text));
+            }
+        }
         // The source and kept-sidecar vector allocations can outlive individual
         // rows while filtering/mapping. Keep all their charges until both are gone.
         let sidecar_anchor = originals.anchor.take();
@@ -204,6 +255,113 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     }
 }
 
+impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
+    /// The latest date this window's datetime cursor may take, with what a record dated after it
+    /// does: the earlier of the window end (`incremental.end`, else the run's clock) and the run's
+    /// clock, read as the page is delivered. `None` where the cursor is not read from the records (a parent, a repair, a stream
+    /// not read incrementally, a cursor of another kind) or the stream says `beyond: allow`.
+    fn cursor_ceiling(&self, window: &Window<'_>) -> Result<Option<(DateTime<Utc>, Beyond)>> {
+        if window.parent
+            || window.repair.is_some()
+            || !matches!(self.mode, Mode::Extract | Mode::Read)
+        {
+            return Ok(None);
+        }
+        let Some(position) = self.plan.selected.iter().position(|i| *i == window.index) else {
+            return Ok(None);
+        };
+        if !self.sample_compute_cursor
+            && self.plan.selected_modes[position] != SyncMode::Incremental
+        {
+            return Ok(None);
+        }
+        let Some(cursor) = window.stream.cursor.as_ref() else {
+            return Ok(None);
+        };
+        if cursor.kind != CursorKind::Datetime || cursor.beyond == Beyond::Allow {
+            return Ok(None);
+        }
+        let empty = Map::new();
+        let context = crate::expression::Context {
+            config: &self.config,
+            partition: window.partition,
+            interval: &empty,
+            state: window.state,
+            now: self.now,
+        };
+        // The clock is read as the page is delivered: a record dated while the run was reading
+        // is not in the future, so it moves the cursor as it always did.
+        let clock = self.clock.now();
+        let end = match &cursor.end {
+            Some(end) => end.resolve(&context)?,
+            None => clock,
+        };
+        Ok(Some((end.min(clock), cursor.beyond)))
+    }
+
+    /// Apply `beyond` to the records of one batch dated after `ceiling`: `clamp` counts them (the
+    /// cursor is held to the ceiling where it is chosen), `drop` removes them (and their originals,
+    /// which run beside the records) and counts them, `fail` reports them and stops the run.
+    /// Returns how many records it removed.
+    fn hold_to_ceiling(
+        &mut self,
+        window: &Window<'_>,
+        ceiling: DateTime<Utc>,
+        beyond: Beyond,
+        records: &mut Vec<Value>,
+        originals: &mut Vec<Value>,
+    ) -> Result<usize> {
+        let cursor = window
+            .stream
+            .cursor
+            .as_ref()
+            .ok_or(ExecutionError::Configuration)?;
+        // A record without a readable cursor value is not dated past anything.
+        let past: Vec<Option<DateTime<Utc>>> = records
+            .iter()
+            .map(|record| {
+                record
+                    .get(&cursor.field)
+                    .filter(|value| !value.is_null())
+                    .and_then(|value| parse_cursor_datetime(cursor, value).ok())
+                    .filter(|at| *at > ceiling)
+            })
+            .collect();
+        let Some(observed_max) = past.iter().flatten().max().copied() else {
+            return Ok(0);
+        };
+        let count = past.iter().flatten().count();
+        let seen = CursorBeyondCeiling {
+            action: beyond.name(),
+            records: count,
+            ceiling,
+            observed_max,
+        };
+        match beyond {
+            Beyond::Fail => {
+                self.sink.cursor_beyond_ceiling(window.index, seen);
+                Err(ExecutionError::CursorBeyondCeiling)
+            }
+            Beyond::Clamp => {
+                self.report.record_cursor_beyond(window.index, seen);
+                Ok(0)
+            }
+            Beyond::Drop => {
+                self.report.record_cursor_beyond(window.index, seen);
+                let mut keep = past.iter().map(Option::is_none);
+                records.retain(|_| keep.next().unwrap_or(true));
+                // The originals run beside the records, or are not kept at all.
+                if originals.len() == past.len() {
+                    let mut keep = past.iter().map(Option::is_none);
+                    originals.retain(|_| keep.next().unwrap_or(true));
+                }
+                Ok(count)
+            }
+            Beyond::Allow => Ok(0),
+        }
+    }
+}
+
 /// One page held whole, as the buffered path reads it.
 pub(in super::super) struct BufferedPage {
     pub(in super::super) response: HttpResponse,
@@ -234,4 +392,6 @@ pub(in super::super) struct PageEnd<'a> {
     pub(in super::super) headers: &'a BTreeMap<String, String>,
     pub(in super::super) last_record: &'a Value,
     pub(in super::super) records: usize,
+    /// The response's items before an expander (see `PageResponse::items`).
+    pub(in super::super) items: usize,
 }

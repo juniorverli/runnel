@@ -1,34 +1,34 @@
 # Written for this repository. A seed for the manifest fuzz target: two streams built from shared
-# definitions with `$ref`, and `$parameters` that give each one its name and path.
-type: DeclarativeSource
+# definitions with `$ref`, and `$params` that give each one its name and path.
+type: ManifestSource
 version: 7.45.0
 check:
-  type: CheckStream
+  type: StreamCheck
   stream_names:
     - parcels
 definitions:
-  depot_requester:
-    type: HttpRequester
+  depot_request:
+    type: Request
     url_base: https://depot.example.invalid/v1/
     http_method: GET
   depot_stream:
-    type: DeclarativeStream
-    retriever:
-      type: SimpleRetriever
-      requester:
-        $ref: "#/definitions/depot_requester"
-      record_selector:
-        type: RecordSelector
+    type: ManifestStream
+    reader:
+      type: PageReader
+      request:
+        $ref: "#/definitions/depot_request"
+      record_select:
+        type: RecordSelect
         extractor:
-          type: DpathExtractor
+          type: PathExtractor
           field_path:
             - data
 streams:
   - $ref: "#/definitions/depot_stream"
-    $parameters:
+    $params:
       name: parcels
       path: parcels
   - $ref: "#/definitions/depot_stream"
-    $parameters:
+    $params:
       name: pallets
       path: pallets

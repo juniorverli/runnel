@@ -383,7 +383,8 @@ fn run_steps(invocation: RunInvocation<'_>, transport: &TransportFactory) -> Run
         &loaded.pipeline_id,
         attempt_id,
         loaded.plan.repair().is_some(),
-    )?;
+    )?
+    .with_window_checkpoints(loaded.commit_granularity == runnel_core::CommitGranularity::Window);
     signals::set_step("execute");
     let result = loaded
         .plan

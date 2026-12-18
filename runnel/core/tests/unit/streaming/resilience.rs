@@ -299,3 +299,32 @@ fn a_deadline_that_passes_while_the_server_is_down_ends_the_call_and_not_the_ses
     assert_eq!(batch.end, BatchEnd::HostDeadline);
     assert!(batch.records.is_empty());
 }
+
+#[test]
+fn a_reconnect_waits_as_long_as_the_server_asked_and_not_by_its_own_backoff() {
+    // The session's own backoff is 5 ms to 20 ms; the server asked for 300 ms after the refusal.
+    let feed = ModelFeed::with(1);
+    feed.0.lock().unwrap().refuse_connects = 1;
+    let mut committer = Committer::new(feed, limits(1, 1_000), session(30_000));
+    let mut link = ScriptLink::default();
+    link.asked.push_back(Duration::from_millis(300));
+    let started = Instant::now();
+    let batch = committer.next_batch(&mut link, &control()).unwrap();
+    assert_eq!(batch.records, [json!({"n": 1})]);
+    assert!(
+        started.elapsed() >= Duration::from_millis(300),
+        "the connection came back before the wait the server asked for"
+    );
+}
+
+#[test]
+fn a_refusal_that_asked_for_nothing_keeps_the_sessions_own_backoff() {
+    let feed = ModelFeed::with(1);
+    feed.0.lock().unwrap().refuse_connects = 1;
+    let mut committer = Committer::new(feed, limits(1, 1_000), session(30_000));
+    let mut link = ScriptLink::default();
+    let started = Instant::now();
+    let batch = committer.next_batch(&mut link, &control()).unwrap();
+    assert_eq!(batch.records, [json!({"n": 1})]);
+    assert!(started.elapsed() < Duration::from_millis(300));
+}

@@ -292,8 +292,8 @@ fn native_source_metadata_uses_the_same_fenced_publication() {
 #[test]
 fn full_refresh_append_then_incremental_then_full_refresh_allocates_snapshot_generations() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+    source["streams"][0]["cursor_sync"] = json!({
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01","end_datetime":"2026-09-28",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
@@ -337,6 +337,8 @@ fn full_refresh_append_then_incremental_then_full_refresh_allocates_snapshot_gen
             manifest_version: "fixture".into(),
             manifest_sha256: "a".repeat(64),
             cursor_definition_sha256: "b".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         });
         let rows = Rc::new(std::cell::RefCell::new(Vec::new()));
         let time = Rc::new(Cell::new(started));
@@ -477,8 +479,8 @@ impl HttpPort for CheckpointMetadataHttp {
 #[test]
 fn an_empty_overlap_failure_keeps_the_durable_checkpoint_then_a_later_window_advances() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
+    source["streams"][0]["cursor_sync"] = json!({
+        "type":"DatetimeCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-23", "end_datetime":"2026-09-27",
         "step":"P1D", "cursor_granularity":"PT0S", "lookback_window":"P2D",
         "is_compare_strictly":true,
@@ -514,6 +516,8 @@ fn an_empty_overlap_failure_keeps_the_durable_checkpoint_then_a_later_window_adv
         manifest_version: "fixture".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     let policy = crate::commit::LeasePolicy::new(
         Duration::from_secs(60),
@@ -650,8 +654,8 @@ fn an_empty_overlap_failure_keeps_the_durable_checkpoint_then_a_later_window_adv
 #[test]
 fn runner_retry_resumes_published_checkpoint_ordinal_without_colliding_or_rewriting_prefix() {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+    source["streams"][0]["cursor_sync"] = json!({
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P1D","start_datetime":"2026-09-01","end_datetime":"2026-09-02",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"},
         "end_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"end"}
@@ -685,6 +689,8 @@ fn runner_retry_resumes_published_checkpoint_ordinal_without_colliding_or_rewrit
         manifest_version: "fixture".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     let policy = crate::commit::LeasePolicy::new(
         Duration::from_secs(60),

@@ -242,7 +242,7 @@ pub fn execute_async_job<C: Clock + ?Sized>(
     clock: &mut C,
     cancellation: Option<&dyn CancellationPort>,
     identity: SourceJobIdentity,
-    statuses: &AsyncJobStatusMap,
+    statuses: &JobStatusMap,
     deadline: Duration,
     poll_interval: Duration,
     max_polls: usize,
@@ -279,7 +279,7 @@ pub(super) fn execute_async_job_with_context<C: Clock + ?Sized>(
     clock: &mut C,
     cancellation: Option<&dyn CancellationPort>,
     identity: SourceJobIdentity,
-    statuses: &AsyncJobStatusMap,
+    statuses: &JobStatusMap,
     deadline: Duration,
     run_deadline: Duration,
     failed_retry_wait: Duration,
@@ -394,7 +394,7 @@ fn execute_async_job_attempt<C: Clock + ?Sized>(
     clock: &mut C,
     cancellation: Option<&dyn CancellationPort>,
     identity: SourceJobIdentity,
-    statuses: &AsyncJobStatusMap,
+    statuses: &JobStatusMap,
     deadline: Duration,
     run_deadline: Duration,
     poll_interval: Duration,
@@ -902,7 +902,7 @@ where
 /// The manifest compiler builds this before execution and rejects ambiguous
 /// status declarations rather than guessing during polling.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AsyncJobStatusMap {
+pub struct JobStatusMap {
     running: std::collections::BTreeSet<String>,
     completed: std::collections::BTreeSet<String>,
     failed: std::collections::BTreeSet<String>,
@@ -910,7 +910,7 @@ pub struct AsyncJobStatusMap {
     skipped: std::collections::BTreeSet<String>,
 }
 
-impl AsyncJobStatusMap {
+impl JobStatusMap {
     pub fn compile(value: &serde_json::Value) -> Result<Self, ExecutionError> {
         let object = value.as_object().ok_or(ExecutionError::Configuration)?;
         if object.keys().any(|key| {
@@ -922,7 +922,7 @@ impl AsyncJobStatusMap {
             // without a `type` (the real manifests omit it).
         }) || !matches!(
             value.get("type").and_then(serde_json::Value::as_str),
-            None | Some("AsyncJobStatusMap")
+            None | Some("JobStatusMap")
         ) {
             return Err(ExecutionError::Configuration);
         }

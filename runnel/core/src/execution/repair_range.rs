@@ -174,6 +174,9 @@ pub struct RepairResolution {
     /// The `--step` of this invocation.
     pub step: String,
     pub key: String,
+    /// The key of the open or complete repair written by 0.1.5 that this one continues, when there
+    /// is one; the claim rewrites that entry under `key`.
+    pub replaces: Option<String>,
     pub cursor_identity: CursorIdentity,
     pub output_identity: OutputIdentity,
     pub disposition: RepairDisposition,
@@ -897,7 +900,7 @@ impl ExecutionPlan {
             })?
             .clone();
         let output_identity = output_identity.clone();
-        let key = RepairKey {
+        let wanted = RepairKey {
             pipeline_id: request.pipeline_id,
             stream: &stream,
             from,
@@ -905,9 +908,8 @@ impl ExecutionPlan {
             dedup: request.dedup,
             cursor_identity: &cursor_identity,
             output_identity: &output_identity,
-        }
-        .digest()
-        .map_err(|_| {
+        };
+        let key = wanted.digest().map_err(|_| {
             RepairRefusal::new(
                 Code::IdentityMismatch,
                 "the identities cannot be written as canonical JSON",
@@ -915,7 +917,17 @@ impl ExecutionPlan {
         })?;
 
         let repairs = pointer.and_then(|pointer| pointer.repairs.as_ref());
-        let existing = repairs.and_then(|repairs| repairs.entry_by_key(&key));
+        let current = repairs.and_then(|repairs| repairs.entry_by_key(&key));
+        // An open or complete repair written by 0.1.5 holds the old form of the key: accepted
+        // once, here, and rewritten by the claim.
+        let legacy = current.is_none().then(|| {
+            repairs.and_then(|repairs| {
+                crate::state_identity_legacy::repair_entry(request.pipeline_id, repairs, &wanted)
+            })
+        });
+        let legacy = legacy.flatten();
+        let replaces = legacy.map(|entry| entry.key.clone());
+        let existing = current.or(legacy);
         let checkpoint = pointer.and_then(|pointer| pointer.cursor_states.get(&stream));
         let live = checkpoint.and_then(|checkpoint| {
             parse_cursor_datetime(cursor, &checkpoint.value)
@@ -933,7 +945,7 @@ impl ExecutionPlan {
             let (live_cursor, live_cursor_text) = live
                 .map(|(at, checkpoint)| (at, live_text(checkpoint)))
                 .unwrap_or_else(|| (entry.to, entry.live_cursor_at_creation.clone()));
-            return Ok(self.resolution(
+            let mut resolution = self.resolution(
                 request,
                 index,
                 stream,
@@ -944,7 +956,9 @@ impl ExecutionPlan {
                     id: entry.id.clone(),
                 },
                 (cursor.clone(), span),
-            ));
+            );
+            resolution.replaces = replaces;
+            return Ok(resolution);
         }
 
         let Some((live_cursor, checkpoint)) = live else {
@@ -1015,6 +1029,7 @@ impl ExecutionPlan {
             (cursor.clone(), span),
         );
         resolution.run_id = run_id;
+        resolution.replaces = replaces;
         Ok(resolution)
     }
 
@@ -1047,6 +1062,7 @@ impl ExecutionPlan {
             dedup: request.dedup,
             step: request.step.to_owned(),
             key,
+            replaces: None,
             cursor_identity,
             output_identity,
             disposition,

@@ -56,6 +56,23 @@ def test_a_retry_after_a_failure_takes_a_new_key_and_after_busy_keeps_it() -> No
     assert by_name["refused_key_invalid"]["expected"]["retryable"] is False
 
 
+def test_a_failed_run_that_says_it_cannot_succeed_again_is_not_retried() -> None:
+    by_name = {path.stem: load(path) for path in FIXTURES}
+    for name, retry_class in [
+        ("failed_config_error_401", "config"),
+        ("failed_input_error_404", "input"),
+    ]:
+        expected = by_name[name]["expected"]
+        assert expected["retry_class"] == retry_class
+        assert expected["retryable"] is False
+        assert expected["next_key"] == "none"
+    for name, retry_class in [("failed_transient_503", "transient"), ("failed_unclassified", "unknown")]:
+        expected = by_name[name]["expected"]
+        assert expected["retry_class"] == retry_class
+        assert expected["retryable"] is True
+        assert expected["next_key"] == "new"
+
+
 def test_next_idempotency_key_numbers_a_retry() -> None:
     assert runnel_result.next_idempotency_key("airflow-demo", 0) == "airflow-demo"
     assert runnel_result.next_idempotency_key("airflow-demo", 2) == "airflow-demo-r2"

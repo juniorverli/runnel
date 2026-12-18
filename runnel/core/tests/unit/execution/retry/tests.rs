@@ -20,7 +20,7 @@ mod status_table_tests;
 mod substream_tests;
 use super::super::*;
 use super::render_config;
-use super::{Strategy, TOKEN_RETRY_DELAY, token_endpoint_rule};
+use super::{Strategy, token_endpoint_rule};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, collections::VecDeque, rc::Rc, time::Duration};
@@ -112,14 +112,14 @@ fn status(code: u16, headers: Vec<(&'static str, &str)>) -> Reply {
 
 /// One `items` stream retrying 429 and 503 with `strategies`.
 fn documents(strategies: Value) -> (Value, Value) {
-    let source = json!({"type":"DeclarativeSource","version":"0.1.0",
-        "check":{"type":"CheckStream","stream_names":["items"]},
-        "streams":[{"type":"DeclarativeStream","name":"items","retriever":{"type":"SimpleRetriever",
-            "requester":{"type":"HttpRequester","url_base":"https://api.example.invalid/v1/","path":"items",
-                "error_handler":{"type":"DefaultErrorHandler",
-                    "response_filters":[{"type":"HttpResponseFilter","http_codes":[429,503],"action":"RETRY"}],
-                    "backoff_strategies":strategies}},
-            "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}}}]});
+    let source = json!({"type":"ManifestSource","version":"0.1.0",
+        "check":{"type":"StreamCheck","stream_names":["items"]},
+        "streams":[{"type":"ManifestStream","name":"items","reader":{"type":"PageReader",
+            "request":{"type":"Request","url_base":"https://api.example.invalid/v1/","path":"items",
+                "error_rules":{"type":"ErrorRules",
+                    "response_rules":[{"type":"ResponseRule","http_codes":[429,503],"action":"RETRY"}],
+                    "backoffs":strategies}},
+            "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}}}]});
     let pipeline = json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}],
         "config":{"factor":"2","max_wait":"30","calls":"2"},
         "secrets":{"secret_wait":"projects/test/secrets/wait/versions/1"}});
@@ -128,16 +128,16 @@ fn documents(strategies: Value) -> (Value, Value) {
 
 /// `documents` with one page per record, so each page is one more request.
 fn paged(mut source: Value) -> Value {
-    source["streams"][0]["retriever"]["paginator"] = json!({"type":"DefaultPaginator",
-        "pagination_strategy":{"type":"PageIncrement","page_size":1,"start_from_page":1},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
+    source["streams"][0]["reader"]["paging_rule"] = json!({"type":"Paginator",
+        "paging_mode":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
     source
 }
 
 #[test]
 fn long_pagination_can_use_an_explicit_larger_run_retry_budget() {
     let (source, pipeline) =
-        documents(json!([{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]));
+        documents(json!([{"type":"ConstantBackoff","backoff_time_in_seconds":1}]));
     let source = paged(source);
     let replies = || {
         let mut items = Vec::new();
@@ -233,7 +233,7 @@ fn assert_agreement(source: &Value, pipeline: &Value, code: Option<&str>) {
 #[test]
 fn exponential_backoff_waits_factor_times_two_to_the_attempt() {
     let (outcome, http, clock) = run(
-        json!([{"type":"ExponentialBackoffStrategy","factor":1}]),
+        json!([{"type":"ExponentialBackoff","factor":1}]),
         vec![status(503, vec![]), status(503, vec![]), ok()],
     );
     assert_eq!(outcome.unwrap().report.retries, 2);
@@ -243,12 +243,12 @@ fn exponential_backoff_waits_factor_times_two_to_the_attempt() {
 
     // The default factor is 5; a config template may set it.
     let (_, http, _) = run(
-        json!([{"type":"ExponentialBackoffStrategy"}]),
+        json!([{"type":"ExponentialBackoff"}]),
         vec![status(503, vec![]), ok()],
     );
     assert_eq!(http.times(), vec![0.0, 10.0]);
     let (_, http, _) = run(
-        json!([{"type":"ExponentialBackoffStrategy","factor":"{{ config['factor'] }}"}]),
+        json!([{"type":"ExponentialBackoff","factor":"{{ config['factor'] }}"}]),
         vec![status(503, vec![]), ok()],
     );
     assert_eq!(http.times(), vec![0.0, 4.0]);
@@ -257,7 +257,7 @@ fn exponential_backoff_waits_factor_times_two_to_the_attempt() {
 #[test]
 fn wait_time_from_header_reads_seconds_regex_matches_and_http_dates() {
     let header = |value: &str| vec![status(429, vec![("retry-after", value)]), ok()];
-    let strategy = json!([{"type":"WaitTimeFromHeader","header":"Retry-After"}]);
+    let strategy = json!([{"type":"WaitFromHeader","header":"Retry-After"}]);
     for (value, waited) in [
         ("7", 7.0),
         (" 2.5 ", 2.5),
@@ -271,13 +271,13 @@ fn wait_time_from_header_reads_seconds_regex_matches_and_http_dates() {
     }
     // The regex's whole leftmost match.
     let (_, http, _) = run(
-        json!([{"type":"WaitTimeFromHeader","header":"X-Wait","regex":"[0-9]+"}]),
+        json!([{"type":"WaitFromHeader","header":"X-Wait","regex":"[0-9]+"}]),
         vec![status(429, vec![("x-wait", "12 seconds")]), ok()],
     );
     assert_eq!(http.times(), vec![0.0, 12.0]);
     // A config template may name the header.
     let (source, mut pipeline) =
-        documents(json!([{"type":"WaitTimeFromHeader","header":"{{ config['wait_header'] }}"}]));
+        documents(json!([{"type":"WaitFromHeader","header":"{{ config['wait_header'] }}"}]));
     pipeline["config"]["wait_header"] = json!("X-Backoff");
     let (_, http, _) = run_with(
         &source,
@@ -304,15 +304,15 @@ fn malformed_negative_zero_or_absent_headers_fall_back_and_never_wait_zero() {
         let headers = value.map(|v| vec![("retry-after", v)]).unwrap_or_default();
         // The next declared strategy decides.
         let (outcome, http, _) = run(
-            json!([{"type":"WaitTimeFromHeader","header":"Retry-After"},
-                {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3}]),
+            json!([{"type":"WaitFromHeader","header":"Retry-After"},
+                {"type":"ConstantBackoff","backoff_time_in_seconds":3}]),
             vec![status(429, headers.clone()), ok()],
         );
         outcome.unwrap();
         assert_eq!(http.times(), vec![0.0, 3.0], "{value:?}");
         // With none left, the default exponential backoff: 1 s, 2 s, ...
         let (outcome, http, _) = run(
-            json!([{"type":"WaitTimeFromHeader","header":"Retry-After"}]),
+            json!([{"type":"WaitFromHeader","header":"Retry-After"}]),
             vec![status(429, headers.clone()), status(429, headers), ok()],
         );
         outcome.unwrap();
@@ -322,8 +322,8 @@ fn malformed_negative_zero_or_absent_headers_fall_back_and_never_wait_zero() {
 
 #[test]
 fn the_first_strategy_that_yields_a_wait_wins() {
-    let strategies = json!([{"type":"WaitTimeFromHeader","header":"Retry-After"},
-        {"type":"ExponentialBackoffStrategy","factor":1}]);
+    let strategies = json!([{"type":"WaitFromHeader","header":"Retry-After"},
+        {"type":"ExponentialBackoff","factor":1}]);
     let (_, http, _) = run(
         strategies.clone(),
         vec![status(429, vec![("retry-after", "3")]), ok()],
@@ -337,7 +337,7 @@ fn the_first_strategy_that_yields_a_wait_wins() {
 fn wait_until_time_from_header_waits_for_the_epoch_time_with_min_wait() {
     let epoch = |offset: i64| (BASE + offset).to_string();
     let strategy = |min_wait: Option<Value>| {
-        let mut s = json!({"type":"WaitUntilTimeFromHeader","header":"X-Reset"});
+        let mut s = json!({"type":"WaitUntilFromHeader","header":"X-Reset"});
         if let Some(min_wait) = min_wait {
             s["min_wait"] = min_wait;
         }
@@ -359,7 +359,7 @@ fn wait_until_time_from_header_waits_for_the_epoch_time_with_min_wait() {
     assert_eq!(case(strategy(None), Some(epoch(-100))), 1.0);
     assert_eq!(case(strategy(None), Some("CANARY".into())), 1.0);
     // An interpolated regex extracts the time.
-    let (source, mut pipeline) = documents(json!([{"type":"WaitUntilTimeFromHeader",
+    let (source, mut pipeline) = documents(json!([{"type":"WaitUntilFromHeader",
         "header":"X-Reset","regex":"{{ config['reset_regex'] }}"}]));
     pipeline["config"]["reset_regex"] = json!("[0-9]+");
     let (_, http, _) = run_with(
@@ -381,7 +381,7 @@ fn wait_until_time_from_header_waits_for_the_epoch_time_with_min_wait() {
 #[test]
 fn max_waiting_time_stops_the_run_instead_of_waiting() {
     let (outcome, http, clock) = run(
-        json!([{"type":"WaitTimeFromHeader","header":"Retry-After","max_waiting_time_in_seconds":"{{ config['max_wait'] }}"}]),
+        json!([{"type":"WaitFromHeader","header":"Retry-After","max_waiting_time_in_seconds":"{{ config['max_wait'] }}"}]),
         vec![status(429, vec![("retry-after", "30")]), ok()],
     );
     assert!(
@@ -392,13 +392,13 @@ fn max_waiting_time_stops_the_run_instead_of_waiting() {
     );
     assert_eq!((http.sent.len(), clock.elapsed_secs()), (1, 0.0));
     let (outcome, _, _) = run(
-        json!([{"type":"WaitTimeFromHeader","header":"Retry-After","max_waiting_time_in_seconds":30}]),
+        json!([{"type":"WaitFromHeader","header":"Retry-After","max_waiting_time_in_seconds":30}]),
         vec![status(429, vec![("retry-after", "29")]), ok()],
     );
     outcome.unwrap();
     // The wait-until cap applies after min_wait.
     let (outcome, http, _) = run(
-        json!([{"type":"WaitUntilTimeFromHeader","header":"X-Reset","min_wait":10,"max_waiting_time_in_seconds":5}]),
+        json!([{"type":"WaitUntilFromHeader","header":"X-Reset","min_wait":10,"max_waiting_time_in_seconds":5}]),
         vec![status(429, vec![]), ok()],
     );
     assert!(
@@ -412,7 +412,7 @@ fn max_waiting_time_stops_the_run_instead_of_waiting() {
 
 #[test]
 fn a_wait_that_does_not_fit_the_remaining_budget_fails_before_waiting() {
-    let strategy = json!([{"type":"WaitTimeFromHeader","header":"Retry-After"}]);
+    let strategy = json!([{"type":"WaitFromHeader","header":"Retry-After"}]);
     // The run deadline: 60 s by default, already capped by the commit tail
     // on committed runs (see `server_directed_waits_fit_the_deadline_minus_the_commit_tail`).
     let (outcome, http, clock) = run(
@@ -451,7 +451,7 @@ fn a_wait_that_does_not_fit_the_remaining_budget_fails_before_waiting() {
     assert_eq!((http.sent.len(), clock.elapsed_secs()), (2, 6.0));
     // An exponential wait too.
     let (outcome, http, _) = run(
-        json!([{"type":"ExponentialBackoffStrategy","factor":40}]),
+        json!([{"type":"ExponentialBackoff","factor":40}]),
         vec![status(503, vec![]), ok()],
     );
     assert!(
@@ -463,7 +463,7 @@ fn a_wait_that_does_not_fit_the_remaining_budget_fails_before_waiting() {
     assert_eq!(http.sent.len(), 1);
     // A constant wait keeps its existing diagnostics.
     let (outcome, _, _) = run(
-        json!([{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":60}]),
+        json!([{"type":"ConstantBackoff","backoff_time_in_seconds":60}]),
         vec![status(503, vec![]), ok()],
     );
     assert!(
@@ -477,14 +477,14 @@ fn a_wait_that_does_not_fit_the_remaining_budget_fails_before_waiting() {
 #[test]
 fn backoff_validation_and_compilation_agree() {
     let accepted = [
-        json!([{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0.25,"jitter_range_in_seconds":2}]),
-        json!([{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":"{{ config['factor'] }}","jitter_range_in_seconds":0}]),
-        json!([{"type":"ExponentialBackoffStrategy","factor":2,"jitter_range_in_seconds":1.5}]),
-        json!([{"type":"ExponentialBackoffStrategy","factor":0.5}]),
-        json!([{"type":"WaitTimeFromHeader","header":"Retry-After","regex":"([-+]?\\d+)","max_waiting_time_in_seconds":3600}]),
-        json!([{"type":"WaitUntilTimeFromHeader","header":"X-Reset","min_wait":"{{ config['max_wait'] }}","regex":""}]),
-        json!([{"type":"WaitTimeFromHeader","header":"Retry-After"},{"type":"WaitUntilTimeFromHeader","header":"X-Reset"},
-            {"type":"ExponentialBackoffStrategy"},{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]),
+        json!([{"type":"ConstantBackoff","backoff_time_in_seconds":0.25,"jitter_range_in_seconds":2}]),
+        json!([{"type":"ConstantBackoff","backoff_time_in_seconds":"{{ config['factor'] }}","jitter_range_in_seconds":0}]),
+        json!([{"type":"ExponentialBackoff","factor":2,"jitter_range_in_seconds":1.5}]),
+        json!([{"type":"ExponentialBackoff","factor":0.5}]),
+        json!([{"type":"WaitFromHeader","header":"Retry-After","regex":"([-+]?\\d+)","max_waiting_time_in_seconds":3600}]),
+        json!([{"type":"WaitUntilFromHeader","header":"X-Reset","min_wait":"{{ config['max_wait'] }}","regex":""}]),
+        json!([{"type":"WaitFromHeader","header":"Retry-After"},{"type":"WaitUntilFromHeader","header":"X-Reset"},
+            {"type":"ExponentialBackoff"},{"type":"ConstantBackoff","backoff_time_in_seconds":1}]),
     ];
     for strategies in accepted {
         let (source, pipeline) = documents(strategies);
@@ -494,59 +494,59 @@ fn backoff_validation_and_compilation_agree() {
     let template = "RNL-RETRY-BACKOFF-TEMPLATE-UNSUPPORTED";
     let rejected = [
         (
-            json!([{"type":"ExponentialBackoffStrategy","jitter_range_in_seconds":-2}]),
+            json!([{"type":"ExponentialBackoff","jitter_range_in_seconds":-2}]),
             unsupported,
         ),
         (
-            json!([{"type":"ExponentialBackoffStrategy","factor":0}]),
+            json!([{"type":"ExponentialBackoff","factor":0}]),
             unsupported,
         ),
         (
-            json!([{"type":"ExponentialBackoffStrategy","factor":-1}]),
+            json!([{"type":"ExponentialBackoff","factor":-1}]),
             unsupported,
         ),
         (
-            json!([{"type":"WaitTimeFromHeader","header":"Retry-After","max_waiting_time_in_seconds":-1}]),
+            json!([{"type":"WaitFromHeader","header":"Retry-After","max_waiting_time_in_seconds":-1}]),
             unsupported,
         ),
         (
-            Value::Array(vec![json!({"type":"ExponentialBackoffStrategy"}); 9]),
+            Value::Array(vec![json!({"type":"ExponentialBackoff"}); 9]),
             unsupported,
         ),
         (
-            json!([{"type":"ExponentialBackoffStrategy","factor":"{{ config['secret_wait'] }}"}]),
+            json!([{"type":"ExponentialBackoff","factor":"{{ config['secret_wait'] }}"}]),
             template,
         ),
         (
-            json!([{"type":"ExponentialBackoffStrategy","factor":"{{ config['missing'] }}"}]),
+            json!([{"type":"ExponentialBackoff","factor":"{{ config['missing'] }}"}]),
             template,
         ),
         (
-            json!([{"type":"ExponentialBackoffStrategy","factor":"{{ today_utc() }}"}]),
+            json!([{"type":"ExponentialBackoff","factor":"{{ today_utc() }}"}]),
             template,
         ),
         (
-            json!([{"type":"WaitTimeFromHeader","header":"Retry-After","regex":"{{ config['factor'] }}"}]),
+            json!([{"type":"WaitFromHeader","header":"Retry-After","regex":"{{ config['factor'] }}"}]),
             template,
         ),
         (
-            json!([{"type":"WaitTimeFromHeader","header":"{{ config['secret_wait'] }}"}]),
+            json!([{"type":"WaitFromHeader","header":"{{ config['secret_wait'] }}"}]),
             template,
         ),
         (
-            json!([{"type":"WaitTimeFromHeader","header":"Retry After"}]),
+            json!([{"type":"WaitFromHeader","header":"Retry After"}]),
             "RNL-RETRY-BACKOFF-HEADER-INVALID",
         ),
         (
-            json!([{"type":"WaitTimeFromHeader","header":"Retry-After","regex":"(?=look)"}]),
+            json!([{"type":"WaitFromHeader","header":"Retry-After","regex":"(?=look)"}]),
             "RNL-RETRY-BACKOFF-REGEX-INVALID",
         ),
         (
-            json!([{"type":"WaitTimeFromHeader","header":"Retry-After","regex":"("}]),
+            json!([{"type":"WaitFromHeader","header":"Retry-After","regex":"("}]),
             "RNL-RETRY-BACKOFF-REGEX-INVALID",
         ),
         (
-            json!([{"type":"WaitUntilTimeFromHeader","header":"X-Reset","regex":"a{1000}{1000}"}]),
+            json!([{"type":"WaitUntilFromHeader","header":"X-Reset","regex":"a{1000}{1000}"}]),
             "RNL-RETRY-BACKOFF-REGEX-INVALID",
         ),
     ];
@@ -559,12 +559,12 @@ fn backoff_validation_and_compilation_agree() {
 // --- API budgets --------------------------------------------------------
 
 fn budget(policies: Value) -> Value {
-    json!({"type":"HTTPAPIBudget","policies":policies})
+    json!({"type":"RequestBudget","policies":policies})
 }
 
 fn with_budget(budget: Value) -> (Value, Value) {
     let (source, pipeline) =
-        documents(json!([{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}]));
+        documents(json!([{"type":"ConstantBackoff","backoff_time_in_seconds":1}]));
     let mut source = paged(source);
     source["api_budget"] = budget;
     (source, pipeline)
@@ -600,9 +600,7 @@ fn budget_times(budget: Value, replies: Vec<Reply>) -> (Result<ExecutionOutcome>
 #[test]
 fn fixed_window_policies_wait_for_the_next_window() {
     let (outcome, times) = budget_times(
-        budget(
-            json!([{"type":"FixedWindowCallRatePolicy","period":"PT10S","call_limit":2,"matchers":[]}]),
-        ),
+        budget(json!([{"type":"FixedWindowRate","period":"PT10S","call_limit":2,"matchers":[]}])),
         pages(5),
     );
     outcome.unwrap();
@@ -612,7 +610,7 @@ fn fixed_window_policies_wait_for_the_next_window() {
 #[test]
 fn moving_window_policies_admit_at_most_their_rates() {
     let (outcome, times) = budget_times(
-        budget(json!([{"type":"MovingWindowCallRatePolicy","rates":[
+        budget(json!([{"type":"MovingWindowRate","rates":[
             {"limit":"{{ config['calls'] }}","interval":"PT10S"},{"limit":3,"interval":"PT1M"}],"matchers":[]}])),
         pages(4),
     );
@@ -623,7 +621,7 @@ fn moving_window_policies_admit_at_most_their_rates() {
 
 #[test]
 fn the_first_matching_policy_governs_and_unmatched_requests_are_unlimited() {
-    let fixed = |matchers: Value| json!({"type":"FixedWindowCallRatePolicy","period":"PT30S","call_limit":1,"matchers":matchers});
+    let fixed = |matchers: Value| json!({"type":"FixedWindowRate","period":"PT30S","call_limit":1,"matchers":matchers});
     let limited = vec![0.0, 30.0, 60.0];
     let unlimited = vec![0.0, 0.0, 0.0];
     for (matchers, expected) in [
@@ -649,7 +647,7 @@ fn the_first_matching_policy_governs_and_unmatched_requests_are_unlimited() {
     // A page parameter matcher governs only the matching page.
     let (_, times) = budget_times(
         budget(
-            json!([{"type":"FixedWindowCallRatePolicy","period":"PT30S","call_limit":1,"matchers":[{"params":{"page":"3"}}]}]),
+            json!([{"type":"FixedWindowRate","period":"PT30S","call_limit":1,"matchers":[{"params":{"page":"3"}}]}]),
         ),
         pages(3),
     );
@@ -658,14 +656,12 @@ fn the_first_matching_policy_governs_and_unmatched_requests_are_unlimited() {
     let (mut source, pipeline) = with_budget(budget(json!([fixed(
         json!([{"headers":{"X-Tenant":"a"}}])
     )])));
-    source["streams"][0]["retriever"]["requester"]["request_headers"] = json!({"x-tenant":"a"});
+    source["streams"][0]["reader"]["request"]["request_headers"] = json!({"x-tenant":"a"});
     let (_, http, _) = run_with(&source, &pipeline, pages(2), &Limits::default());
     assert_eq!(http.times(), vec![0.0, 30.0]);
     // An earlier unlimited policy shadows a later limit.
     let (_, times) = budget_times(
-        budget(
-            json!([{"type":"UnlimitedCallRatePolicy","matchers":[{"method":"GET"}]}, fixed(json!([]))]),
-        ),
+        budget(json!([{"type":"UnlimitedRate","matchers":[{"method":"GET"}]}, fixed(json!([]))])),
         pages(3),
     );
     assert_eq!(times, unlimited);
@@ -674,9 +670,7 @@ fn the_first_matching_policy_governs_and_unmatched_requests_are_unlimited() {
 #[test]
 fn a_budget_wait_that_does_not_fit_fails_before_waiting() {
     let (outcome, times) = budget_times(
-        budget(
-            json!([{"type":"FixedWindowCallRatePolicy","period":"PT1H","call_limit":1,"matchers":[]}]),
-        ),
+        budget(json!([{"type":"FixedWindowRate","period":"PT1H","call_limit":1,"matchers":[]}])),
         pages(3),
     );
     assert!(
@@ -690,9 +684,8 @@ fn a_budget_wait_that_does_not_fit_fails_before_waiting() {
 
 #[test]
 fn responses_update_the_matched_policy() {
-    let fixed = budget(
-        json!([{"type":"FixedWindowCallRatePolicy","period":"PT50S","call_limit":5,"matchers":[]}]),
-    );
+    let fixed =
+        budget(json!([{"type":"FixedWindowRate","period":"PT50S","call_limit":5,"matchers":[]}]));
     let reset = (BASE + 20).to_string();
     // No calls left: the next request waits for the declared reset time.
     let mut replies = pages(2);
@@ -727,7 +720,7 @@ fn responses_update_the_matched_policy() {
     assert_eq!(budget_times(fixed, replies).1, vec![0.0, 0.0]);
     // A 429 fills a moving window.
     let moving = budget(
-        json!([{"type":"MovingWindowCallRatePolicy","rates":[{"limit":5,"interval":"PT40S"}],"matchers":[]}]),
+        json!([{"type":"MovingWindowRate","rates":[{"limit":5,"interval":"PT40S"}],"matchers":[]}]),
     );
     let mut replies = pages(2);
     replies.insert(0, status(429, vec![]));
@@ -738,22 +731,19 @@ fn responses_update_the_matched_policy() {
 
 #[test]
 fn api_budget_validation_and_compilation_agree() {
-    let fixed =
-        json!({"type":"FixedWindowCallRatePolicy","period":"PT1M","call_limit":10,"matchers":[]});
+    let fixed = json!({"type":"FixedWindowRate","period":"PT1M","call_limit":10,"matchers":[]});
     let accepted = [
         budget(json!([])),
-        budget(
-            json!([fixed.clone(), {"type":"UnlimitedCallRatePolicy","matchers":[{"method":"GET"}]}]),
-        ),
+        budget(json!([fixed.clone(), {"type":"UnlimitedRate","matchers":[{"method":"GET"}]}])),
         // A real manifest names the component on the matcher.
         budget(
-            json!([{"type":"UnlimitedCallRatePolicy","matchers":[{"type":"HttpRequestRegexMatcher","url_path_pattern":"^(/api)?/v[12]/"}]}]),
+            json!([{"type":"UnlimitedRate","matchers":[{"type":"HttpRequestRegexMatcher","url_path_pattern":"^(/api)?/v[12]/"}]}]),
         ),
         // A matcher is read as text, so one that names a template matches nothing.
         budget(
-            json!([{"type":"UnlimitedCallRatePolicy","matchers":[{"params":{"a":"{{ config['factor'] }}"}}]}]),
+            json!([{"type":"UnlimitedRate","matchers":[{"params":{"a":"{{ config['factor'] }}"}}]}]),
         ),
-        json!({"type":"HTTPAPIBudget","policies":[{"type":"MovingWindowCallRatePolicy",
+        json!({"type":"RequestBudget","policies":[{"type":"MovingWindowRate",
             "rates":[{"limit":"{{ config['calls'] }}","interval":"P1D"}],
             "matchers":[{"url_base":"https://api.example.invalid/","url_path_pattern":"^/v1/","params":{"a":"b"},"headers":{"X-A":"b"},"weight":2}]}],
             "ratelimit_reset_header":"X-Reset","ratelimit_remaining_header":"X-Left","status_codes_for_ratelimit_hit":[429,503]}),
@@ -771,11 +761,11 @@ fn api_budget_validation_and_compilation_agree() {
     };
     let rejected = [
         (
-            json!({"type":"HTTPAPIBudget","policies":[],"ratelimit_reset_header":"bad header"}),
+            json!({"type":"RequestBudget","policies":[],"ratelimit_reset_header":"bad header"}),
             "RNL-API-BUDGET-UNSUPPORTED",
         ),
         (
-            json!({"type":"HTTPAPIBudget","policies":[],"status_codes_for_ratelimit_hit":[700]}),
+            json!({"type":"RequestBudget","policies":[],"status_codes_for_ratelimit_hit":[700]}),
             "RNL-API-BUDGET-UNSUPPORTED",
         ),
         (with("call_limit", json!(0)), policy),
@@ -783,12 +773,12 @@ fn api_budget_validation_and_compilation_agree() {
         (with("period", json!("PT0S")), policy),
         (with("matchers", json!([{"weight":11}])), policy),
         (
-            budget(json!([{"type":"MovingWindowCallRatePolicy","rates":[],"matchers":[]}])),
+            budget(json!([{"type":"MovingWindowRate","rates":[],"matchers":[]}])),
             policy,
         ),
         (
             budget(
-                json!([{"type":"MovingWindowCallRatePolicy","rates":[{"limit":1,"interval":"PT1S","burst":2}],"matchers":[]}]),
+                json!([{"type":"MovingWindowRate","rates":[{"limit":1,"interval":"PT1S","burst":2}],"matchers":[]}]),
             ),
             policy,
         ),
@@ -816,7 +806,7 @@ fn api_budget_validation_and_compilation_agree() {
         ),
         (
             budget(
-                json!([{"type":"MovingWindowCallRatePolicy","rates":[{"limit":"{{ config['secret_wait'] }}","interval":"PT1S"}],"matchers":[]}]),
+                json!([{"type":"MovingWindowRate","rates":[{"limit":"{{ config['secret_wait'] }}","interval":"PT1S"}],"matchers":[]}]),
             ),
             "RNL-API-BUDGET-TEMPLATE-UNSUPPORTED",
         ),
@@ -846,10 +836,15 @@ fn budget_template_reading_a_plain_leaf_of_a_secret_holding_object_renders() {
 }
 
 #[test]
-fn token_endpoint_retries_keep_their_constant_one_second_backoff() {
+fn token_endpoint_retries_read_retry_after_then_back_off_like_a_source_request() {
     let rule = token_endpoint_rule();
-    assert!(matches!(rule.backoff.as_ref(), [Strategy::Constant(d)] if *d == TOKEN_RETRY_DELAY));
+    assert!(matches!(
+        rule.backoff.as_ref(),
+        [Strategy::WaitTime { header, regex: None, max: Some(max) }]
+            if header == "retry-after" && *max == 300.0
+    ));
     assert_eq!(rule.retries, 5);
+    assert_eq!(rule.wait_budget, None);
 }
 
 // --- review fixes -------------------------------------------------------
@@ -857,10 +852,10 @@ fn token_endpoint_retries_keep_their_constant_one_second_backoff() {
 #[test]
 fn a_retry_filter_without_strategies_uses_the_default_backoff() {
     let (mut source, pipeline) = documents(json!([]));
-    source["streams"][0]["retriever"]["requester"]["error_handler"]
+    source["streams"][0]["reader"]["request"]["error_rules"]
         .as_object_mut()
         .unwrap()
-        .remove("backoff_strategies");
+        .remove("backoffs");
     let (outcome, http, _) = run_with(
         &source,
         &pipeline,
@@ -875,15 +870,12 @@ fn a_retry_filter_without_strategies_uses_the_default_backoff() {
 fn computed_waits_never_drop_below_one_second() {
     for (strategies, header) in [
         (
-            json!([{"type":"WaitTimeFromHeader","header":"Retry-After"}]),
+            json!([{"type":"WaitFromHeader","header":"Retry-After"}]),
             "0.0000000001",
         ),
+        (json!([{"type":"ExponentialBackoff","factor":0.0001}]), ""),
         (
-            json!([{"type":"ExponentialBackoffStrategy","factor":0.0001}]),
-            "",
-        ),
-        (
-            json!([{"type":"WaitUntilTimeFromHeader","header":"Retry-After","min_wait":0.001}]),
+            json!([{"type":"WaitUntilFromHeader","header":"Retry-After","min_wait":0.001}]),
             "",
         ),
     ] {
@@ -905,7 +897,7 @@ fn computed_waits_never_drop_below_one_second() {
 fn header_regexes_search_anywhere_in_the_value() {
     let reset = (BASE + 8).to_string();
     let (_, http, _) = run(
-        json!([{"type":"WaitUntilTimeFromHeader","header":"X-Reset","regex":"[0-9]+"}]),
+        json!([{"type":"WaitUntilFromHeader","header":"X-Reset","regex":"[0-9]+"}]),
         vec![
             (429, vec![("x-reset", format!("reset={reset}"))], json!({})),
             ok(),
@@ -913,7 +905,7 @@ fn header_regexes_search_anywhere_in_the_value() {
     );
     assert_eq!(http.times(), vec![0.0, 8.0]);
     let (_, http, _) = run(
-        json!([{"type":"WaitTimeFromHeader","header":"X-Wait","regex":"[0-9]+"}]),
+        json!([{"type":"WaitFromHeader","header":"X-Wait","regex":"[0-9]+"}]),
         vec![status(429, vec![("x-wait", "wait 4 seconds")]), ok()],
     );
     assert_eq!(http.times(), vec![0.0, 4.0]);
@@ -921,9 +913,8 @@ fn header_regexes_search_anywhere_in_the_value() {
 
 #[test]
 fn reset_headers_read_small_values_as_delta_seconds_and_ignore_past_ones() {
-    let fixed = budget(
-        json!([{"type":"FixedWindowCallRatePolicy","period":"PT50S","call_limit":5,"matchers":[]}]),
-    );
+    let fixed =
+        budget(json!([{"type":"FixedWindowRate","period":"PT50S","call_limit":5,"matchers":[]}]));
     for (reset, waited) in [
         // Delta-seconds.
         ("20".to_owned(), 20.0),
@@ -944,7 +935,7 @@ fn reset_headers_read_small_values_as_delta_seconds_and_ignore_past_ones() {
 
 #[test]
 fn a_moving_window_hit_waits_for_its_shortest_rate() {
-    let moving = budget(json!([{"type":"MovingWindowCallRatePolicy",
+    let moving = budget(json!([{"type":"MovingWindowRate",
         "rates":[{"limit":10,"interval":"PT1S"},{"limit":10000,"interval":"P1D"}],"matchers":[]}]));
     let mut replies = pages(2);
     replies.insert(0, status(429, vec![]));
@@ -962,11 +953,11 @@ fn backoff_and_budget_waits_stop_on_cancellation() {
             self.0.elapsed_secs() >= self.1
         }
     }
-    let backoff = documents(json!([{"type":"ExponentialBackoffStrategy","factor":10}]));
+    let backoff = documents(json!([{"type":"ExponentialBackoff","factor":10}]));
     let budgeted = with_budget(budget(json!([
-        {"type":"FixedWindowCallRatePolicy","period":"PT30S","call_limit":1,"matchers":[]}])));
+        {"type":"FixedWindowRate","period":"PT30S","call_limit":1,"matchers":[]}])));
     let response = documents(
-        json!([{"type":"WaitTimeFromResponse", "wait_time_in_seconds":"{{ headers.get('Wait', '20') }}"}]),
+        json!([{"type":"WaitFromResponse", "wait_time_in_seconds":"{{ headers.get('Wait', '20') }}"}]),
     );
     for (source, pipeline) in [backoff, budgeted, response] {
         let plan = compile(&source, &pipeline).unwrap();
@@ -993,9 +984,9 @@ fn backoff_and_budget_waits_stop_on_cancellation() {
 #[test]
 fn source_failures_retain_status_category_action_and_attempts() {
     let (mut source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":0}
     ]));
-    source["streams"][0]["retriever"]["requester"]["error_handler"]["response_filters"] = json!([]);
+    source["streams"][0]["reader"]["request"]["error_rules"]["response_rules"] = json!([]);
     for (code, category, action) in [
         (
             400,
@@ -1098,12 +1089,12 @@ fn configured_failure_type_only_overrides_fail_and_messages_never_escape() {
         ("RATE_LIMITED", SourceHttpFailureCategory::TransientError),
     ] {
         let (mut source, pipeline) = documents(json!([
-            {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+            {"type":"ConstantBackoff","backoff_time_in_seconds":0}
         ]));
-        let handler = &mut source["streams"][0]["retriever"]["requester"]["error_handler"];
+        let handler = &mut source["streams"][0]["reader"]["request"]["error_rules"];
         handler["max_retries"] = json!(0);
-        handler["response_filters"] = json!([{
-            "type":"HttpResponseFilter", "http_codes":[429], "action":action,
+        handler["response_rules"] = json!([{
+            "type":"ResponseRule", "http_codes":[429], "action":action,
             "failure_type":"config_error", "error_message":"CANARY-manifest {{ response.token }}"
         }]);
         let (result, _, _) = run_with(
@@ -1127,13 +1118,13 @@ fn configured_failure_type_only_overrides_fail_and_messages_never_escape() {
 #[test]
 fn composite_decisions_preserve_continue_actions_first_cap_and_flattened_backoffs() {
     for continued in ["FAIL", "RATE_LIMITED", "REFRESH_TOKEN_THEN_RETRY"] {
-        let handler = json!({"type":"CompositeErrorHandler","error_handlers":[
-            {"type":"DefaultErrorHandler","max_retries":1,
-             "response_filters":[{"type":"HttpResponseFilter","http_codes":[429],"action":continued}],
-             "backoff_strategies":[{"type":"WaitTimeFromHeader","header":"x-wait"}]},
-            {"type":"DefaultErrorHandler","max_retries":9,
-             "response_filters":[{"type":"HttpResponseFilter","http_codes":[429],"action":"RETRY"}],
-             "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":2}]}
+        let handler = json!({"type":"ErrorRuleChain","error_rule_chain":[
+            {"type":"ErrorRules","max_retries":1,
+             "response_rules":[{"type":"ResponseRule","http_codes":[429],"action":continued}],
+             "backoffs":[{"type":"WaitFromHeader","header":"x-wait"}]},
+            {"type":"ErrorRules","max_retries":9,
+             "response_rules":[{"type":"ResponseRule","http_codes":[429],"action":"RETRY"}],
+             "backoffs":[{"type":"ConstantBackoff","backoff_time_in_seconds":2}]}
         ]});
         let compiled = super::rules(&handler, &serde_json::Map::new(), &|_| false).unwrap();
         let response = HttpResponse {
@@ -1171,9 +1162,9 @@ fn composite_decisions_preserve_continue_actions_first_cap_and_flattened_backoff
 
 #[test]
 fn composite_default_fallback_can_stop_before_a_later_explicit_filter() {
-    let handler = json!({"type":"CompositeErrorHandler","error_handlers":[
-        {"type":"DefaultErrorHandler"},
-        {"type":"DefaultErrorHandler","response_filters":[{"type":"HttpResponseFilter","http_codes":[409,429],"action":"IGNORE"}]}
+    let handler = json!({"type":"ErrorRuleChain","error_rule_chain":[
+        {"type":"ErrorRules"},
+        {"type":"ErrorRules","response_rules":[{"type":"ResponseRule","http_codes":[409,429],"action":"IGNORE"}]}
     ]});
     let compiled = super::rules(&handler, &serde_json::Map::new(), &|_| false).unwrap();
     for (status, expected) in [
@@ -1226,7 +1217,7 @@ fn source_diagnostic_rejects_unbounded_persisted_evidence() {
 #[test]
 fn the_shared_retry_attempt_cap_retains_the_current_page_failure() {
     let (source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":0}
     ]));
     let limits = Limits {
         retries: 1,
@@ -1257,7 +1248,7 @@ fn the_shared_retry_attempt_cap_retains_the_current_page_failure() {
 #[test]
 fn a_request_limit_remains_distinct_from_retry_attempt_exhaustion() {
     let (source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":0}
     ]));
     let limits = Limits {
         requests: 1,
@@ -1281,8 +1272,8 @@ fn explicit_redirect_filters_preserve_manifest_decisions_without_following_urls(
         ("IGNORE", SourceHttpAction::Ignore),
         ("RETRY", SourceHttpAction::Retry),
     ] {
-        let handler = json!({"type":"DefaultErrorHandler","response_filters":[
-            {"type":"HttpResponseFilter","http_codes":[302],"action":action}
+        let handler = json!({"type":"ErrorRules","response_rules":[
+            {"type":"ResponseRule","http_codes":[302],"action":action}
         ]});
         let compiled = super::rules(&handler, &serde_json::Map::new(), &|_| false).unwrap();
         let response = HttpResponse {
@@ -1325,22 +1316,22 @@ fn default_and_composite_filters_share_one_ordered_backoff_allocation() {
         assert_eq!(seconds, expected);
     }
     fn handler(offset: u64) -> Value {
-        json!({"type":"DefaultErrorHandler","max_retries":1,
-            "response_filters":[
-                {"type":"HttpResponseFilter","http_codes":[429],"action":"RETRY"},
-                {"type":"HttpResponseFilter","http_codes":[503],"action":"FAIL"},
-                {"type":"HttpResponseFilter","http_codes":[404],"action":"IGNORE"}
+        json!({"type":"ErrorRules","max_retries":1,
+            "response_rules":[
+                {"type":"ResponseRule","http_codes":[429],"action":"RETRY"},
+                {"type":"ResponseRule","http_codes":[503],"action":"FAIL"},
+                {"type":"ResponseRule","http_codes":[404],"action":"IGNORE"}
             ],
-            "backoff_strategies":[
-                {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":offset},
-                {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":offset+1}
+            "backoffs":[
+                {"type":"ConstantBackoff","backoff_time_in_seconds":offset},
+                {"type":"ConstantBackoff","backoff_time_in_seconds":offset+1}
             ]
         })
     }
     let rules = super::rules(&handler(0), &serde_json::Map::new(), &|_| false).unwrap();
     assert_shared(&rules, &[0, 1]);
-    let composite = json!({"type":"CompositeErrorHandler",
-        "error_handlers":(0..32).map(|index| handler(index*2)).collect::<Vec<_>>()});
+    let composite = json!({"type":"ErrorRuleChain",
+        "error_rule_chain":(0..32).map(|index| handler(index*2)).collect::<Vec<_>>()});
     let rules = super::rules(&composite, &serde_json::Map::new(), &|_| false).unwrap();
     assert_eq!(rules.len(), 32 * 4);
     assert_shared(&rules, &(0..64).collect::<Vec<_>>());
@@ -1360,9 +1351,9 @@ fn default_and_composite_filters_share_one_ordered_backoff_allocation() {
 #[test]
 fn extension_statuses_retry_and_retain_valid_bounded_diagnostics() {
     let (mut source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":0}
     ]));
-    source["streams"][0]["retriever"]["requester"]["error_handler"]["response_filters"] = json!([]);
+    source["streams"][0]["reader"]["request"]["error_rules"]["response_rules"] = json!([]);
     for code in [600, 999] {
         let (result, http, _) = run_with(
             &source,
@@ -1411,7 +1402,7 @@ fn extension_statuses_retry_and_retain_valid_bounded_diagnostics() {
 fn bounded_retry_stops_keep_http_context_without_another_effect() {
     for (strategy, limits, primary) in [
         (
-            json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3}),
+            json!({"type":"ConstantBackoff","backoff_time_in_seconds":3}),
             Limits {
                 retry_delay: Duration::from_secs(2),
                 ..Limits::default()
@@ -1419,7 +1410,7 @@ fn bounded_retry_stops_keep_http_context_without_another_effect() {
             ExecutionError::Budget,
         ),
         (
-            json!({"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3}),
+            json!({"type":"ConstantBackoff","backoff_time_in_seconds":3}),
             Limits {
                 elapsed: Duration::from_secs(2),
                 ..Limits::default()
@@ -1427,7 +1418,7 @@ fn bounded_retry_stops_keep_http_context_without_another_effect() {
             ExecutionError::Deadline,
         ),
         (
-            json!({"type":"WaitTimeFromHeader","header":"Retry-After"}),
+            json!({"type":"WaitFromHeader","header":"Retry-After"}),
             Limits {
                 retry_delay: Duration::from_secs(2),
                 ..Limits::default()
@@ -1435,7 +1426,7 @@ fn bounded_retry_stops_keep_http_context_without_another_effect() {
             ExecutionError::WaitExceedsBudget,
         ),
         (
-            json!({"type":"WaitTimeFromHeader","header":"Retry-After","max_waiting_time_in_seconds":2}),
+            json!({"type":"WaitFromHeader","header":"Retry-After","max_waiting_time_in_seconds":2}),
             Limits::default(),
             ExecutionError::WaitExceedsMaximum,
         ),
@@ -1479,7 +1470,7 @@ fn bounded_retry_stops_keep_http_context_without_another_effect() {
 #[test]
 fn a_completed_retry_wait_preserves_context_at_request_and_byte_bounds() {
     let (source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":1}
     ]));
     for limits in [
         Limits {
@@ -1519,7 +1510,7 @@ fn a_completed_retry_wait_preserves_context_when_the_clock_reaches_the_deadline(
         }
     }
     let (source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":1}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":1}
     ]));
     let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
@@ -1551,7 +1542,7 @@ fn a_completed_retry_wait_preserves_context_when_the_clock_reaches_the_deadline(
 #[test]
 fn a_successful_page_discards_retry_context_before_later_budget_stops() {
     let (source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":0}
     ]));
     let (result, http, _) = run_with(
         &paged(source),
@@ -1571,7 +1562,7 @@ fn a_successful_page_discards_retry_context_before_later_budget_stops() {
 #[test]
 fn a_bound_before_any_http_attempt_has_no_context() {
     let (source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":0}
     ]));
     let (result, http, clock) = run_with(
         &source,
@@ -1590,11 +1581,11 @@ fn a_bound_before_any_http_attempt_has_no_context() {
 #[test]
 fn an_oversized_success_replaces_stale_failure_before_predicates_are_evaluated() {
     let (mut source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":0}
     ]));
-    source["streams"][0]["retriever"]["requester"]["error_handler"]["response_filters"] = json!([
-        {"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"},
-        {"type":"HttpResponseFilter","predicate":"{{ response.get('items', []) }}","action":"FAIL"}
+    source["streams"][0]["reader"]["request"]["error_rules"]["response_rules"] = json!([
+        {"type":"ResponseRule","http_codes":[503],"action":"RETRY"},
+        {"type":"ResponseRule","predicate":"{{ response.get('items', []) }}","action":"FAIL"}
     ]);
     let (result, http, _) = run_with(
         &source,
@@ -1620,7 +1611,7 @@ fn an_oversized_success_replaces_stale_failure_before_predicates_are_evaluated()
 #[test]
 fn a_transport_retry_wait_stop_retains_absent_status_and_actual_attempts() {
     let (source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":3}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":3}
     ]));
     let (result, http, clock) = run_with(
         &source,
@@ -1662,7 +1653,7 @@ fn response_budget_metadata_uses_current_status_and_actual_attempts() {
         }
     }
     let (source, pipeline) = documents(json!([
-        {"type":"ConstantBackoffStrategy","backoff_time_in_seconds":0}
+        {"type":"ConstantBackoff","backoff_time_in_seconds":0}
     ]));
     let plan = compile(&source, &pipeline).unwrap();
     for current_status in [200, 503] {

@@ -15,6 +15,8 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_store_etag_unreadable",
         "runnel_partition_states_evicted",
         "runnel_partition_state_budget_exceeded",
+        "runnel_cursor_beyond_ceiling",
+        "runnel_response_ignored",
         "runnel_file_retry",
         "runnel_secret_rotation_failed",
         "runnel_telemetry_exporter_failed",
@@ -27,6 +29,8 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_transform_serve_unauthorized",
         "runnel_transform_serve_rejected",
         "runnel_transform_serve_receive_failed",
+        "runnel_stream_definition_changed",
+        "runnel_state_identity_migrated",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -368,6 +372,52 @@ fn the_partition_state_eviction_event_is_forwarded_with_every_field() {
     );
     assert!(event.get("partition").is_none());
     assert!(!event.to_string().contains("canary"));
+}
+
+#[test]
+fn the_ignored_response_event_is_forwarded_with_its_closed_fields_only() {
+    let event = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_response_ignored",
+        "pipeline_id": "orders",
+        "run_id": "r1",
+        "stream": "orders",
+        "stream_index": 2,
+        "status_class": "4xx",
+        "position": "first_page",
+        "count": 12,
+        "warning": "A response filter of IGNORE dropped these responses at the first page.",
+        "partition": "canary-partition"
+    }))
+    .unwrap();
+    assert_eq!(event["stream"], "orders");
+    assert_eq!(event["status_class"], "4xx");
+    assert_eq!(event["position"], "first_page");
+    assert_eq!(event["count"], 12);
+    assert!(event.get("partition").is_none());
+    assert!(!event.to_string().contains("canary"));
+    // A value of another shape is dropped, and no other event carries the three fields.
+    let wrong = forwarded(&json!({
+        "message": "runnel_response_ignored",
+        "status_class": "four hundred",
+        "position": "x y",
+        "count": "12"
+    }))
+    .unwrap();
+    for key in ["status_class", "position", "count"] {
+        assert!(wrong.get(key).is_none(), "{key}: {wrong}");
+    }
+    let other = forwarded(&json!({
+        "message": "runnel_run_lifecycle",
+        "run_id": "r1",
+        "status_class": "4xx",
+        "position": "first_page",
+        "count": 12
+    }))
+    .unwrap();
+    for key in ["status_class", "position", "count"] {
+        assert!(other.get(key).is_none(), "{key}: {other}");
+    }
 }
 
 #[test]
@@ -819,4 +869,95 @@ fn an_enrich_stop_keeps_what_it_concerns_in_its_closed_shapes() {
     for key in ["pointer", "column", "count", "needed"] {
         assert!(other.get(key).is_none(), "{key}: {other}");
     }
+}
+
+#[test]
+fn the_soft_stop_event_is_forwarded_with_its_count_and_drops_anything_else() {
+    let event = forwarded(&json!({
+        "severity": "INFO",
+        "message": "runnel_run_soft_stop",
+        "run_id": "r1",
+        "pipeline_id": "orders",
+        "stream": "orders",
+        "stream_index": 0,
+        "elapsed_seconds": 481,
+        "windows_left": 21,
+        "windows_remaining": true,
+        "cursor": "canary-cursor"
+    }))
+    .unwrap();
+    assert_eq!(event["pipeline_id"], "orders");
+    assert_eq!(event["stream"], "orders");
+    assert_eq!(event["elapsed_seconds"], 481);
+    assert_eq!(event["windows_left"], 21);
+    assert_eq!(event["windows_remaining"], true);
+    assert!(event.get("cursor").is_none());
+    let text = forwarded(&json!({
+        "message": "runnel_run_soft_stop",
+        "run_id": "r1",
+        "windows_left": "canary-text"
+    }))
+    .unwrap();
+    assert!(text.get("windows_left").is_none(), "{text}");
+}
+
+#[test]
+fn the_definition_change_event_is_forwarded_with_its_closed_fields_only() {
+    let event = forwarded(&json!({
+        "severity": "INFO",
+        "message": "runnel_stream_definition_changed",
+        "pipeline_id": "orders",
+        "run_id": "r1",
+        "stream": "orders",
+        "previous_manifest_version": "1.0.0",
+        "current_manifest_version": "1.1.0",
+        "previous_manifest_sha256": "0123456789ab",
+        "current_manifest_sha256": "ba9876543210",
+        "cursor": "compatible",
+        "definition": "canary",
+    }))
+    .expect("the event is forwarded");
+    assert_eq!(event["cursor"], "compatible");
+    let changed = forwarded(&json!({
+        "message": "runnel_stream_definition_changed",
+        "cursor": "changed_restarted",
+        "changed_parts": "cursor field, cursor value format",
+    }))
+    .expect("the event is forwarded");
+    assert_eq!(changed["cursor"], "changed_restarted");
+    assert_eq!(
+        changed["changed_parts"],
+        "cursor field, cursor value format"
+    );
+    let named = forwarded(&json!({
+        "message": "runnel_stream_definition_changed",
+        "changed_parts": "a canary value",
+    }))
+    .expect("the event is forwarded");
+    assert!(named.get("changed_parts").is_none());
+    assert_eq!(event["previous_manifest_sha256"], "0123456789ab");
+    assert!(event.get("definition").is_none());
+    let wrong = forwarded(&json!({
+        "message": "runnel_stream_definition_changed",
+        "previous_manifest_sha256": "not a digest",
+        "cursor": "other",
+        "current_manifest_version": "two words",
+    }))
+    .expect("the event is forwarded");
+    for field in [
+        "previous_manifest_sha256",
+        "cursor",
+        "current_manifest_version",
+    ] {
+        assert!(wrong.get(field).is_none(), "{field}");
+    }
+    // No other event carries the fields.
+    let other = forwarded(&json!({
+        "message": "runnel_state_identity_migrated",
+        "stream": "orders",
+        "cursor": "compatible",
+    }))
+    .expect("the event is forwarded");
+    assert!(other.get("cursor").is_none());
+    assert_eq!(other["stream"], "orders");
 }

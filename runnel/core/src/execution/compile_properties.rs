@@ -53,8 +53,8 @@ pub(super) fn compile_extractor(
         return Err(ExecutionError::Budget);
     }
     match value.get("type").and_then(Value::as_str) {
-        Some("DpathExtractor") => {
-            fields_of(value, "DpathExtractor")?;
+        Some("PathExtractor") => {
+            fields_of(value, "PathExtractor")?;
             // A lone `*` walks every item of an array or value of an object, as dpath does.
             let path = field_path(value, true, config, is_secret)?;
             let expander = value
@@ -63,7 +63,7 @@ pub(super) fn compile_extractor(
                 .transpose()?;
             Ok(RecordExtractor::Dpath { path, expander })
         }
-        Some("CustomRecordExtractor") => match value.as_object().and_then(Extension::of) {
+        Some("CustomRecords") => match value.as_object().and_then(Extension::of) {
             Some(Extension::ObjectValues) => {
                 extension_fields(value, Extension::ObjectValues)?;
                 let path = field_path(value, false, config, is_secret)?;
@@ -95,12 +95,12 @@ pub(super) fn compile_extractor(
                     map: RecordMap::DotnetDates,
                 })
             }
-            Some(Extension::Sigv4 | Extension::TokenPool) | None => {
+            Some(Extension::Sigv4 | Extension::Hmac | Extension::TokenPool) | None => {
                 Err(ExecutionError::Unsupported)
             }
         },
-        Some("CombinedExtractor") => {
-            fields_of(value, "CombinedExtractor")?;
+        Some("CombinedRecords") => {
+            fields_of(value, "CombinedRecords")?;
             let extractors = value["extractors"]
                 .as_array()
                 .filter(|extractors| !extractors.is_empty() && extractors.len() <= 32)
@@ -239,8 +239,8 @@ pub(super) fn static_query_properties(
             .map(|item| query_property(item, context))
             .collect::<Result<Vec<_>>>()?;
         let retriever = dynamic
-            .get("retriever")
-            .filter(|retriever| retriever["type"] == "SimpleRetriever")
+            .get("reader")
+            .filter(|retriever| retriever["type"] == "PageReader")
             .ok_or(ExecutionError::Unsupported)?;
         if contains_dynamic_properties(retriever) {
             return Err(ExecutionError::Unsupported);
@@ -321,10 +321,8 @@ pub(super) fn static_query_properties(
                     match chunking.get("record_merge_strategy") {
                         None => vec!["id".to_owned()],
                         Some(strategy) => {
-                            fields_of(strategy, "GroupByKeyMergeStrategy")?;
-                            if strategy.get("type").and_then(Value::as_str)
-                                != Some("GroupByKeyMergeStrategy")
-                            {
+                            fields_of(strategy, "GroupMerge")?;
+                            if strategy.get("type").and_then(Value::as_str) != Some("GroupMerge") {
                                 return Err(ExecutionError::Unsupported);
                             }
                             match strategy.get("key") {
@@ -403,8 +401,8 @@ pub(super) fn static_query_properties(
         let keys = match chunking.get("record_merge_strategy") {
             None => vec!["id".to_owned()],
             Some(strategy) => {
-                fields_of(strategy, "GroupByKeyMergeStrategy")?;
-                if strategy.get("type").and_then(Value::as_str) != Some("GroupByKeyMergeStrategy") {
+                fields_of(strategy, "GroupMerge")?;
+                if strategy.get("type").and_then(Value::as_str) != Some("GroupMerge") {
                     return Err(ExecutionError::Unsupported);
                 }
                 match strategy.get("key") {
@@ -531,11 +529,11 @@ fn compile_property_fetcher(
     source_fields.remove("dynamic_streams");
     source_fields.insert(
         "check".into(),
-        serde_json::json!({"type":"CheckStream","stream_names":[name]}),
+        serde_json::json!({"type":"StreamCheck","stream_names":[name]}),
     );
     source_fields.insert(
         "streams".into(),
-        serde_json::json!([{"type":"DeclarativeStream","name":name,"retriever":retriever}]),
+        serde_json::json!([{"type":"ManifestStream","name":name,"reader":retriever}]),
     );
 
     let mut fetch_pipeline = pipeline.clone();
@@ -562,21 +560,21 @@ pub(super) fn dynamic_schema_loader(
     pipeline: &Value,
     stream_index: usize,
 ) -> Result<DynamicSchemaPlan> {
-    // narrower than the registry list of DynamicSchemaLoader: the literal differs only by `$parameters`, which the registry omits.
+    // narrower than the registry list of DynamicSchema: the literal differs only by `$params`, which the registry omits.
     fields(
         value,
         &[
-            "retriever",
+            "reader",
             "schema_type_identifier",
             "schema_transformations",
             "schema_filter",
-            "$parameters",
+            "$params",
         ],
     )?;
     if value
         .get("schema_filter")
         .is_some_and(|filter| !filter.is_null())
-        || value.get("$parameters").is_some()
+        || value.get("$params").is_some()
     {
         return Err(ExecutionError::Unsupported);
     }
@@ -591,10 +589,8 @@ pub(super) fn dynamic_schema_loader(
         Some(_) => return Err(ExecutionError::Configuration),
     };
     let retriever = value
-        .get("retriever")
-        .filter(|retriever| {
-            retriever.get("type").and_then(Value::as_str) == Some("SimpleRetriever")
-        })
+        .get("reader")
+        .filter(|retriever| retriever.get("type").and_then(Value::as_str) == Some("PageReader"))
         .ok_or(ExecutionError::Unsupported)?;
     let fetcher = compile_property_fetcher(source, pipeline, stream_index, retriever)?;
     if fetcher.async_retriever.is_some() || fetcher.property_chunks().is_some() {
@@ -611,7 +607,7 @@ pub(super) fn dynamic_schema_loader(
     {
         return Err(ExecutionError::Configuration);
     }
-    // narrower than the registry list of SchemaTypeIdentifier: the literal differs only by `$parameters`, which the registry omits.
+    // narrower than the registry list of SchemaTypeIdentifier: the literal differs only by `$params`, which the registry omits.
     fields(
         identifier,
         &[
@@ -619,10 +615,10 @@ pub(super) fn dynamic_schema_loader(
             "key_pointer",
             "type_pointer",
             "types_mapping",
-            "$parameters",
+            "$params",
         ],
     )?;
-    if identifier.get("$parameters").is_some() {
+    if identifier.get("$params").is_some() {
         return Err(ExecutionError::Unsupported);
     }
     let pointer = |key: &str, required: bool| -> Result<Vec<String>> {
@@ -714,7 +710,7 @@ pub(super) fn dynamic_schema_loader(
     })
 }
 
-/// The JSON Schema each type name a `DynamicSchemaLoader` may produce stands for: every one is
+/// The JSON Schema each type name a `DynamicSchema` may produce stands for: every one is
 /// nullable. A timestamp without a zone, and a time with or without one, carry their name in
 /// `runnel_type`.
 fn schema_type_fragment(name: &str) -> Option<Value> {

@@ -450,6 +450,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let mut attempts = 0;
         let mut requests = 0;
         let mut last_failure: Option<SourceHttpDiagnostic> = None;
+        // The answer that sent the loop round again, so the wait can read its `Retry-After`; none
+        // after a transport failure.
+        let mut last_response: Option<HttpResponse>;
         loop {
             crate::execution::requester_transport::ensure_supported(self.http, &request.transport)?;
             let contextualize = |error: ExecutionError| match &last_failure {
@@ -515,9 +518,11 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         return Ok((response, requests, stop));
                     }
                     last_failure = Some(diagnostic);
+                    last_response = Some(response);
                 }
                 Err(ExecutionError::Http) => {
                     last_failure = Some(transport_diagnostic(requests));
+                    last_response = None;
                 }
                 Err(ExecutionError::HttpResponseBudget { status }) => {
                     return Err(ExecutionError::Budget
@@ -535,13 +540,19 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             if !allow_retry {
                 return Err(exhausted.with_http_diagnostic(diagnostic));
             }
-            self.back_off_source(None, &rule, &mut attempts, None, diagnostic)
-                .map_err(|error| match error {
-                    ExecutionError::SourceHttp(diagnostic) => {
-                        exhausted.clone().with_http_diagnostic(diagnostic)
-                    }
-                    other => other,
-                })?;
+            self.back_off_source(
+                None,
+                &rule,
+                &mut attempts,
+                last_response.as_ref(),
+                diagnostic,
+            )
+            .map_err(|error| match error {
+                ExecutionError::SourceHttp(diagnostic) => {
+                    exhausted.clone().with_http_diagnostic(diagnostic)
+                }
+                other => other,
+            })?;
         }
     }
 }

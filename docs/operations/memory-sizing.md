@@ -127,7 +127,7 @@ either; the figures above are the only ones.
 
 ## Parallel reader queues
 
-Independent stream and datetime-window workers each have an 8 MiB queue of
+Independent stream, datetime-window and partition workers (`partitions.concurrency`) each have an 8 MiB queue of
 serialized record chunks, with at most 64 queued chunks per worker to bound
 queue metadata even for empty pages. The hard limit of 32 workers therefore permits at
 most 256 MiB of queued record bytes. This cap is independent of
@@ -143,6 +143,12 @@ than 8 MiB are split between records; an indivisible serialized record larger
 than the cap fails with a budget error. Streams sharing a `StreamGroup` run in
 separate batches to prevent a blocked producer from holding the resource needed
 by an earlier stream.
+
+A stream that sets `partitions.concurrency` reads that many of its partitions at once, in batches of
+that size, each batch taken in partition order. The workers borrow the parent rows the children share
+(they are neither cloned nor charged again), so a pool adds queue bytes and one decoded response for
+each worker, not a copy of the parent. The pool is limited by the handles the run preflights (at most 32,
+shared with the datetime-window pool) and does not apply to a stream read as a parent.
 
 The coordinator stages pages in stream/window order while requests are still
 running. It checkpoints each successfully completed contiguous window without
@@ -178,7 +184,8 @@ above, and from `max_partitions` (the count of partitions).
   not a pipeline option. Streams with a parent run serially:
   `parallel_streams_supported` (`runnel/core/src/execution/runner.rs`) refuses
   the parallel path for any stream that resolves a parent, so one run never holds two
-  copies of a parent for concurrent children. A number is charged for its retained digits too (the
+  copies of a parent for concurrent children. The partitions of one such child can be
+  read at once (`partitions.concurrency`), over the one copy of the parent. A number is charged for its retained digits too (the
   JSON number text, which `arbitrary_precision` keeps as a string), rounded up to a
   multiple of 16 bytes as a conservative allowance; real allocator overhead varies by
   allocator and platform.
@@ -323,11 +330,11 @@ response of tiny objects takes 337 MiB of heap.
 
 A page is now read as it arrives, and never held whole, when the transport reads lazily
 (the production HTTPS client does), nothing that judges the page reads the whole response,
-and either the decoder is incremental (`JsonlDecoder`, `JsonItemsDecoder`, `CsvDecoder`, an
+and either the decoder is incremental (`JsonlDecode`, `JsonItemsDecode`, `CsvDecode`, an
 iterable decoder) with an empty extractor path, or the body is **ordinary JSON**
-(`JsonDecoder`, the default) read by a static `DpathExtractor` (a path of object keys and array
-indexes, no `*`, no combined extractor), each optionally under `GzipDecoder`. The manifest does
-not change: manifests that use `JsonDecoder` + `DpathExtractor` stream as they are.
+(`JsonDecode`, the default) read by a static `PathExtractor` (a path of object keys and array
+indexes, no `*`, no combined extractor), each optionally under `GzipDecode`. The manifest does
+not change: manifests that use `JsonDecode` + `PathExtractor` stream as they are.
 Anything outside the static path is still parsed under the strict rules (a repeated key or bad
 syntax anywhere fails the page) and then dropped.
 
@@ -367,7 +374,7 @@ budget error and a ceiling.
 | The same, cursor reads one fixed key (`response.get('next', '')`) | streamed | 4 MiB | 4.07 MiB | 1.13 MiB | 1 record; cgroup figure: pending the hosted gate run |
 | Many selected records, `max_records` = 1 | streamed | 4 MiB | 4.07 MiB | refused | budget error, 0 records |
 | `RecordExpander` keeping its parent, 128 children | streamed | 0.5 MiB | 2.33 MiB | 1.84 MiB | 128 records |
-| Dense selected array, every record delivered (`JsonItemsDecoder`) | streamed | 4 MiB | 1.58 MiB | 1.13 MiB | 466,019 records |
+| Dense selected array, every record delivered (`JsonItemsDecode`) | streamed | 4 MiB | 1.58 MiB | 1.13 MiB | 466,019 records |
 
 Before the change the first two buffered rows were 84 MiB and **337 MiB** (accepted, estimate
 64.5 MiB), the expander 76 MiB (estimate 1.02 MiB) and the limit case 302 MiB. Three things the table
@@ -523,7 +530,7 @@ first charge over the limit fails the run with a budget error before anything is
 staged, so it publishes nothing. The committed view is read within the room the buffer
 has left: when the declared sizes of the committed objects, summed over all streams, exceed
 that room, the run fails with a budget error before it reads any of them. The read cap is
-the response quota (`total_bytes`) and the 256 MiB process cap, narrowed to the buffer's room.
+the response quota (`total_bytes`) and the 256 MiB process cap, narrowed to the buffer's room (a spilling merge has no process cap and no buffer room to narrow to).
 When an instance limit is known, the buffer limit is the smaller of an eighth of the instance
 memory (clamped to 16 to 256 MiB) and three quarters of the actual run budget: 64 MiB at
 512 MiB, 128 MiB at 1 GiB, and 192 MiB from 2 GiB with default budgets. Without a known
@@ -542,16 +549,18 @@ what a run does with no directory it can write, and what a destination with
 `incremental_merge: true` does unless the variable is set. The run's rows are
 held as JSON and written to a per-stream file once they pass a quarter of the buffer; each committed
 object is read and decoded straight to a second file, one object at a time, so the view is read up
-to the response quota and the 256 MiB process cap, not the buffer's room, and the declared-size
-refusal above compares the view with that quota only. At finish each stream's rows are read back in
+to the response quota (`total_bytes`), not the buffer's room and not the 256 MiB process cap of the
+in-memory merge, and the declared-size refusal above compares the view with that quota only. At finish each stream's rows are read back in
 extraction order, ranked by the same core winner rule, sorted in buffers of a quarter of the limit
 into runs, and merged by key, at most 64 runs at a time (fewer when 16 KiB reader blocks for them
 pass a quarter of the limit). Winners leave in canonical key order, the in-memory merge's order, and
 reach the writer in chunks of a quarter of the limit. Everything the merge holds is charged to the
 same buffer limit, so its memory does not follow the committed view; the output writer keeps its
 own buffers as before. One committed object, compressed, and one decoded batch of it must still fit
-the buffer. The record and byte quotas (`records`, `total_bytes` up to 256 MiB of merged JSON per
-stream) apply exactly as in memory. The spill files may hold `RUNNEL_DEDUP_SPILL_MAX_BYTES` at once
+the buffer. The record and byte quotas (`records`, and `total_bytes` of merged JSON per stream: up to
+256 MiB in memory, up to the quota itself when the merge spills) apply as in memory. A view that
+grows past 256 MiB therefore keeps merging while the spill files fit `RUNNEL_DEDUP_SPILL_MAX_BYTES`, and
+stops at `RNL-EXECUTION-DEDUP-SPILL-CAP-EXCEEDED` after that. The spill files may hold `RUNNEL_DEDUP_SPILL_MAX_BYTES` at once
 (a quarter of the instance memory by default, at most 1 GiB: 128 MiB at 512 MiB, 256 MiB at 1 GiB); past it the run fails with `RNL-EXECUTION-DEDUP-SPILL-CAP-EXCEEDED` and publishes
 nothing. The files hold record contents and nothing else, in a per-run subdirectory created `0700`
 with files `0600`, removed on success, failure and cancellation (not after the process is killed by
@@ -672,8 +681,8 @@ through `SSL_CERT_FILE`); the cgroup counts the child, the provider that feeds i
 | `gate_dedup_overwrite_avro`, `gate_dedup_overwrite_refused` | the bounded dedup mode at 10,000 rows (a tenth repeating keys) and at 40,000 rows, which the default budget refuses |
 | `gate_dedup_append_avro`, `gate_dedup_append_refused` | `append_deduped` at the 512 MiB instance budgets (128 MiB run, 64 MiB buffer), in memory: a committed view of 5,000 rows merged with 5,000 new rows, a tenth of them replacing committed ids; and a view of 40,000 rows with 10,000 new rows, which the buffer refuses |
 | `gate_async_export`, `gate_async_export_refused` | an asynchronous export whose 40,000-row report is held whole, and the same at 160,000 rows, refused |
-| `gate_dense_json_page`, `gate_json_items_page` | a 4 MiB response of tiny objects, one selected record, through ordinary JSON (the audit's unchanged manifest) and through `JsonItemsDecoder` |
-| `gate_gzip_json_page`, `gate_wide_skipped_object_page` | the dense page under `GzipDecoder`, and a page whose skipped part is one object of 100,000 keys |
+| `gate_dense_json_page`, `gate_json_items_page` | a 4 MiB response of tiny objects, one selected record, through ordinary JSON (the audit's unchanged manifest) and through `JsonItemsDecode` |
+| `gate_gzip_json_page`, `gate_wide_skipped_object_page` | the dense page under `GzipDecode`, and a page whose skipped part is one object of 100,000 keys |
 | `gate_selected_limit_page`, `gate_items_selected_limit_page` | 4 MiB of selected records under a one-record limit: a budget error and no output |
 | `gate_expander_page`, `gate_items_expander_page` | a 0.5 MiB parent expanded into 128 children that keep it |
 | `gate_items_selected_page` | a dense selected array: 466,019 records |
@@ -1014,7 +1023,7 @@ none is a runtime limit, and none has been certified on Cloud Run.
 
 The dedup budget is the smaller of two limits: `Limits::total_bytes` of merged row
 JSON (at most `MAX_DEDUP_BYTES`, 256 MiB, however high the run's
-`max_total_bytes`), and `Limits::records` rows. The defaults are 64 MiB and
+`max_total_bytes`, for the in-memory merge; the spill merge is bound by `max_total_bytes` and the spill cap), and `Limits::records` rows. The defaults are 64 MiB and
 100,000; the maximums are 256 MiB and 1,000,000 (`MAX_DEDUP_BUFFER_RECORDS`).
 `max_total_bytes` itself (up to 16 GiB) only counts what a run reads; streaming
 modes do not hold it in memory. An async job's report (an Ads or Bing export) is
@@ -1028,7 +1037,7 @@ as well, and then needs headroom for the report downloaded and again decoded, ab
 
 | Mode | Predicted peak heap | Smallest size with headroom |
 | --- | --- | --- |
-| `append`, `overwrite` (either format) | about 8 MiB at 1,000-row pages of the measured shape. It scales with page size and JSON shape, not run length. A page the runtime reads as it arrives (static `DpathExtractor` over ordinary JSON, JSON lines, CSV) adds only its batches; a page it must hold whole (a cursor that reads an index or the whole response, ZIP, XML, an async report) costs about its decoded tree, up to the 256 MiB budget (see [One response, many bytes](#one-response-many-bytes)). | **512 MiB** for streamed pages (gate: 27 to 49 MiB of cgroup memory); a pipeline that buffers up to the default budget reaches 280 MiB of cgroup memory before it is refused, so give it 1 GiB or lower `--memory-limit-bytes` |
+| `append`, `overwrite` (either format) | about 8 MiB at 1,000-row pages of the measured shape. It scales with page size and JSON shape, not run length. A page the runtime reads as it arrives (static `PathExtractor` over ordinary JSON, JSON lines, CSV) adds only its batches; a page it must hold whole (a cursor that reads an index or the whole response, ZIP, XML, an async report) costs about its decoded tree, up to the 256 MiB budget (see [One response, many bytes](#one-response-many-bytes)). | **512 MiB** for streamed pages (gate: 27 to 49 MiB of cgroup memory); a pipeline that buffers up to the default budget reaches 280 MiB of cgroup memory before it is refused, so give it 1 GiB or lower `--memory-limit-bytes` |
 | Dedup modes, default 64 MiB byte budget | Planning estimate with the test's 16x factor: 16 x 64 MiB + 16 MiB fixed overhead = 1.02 GiB, plus committed input bytes for `append_deduped`. Measured ratios are 6.6 to 7.5x. | **2 GiB** |
 | Same, rows capped by 100,000 records at 380 B or less of JSON per row | Same estimate: 16 x 36.2 MiB + 16 MiB ≈ 596 MiB | 1 GiB |
 | Dedup modes at the validated maximum byte budget (256 MiB) | Same estimate: 16 x 256 MiB + 16 MiB ≈ 4.02 GiB, plus committed input bytes | **8 GiB** (2 vCPU) |

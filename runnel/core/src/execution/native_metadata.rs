@@ -266,11 +266,17 @@ impl RecordSink for NativeMetadataSink<'_> {
     fn windows_remaining(&mut self, stream_index: usize) {
         self.sink.windows_remaining(stream_index);
     }
+    fn soft_stopped(&mut self, stream_index: usize, windows_left: usize) {
+        self.sink.soft_stopped(stream_index, windows_left);
+    }
     fn source_schema_observations(
         &mut self,
         observations: &BTreeMap<usize, super::SourceSchemaObservation>,
     ) {
         self.sink.source_schema_observations(observations);
+    }
+    fn schema_validations(&mut self, validations: &BTreeMap<usize, super::SchemaValidation>) {
+        self.sink.schema_validations(validations);
     }
     fn partition_states_evicted(&mut self, stream_index: usize, count: usize) {
         self.sink.partition_states_evicted(stream_index, count);
@@ -290,6 +296,19 @@ impl RecordSink for NativeMetadataSink<'_> {
     ) {
         self.sink
             .partition_state_budget_exceeded(stream_index, state_bytes, limit_bytes);
+    }
+    fn cursor_beyond_ceiling(&mut self, stream_index: usize, beyond: super::CursorBeyondCeiling) {
+        self.sink.cursor_beyond_ceiling(stream_index, beyond);
+    }
+    fn response_ignored(
+        &mut self,
+        stream_index: usize,
+        status_class: &str,
+        first_page: bool,
+        count: usize,
+    ) {
+        self.sink
+            .response_ignored(stream_index, status_class, first_page, count);
     }
     fn budget_refused(&mut self, stream_index: usize, refusal: &super::BudgetRefusal) {
         self.sink.budget_refused(stream_index, refusal);

@@ -16,10 +16,16 @@ pub struct FeatureMetrics {
     repair_rows: Counter<u64>,
     quality: Counter<u64>,
     drift: Counter<u64>,
+    definition_changes: Counter<u64>,
+    schema_records: Counter<u64>,
+    schema_field_changes: Counter<u64>,
     cdc_records: Counter<u64>,
     cdc_lag: Histogram<f64>,
     commit_conflicts: Counter<u64>,
     partition_states_evicted: Counter<u64>,
+    cursor_beyond_ceiling: Counter<u64>,
+    soft_stops: Counter<u64>,
+    responses_ignored: Counter<u64>,
     secret_fetches: Counter<u64>,
     destination_retries: Counter<u64>,
     destination_swallowed: Counter<u64>,
@@ -42,6 +48,27 @@ impl FeatureMetrics {
             repair_rows: counter("runnel.repair.rows", "{row}"),
             quality: counter("runnel.quality.checks", "{check}"),
             drift: counter("runnel.schema.drift", "{change}"),
+            definition_changes: meter
+                .u64_counter("runnel.stream.definition_changes")
+                .with_unit("{stream}")
+                .with_description(
+                    "Streams that went on from state written under another definition of them, by what the run did about the stored cursor",
+                )
+                .build(),
+            schema_records: meter
+                .u64_counter("runnel.schema.records")
+                .with_unit("{record}")
+                .with_description(
+                    "Records judged against the stream's declared schema, by outcome: valid or mismatch",
+                )
+                .build(),
+            schema_field_changes: meter
+                .u64_counter("runnel.schema.field_changes")
+                .with_unit("{field}")
+                .with_description(
+                    "Values the mapper wrote as null because their type is not the column's, by change and reason",
+                )
+                .build(),
             cdc_records: counter("runnel.cdc.records", "{record}"),
             cdc_lag: seconds("runnel.cdc.lag"),
             commit_conflicts: meter
@@ -50,6 +77,27 @@ impl FeatureMetrics {
                 .with_description("Control pointer writes that lost to another writer, by stage")
                 .build(),
             partition_states_evicted: counter("runnel.partition_states.evicted", "{state}"),
+            cursor_beyond_ceiling: meter
+                .u64_counter("runnel.cursor.beyond_ceiling.records")
+                .with_unit("{record}")
+                .with_description(
+                    "Records dated after a datetime cursor's ceiling, by what the stream did with them",
+                )
+                .build(),
+            soft_stops: meter
+                .u64_counter("runnel.run.soft_stop")
+                .with_unit("{stream}")
+                .with_description(
+                    "Streams that stopped opening request windows at the run's soft stop and left the rest for the next run",
+                )
+                .build(),
+            responses_ignored: meter
+                .u64_counter("runnel.responses.ignored")
+                .with_unit("{response}")
+                .with_description(
+                    "Responses a response filter of IGNORE dropped, by status class and position in the read",
+                )
+                .build(),
             secret_fetches: meter
                 .u64_counter("runnel.secret.fetches")
                 .with_unit("{fetch}")
@@ -134,6 +182,7 @@ pub(crate) fn quality_check(kind: &str, status: crate::quality::CheckStatus) {
         "min_records" => "min_records",
         "not_null" => "not_null",
         "freshness" => "freshness",
+        "valid_records" => "valid_records",
         _ => return,
     };
     let result = match status {
@@ -179,6 +228,99 @@ pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
     phase.finish(!decision.refused.is_empty());
 }
 
+/// Counts one stream that went on from state written under another definition of it, by what the
+/// run did about its stored cursor: `unchanged`, `compatible`, `changed_continued`,
+/// `changed_restarted`, or `refused` (the stored cursor belongs to another `source_identity`, and
+/// the run does not use it). Any other word counts nothing. No stream name, field name or value is
+/// a label (cardinality); the run's pipeline is.
+pub(crate) fn definition_change(cursor: &str) {
+    let cursor = match cursor {
+        "unchanged" => "unchanged",
+        "compatible" => "compatible",
+        "changed_continued" => "changed_continued",
+        "changed_restarted" => "changed_restarted",
+        "refused" => "refused",
+        _ => return,
+    };
+    let phase = Phase::start("runnel.stream.definition_change");
+    observe(|m, run| {
+        m.definition_changes
+            .add(1, &labelled(run, [KeyValue::new("cursor", cursor)]));
+    });
+    phase.finish(cursor == "refused");
+}
+
+/// Counts what a run's validation added since its last snapshot: the records that matched their
+/// stream's declared schema, the ones that did not, and the values the mapper wrote as null. No
+/// stream name, field name or value is a label (cardinality); the run's pipeline is.
+pub(crate) fn schema_validation(valid: usize, mismatching: usize, nulled_values: usize) {
+    let phase = Phase::start("runnel.schema.validate");
+    observe(|m, run| {
+        for (outcome, count) in [("valid", valid), ("mismatch", mismatching)] {
+            if count > 0 {
+                m.schema_records.add(
+                    count as u64,
+                    &labelled(run, [KeyValue::new("outcome", outcome)]),
+                );
+            }
+        }
+        if nulled_values > 0 {
+            m.schema_field_changes.add(
+                nulled_values as u64,
+                &labelled(
+                    run,
+                    [
+                        KeyValue::new("change_type", "nulled"),
+                        KeyValue::new("reason_type", "type_mismatch"),
+                    ],
+                ),
+            );
+        }
+    });
+    phase.finish(false);
+}
+
+/// Counts the values a stream's normalization converted to the declared type in a run, in the
+/// counter of field changes (`change_type` `coerced`): a value whose JSON type was not its
+/// column's and that the conversion could carry, as `nulled` counts the ones it could not. No
+/// stream name, field name or value is a label.
+pub(crate) fn schema_coerced(count: u64) {
+    if count == 0 {
+        return;
+    }
+    observe(|m, run| {
+        m.schema_field_changes.add(
+            count,
+            &labelled(
+                run,
+                [
+                    KeyValue::new("change_type", "coerced"),
+                    KeyValue::new("reason_type", "type_mismatch"),
+                ],
+            ),
+        );
+    });
+}
+
+/// Counts one report of fields the records carried and the stream's schema does not declare:
+/// `refused` when the run ended on it, `reported` when it went on.
+pub(crate) fn schema_undeclared(refused: bool) {
+    let phase = Phase::start("runnel.schema.drift");
+    observe(|m, run| {
+        m.drift.add(
+            1,
+            &labelled(
+                run,
+                [
+                    KeyValue::new("classification", "undeclared"),
+                    KeyValue::new("decision", if refused { "refused" } else { "reported" }),
+                ],
+            ),
+        );
+    });
+    phase.finish(refused);
+}
+
 /// Counts one lost control-pointer write. `stage` is one of the closed names of
 /// [`crate::commit::ConflictStage`]; any other value counts nothing.
 pub(crate) fn commit_conflict(pipeline_id: &str, stage: &str) {
@@ -216,6 +358,78 @@ pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: us
                 );
             }
         }
+    });
+}
+
+/// Count the records of a run dated after a datetime cursor's ceiling (the earlier of the window
+/// end and the run's clock). `action` is what the stream did with them: `clamp`, `drop` or `fail`;
+/// any other value counts nothing. `pipeline_id` is the pipeline's own identifier; no date or value
+/// of the source is a label.
+pub fn cursor_beyond_ceiling(pipeline_id: &str, action: &str, records: usize) {
+    let action = match action {
+        "clamp" => "clamp",
+        "drop" => "drop",
+        "fail" => "fail",
+        _ => return,
+    };
+    if records == 0 {
+        return;
+    }
+    observe(|m, _| {
+        m.cursor_beyond_ceiling.add(
+            records as u64,
+            &[
+                KeyValue::new("pipeline_id", pipeline_id.to_owned()),
+                KeyValue::new("action", action),
+            ],
+        );
+    });
+}
+
+/// Count the responses an `IGNORE` response filter dropped. `status_class` is `1xx` to `5xx` or
+/// `other` (any other value counts nothing) and `first_page` says whether the read had not started
+/// paginating (`first_page`, a partition or window skipped) or had (`later_page`, the read stops
+/// incomplete). `pipeline_id` is the pipeline's own identifier; no stream, partition key or value
+/// of the source is a label.
+pub fn responses_ignored(pipeline_id: &str, status_class: &str, first_page: bool, count: usize) {
+    let status_class = match status_class {
+        "1xx" => "1xx",
+        "2xx" => "2xx",
+        "3xx" => "3xx",
+        "4xx" => "4xx",
+        "5xx" => "5xx",
+        "other" => "other",
+        _ => return,
+    };
+    if count == 0 {
+        return;
+    }
+    observe(|m, _| {
+        m.responses_ignored.add(
+            count as u64,
+            &[
+                KeyValue::new("pipeline_id", pipeline_id.to_owned()),
+                KeyValue::new("status_class", status_class),
+                KeyValue::new(
+                    "position",
+                    if first_page {
+                        "first_page"
+                    } else {
+                        "later_page"
+                    },
+                ),
+            ],
+        );
+    });
+}
+
+/// Count one stream that stopped opening request windows because its run used the share of the
+/// deadline `limits.soft_stop` names. `pipeline_id` is the pipeline's own identifier; no stream
+/// name or window bound is a label.
+pub fn soft_stop(pipeline_id: &str) {
+    observe(|m, _| {
+        m.soft_stops
+            .add(1, &[KeyValue::new("pipeline_id", pipeline_id.to_owned())]);
     });
 }
 

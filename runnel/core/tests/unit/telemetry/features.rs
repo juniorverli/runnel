@@ -25,6 +25,7 @@ fn feature_metrics_export_bounded_values() {
         ("not_null", CheckStatus::Pass),
         ("min_records", CheckStatus::Warn),
         ("freshness", CheckStatus::Fail),
+        ("valid_records", CheckStatus::Warn),
         ("arbitrary field name", CheckStatus::Fail),
     ] {
         quality_check(name, status);
@@ -39,8 +40,17 @@ fn feature_metrics_export_bounded_values() {
         applied: vec![change(DriftClass::Additive)],
         refused: vec![change(DriftClass::Breaking)],
     });
+    // 7 records matched, 2 did not, and 3 values were written as null: counted without a name.
+    schema_validation(7, 2, 3);
+    schema_validation(0, 0, 0);
     cdc_record("d", || Some(Duration::from_secs(3)));
     cdc_record("r", || None);
+    // Three streams went on from another definition of them: two by their cursor's outcome, one
+    // refused. A word outside the closed set counts nothing.
+    definition_change("changed_continued");
+    definition_change("changed_continued");
+    definition_change("refused");
+    definition_change("a stream name");
     provider.force_flush().unwrap();
     let batches = exporter.get_finished_metrics().unwrap();
     let metrics = batches[0]
@@ -53,9 +63,12 @@ fn feature_metrics_export_bounded_values() {
         ("runnel.streaming.reconnects", 1, 1),
         ("runnel.repair.windows", 2, 1),
         ("runnel.repair.rows", 19, 1),
-        ("runnel.quality.checks", 3, 3),
+        ("runnel.quality.checks", 4, 4),
         ("runnel.schema.drift", 2, 2),
+        ("runnel.schema.records", 9, 2),
+        ("runnel.schema.field_changes", 3, 1),
         ("runnel.cdc.records", 2, 2),
+        ("runnel.stream.definition_changes", 3, 2),
     ] {
         let AggregatedMetrics::U64(MetricData::Sum(data)) = metrics[name] else {
             panic!("{name}")
@@ -136,6 +149,72 @@ fn partition_state_evictions_count_by_closed_reason_and_pipeline() {
         vec![
             ("pipeline-a".to_owned(), "oldest".to_owned(), 5, 2),
             ("pipeline-a".to_owned(), "unresolved".to_owned(), 7, 2),
+        ]
+    );
+}
+
+#[test]
+fn ignored_responses_count_by_closed_status_class_and_position() {
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let metrics = FeatureMetrics::new(&provider.meter("runnel"));
+    let _guard = with_feature_metrics(Context::new(), Arc::new(metrics)).attach();
+
+    responses_ignored("pipeline-a", "4xx", true, 4);
+    responses_ignored("pipeline-a", "4xx", true, 1);
+    responses_ignored("pipeline-a", "5xx", false, 1);
+    responses_ignored("pipeline-a", "arbitrary text", true, 9);
+    responses_ignored("pipeline-b", "4xx", true, 0);
+    provider.force_flush().unwrap();
+    let batches = exporter.get_finished_metrics().unwrap();
+    let metric = batches[0]
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .find(|metric| metric.name() == "runnel.responses.ignored")
+        .expect("the counter is exported");
+    let AggregatedMetrics::U64(MetricData::Sum(data)) = metric.data() else {
+        panic!("counter")
+    };
+    let mut series = data
+        .data_points()
+        .map(|point| {
+            let attribute = |name: &str| {
+                point
+                    .attributes()
+                    .find(|attribute| attribute.key.as_str() == name)
+                    .map(|attribute| attribute.value.to_string())
+                    .unwrap()
+            };
+            (
+                attribute("pipeline_id"),
+                attribute("status_class"),
+                attribute("position"),
+                point.value(),
+                point.attributes().count(),
+            )
+        })
+        .collect::<Vec<_>>();
+    series.sort();
+    // A class outside the closed list and a count of nothing leave no series.
+    assert_eq!(
+        series,
+        vec![
+            (
+                "pipeline-a".to_owned(),
+                "4xx".to_owned(),
+                "first_page".to_owned(),
+                5,
+                3
+            ),
+            (
+                "pipeline-a".to_owned(),
+                "5xx".to_owned(),
+                "later_page".to_owned(),
+                1,
+                3
+            ),
         ]
     );
 }

@@ -288,7 +288,7 @@ fn record_expander_parent_fields_refusals_are_offline() {
             "type": "ParentFieldPath",
             "parent_path": ["url"],
             "record_path": ["x"],
-            "$parameters": {}
+            "$params": {}
         }])),
         unsupported
     );
@@ -456,13 +456,13 @@ fn field_path_config_template_is_rendered_once() {
     let no_secret = |_: &str| false;
     let secret = |key: &str| key == "api_key";
     let part = "Time Series ({{ config['interval'] }})";
-    let dpath = json!({"type":"DpathExtractor","field_path":[part]});
+    let dpath = json!({"type":"PathExtractor","field_path":[part]});
     match compile_properties::compile_extractor(&dpath, 0, config, &no_secret).unwrap() {
         RecordExtractor::Dpath { path, .. } => assert_eq!(path, ["Time Series (5min)"]),
-        _ => panic!("a DpathExtractor compiles to a Dpath"),
+        _ => panic!("a PathExtractor compiles to a Dpath"),
     }
     let object_values = json!({
-        "type":"CustomRecordExtractor",
+        "type":"CustomRecords",
         "class_name":"runnel.ext.object_values",
         "field_path":[part]
     });
@@ -480,13 +480,13 @@ fn field_path_config_template_is_rendered_once() {
         "{{ config['interval'] }}*",
         "{{ stream_partition['id'] }}",
     ] {
-        let dpath = json!({"type":"DpathExtractor","field_path":[refused]});
+        let dpath = json!({"type":"PathExtractor","field_path":[refused]});
         assert!(
             compile_properties::compile_extractor(&dpath, 0, config, &secret).is_err(),
             "{refused}"
         );
         let object_values = json!({
-            "type":"CustomRecordExtractor",
+            "type":"CustomRecords",
             "class_name":"runnel.ext.object_values",
             "field_path":[refused]
         });
@@ -512,12 +512,12 @@ fn refused(node: Value) -> Option<ExecutionError> {
 }
 
 fn jsonapi_node() -> Value {
-    json!({"type":"CustomRecordExtractor","class_name":"runnel.ext.jsonapi_flatten"})
+    json!({"type":"CustomRecords","class_name":"runnel.ext.jsonapi_flatten"})
 }
 
 fn dotnet_node(field_path: Value) -> Value {
     json!({
-        "type":"CustomRecordExtractor",
+        "type":"CustomRecords",
         "class_name":"runnel.ext.dotnet_dates",
         "field_path":field_path
     })
@@ -592,7 +592,7 @@ fn jsonapi_flatten_matches_the_upstream_class() {
     // refused: the shared registry reads it as an inert stray field.
     assert_eq!(
         refused(json!({
-            "type":"CustomRecordExtractor",
+            "type":"CustomRecords",
             "class_name":"runnel.ext.jsonapi_flatten",
             "bogus":"x"
         })),
@@ -665,7 +665,7 @@ fn dotnet_dates_vectors() {
     assert_eq!(extractor.extract(&far, 10), Err(ExecutionError::Response));
     assert_eq!(
         refused(json!({
-            "type":"CustomRecordExtractor",
+            "type":"CustomRecords",
             "class_name":"runnel.ext.dotnet_dates",
             "field_path":["items"],
             "bogus":"x"

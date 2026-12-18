@@ -1,7 +1,9 @@
 use super::super::*;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
-use runnel_core::execution::{RequestPurpose, RetryAttempt, RetryReason, StatusClass};
+use runnel_core::execution::{
+    RequestPurpose, RetryAttempt, RetryReason, StatusClass, TransportCause,
+};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -219,5 +221,34 @@ fn freshness_gauge_exports_pipeline_stream_seconds_and_latest_value() {
     assert_eq!(attributes.len(), 2);
     for (key, value) in [("pipeline_id", "example-pipeline"), ("stream", "items")] {
         assert!(attributes.iter().any(|attribute| attribute.key.as_str() == key && attribute.value.as_str() == value));
+    }
+}
+
+#[test]
+fn an_attempt_that_got_no_answer_counts_as_transport_error_with_its_closed_cause() {
+    let exporter = InMemoryMetricExporter::default();
+    let metrics = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let telemetry = Telemetry::with_providers(Default::default(), metrics.clone());
+    let observer = telemetry.request_observer_for("example-pipeline").unwrap();
+    observer.attempt_failed("items", TransportCause::Timeout, Duration::from_millis(250));
+    metrics.force_flush().unwrap();
+    let exported = exporter.get_finished_metrics().unwrap();
+    let all: Vec<_> = exported
+        .last()
+        .unwrap()
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .collect();
+    for name in ["runnel.http.requests", "runnel.http.request.duration"] {
+        let metric = all.iter().find(|metric| metric.name() == name).unwrap();
+        let expected: BTreeSet<Vec<(String, String)>> = BTreeSet::from([vec![
+            ("cause".to_owned(), "timeout".to_owned()),
+            ("pipeline_id".to_owned(), "example-pipeline".to_owned()),
+            ("status_class".to_owned(), "transport_error".to_owned()),
+            ("stream".to_owned(), "items".to_owned()),
+        ]]);
+        assert_eq!(point_attributes(metric), expected, "{name}");
     }
 }

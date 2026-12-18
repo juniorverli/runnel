@@ -22,6 +22,9 @@ const SHARED_RUNTIME: &str = "runnel-runtime";
 const FAMILY_PREFIXES: &[&str] = &[
     // `runnel/cli/src/commands/serve/webhook.rs` matches a code with `starts_with("RNL-")`.
     "RNL-",
+    // `runnel/core/src/execution/error.rs` (`retry_class`): every manifest failure is an input
+    // failure, whatever its code.
+    "RNL-MANIFEST-",
 ];
 
 /// Codes that appear only inside inline `#[cfg(test)]` modules of scanned files. A ratchet:

@@ -16,12 +16,24 @@ use crate::sources::SourceRunContext;
 pub(super) use preflight::StreamCommitPreflight;
 use std::collections::BTreeMap;
 
-/// The most committed bytes a deduplicating run reads: the response quota and the process cap,
-/// narrowed to the room the sink's buffer still has. A sink that reports no limit keeps the quota,
-/// and so does a sink that spills its merge to local files (`spills`): it holds one object at a
-/// time, so its buffer room does not bound the view.
+/// The most merged JSON a deduplicating run holds per stream, and so the most committed view it
+/// reads. A merge in memory is bounded by the process cap ([`crate::dedup::MAX_DEDUP_BYTES`]); a
+/// merge that spills to local files holds a quarter of its buffer and writes the rest to files
+/// whose own cap bounds them, so only the response quota (`total_bytes`) bounds it.
+fn dedup_merge_cap(total_bytes: usize, spills: bool) -> usize {
+    if spills {
+        total_bytes
+    } else {
+        total_bytes.min(crate::dedup::MAX_DEDUP_BYTES)
+    }
+}
+
+/// The most committed bytes a deduplicating run reads: the merge cap, narrowed to the room the
+/// sink's buffer still has. A sink that reports no limit keeps the cap, and so does a sink that
+/// spills its merge to local files (`spills`): it holds one object at a time, so its buffer room
+/// does not bound the view.
 fn dedup_read_cap(total_bytes: usize, metrics: DestinationBufferMetrics, spills: bool) -> usize {
-    let quota = total_bytes.min(crate::dedup::MAX_DEDUP_BYTES);
+    let quota = dedup_merge_cap(total_bytes, spills);
     match metrics.limit_bytes {
         _ if spills => quota,
         0 => quota,
@@ -41,6 +53,19 @@ pub enum CommittedExecutionError {
 }
 
 impl ExecutionPlan {
+    /// Adds the stream's name to the failure noted for a record the mapper refused, so the run's
+    /// terminal event says which stream, field and record stopped it (never the value).
+    fn note_record_location(&self, error: &ExecutionError) {
+        if let ExecutionError::Mapping(mapping) = error.primary_error()
+            && let Some(stream) = self
+                .selected_stream_descriptors()
+                .into_iter()
+                .find(|stream| stream.source_index == mapping.stream_index())
+        {
+            crate::sources::failure::note_record(&stream.stream_key, error);
+        }
+    }
+
     /// Run every selected stream to completion before atomically publishing any of them.
     #[allow(clippy::too_many_arguments)]
     pub fn execute_and_commit_selected_streams<S: CompletingRecordSink>(
@@ -360,6 +385,7 @@ impl ExecutionPlan {
             );
             if let Err(error) = &result {
                 crate::sources::failure::note_failure("source", "extract", error);
+                self.note_record_location(error);
             }
             #[cfg(feature = "otel")]
             extract_span.finish(result.is_err());
@@ -428,6 +454,23 @@ impl ExecutionPlan {
                         crate::commit::TerminalStatus::Failed,
                         crate::quality::CODE_CHECK_FAILED,
                     ),
+                    ExecutionError::Mapping(mapping)
+                        if mapping.code() == crate::schema_drift::CODE_UNDECLARED =>
+                    {
+                        (
+                            crate::commit::TerminalStatus::Failed,
+                            crate::schema_drift::CODE_UNDECLARED,
+                        )
+                    }
+                    ExecutionError::Mapping(mapping)
+                        if mapping.run_code().is_some()
+                            && error.source_http_diagnostic().is_none() =>
+                    {
+                        (
+                            crate::commit::TerminalStatus::Failed,
+                            mapping.run_code().unwrap_or("execution_failed"),
+                        )
+                    }
                     _ => (crate::commit::TerminalStatus::Failed, "execution_failed"),
                 };
                 crate::commit::finish_failed_run_with_diagnostic(
@@ -516,7 +559,7 @@ impl ExecutionPlan {
                 sink.destination_buffer_metrics(),
                 spills,
             );
-            let max_dedup_bytes = limits.total_bytes.min(crate::dedup::MAX_DEDUP_BYTES);
+            let max_dedup_bytes = dedup_merge_cap(limits.total_bytes, spills);
             let dedup_items = preflights
                 .iter()
                 .zip(&self.destination_write_modes)
@@ -710,12 +753,22 @@ impl ExecutionPlan {
                     failed_step.map_or("finish", crate::execution::FailureStep::as_str),
                     &error,
                 );
+                self.note_record_location(&error);
                 let (status, safe_code) = match error.primary_error() {
                     ExecutionError::Cancelled => {
                         (crate::commit::TerminalStatus::Cancelled, "cancelled")
                     }
                     ExecutionError::CheckpointCommit => {
                         (crate::commit::TerminalStatus::Failed, "commit_failed")
+                    }
+                    ExecutionError::Mapping(mapping)
+                        if mapping.run_code().is_some()
+                            && error.source_http_diagnostic().is_none() =>
+                    {
+                        (
+                            crate::commit::TerminalStatus::Failed,
+                            mapping.run_code().unwrap_or("execution_failed"),
+                        )
                     }
                     _ => (crate::commit::TerminalStatus::Failed, "execution_failed"),
                 };

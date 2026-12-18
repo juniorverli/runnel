@@ -7,7 +7,7 @@ use runnel_runtime::log::HTTP_ERROR_FIELDS;
 
 /// The structured events a `run` child writes that the service forwards to its own log. Every other
 /// event of the child is dropped, so a child's free text never reaches the service log.
-pub(super) const FORWARDED_EVENTS: [&str; 33] = [
+pub(super) const FORWARDED_EVENTS: [&str; 41] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_serve_backoff_skipped",
@@ -15,8 +15,14 @@ pub(super) const FORWARDED_EVENTS: [&str; 33] = [
     "runnel_run_progress",
     "runnel_partition_retries",
     "runnel_quality_checks",
+    "runnel_schema_validation",
+    "runnel_schema_undeclared",
+    "runnel_schema_coerced",
+    "runnel_stream_definition_changed",
+    "runnel_state_identity_migrated",
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
+    "runnel_run_soft_stop",
     "runnel_iceberg_full_listing",
     "runnel_iceberg_publication_pending",
     "runnel_events_publication",
@@ -29,6 +35,8 @@ pub(super) const FORWARDED_EVENTS: [&str; 33] = [
     "runnel_store_etag_unreadable",
     "runnel_partition_states_evicted",
     "runnel_partition_state_budget_exceeded",
+    "runnel_cursor_beyond_ceiling",
+    "runnel_response_ignored",
     "runnel_file_retry",
     "runnel_secret_rotation_failed",
     "runnel_telemetry_exporter_failed",
@@ -51,6 +59,34 @@ pub(super) const EVICTION_EVENT_FIELDS: [&str; 5] = [
     "state_bytes",
     "limit_bytes",
     "warning",
+];
+
+/// The fields only `runnel_response_ignored` carries (`count` is checked with the other counts).
+/// Every other forwarded event drops them.
+pub(super) const IGNORED_RESPONSE_FIELDS: [&str; 3] = ["status_class", "position", "count"];
+
+/// The fields only `runnel_stream_definition_changed` carries beyond the shared ones: the
+/// manifest version and the first digits of the manifest digest before and after, what the stored
+/// cursor did (`unchanged`, `compatible`, `changed_continued` or `changed_restarted`) and the
+/// names of the parts of its meaning that changed. Every other forwarded event drops them.
+pub(super) const DEFINITION_CHANGE_FIELDS: [&str; 6] = [
+    "previous_manifest_version",
+    "current_manifest_version",
+    "previous_manifest_sha256",
+    "current_manifest_sha256",
+    "cursor",
+    "changed_parts",
+];
+
+/// The names of the parts of a cursor's meaning an event may say changed.
+const CURSOR_PART_NAMES: [&str; 7] = [
+    "stream",
+    "cursor kind",
+    "cursor field",
+    "cursor value format",
+    "cursor scope",
+    "start_offset",
+    "partitions",
 ];
 
 /// The fields only `runnel_telemetry_exporter_failed` carries beyond the shared ones: the signal
@@ -85,9 +121,12 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
         event_name,
         "runnel_partition_states_evicted" | "runnel_partition_state_budget_exceeded"
     );
+    let ignored_event = event_name == "runnel_response_ignored";
     let etag_event = event_name == "runnel_store_etag_unreadable";
+    let beyond_event = event_name == "runnel_cursor_beyond_ceiling";
     let telemetry_event = event_name == "runnel_telemetry_exporter_failed";
     let enrich_stop = event_name == "runnel_enrich_stopped";
+    let definition_change = event_name == "runnel_stream_definition_changed";
     if let Some(fields) = event.as_object_mut() {
         // The etag refusal names `unknown form` with a space, which the closed-token check
         // below would drop, so the three values the producer writes are kept apart.
@@ -185,20 +224,87 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
                     | "attempt"
                     | "max_attempts"
                     | "worker_errors"
+                    | "windows_left"
+                    | "field"
+                    | "record_ordinal"
+                    | "examined"
+                    | "matching"
+                    | "mismatching"
+                    | "rows_with_nulled_values"
+                    | "nulled_values"
+                    | "nulled_in_other_fields"
+                    | "coerced_values"
             ) || (eviction_event && EVICTION_EVENT_FIELDS.contains(&key.as_str()))
+                || (beyond_event && key == "action")
+                || (ignored_event && IGNORED_RESPONSE_FIELDS.contains(&key.as_str()))
                 || (telemetry_event && TELEMETRY_EVENT_FIELDS.contains(&key.as_str()))
                 || (enrich_stop && ENRICH_STOP_FIELDS.contains(&key.as_str()))
+                || (definition_change && DEFINITION_CHANGE_FIELDS.contains(&key.as_str()))
         });
+        if definition_change {
+            project_definition_change(fields);
+        }
         project_partition_warning(fields, "warning");
         project_error_fields(fields);
         project_relay_fields(fields);
         if let Some(reason) = etag_reason {
             fields.insert("reason".into(), reason);
         }
+        // The one thing the event says about what the stream did: one of its three closed names.
+        if beyond_event
+            && !matches!(
+                fields.get("action").and_then(serde_json::Value::as_str),
+                Some("clamp" | "drop" | "fail")
+            )
+        {
+            fields.remove("action");
+        }
         project_partition_retry_fields(fields);
         return Some(event);
     }
     None
+}
+
+/// A definition-change event keeps its two versions as bounded printable names, its two digest
+/// prefixes as hex, `cursor` as one of its closed words, and `changed_parts` as names of the
+/// parts of the cursor's meaning, joined with `, `.
+fn project_definition_change(fields: &mut serde_json::Map<String, serde_json::Value>) {
+    for key in ["previous_manifest_version", "current_manifest_version"] {
+        if fields.get(key).is_some_and(|value| {
+            !value
+                .as_str()
+                .is_some_and(|text| is_plain_name(text, COLUMN_MAX_BYTES))
+        }) {
+            fields.remove(key);
+        }
+    }
+    for key in ["previous_manifest_sha256", "current_manifest_sha256"] {
+        if fields.get(key).is_some_and(|value| {
+            !value.as_str().is_some_and(|text| {
+                text.len() <= 12 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        }) {
+            fields.remove(key);
+        }
+    }
+    if fields.get("cursor").is_some_and(|value| {
+        !matches!(
+            value.as_str(),
+            Some("unchanged" | "compatible" | "changed_continued" | "changed_restarted")
+        )
+    }) {
+        fields.remove("cursor");
+    }
+    if fields.get("changed_parts").is_some_and(|value| {
+        !value.as_str().is_some_and(|text| {
+            text.is_empty()
+                || text
+                    .split(", ")
+                    .all(|part| CURSOR_PART_NAMES.contains(&part) || part == "cursor")
+        })
+    }) {
+        fields.remove("changed_parts");
+    }
 }
 
 /// The names of a `history_error` object that leave the process: the failure class and three
@@ -225,6 +331,8 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
         "storage_class",
         "stage",
         "signal",
+        "status_class",
+        "position",
     ] {
         let valid = fields
             .get(key)
@@ -242,6 +350,13 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
                 .is_some_and(runnel_core::sources::failure::is_safe_token))
     }) {
         fields.remove("limit");
+    }
+    if fields.get("field").is_some_and(|value| {
+        !value
+            .as_str()
+            .is_some_and(|text| text.starts_with('/') && is_plain_name(text, POINTER_MAX_BYTES))
+    }) {
+        fields.remove("field");
     }
     if fields.get("pointer").is_some_and(|value| {
         !value
@@ -266,6 +381,15 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
         "attempt",
         "max_attempts",
         "worker_errors",
+        "windows_left",
+        "record_ordinal",
+        "examined",
+        "matching",
+        "mismatching",
+        "rows_with_nulled_values",
+        "nulled_values",
+        "nulled_in_other_fields",
+        "coerced_values",
         "unresolved",
         "oldest",
         "state_bytes",
@@ -372,7 +496,7 @@ fn project_partition_retry_fields(fields: &mut serde_json::Map<String, serde_jso
 fn project_error_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
     for (key, keep) in [
         ("http_error", &HTTP_ERROR_FIELDS[..]),
-        ("error", &["kind"][..]),
+        ("error", &["kind", "retryable", "retry_class"][..]),
     ] {
         if let Some(serde_json::Value::Object(object)) = fields.remove(key) {
             let kept = object

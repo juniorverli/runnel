@@ -872,7 +872,7 @@ fn messages_over_time_are_committed_in_several_batches() {
 
 #[cfg(feature = "localfs")]
 #[test]
-fn changing_a_grpc_position_field_reports_breaking_drift_before_subscribing() {
+fn changing_a_grpc_position_field_warns_and_does_not_stop_the_stream() {
     let server = Server::start();
     server.push(1, "a", 1);
     server.script.lock().unwrap().end_after_seq = Some(1);
@@ -891,7 +891,6 @@ fn changing_a_grpc_position_field_reports_breaking_drift_before_subscribing() {
         rendered(&output)
     );
     assert_eq!(local_token(&bundle.store).as_deref(), Some("1"));
-    let subscriptions = server.resumed_from();
 
     let path = bundle.root.join("manifests/grpc-feed/manifest.yaml");
     let manifest = std::fs::read_to_string(&path).unwrap();
@@ -900,18 +899,29 @@ fn changing_a_grpc_position_field_reports_breaking_drift_before_subscribing() {
         manifest.replace("field: [seq]", "field: [readings, '0', value]"),
     )
     .unwrap();
-    let output = bundle.run("grpc-position-drift");
-    assert_failed_with(&output, "RNL-SCHEMA-DRIFT-BREAKING");
-    let diagnostic = String::from_utf8_lossy(&output.stderr)
+    // A changed cursor is not drift and never stops the stream: the run warns, and goes on from
+    // the stored position when it still reads, or starts the feed again when it does not. The
+    // feed has one more message, and ends after it, so the run finishes either way.
+    server.push(2, "a", 2);
+    server.script.lock().unwrap().end_after_seq = Some(2);
+    let output = bundle.run("grpc-position-change");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("RNL-SCHEMA-DRIFT-BREAKING"), "{stderr}");
+    let diagnostic = stderr
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|diagnostic| diagnostic["class"] == "breaking")
-        .expect("the refused cursor definition");
-    assert_eq!(diagnostic["field"], "cursor");
-    assert_eq!(diagnostic["old_type"], "seq (sync_token)");
-    assert_eq!(diagnostic["new_type"], "readings.0.value (sync_token)");
-    assert_eq!(server.resumed_from(), subscriptions);
-    assert_eq!(local_token(&bundle.store).as_deref(), Some("1"));
+        .find(|diagnostic| diagnostic["code"] == "RNL-STATE-IDENTITY-MISMATCH")
+        .expect("the changed cursor is reported");
+    assert!(
+        matches!(
+            diagnostic["outcome"].as_str(),
+            Some("continued" | "restarted")
+        ),
+        "{diagnostic}"
+    );
+    assert_eq!(diagnostic["field"], "cursor_field");
+    assert_eq!(diagnostic["old_type"], "seq");
+    assert_eq!(diagnostic["new_type"], "readings.0.value");
 }
 
 #[cfg(feature = "localfs")]

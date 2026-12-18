@@ -18,15 +18,15 @@ fn plan(incremental: bool, delegating: bool) -> ExecutionPlan {
     let base = super::control_metadata::metadata_plan(false);
     let (mut source, mut pipeline) = documents();
     let mut full = stream("items");
-    full["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date",
+    full["cursor_sync"] = json!({
+        "type":"DatetimeCursor", "cursor_field":"date",
         "datetime_format":"%Y-%m-%d", "start_datetime":"2026-09-01",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"start"}
     });
     source["streams"][0] = if delegating {
         let mut delta = full.clone();
-        delta["retriever"]["requester"]["path"] = json!("delta");
-        json!({"type":"StateDelegatingStream", "name":"items", "full_refresh_stream":full,
+        delta["reader"]["request"]["path"] = json!("delta");
+        json!({"type":"StateSwitchStream", "name":"items", "full_refresh_stream":full,
             "incremental_stream":delta, "api_retention_period":"P7D"})
     } else {
         full
@@ -47,6 +47,8 @@ fn plan(incremental: bool, delegating: bool) -> ExecutionPlan {
         manifest_version: "preparation-test".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan
 }

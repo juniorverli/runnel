@@ -12,6 +12,8 @@
 // file is loaded as a module once per test file: `clippy::duplicate_mod` reports exactly that.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "archived_scope.rs"]
+mod archived_scope;
 #[path = "client_certificate.rs"]
 mod client_certificate;
 #[path = "component_field_owner.rs"]
@@ -33,6 +35,8 @@ mod golden_control_records;
 mod gtfs_realtime_source;
 #[path = "hidden_parent_reads.rs"]
 mod hidden_parent_reads;
+#[path = "incremental_overlap.rs"]
+mod incremental_overlap;
 #[path = "insecure_http_field.rs"]
 mod insecure_http_field;
 #[path = "interval_field.rs"]
@@ -47,16 +51,24 @@ mod manifest_schema_coverage;
 mod metadata_compatibility;
 #[path = "metadata_names_golden.rs"]
 mod metadata_names_golden;
+#[path = "multi_resource_run.rs"]
+mod multi_resource_run;
 #[path = "native_config_normalization.rs"]
 mod native_config_normalization;
 #[path = "native_dynamic_streams.rs"]
 mod native_dynamic_streams;
+#[path = "native_request_signing.rs"]
+mod native_request_signing;
 #[path = "native_token_pool.rs"]
 mod native_token_pool;
+#[path = "object_stream_overrides.rs"]
+mod object_stream_overrides;
 #[path = "parent_detail_incremental.rs"]
 mod parent_detail_incremental;
 #[path = "partial_manifests.rs"]
 mod partial_manifests;
+#[path = "partition_retry_run.rs"]
+mod partition_retry_run;
 #[path = "pipeline_blocks.rs"]
 mod pipeline_blocks;
 #[path = "pipeline_document.rs"]
@@ -74,6 +86,8 @@ mod raw_files_run;
 mod response_wait_contexts;
 #[path = "resume_full_refresh_config.rs"]
 mod resume_full_refresh_config;
+#[path = "scoped_date_partition.rs"]
+mod scoped_date_partition;
 #[path = "scoped_date_partition_native.rs"]
 mod scoped_date_partition_native;
 #[path = "scoped_rows.rs"]
@@ -86,5 +100,7 @@ mod shared_parent_child_incremental;
 mod shipped_sources;
 #[path = "slo_latency.rs"]
 mod slo_latency;
+#[path = "source_identity.rs"]
+mod source_identity;
 #[path = "stream_identity_isolation.rs"]
 mod stream_identity_isolation;

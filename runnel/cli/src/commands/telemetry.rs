@@ -45,6 +45,129 @@ pub(crate) fn partition_retry_event(
     })
 }
 
+/// The structured event of fields a stream's records carried that its schema does not declare
+/// (`schema_drift.undeclared`), one per stream and commit unit. It holds field names and counts,
+/// never a value. `reported` is a warning the run went on from; `refused` ended the run.
+pub(crate) fn schema_undeclared_event(
+    run_id: &str,
+    pipeline_id: &str,
+    diagnostic: &runnel_core::schema_drift::DriftDiagnostic,
+) -> serde_json::Value {
+    serde_json::json!({
+        "severity": if diagnostic.outcome == "refused" { "ERROR" } else { "WARNING" },
+        "message": "runnel_schema_undeclared",
+        "run_id": run_id,
+        "pipeline_id": pipeline_id,
+        "schema_undeclared": diagnostic,
+    })
+}
+
+/// Write the event of each stream whose values the normalization converted in a run.
+pub(crate) fn emit_schema_coerced(run_id: &str, pipeline_id: &str, coerced: &[(String, u64)]) {
+    for (stream, count) in coerced {
+        log::emit(&schema_coerced_event(run_id, pipeline_id, stream, *count));
+    }
+}
+
+/// Write the event of each stream that went on from state written under another definition of it.
+pub(crate) fn emit_stream_definition_changes(
+    run_id: &str,
+    pipeline_id: &str,
+    changes: &[runnel_core::commit::identity_change::DefinitionChange],
+) {
+    for change in changes {
+        log::emit(&stream_definition_changed_event(
+            run_id,
+            pipeline_id,
+            change,
+        ));
+    }
+}
+
+/// Write the event of each stream whose state, written in the form of 0.1.5 and earlier, a run
+/// accepted once.
+pub(crate) fn emit_state_identity_migrated(run_id: &str, pipeline_id: &str, streams: &[String]) {
+    for stream in streams {
+        log::emit(&state_identity_migrated_event(run_id, pipeline_id, stream));
+    }
+}
+
+/// The structured event of a stream whose definition (authentication, headers, pagination,
+/// retries, windows, schema, version) differs from the one its state was written under, and which
+/// went on from that state. Digest prefixes only: never a definition. `cursor` is `unchanged`
+/// when the stored cursor means what it did, `compatible` when its format changed and the new
+/// format still reads the stored value, `changed_continued` when its meaning changed and the
+/// stored value still reads (the stream continued from it), and `changed_restarted` when its
+/// meaning changed and the stored value does not read (the stream started again from its start).
+/// `changed_parts` names what of the meaning changed (`cursor field`, `cursor kind`,
+/// `cursor value format`, `cursor scope`, `start_offset`, `partitions`, `stream`), joined with
+/// `, `; it is empty unless the meaning changed. Never a value.
+pub(crate) fn stream_definition_changed_event(
+    run_id: &str,
+    pipeline_id: &str,
+    change: &runnel_core::commit::identity_change::DefinitionChange,
+) -> serde_json::Value {
+    serde_json::json!({
+        "severity": "INFO",
+        "message": "runnel_stream_definition_changed",
+        "run_id": run_id,
+        "pipeline_id": pipeline_id,
+        "stream": change.stream,
+        "previous_manifest_version": change.previous_version,
+        "current_manifest_version": change.current_version,
+        "previous_manifest_sha256": change.previous_digest,
+        "current_manifest_sha256": change.current_digest,
+        "cursor": change.cursor,
+        "changed_parts": change.changed_parts.join(", "),
+    })
+}
+
+/// The structured event of a stream whose state was written in the form of 0.1.5 and earlier and
+/// accepted once; the run's commit writes it in the current form.
+pub(crate) fn state_identity_migrated_event(
+    run_id: &str,
+    pipeline_id: &str,
+    stream: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "severity": "INFO",
+        "message": "runnel_state_identity_migrated",
+        "run_id": run_id,
+        "pipeline_id": pipeline_id,
+        "stream": stream,
+    })
+}
+
+/// Write the event of each undeclared-field report a run noted.
+pub(crate) fn emit_schema_undeclared(
+    run_id: &str,
+    pipeline_id: &str,
+    reports: &[runnel_core::schema_drift::DriftDiagnostic],
+) {
+    for report in reports {
+        log::emit(&schema_undeclared_event(run_id, pipeline_id, report));
+    }
+}
+
+/// The structured event of the values a stream's normalization (`schema_normalization: default`)
+/// converted to their declared type in a run: the stream and a count, never a value. The raw
+/// payload column keeps the record as the source sent it.
+pub(crate) fn schema_coerced_event(
+    run_id: &str,
+    pipeline_id: &str,
+    stream: &str,
+    coerced_values: u64,
+) -> serde_json::Value {
+    serde_json::json!({
+        "severity": "INFO",
+        "message": "runnel_schema_coerced",
+        "run_id": run_id,
+        "pipeline_id": pipeline_id,
+        "stream": stream,
+        "coerced_values": coerced_values,
+    })
+}
+
 /// What the end of a run reports, as the signals read it. Holds identifiers and numbers only:
 /// never a secret, a URL, a record value or a pipeline document.
 #[cfg_attr(not(feature = "otel"), allow(dead_code))]
@@ -469,6 +592,11 @@ impl Telemetry {
         // What the checks found is observable whatever the run ended as, a stopped run included.
         if let Some(report) = super::quality::last_report(loaded, matches!(result, Ok((_, true)))) {
             log::emit(&super::quality::event(run_id, &loaded.pipeline_id, &report));
+        }
+        // So is what the run validated of each stream's records against its declared schema.
+        let validations = super::schema_validation::last(loaded, matches!(result, Ok((_, true))));
+        for event in super::schema_validation::events(run_id, &loaded.pipeline_id, &validations) {
+            log::emit(&event);
         }
         let finished = SystemTime::now();
         if let Some(summary) = Self::summary_from_result(

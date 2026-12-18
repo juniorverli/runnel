@@ -1,4 +1,4 @@
-//! `$parameters`: inherited bags propagated down the component graph, the fields they fill,
+//! `$params`: inherited bags propagated down the component graph, the fields they fill,
 //! and the references to them that are fixed when the manifest is resolved.
 use super::{Budget, component_fields, failure, inert_metadata, metadata_field};
 use crate::{Diagnostic, diagnostic};
@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
 };
 
-/// Whether any component in `value` (not following a nested `$parameters`) has `field` among its
+/// Whether any component in `value` (not following a nested `$params`) has `field` among its
 /// registry fields.
 fn subtree_has_field(value: &Map<String, Value>, field: &str, depth: usize) -> bool {
     if depth > 64 {
@@ -24,7 +24,7 @@ fn subtree_has_field(value: &Map<String, Value>, field: &str, depth: usize) -> b
     value
         .iter()
         .filter(|(key, _)| {
-            !(kind == Some("OAuthAuthenticator") && key.as_str() == "refresh_token_error_messages")
+            !(kind == Some("OAuth2Auth") && key.as_str() == "refresh_token_error_messages")
         })
         .any(|(_, child)| match child {
             Value::Object(object) => subtree_has_field(object, field, depth + 1),
@@ -50,7 +50,7 @@ pub(super) fn parameter_failure(path: impl Into<String>, reason: &'static str) -
     diagnostic("RNL-MANIFEST-COMPONENT-UNSUPPORTED", "source", path, reason)
 }
 
-// Narrow, explicit field substitution is the approved $parameters use. The
+// Narrow, explicit field substitution is the approved $params use. The
 // parameters merge down the inherited bags (local wins), then fill falsey component
 // fields. Parameters do not authorize arbitrary template/field execution.
 fn parameter_target(kind: &str, key: &str) -> bool {
@@ -65,27 +65,27 @@ fn parameter_target(kind: &str, key: &str) -> bool {
 /// The fields a bag has always filled with a plain value.
 fn scalar_target(kind: &str, key: &str) -> bool {
     match kind {
-        "DeclarativeStream" | "StateDelegatingStream" => matches!(key, "name" | "namespace"),
-        "HttpRequester" => matches!(
+        "ManifestStream" | "StateSwitchStream" => matches!(key, "name" | "namespace"),
+        "Request" => matches!(
             key,
             "url" | "url_base" | "path" | "http_method" | "request_parameters" | "request_headers"
         ),
-        "ApiKeyAuthenticator" => matches!(key, "api_token" | "header"),
-        "BasicHttpAuthenticator" => matches!(key, "username" | "password"),
-        "BearerAuthenticator" => key == "api_token",
-        "RecordSelector" => key == "record_filter",
-        "ListPartitionRouter" => matches!(key, "values" | "cursor_field"),
-        "MinMaxDatetime" => matches!(key, "datetime" | "datetime_format"),
-        "PageIncrement" => matches!(
+        "ApiKeyAuth" => matches!(key, "api_token" | "header"),
+        "BasicAuth" => matches!(key, "username" | "password"),
+        "BearerAuth" => key == "api_token",
+        "RecordSelect" => key == "record_filter",
+        "ListPartitions" => matches!(key, "values" | "cursor_field"),
+        "DatetimeLimits" => matches!(key, "datetime" | "datetime_format"),
+        "PageNumberPaging" => matches!(
             key,
             "page_size" | "start_from_page" | "inject_on_first_request"
         ),
-        "OffsetIncrement" => matches!(key, "page_size" | "inject_on_first_request"),
+        "OffsetPaging" => matches!(key, "page_size" | "inject_on_first_request"),
         _ => false,
     }
 }
 
-/// A `$parameters` value that is only a name: a plain identifier-like string.
+/// A `$params` value that is only a name: a plain identifier-like string.
 fn plain_name(value: &Value) -> Option<&str> {
     value.as_str().filter(|name| {
         !name.is_empty()
@@ -168,7 +168,7 @@ fn inline_named_parameters(
             }
         }
     }
-    if kind == "HttpRequester" {
+    if kind == "Request" {
         for field in ["request_parameters", "request_headers"] {
             let Some(Value::Object(entries)) = object.get_mut(field) else {
                 continue;
@@ -305,7 +305,7 @@ fn inline_body_references(
     }
 }
 
-/// The text a plain `$parameters` value reads as in a template: a text without template
+/// The text a plain `$params` value reads as in a template: a text without template
 /// marks or control characters, a number, or a boolean as Jinja prints it.
 fn plain_parameter_text(value: &Value) -> Option<String> {
     match value {
@@ -476,10 +476,10 @@ pub(super) fn propagate_parameters(
             // A Custom component runs Python Runnel does not run, so its bag and what lies beneath
             // it are not applied. The partition leaves out every stream that reaches it.
             if crate::partial::is_custom(object) {
-                object.remove("$parameters");
+                object.remove("$params");
                 return Ok(());
             }
-            let own = object.remove("$parameters");
+            let own = object.remove("$params");
             let mut parameters = Cow::Borrowed(inherited);
             if let Some(own) = own {
                 let kind = object.get("type").and_then(Value::as_str).unwrap_or("");
@@ -488,14 +488,14 @@ pub(super) fn propagate_parameters(
                 if !kind.is_empty() && !crate::SUPPORTED_COMPONENTS.contains(&kind) {
                     return Err(parameter_failure(
                         path,
-                        "`$parameters` is declared on a component Runnel does not support.",
+                        "`$params` is declared on a component Runnel does not support.",
                     ));
                 }
                 let own = own
                     .as_object()
-                    .ok_or_else(|| parameter_failure(path, "`$parameters` must be an object"))?;
+                    .ok_or_else(|| parameter_failure(path, "`$params` must be an object"))?;
                 if own.len() > 64 {
-                    return Err(parameter_failure(path, "more than 64 `$parameters` keys"));
+                    return Err(parameter_failure(path, "more than 64 `$params` keys"));
                 }
                 for (key, value) in own {
                     if key.is_empty()
@@ -503,16 +503,16 @@ pub(super) fn propagate_parameters(
                         || key == "type"
                     {
                         return Err(parameter_failure(
-                            format!("{path}/$parameters/{key}"),
-                            "A `$parameters` key must be a plain identifier.",
+                            format!("{path}/$params/{key}"),
+                            "A `$params` key must be a plain identifier.",
                         ));
                     }
                     match value {
                         Value::String(s) if s.len() <= 16_384 => {
                             crate::expression::Template::parse(s).map_err(|_| {
                                 parameter_failure(
-                                    format!("{path}/$parameters/{key}"),
-                                    "This `$parameters` value uses an expression outside the supported template grammar.",
+                                    format!("{path}/$params/{key}"),
+                                    "This `$params` value uses an expression outside the supported template grammar.",
                                 )
                             })?;
                         }
@@ -530,9 +530,9 @@ pub(super) fn propagate_parameters(
                                 }) => {}
                         // A schema written once for the streams below (one provider's `boards`).
                         Value::Object(loader)
-                            if key == "schema_loader"
+                            if key == "schema_source"
                                 && loader.get("type").and_then(Value::as_str)
-                                    == Some("InlineSchemaLoader") => {}
+                                    == Some("InlineSchema") => {}
                         // A record filter written once for the selectors below.
                         Value::Object(filter)
                             if key == "record_filter"
@@ -559,8 +559,8 @@ pub(super) fn propagate_parameters(
                         Value::Object(node) if crate::partial::is_custom(node) => {}
                         _ => {
                             return Err(parameter_failure(
-                                format!("{path}/$parameters/{key}"),
-                                "A `$parameters` value must be a string, number, boolean or a list of plain values.",
+                                format!("{path}/$params/{key}"),
+                                "A `$params` value must be a string, number, boolean or a list of plain values.",
                             ));
                         }
                     }
@@ -582,7 +582,7 @@ pub(super) fn propagate_parameters(
                 {
                     return Err(parameter_failure(
                         path,
-                        "The inherited `$parameters` exceed their size limit.",
+                        "The inherited `$params` exceed their size limit.",
                     ));
                 }
             }
@@ -595,11 +595,11 @@ pub(super) fn propagate_parameters(
                 if parameter_target(&kind, key) {
                     if parameter.is_array()
                         && scalar_target(&kind, key)
-                        && !(kind == "ListPartitionRouter" && key == "values")
+                        && !(kind == "ListPartitions" && key == "values")
                     {
                         return Err(parameter_failure(
-                            format!("{path}/$parameters/{key}"),
-                            "A list `$parameters` value can only fill `values` or be read as `parameters.key`.",
+                            format!("{path}/$params/{key}"),
+                            "A list `$params` value can only fill `values` or be read as `parameters.key`.",
                         ));
                     }
                     applied.insert(key.to_owned());
@@ -617,7 +617,7 @@ pub(super) fn propagate_parameters(
                 }
             }
             inline_named_parameters(object, &kind, &parameters, applied);
-            if matches!(kind.as_str(), "WaitTimeFromResponse" | "SyncTokenCursor") {
+            if matches!(kind.as_str(), "WaitFromResponse" | "TokenCursor") {
                 // A wait or sync-token expression may alias `parameters` or choose a key
                 // dynamically. Keep the entire already-bounded inherited bag.
                 if !parameters.is_empty() {
@@ -626,12 +626,9 @@ pub(super) fn propagate_parameters(
                         .map(|(key, value)| key.len() + value.to_string().len())
                         .sum();
                     budget.charge(bytes)?;
-                    object.insert(
-                        "$parameters".into(),
-                        Value::Object(parameters.as_ref().clone()),
-                    );
+                    object.insert("$params".into(), Value::Object(parameters.as_ref().clone()));
                 }
-                let used = if kind == "SyncTokenCursor" {
+                let used = if kind == "TokenCursor" {
                     sync_token_parameter_keys(object)
                 } else {
                     page_parameter_keys(object, &kind)
@@ -642,7 +639,7 @@ pub(super) fn propagate_parameters(
                     }
                 }
             }
-            if matches!(kind.as_str(), "CursorPagination" | "RecordFilter") {
+            if matches!(kind.as_str(), "CursorPaging" | "RecordFilter") {
                 // Cursor and filter expressions read `parameters` at run time.
                 // Keep only the inherited keys they reference, for the compiler.
                 let mut bag = Map::new();
@@ -653,20 +650,20 @@ pub(super) fn propagate_parameters(
                     }
                 }
                 if !bag.is_empty() {
-                    object.insert("$parameters".into(), Value::Object(bag));
+                    object.insert("$params".into(), Value::Object(bag));
                 }
             }
             for (key, child) in object {
                 if metadata_field(Some(&kind), key)
                     || inert_metadata(key)
-                    || (kind == "HttpRequester"
+                    || (kind == "Request"
                         && matches!(key.as_str(), "request_parameters" | "request_headers"))
-                    || (kind == "OAuthAuthenticator"
+                    || (kind == "OAuth2Auth"
                         && matches!(
                             key.as_str(),
                             "refresh_request_body" | "refresh_request_headers"
                         ))
-                    || (kind == "JwtAuthenticator"
+                    || (kind == "JwtAuth"
                         && matches!(
                             key.as_str(),
                             "additional_jwt_headers" | "additional_jwt_payload"
@@ -722,14 +719,14 @@ pub(super) const PAGE_TEMPLATE_FIELDS: [&str; 2] = ["cursor_value", "stop_condit
 fn page_parameter_keys(object: &Map<String, Value>, kind: &str) -> BTreeSet<String> {
     let fields: &[&str] = match kind {
         "RecordFilter" => &["condition"],
-        "WaitTimeFromResponse" => &["wait_time_in_seconds", "max_waiting_time_in_seconds"],
+        "WaitFromResponse" => &["wait_time_in_seconds", "max_waiting_time_in_seconds"],
         _ => &PAGE_TEMPLATE_FIELDS,
     };
     fields
         .iter()
         .filter_map(|field| object.get(*field).and_then(Value::as_str))
         .filter_map(|s| {
-            if kind == "WaitTimeFromResponse" {
+            if kind == "WaitFromResponse" {
                 crate::expression::Template::parse_response_backoff(s).ok()
             } else {
                 crate::expression::Template::parse_page(s).ok()

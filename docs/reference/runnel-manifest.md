@@ -6,7 +6,7 @@ JSON Schema: [`schemas/runnel-manifest.schema.json`](../../schemas/runnel-manife
 
 [Native manifest coverage](native-manifest-coverage.md) lists which capabilities of the engine a native manifest expresses today, which need a raw component, and which it cannot express yet.
 
-The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw authenticator object of the engine's component model in `raw`, which runs when the engine implements that authenticator. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth accepts `password: null`, which changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
+The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `sigv4` and `hmac` ([signed requests](#signed-requests)), `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw auth object of the engine's component model in `raw`; its `type` is a Runnel component name (`NoAuth`, `BearerAuth`, `ApiKeyAuth`, `BasicAuth`, `OAuth2Auth`, `JwtAuth`, `SessionTokenAuth`, `LegacySessionTokenAuth`, `SelectiveAuth` or `CustomAuth`), and it runs when the engine implements that component. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth accepts `password: null`, which changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `max_total_wait_seconds`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
 
 The `schema` of a stream is the schema the stream is written with. A Pipeline document declares a schema (`output.schema`, or `schema` in an item of `streams`) only when what it writes differs from the manifest, and `runnel validate` refuses a declared column whose type no value of the manifest's schema can have (`RNL-DESTINATION-SCHEMA-INCOMPATIBLE`).
 
@@ -87,6 +87,8 @@ streams:
       required: [date, title]
 ```
 
+A datetime cursor ends its window at the run clock. To end it earlier, so records the API has not indexed yet are read by the next run, set `end` to the clock minus a span: `end: "{{ now_utc() - duration('PT10M') }}"`.
+
 ### 3. OAuth2 + Parent-Child `resolve`
 ```yaml
 api_version: runnel/v1
@@ -99,6 +101,9 @@ auth:
   token_url: https://auth.example.com/oauth/token
   client_id: "{{ config.client_id }}"
   client_secret: "{{ config.client_secret }}"
+  # client_auth: basic          # send the client as an HTTP Basic header, not in the form
+  # token_headers:              # extra non-secret headers on the token request
+  #   X-Tenant: "{{ config.tenant }}"
 streams:
   - name: surveys
     path: surveys
@@ -117,6 +122,8 @@ streams:
         param: survey_id
         inject_into: path
 ```
+
+`oauth2_client_credentials`, `oauth2_refresh_token` and `oauth2_password` send the client ID and secret in the token request's form by default (`client_auth: body`). `client_auth: basic` sends them instead as an HTTP Basic `Authorization` header (RFC 6749 section 2.3.1), for token endpoints that accept the client only that way; `client_id` and `client_secret` must then each be one `config` reference. The client ID may be a plain config value; the secret stays a secret reference. `token_headers` adds non-secret headers (names and string values; `config` templates allowed) to the token request. An `Authorization` header in `token_headers` together with `client_auth: basic` is refused with `RNL-AUTH-OPTION-COLLISION`. Both keys are refused on any other `auth.type`.
 
 ### 4. Asynchronous Jobs
 
@@ -198,8 +205,8 @@ record instead; [example 14](#14-file-url-built-from-the-record) shows it with `
 
 A file is always fetched with GET. `files.method: GET` is allowed with `url_path` only, and writes
 the method into the file's request. Set it when the manifest you replace names GET there: the method
-is part of the stream's checkpoint identity, so leaving it out would make the stored checkpoints
-unusable. With `request`, `request.method` says the same.
+is part of the request, so set it when the request must not change. With `request`, `request.method`
+says the same.
 
 `files.list_path` lists several files in one record. Each element of the list at that path is one
 file: `url_path` reads its URL from the element, and `filename` reads the element. It takes
@@ -266,6 +273,8 @@ streams:
       $ref: "#/schemas/Item"
 ```
 
+`schema_normalization: default` (the default is `none`) converts each value to the type the stream's schema declares before the record is validated and mapped: a number or a boolean to text, text to an integer, text to a `number`, text such as `yes` or `1` to a boolean. The raw payload column `_runnel_data_json` keeps the record as the source sent it, so a converted value stays recoverable there; only the typed column holds the converted value. Text becomes a `number` only when a binary64 holds it without rounding (up to 15 significant digits): `0.1234567890123456789` stays text, and the mapper then nulls it visibly (`field_changes`) or refuses the record, instead of writing another number. Each run counts the converted values per stream: the `runnel_schema_coerced` event and the `runnel.schema.field_changes` counter with `change_type=coerced` ([Observability](../operations/observability.md)).
+
 ### 8. Nested Field Transforms, Typed Values, and Cursor Options
 ```yaml
 api_version: runnel/v1
@@ -296,16 +305,25 @@ streams:
         - secret.token
 ```
 
+`partitions.values` is a list written in the manifest, or a template over the config that renders to a list of strings or numbers, for example `values: "{{ config.queue_ids }}"` with `queue_ids` declared as an array in `config_schema`. The list then stays in the Pipeline and the manifest stays reusable. A list with no value is refused, as is a value that is neither a string nor a number: a stream never reads zero partitions in silence. A list has at most 10,000 values. `group_size` and `deduplicate` work with either form.
+
 ### 9. Retry Rules and Backoff Strategies
-`retry` describes one handler: `max_attempts`, an ordered `backoff` list (the first strategy that yields a wait decides), and `rules`, which are matched in order against each response. Each backoff item has one key: `constant`, `exponential`, `from_header`, `until_header` or `from_response`. A rule `action` is `success`, `fail`, `retry`, `ignore`, `rate_limited`, `refresh_token_then_retry`, `reset_pagination`, `reduce_page_size` or `split_request_window`. `retry.handlers` replaces the three keys with a list of such handlers, tried in order.
+`retry` describes one handler: `max_attempts`, an ordered `backoff` list (the first strategy that yields a wait decides), and `rules`, which are matched in order against each response. An optional `max_total_wait_seconds` (1 to 3600) sets the run's budget for waiting between retries when the Pipeline's `limits.max_retry_delay_seconds` does not: the budget is the larger of that value and the engine's 30 seconds, and the run deadline still bounds every wait. Leave it out and the 30 seconds stand. Each backoff item has one key: `constant`, `exponential`, `from_header`, `until_header` or `from_response`. A rule `action` is `success`, `fail`, `retry`, `ignore`, `rate_limited`, `refresh_token_then_retry`, `reset_pagination`, `reduce_page_size` or `split_request_window`. `retry.handlers` replaces the four keys with a list of such handlers, tried in order; with several handlers the largest `max_total_wait_seconds` serves all of them.
+
+`timeout_seconds` (1 to 300) bounds one attempt of a request, from the first byte sent to the last byte read; `timeout` bounds it in three parts: `connect_seconds` (the connection, 10 by default), `read_seconds` (the wait for the server's next bytes, none by default, so only the total applies) and `total_seconds` (one whole attempt; 300 is the default and the ceiling, and an attempt never outlasts what remains of the run). Give one of the two keys, never both. Both are defaults at the top of the document, inherited by every stream and by the `create` and `poll` requests of a job, and a stream (or job request) that gives either key replaces the top-level one. A timed-out attempt counts as no response and is retried like any other. `timeout` does not apply to the download of a file a `files` block names, which has its own limits.
 ```yaml
 api_version: runnel/v1
 kind: manifest
 id: resilient-api
 version: 0.1.0
 base_url: https://api.example.com/v1/
+timeout:
+  connect_seconds: 5
+  read_seconds: 30
+  total_seconds: 120
 retry:
   max_attempts: 4
+  max_total_wait_seconds: 180
   backoff:
     - from_header:
         header: Retry-After
@@ -321,7 +339,15 @@ streams:
   - name: records
     path: records
     method: GET
+    timeout_seconds: 30
 ```
+
+Four details of the retry block that a reader tends to get wrong:
+
+- `max_attempts` counts the first request, so it is `1` to `6`: the engine never retries one request more than five times (`runnel validate` refuses a larger number, which would promise retries that never happen).
+- `exponential.factor` is not the first wait. The wait before retry *n* is `factor × 2^n` seconds, so `factor: 2` waits 4, 8, 16, 32 seconds. The default backoff, used when no strategy is declared, waits 1, 2, 4, 8, 16 seconds. A declared `jitter_seconds` is added to the wait: a draw between `0` and `2 × jitter_seconds`; the default backoff adds up to 20 percent. There is no full or decorrelated jitter.
+- A `200` response whose body is an error envelope is a normal page. Only a `rules` entry with a `predicate` over the body or the headers turns it into a failure, for example `{action: fail, predicate: "{{ 'error' in response }}"}`. Without such a rule the records of that page are read as they are.
+- A status the default table does not map, such as `402`, `409`, `422` or `501`, is retried like a server error until the attempts or the retry budget run out. A validation error that cannot succeed on a second try wastes the wait and the provider's quota: declare `rules: [{action: fail, http_codes: [409, 422]}]` to fail it at once.
 
 ### 10. JWT and Selective Authenticators
 ```yaml
@@ -395,7 +421,7 @@ streams:
 ```
 
 ### 13. Session Token, Concurrency and Rate Policies
-`auth.type: session_token` logs in with the `login` request, reads the token at `session_token_path` and sends it as `inject` says (`bearer`, or a `header`, `param`, `body_json` or `body_data` name, with an optional `token` template). `concurrency` sets the request level; do not combine it with `api_budget.max_concurrency`. Rate `policies` take `matchers` that narrow the requests a policy counts.
+`auth.type: session_token` logs in with the `login` request, reads the token at `session_token_path` and sends it as `inject` says (`bearer`, or a `header`, `param`, `body_json` or `body_data` name, with an optional `token` template). `concurrency` sets the request level; do not combine it with `api_budget.max_concurrency`. Rate `policies` take `matchers` that narrow the requests a policy counts. `rate_limit_statuses` lists the statuses that empty the window (default `[429]`); an empty list `[]` means no status does, and only the `Retry-After` of a response paces the next call. `max_requests` and each rate's `limit` are whole numbers, not templates.
 ```yaml
 api_version: runnel/v1
 kind: manifest
@@ -426,6 +452,7 @@ api_budget:
         - method: GET
           path_pattern: "/records.*"
     - type: unlimited
+  rate_limit_statuses: []
 streams:
   - name: records
     path: records
@@ -682,6 +709,139 @@ additional cursor read formats. An incremental bound can be a string using the c
 a `{datetime, format}` mapping with its own optional format, or a `{template}` mapping for a
 bare date expression.
 
+### Integer cursors and one cursor for all partitions
+
+An `incrementing_count` cursor sends the committed value as `start_param`. `start_offset` says
+what the API does with it. `0` (the default) sends the value as committed, for a filter that
+includes it (`id >= N`); the rows at that value that an earlier run published come back and are
+skipped, by the digest of the record, so an `append` stream does not write them again. `1` sends
+the committed value plus one, for a filter that excludes the value sent (`id > N`). The configured
+`start` is sent as written either way. Changing `start_offset` changes what the stored value means:
+the run goes on from the stored value, because a number still reads, and says so with a warning
+(`RNL-STATE-IDENTITY-MISMATCH`); nothing already written is removed. See
+[cursor identity](schema-drift.md#cursor-identity), which also says what happens when a stored
+value no longer reads.
+
+```yaml
+incremental:
+  type: incrementing_count
+  cursor_field: id
+  start: 0
+  start_param: since_id
+  start_offset: 1
+```
+
+`partitions.resolve.scope` sets how many cursor values a child stream keeps. `partition` (the
+default) keeps one for each partition. `stream` keeps one for all of them: each partition starts
+from that value and it moves to the newest record of any partition. The state stays one value
+however many parent records there are, where one value for each partition is bounded by the size of
+the cursor state (older partitions are dropped and read again). `scope: stream` needs a datetime
+`incremental`. Changing `scope` changes what the stored cursor means, which is refused as a change of
+`start_offset` is.
+
+```yaml
+partitions:
+  resolve:
+    parent_stream: queues
+    parent_key: id
+    param: queue_id
+    scope: stream
+```
+
+### The cursor ceiling (`incremental.beyond`)
+
+A datetime cursor does not move past its ceiling, the earlier of `incremental.end` (the run's clock
+when it is not set) and the run's clock, so a record dated far in the future cannot make later runs
+skip real data. `beyond` says what a record dated after the ceiling does:
+
+| Value | What happens |
+| --- | --- |
+| `clamp` (default) | The record is delivered and the cursor stops at the ceiling. |
+| `drop` | The record is discarded and counted. |
+| `fail` | The run fails with `RNL-EXECUTION-CURSOR-BEYOND-CEILING`. |
+| `allow` | The cursor follows the record, as before the ceiling existed. |
+
+```yaml
+incremental:
+  cursor_field: end_time
+  format: "%Y-%m-%dT%H:%M:%SZ"
+  start: "{{ config.since }}"
+  end: "{{ now_utc() - duration('PT10M') }}"
+  beyond: drop
+```
+
+`beyond` applies to a `datetime` cursor only. The counts reach the event `runnel_cursor_beyond_ceiling`
+and the counter `runnel.cursor.beyond_ceiling.records` (see
+[Cursor ceiling](../operations/observability.md#cursor-ceiling)).
+
+### Grouped and concurrent partitions
+
+`partitions.group_size` sends that many parent values together as one partition, so an API that
+takes `ids=a,b,c` is asked once for each group of a hundred parents instead of once for each
+parent. It works on `partitions.values` and on `partitions.resolve`; the last group may be shorter,
+and `deduplicate` drops repeated values inside each group. With `resolve`, the values of a group
+reach the API as the engine sends any grouped partition (a repeated query parameter, or one header
+value for each), and `extra_fields` read as the list of their values over the group. A grouped
+`resolve` is read in full on every run, so it is refused with `incremental`, with
+`resolve.incremental_dependency` and with `inject_into: path`, with `RNL-MANIFEST-INVALID` and the
+path of the key.
+
+```yaml
+partitions:
+  resolve: { parent_stream: items, parent_key: id, param: ids, inject_into: request_parameter }
+  group_size: 100
+  deduplicate: true
+```
+
+`partitions.concurrency` (1 to 32, default 1) reads that many partitions at once. The records still
+reach the destination in partition order, and the stream's cursor ends up as it does when the
+partitions are read in turn, so a run's output and state do not depend on the number; a failed
+partition ends the run after the partitions before it. `api_budget`, `limits` and the memory budget
+count all the workers together, so concurrency shortens the run without raising the request rate
+past the budget. A stream reads its partitions one after the other, whatever `concurrency` says,
+when it is read as another stream's parent, or retries its partitions (`partition_retry`), or has
+an incremental `step`, `is_data_feed` or `is_client_side_incremental`, or a `sync_token` cursor, or
+runs a `job`, lands `files`, uses `streaming`, a session login, a dynamic schema or
+`query_properties` fetched from an endpoint, or a destination date partition. A run that rotates a
+secret, a sample, a check, and a stream that runs as one of several independent streams read in
+parallel (`concurrency` above 1 with several of them selected) read their partitions in turn too.
+Only the partitions are read at once; the pages of one partition stay in order.
+
+```yaml
+partitions:
+  resolve: { parent_stream: items, parent_key: id, param: item_id, inject_into: path }
+  concurrency: 4
+```
+
+A run stops when the partitions it has to read pass `limits.max_partitions` (at most 10000, 1000
+without a `limits` block), or its requests, pages or records pass theirs. It ends with
+`runnel_run_budget_refused` naming the limit, including when the partitions are counted before
+the first is read, and nothing of that run is committed: a full refresh over more parents than the
+ceiling does not finish by being repeated, so read it incrementally, narrow the parent list, or
+raise the limit.
+
+### Where a secret may be read
+
+A config key marked `secret: true` can be read in four kinds of place, and each is checked
+differently:
+
+- `auth`: every credential field of every authentication type, and `auth.token_pool.credentials`.
+  This is the place for a credential.
+- The `url` or the `path`: only as one plain `{{ config.key }}` read after a literal
+  `https://host/`, and the value must be one safe URL component (no delimiter, escape or space).
+  A `conditional_get` stream refuses it.
+- A `sync_token` or a backoff expression: refused when the manifest loads.
+- `headers`, `params` and `body` of a stream: **not checked for secrets by the loader.** A secret
+  read there is sent as written. Nothing prints its value (a run never does, and `--record`
+  removes it in four spellings), and the download request of an asynchronous job that reads one counts as
+  credentialed, so a download target outside its own origin and the pipeline's `allowed_origins`
+  is refused. Runnel does not
+  refuse the read, because an API that wants two credentials in two headers has no other place
+  for the second one.
+
+When one header is enough, prefer `auth`: `api_key` takes a composite token such as
+`Token token={{ config.key }}` in one header.
+
 ### The `protobuf` decoder
 
 A stream whose response body is one protobuf message sets `decoder` to `protobuf`:
@@ -734,7 +894,7 @@ A stream that pulls a snapshot the publisher replaces can ask the server for the
 it changed. Set `conditional_get: true` on a stream that is one `GET` with an `incrementing_count`
 cursor (no `pagination`, `partitions`, `body`, `job`, `files` or `streaming`, no secret in the
 `url` or the `path`, and no credential sent in the query; send a key in a header, and keep a secret
-out of `params`: the loader does not check `params` for one yet). The first request of a run sends the
+out of `params`: the loader does not check `params` for one; see [Where a secret may be read](#where-a-secret-may-be-read)). The first request of a run sends the
 `ETag` of the response the last run committed as `If-None-Match` and its `Last-Modified` as
 `If-Modified-Since`, whichever the response carried. A `304 Not Modified` ends the read with no
 record and changes nothing: the checkpoint stays as it was, and `runnel run --json` lists the
@@ -744,6 +904,150 @@ configuration value never sends them to another URL. A server that sends no vali
 `200` whatever it is sent, costs the download and nothing else. The flag is `true` or absent.
 Status: written without a compiler and not run; whether a publisher sends validators and answers
 `304` is unverified. The [design note](../architecture/conditional-get-note.md) has the details.
+
+### Counting pages: items, `expand` and `stop_condition`
+
+`offset` and `page_number` pagination counts the items the response holds, before an `expand` fans
+each one out into its children. A page of `page_size` items is a full page and asks for the next one,
+and an `offset` advances by the items read, whatever number of records `expand` made of them (a parent
+with no children counts as an item and yields no record). A page shorter than `page_size`, or empty,
+is the last.
+
+`stop_condition` takes the page expression of a cursor (`response`, `headers`, `last_record`,
+`last_page_size`, `page_size`) and ends the pagination after the page it holds for, so an API that
+reports its total, or that repeats its last page past the end, stops without a short page. It does not
+replace the empty and short page rules.
+
+```yaml
+pagination:
+  type: page_number
+  page_param: page
+  start_page: 1
+  page_size: 100
+  limit_param: per_page
+  stop_condition: "{{ response.page >= response.page_count }}"
+```
+
+### Pagination defaults and limits
+
+- `start_page` of a `page_number` pagination is `0` when it is left out. An API whose first page is
+  `1` needs `start_page: 1`; without it the first request asks for page `0`, and no warning says so.
+  An `offset` pagination always starts at `0`.
+- A cursor token read from a response is a string or a number. An object or an array is refused as
+  a bad response; build the token with an `expression` that writes the composite value as text.
+  A token longer than 16 KiB stops the run with `RNL-RUN-BUDGET`, and a token seen twice in one
+  read stops it with `RNL-EXECUTION-PAGE-TOKEN-REPEATED`.
+- A response header that appears more than once reaches `headers` joined with `, `, in the order it
+  arrived. A header whose own values hold a comma (a date, a quoted string) cannot be told from
+  two values; `Link` is parsed as a list and keeps each `rel`.
+- `runnel manifest detect-pagination` suggests a pagination from a sample of the API's responses.
+  It is a heuristic: read what it proposes and run a `dry-run` before relying on it.
+
+### Rotating refresh tokens
+
+Some providers answer each refresh with a new refresh token and refuse the old one afterwards (RFC 9700 recommends it). `rotate` on an `oauth2_refresh_token` auth says so: the token response carries the new refresh token, and Runnel stores it in place of the one the grant read. `rotate: true` reads the response field `refresh_token`; `rotate: {response_field: <name>}` names another field; `rotate: false` is the same as no `rotate`. The `refresh_token` must be one `config` reference to a secret, and that key is the one rotated.
+
+Rotation needs a secret backend Runnel can write and a coordination guard; today that is Google Secret Manager with a coordination bucket (see the [rotation guide](../operations/oauth-rotation.md)). The run makes one exchange (it never repeats a refresh whose outcome is unknown), records the new refresh token before it uses the access token, and a run on a backend that cannot write secrets stops before any effect with `RNL-SECRET-WRITER-UNAVAILABLE`. A malformed rotation, or one whose key is not the grant's `refresh_token`, is refused with `RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER`. The guide describes the claim, the new version and the manual recovery.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: rotating-refresh-api
+version: 0.1.0
+base_url: https://api.example.test/v1/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    client_id: {type: string}
+    client_secret: {type: string, secret: true}
+    refresh_token: {type: string, secret: true}
+auth:
+  type: oauth2_refresh_token
+  token_url: https://auth.example.test/oauth/token
+  client_id: "{{ config.client_id }}"
+  client_secret: "{{ config.client_secret }}"
+  refresh_token: "{{ config.refresh_token }}"
+  rotate: true
+streams:
+  - name: items
+    path: items
+    records_path: [data]
+    schema: {type: object, properties: {id: {type: integer}}}
+```
+
+### Signed requests
+
+Two auth types sign each request instead of sending a stored credential. The signature is computed for every attempt, just before the send, from the request as it goes out (its final URL and body), so a retry or a next page is signed again with the clock of that attempt. Neither type can run an asynchronous `job`, and the secret is read from the Pipeline's secret reference at each send: it never reaches a log, an error or the output of `inspect`.
+
+`auth.type: sigv4` signs with AWS Signature Version 4, header form, for APIs behind AWS IAM (API gateways, search domains, internal services). It takes `access_key_id` (a config read; the key ID is not secret), `secret_access_key` (one `config` reference to a secret), `region` (text, or a config read of a plain value), `service` (such as `execute-api`; the object-storage service `s3` is refused), and optionally `session_token` (one `config` reference to a secret, for temporary credentials) and `content_type` (sent and signed when the request sets none). The signer sets `Authorization`, `x-amz-date` and, with a session token, `x-amz-security-token`. It signs the host, the content type and every `x-amz-` header the request carries.
+
+`auth.type: hmac` signs a text you declare with HMAC and sends the result in a header. It takes `secret` (one `config` reference to a secret; its UTF-8 bytes are the key), `signature_header`, `string_to_sign`, and optionally `algorithm` (`sha256` by default, `sha384`, `sha512`), `encoding` (`hex` by default, `base64`) and `timestamp_header` (a header that carries the signing time in Unix seconds, of another name than `signature_header`). `string_to_sign` is literal text and placeholders written `{{ name }}`, and at least one placeholder:
+
+| Placeholder | Value |
+|---|---|
+| `request.method` | `GET` or `POST` |
+| `request.path` | The path of the final URL, as sent |
+| `request.query` | The query of the final URL, as sent, without the `?` (empty when there is none) |
+| `request.path_and_query` | The path, and `?` and the query when there is one |
+| `request.host` | The host in lower case, with the port when it is not the scheme's default |
+| `request.body_sha256` | Lower-case hex SHA-256 of the body (of nothing when there is no body) |
+| `timestamp` | The signing time, Unix seconds |
+
+Any other placeholder, or an unclosed `{{`, is refused with `RNL-AUTH-HMAC-UNSUPPORTED`, as is any other field, algorithm or encoding. A header the request already carries under the name of `signature_header` or `timestamp_header` is replaced. Pagination that writes into the request body is signed after the page is built, so `request.body_sha256` is the digest of the body that is sent.
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: signed-api
+version: 0.1.0
+base_url: https://api.example.test/v1/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    signing_secret: {type: string, secret: true}
+auth:
+  type: hmac
+  secret: "{{ config.signing_secret }}"
+  algorithm: sha256
+  encoding: hex
+  signature_header: X-Signature
+  timestamp_header: X-Timestamp
+  string_to_sign: "{{ request.method }}\n{{ request.path_and_query }}\n{{ timestamp }}\n{{ request.body_sha256 }}"
+streams:
+  - name: items
+    path: items
+    records_path: [data]
+    schema: {type: object, properties: {id: {type: integer}}}
+```
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: iam-signed-api
+version: 0.1.0
+base_url: https://abc123.execute-api.eu-west-1.amazonaws.com/prod/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    access_key_id: {type: string}
+    secret_access_key: {type: string, secret: true}
+    session_token: {type: string, secret: true}
+auth:
+  type: sigv4
+  access_key_id: "{{ config.access_key_id }}"
+  secret_access_key: "{{ config.secret_access_key }}"
+  session_token: "{{ config.session_token }}"
+  region: eu-west-1
+  service: execute-api
+streams:
+  - name: items
+    path: items
+    records_path: [data]
+    schema: {type: object, properties: {id: {type: integer}}}
+```
 
 ### Pagination in the request body
 
@@ -797,4 +1101,48 @@ streams:
       properties:
         id: { type: string }
       required: [id]
+```
+
+### Quality checks on a stream
+
+A stream can declare `quality` checks as the default of every pipeline that selects it (a check the
+pipeline declares replaces the default of the same name). `valid_records` judges the stream's records
+against its declared `schema`: a record is invalid when it does not match the schema, or when the
+mapper wrote one of its values as null because its JSON type is not the column's. The short form
+`valid_records: {}` allows no invalid record (`max_invalid_ratio` 0, `on_fail: fail`); the extended
+form sets a ratio from 0 to 1 and what a failure does. Without the key the run still succeeds, and the
+counts of the run's `schema_validation`, the `runnel_schema_validation` event and the metrics show the
+invalid records. See [Data-quality checks](quality-checks.md#valid-records).
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: quality-example
+version: 0.1.0
+base_url: https://api.example.com/v2/
+auth:
+  type: none
+streams:
+  - name: orders
+    path: orders
+    primary_key: [id]
+    quality:
+      valid_records: {}
+    schema:
+      type: object
+      properties:
+        id: { type: string }
+        amount: { type: number }
+  - name: events
+    path: events
+    primary_key: [id]
+    quality:
+      valid_records:
+        max_invalid_ratio: 0.01
+        on_fail: warn
+    schema:
+      type: object
+      properties:
+        id: { type: string }
+        count: { type: integer }
 ```

@@ -5,15 +5,21 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 18] = [
+const RUN_SCOPED_EVENTS: [&str; 26] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
     "runnel_run_progress",
     "runnel_partition_retries",
     "runnel_quality_checks",
+    "runnel_schema_validation",
+    "runnel_schema_undeclared",
+    "runnel_schema_coerced",
+    "runnel_stream_definition_changed",
+    "runnel_state_identity_migrated",
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
+    "runnel_run_soft_stop",
     "runnel_run_resources",
     "runnel_iceberg_full_listing",
     "runnel_iceberg_publication_pending",
@@ -24,6 +30,8 @@ const RUN_SCOPED_EVENTS: [&str; 18] = [
     "runnel_secret_rotation_failed",
     "runnel_partition_states_evicted",
     "runnel_partition_state_budget_exceeded",
+    "runnel_cursor_beyond_ceiling",
+    "runnel_response_ignored",
 ];
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
@@ -170,7 +178,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 35] = [
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 49;
+const EMIT_SITES: usize = 54;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {
@@ -524,6 +532,7 @@ fn a_failed_lifecycle_line_carries_every_closed_field_as_a_top_level_key() {
         file_key: Some("c1/part-0001.csv".to_owned()),
         storage_class: None,
         worker_errors: 0,
+        record: None,
     };
     let mut event = crate::result::run_lifecycle_event(
         "orders-sync",

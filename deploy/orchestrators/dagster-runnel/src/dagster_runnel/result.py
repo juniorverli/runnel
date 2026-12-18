@@ -13,7 +13,7 @@ and the text of stderr, and returns one `Outcome`:
 | reused_success    | 0    | the stored success of this key was returned                     | no        | none     |
 | refused           | 2/64 | refused before start; change the input first                    | no        | none     |
 | busy              | 75/3 | `pipeline_active`: another run holds the lease; nothing started | yes       | keep     |
-| failed            | 3    | the run failed, or its stored failure was returned (reused)     | yes       | new      |
+| failed            | 3    | the run failed, or its stored failure was returned (reused)     | yes (1)   | new (1)  |
 | unknown_outcome   | 3/-  | `commit_outcome_unknown`, a killed process, or exit 0 with no   | yes       | keep     |
 |                   |      | result: check `runnel status` before any retry                  |           |          |
 | cancelled         | 4    | cancelled by a signal                                           | yes       | new      |
@@ -22,6 +22,12 @@ and the text of stderr, and returns one `Outcome`:
 `retryable` says whether trying again can help; `next_key` says which key to use: `keep` the
 same one, take a `new` one (`next_idempotency_key`), or `none`. "new" is safe for an incremental
 stream with a cursor and not for `full_refresh` with `append`, which delivers everything again.
+
+(1) A failed run says by itself whether running it again can end differently: its JSON carries
+`retryable` and `retry_class` (`transient`, `config`, `input` or `unknown`). When `retryable` is
+false (a refused credential, a request the API rejects, an invalid manifest) the outcome is
+`failed` with `retryable` false and `next_key` none: change the input first. A build or a stored
+failure that carries neither field keeps the earlier answer, retryable with a new key.
 """
 
 from __future__ import annotations
@@ -48,9 +54,13 @@ class Outcome:
     idle: bool = False
     records: int = 0
     windows_remaining: bool = False
+    retry_class: str | None = None  # "transient", "config", "input" or "unknown", when the run said
 
     def as_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if data["retry_class"] is None:
+            del data["retry_class"]
+        return data
 
 
 def next_idempotency_key(base: str, attempt: int) -> str:
@@ -153,6 +163,10 @@ def classify(exit_code: int, stdout: str, stderr: str) -> Outcome:
             return Outcome("busy", True, "keep", **common)
         if code in UNKNOWN_OUTCOME_CODES:
             return Outcome("unknown_outcome", True, "keep", **common)
+        retry_class = payload.get("retry_class")
+        common["retry_class"] = retry_class if isinstance(retry_class, str) else None
+        if payload.get("retryable") is False:
+            return Outcome("failed", False, "none", **common)
         return Outcome("failed", True, "new", **common)
     if exit_code == 4:
         return Outcome("cancelled", True, "new", **common)

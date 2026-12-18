@@ -1,10 +1,10 @@
 //! Error handlers, response filters, and backoff compiled from the manifest,
 //! and the bounded wait before a retry.
 //!
-//! A `DefaultErrorHandler` declares up to [`MAX_STRATEGIES`] backoff
+//! `ErrorRules` declares up to [`MAX_STRATEGIES`] backoff
 //! strategies. The first one that yields a wait wins:
-//! `ConstantBackoffStrategy` and `ExponentialBackoffStrategy` always yield,
-//! while the header strategies (`WaitTimeFromHeader`, `WaitUntilTimeFromHeader`)
+//! `ConstantBackoff` and `ExponentialBackoff` always yield,
+//! while the header strategies (`WaitFromHeader`, `WaitUntilFromHeader`)
 //! yield nothing for an absent, malformed, negative, past, or zero header
 //! value, so the next strategy decides. When no strategy is declared or none
 //! yields, two defaults apply in turn. A 429 or 503 that carries a usable
@@ -52,9 +52,12 @@ pub(super) struct Rule {
     /// An empty slice means the default backoff.
     pub(super) backoff: Arc<[Strategy]>,
     pub(super) retries: usize,
+    /// The handler's `max_total_wait_seconds`: the run's retry-wait budget when the Pipeline does
+    /// not fix one ([`super::Limits::wait_budget`]). None means the engine's default.
+    pub(super) wait_budget: Option<Duration>,
     /// The default mapping, which also retries a request that got no answer at all
     /// (`requests.RequestException`): a timeout, a reset connection. This default rule also
-    /// marks the end of one compiled DefaultErrorHandler in a composite.
+    /// marks the end of one compiled ErrorRules in a composite.
     pub(super) transport: bool,
 }
 
@@ -192,6 +195,7 @@ pub(super) fn default_mapping_rule(backoff: impl Into<Arc<[Strategy]>>, retries:
         failure_type: None,
         backoff: backoff.into(),
         retries,
+        wait_budget: None,
         transport: true,
     }
 }
@@ -201,7 +205,7 @@ pub(super) fn default_rules() -> Vec<Rule> {
     vec![default_mapping_rule(Vec::new(), DEFAULT_MAX_RETRIES)]
 }
 
-/// A `HttpResponseFilter.predicate`: text that parses in the page grammar and reads only the
+/// A `ResponseRule.predicate`: text that parses in the page grammar and reads only the
 /// response, its headers and the URL of the request that received it.
 pub(crate) fn response_predicate(text: &str) -> Result<Template> {
     if text.len() > 1024 {
@@ -453,11 +457,12 @@ pub(super) enum Strategy {
 
 /// The retry count an error handler gets when it declares no `max_retries`.
 const DEFAULT_MAX_RETRIES: usize = 5;
-/// The pause between OAuth token endpoint attempts.
-pub(super) const TOKEN_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// The largest `max_total_wait_seconds` an error handler may declare: the Pipeline's own bound on
+/// `limits.max_retry_delay_seconds`.
+const MAX_WAIT_BUDGET_SECONDS: u64 = 3_600;
 /// The most backoff strategies one error handler may declare.
 const MAX_STRATEGIES: usize = 8;
-/// The default `ExponentialBackoffStrategy.factor`, for a declared strategy that names none.
+/// The default `ExponentialBackoff.factor`, for a declared strategy that names none.
 const DEFAULT_FACTOR_SECS: f64 = 5.0;
 /// The first wait of the default backoff, when no handler or strategy says otherwise: 1, 2, 4, 8
 /// and 16 seconds (an exponential backoff with its default factor).
@@ -476,8 +481,10 @@ const MIN_COMPUTED_WAIT: Duration = Duration::from_secs(1);
 pub(super) const MAX_HEADER_VALUE_BYTES: usize = 256;
 
 /// The token endpoint's retry rule: 429 and every 5xx (and, in the runner,
-/// transport failures) retry with a constant backoff, under the same attempt
-/// cap a default error handler gets and the run's retry budgets.
+/// transport failures) retry, under the same attempt cap a default error handler gets and the
+/// run's retry budgets. The wait is the one a source request gets: the server's `Retry-After`
+/// (seconds or an HTTP date, under the 300 s request ceiling), otherwise the default
+/// exponential backoff with jitter (1, 2, 4 s and on).
 pub(super) fn token_endpoint_rule() -> Rule {
     Rule {
         codes: std::iter::once(429).chain(500..=599).collect(),
@@ -485,8 +492,13 @@ pub(super) fn token_endpoint_rule() -> Rule {
         contains: None,
         action: "RETRY".into(),
         failure_type: None,
-        backoff: Arc::from([Strategy::Constant(TOKEN_RETRY_DELAY)]),
+        backoff: Arc::from([Strategy::WaitTime {
+            header: "retry-after".into(),
+            regex: None,
+            max: Some(super::limits::REQUEST_TIMEOUT.as_secs_f64()),
+        }]),
         retries: DEFAULT_MAX_RETRIES,
+        wait_budget: None,
         transport: true,
     }
 }
@@ -527,7 +539,7 @@ impl BackoffIssue {
                 "Backoff uses a strategy, field, or value outside the supported subset: one to eight constant, exponential, header-based or response-based strategies; constant/exponential jitter_range_in_seconds must be a finite non-negative number within the declared wait bound. Header and response strategies do not accept jitter."
             }
             Self::Template => {
-                "A backoff template may read only non-secret pipeline config (no clock, stream, or secret values) and must render to a non-negative number or a usable value; WaitTimeFromHeader.regex is not interpolated."
+                "A backoff template may read only non-secret pipeline config (no clock, stream, or secret values) and must render to a non-negative number or a usable value; WaitFromHeader.regex is not interpolated."
             }
             Self::Header => {
                 "A backoff response header name must be a non-empty RFC 9110 token of at most 128 bytes."
@@ -563,28 +575,23 @@ pub(super) fn backoff_strategy(
     let object = v.as_object().ok_or(BackoffIssue::Unsupported)?;
     let kind = object.get("type").and_then(Value::as_str);
     // The `runnel/v1` manifest schema has already refused a field the strategy does not declare; what else is on
-    // the object is a stream's `$parameters` (`name`, `primary_key`, `path`) copied onto every
+    // the object is a stream's `$params` (`name`, `primary_key`, `path`) copied onto every
     // component below it, which is ignored.
     if !matches!(
         kind,
         Some(
-            "ConstantBackoffStrategy"
-                | "ExponentialBackoffStrategy"
-                | "WaitTimeFromHeader"
-                | "WaitUntilTimeFromHeader"
-                | "WaitTimeFromResponse"
+            "ConstantBackoff"
+                | "ExponentialBackoff"
+                | "WaitFromHeader"
+                | "WaitUntilFromHeader"
+                | "WaitFromResponse"
         )
     ) {
         return Err(BackoffIssue::Unsupported);
     }
     let jitter = match object.get("jitter_range_in_seconds") {
         None | Some(Value::Null) => None,
-        Some(value)
-            if matches!(
-                kind,
-                Some("ConstantBackoffStrategy" | "ExponentialBackoffStrategy")
-            ) =>
-        {
+        Some(value) if matches!(kind, Some("ConstantBackoff" | "ExponentialBackoff")) => {
             let range = value
                 .as_f64()
                 .filter(|range| range.is_finite() && (0.0..=MAX_DECLARED_SECS).contains(range))
@@ -629,7 +636,7 @@ pub(super) fn backoff_strategy(
         pattern(&text).map(Some).ok_or(BackoffIssue::Regex)
     };
     Ok(match kind {
-        Some("ConstantBackoffStrategy") => {
+        Some("ConstantBackoff") => {
             let seconds = number("backoff_time_in_seconds")?.ok_or(BackoffIssue::Unsupported)?;
             let base =
                 Duration::try_from_secs_f64(seconds).map_err(|_| BackoffIssue::Unsupported)?;
@@ -640,19 +647,19 @@ pub(super) fn backoff_strategy(
         }
         // A zero factor would retry at once: a zero wait counts as
         // none and falls back to the default, so Runnel asks for a positive one.
-        Some("ExponentialBackoffStrategy") => {
+        Some("ExponentialBackoff") => {
             let factor = number("factor")?.unwrap_or(DEFAULT_FACTOR_SECS);
             if factor <= 0.0 {
                 return Err(BackoffIssue::Unsupported);
             }
             Strategy::Exponential { factor, jitter }
         }
-        Some("WaitTimeFromHeader") => Strategy::WaitTime {
+        Some("WaitFromHeader") => Strategy::WaitTime {
             header: header()?,
             regex: regex(false)?,
             max: number("max_waiting_time_in_seconds")?,
         },
-        Some("WaitTimeFromResponse") => Strategy::WaitResponse {
+        Some("WaitFromResponse") => Strategy::WaitResponse {
             expression: ResponseWait::compile(object, config, is_secret)?,
         },
         _ => Strategy::WaitUntil {
@@ -916,9 +923,9 @@ pub(super) fn rules(
     config: &Map<String, Value>,
     is_secret: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<Rule>> {
-    if v["type"] == "CompositeErrorHandler" {
-        fields_of(v, "CompositeErrorHandler")?;
-        let handlers = v["error_handlers"]
+    if v["type"] == "ErrorRuleChain" {
+        fields_of(v, "ErrorRuleChain")?;
+        let handlers = v["error_rule_chain"]
             .as_array()
             .ok_or(ExecutionError::Configuration)?;
         if handlers.is_empty() {
@@ -927,7 +934,7 @@ pub(super) fn rules(
         let mut result = Vec::new();
         let mut backoff = Vec::new();
         for h in handlers {
-            if h["type"] != "DefaultErrorHandler" {
+            if h["type"] != "ErrorRules" {
                 return Err(ExecutionError::Unsupported);
             }
             let child = rules(h, config, is_secret)?;
@@ -937,18 +944,22 @@ pub(super) fn rules(
             result.extend(child);
         }
         let retries = result.first().ok_or(ExecutionError::Configuration)?.retries;
-        // HttpRequester receives the composite's flattened strategies and first child's cap.
+        // The largest budget a child declares serves every child: a handler cannot lower the
+        // budget another one raised.
+        let wait_budget = result.iter().filter_map(|rule| rule.wait_budget).max();
+        // Request receives the composite's flattened strategies and first child's cap.
         // Keep one allocation regardless of the number of handlers and filters.
         let backoff: Arc<[Strategy]> = backoff.into();
         for rule in &mut result {
             rule.retries = retries;
+            rule.wait_budget = wait_budget;
             rule.backoff = backoff.clone();
         }
         return Ok(result);
     }
-    fields_of(v, "DefaultErrorHandler")?;
+    fields_of(v, "ErrorRules")?;
     let mut backoff = Vec::new();
-    if let Some(b) = v.get("backoff_strategies") {
+    if let Some(b) = v.get("backoffs") {
         let b = b.as_array().ok_or(ExecutionError::Configuration)?;
         if !backoff_count_ok(b.len()) {
             return Err(ExecutionError::Unsupported);
@@ -967,9 +978,9 @@ pub(super) fn rules(
             .and_then(|value| usize::try_from(value).ok())
             .ok_or(ExecutionError::Configuration)?,
     };
-    if let Some(filters) = v.get("response_filters") {
+    if let Some(filters) = v.get("response_rules") {
         for f in filters.as_array().ok_or(ExecutionError::Configuration)? {
-            fields_of(f, "HttpResponseFilter")?;
+            fields_of(f, "ResponseRule")?;
             let codes = f
                 .get("http_codes")
                 .map(|codes| codes.as_array().ok_or(ExecutionError::Configuration))
@@ -1050,11 +1061,25 @@ pub(super) fn rules(
                 },
                 backoff: backoff.clone(),
                 retries,
+                wait_budget: None,
                 transport: false,
             });
         }
     }
     result.push(default_mapping_rule(backoff, retries));
+    let wait_budget = match v.get("max_total_wait_seconds") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .filter(|seconds| (1..=MAX_WAIT_BUDGET_SECONDS).contains(seconds))
+                .map(Duration::from_secs)
+                .ok_or(ExecutionError::Configuration)?,
+        ),
+    };
+    for rule in &mut result {
+        rule.wait_budget = wait_budget;
+    }
     Ok(result)
 }
 

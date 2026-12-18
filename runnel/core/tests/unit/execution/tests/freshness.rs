@@ -24,8 +24,8 @@ fn fixture(
     Arc<Freshness>,
 ) {
     let (mut source, mut pipeline) = documents();
-    source["streams"][0]["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
+    source["streams"][0]["cursor_sync"] = json!({
+        "type":"DatetimeCursor", "cursor_field":"date", "datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01"
     });
     pipeline["streams"][0]["sync_mode"] = json!(mode);
@@ -41,9 +41,12 @@ fn fixture(
             manifest_version: "test".into(),
             manifest_sha256: "test".into(),
             cursor_definition_sha256: "test".into(),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SyncMode::Incremental,
         value,
+        previous: None,
     };
     (plan, BTreeMap::from([(0, checkpoint)]), observer)
 }

@@ -93,12 +93,23 @@ record is larger than `resources.record_bytes`, or a page passed the record or r
 raises it. The event also carries `page_size` (the provider page size the manifest sets, or `null`),
 `memory_limit_bytes`, `memory_held_bytes`, `memory_peak_bytes`, `batch_bytes`, `record_bytes` and what the run had read
 (`records`, `pages`, `requests`). The figures are estimates of retained heap, not process memory. Only a
-stream read one window at a time reports it; a stream read by parallel windows fails with the generic outcome.
+stream read one window at a time reports it, and so does a fan-out refused at `limits.max_partitions` before its first partition is read; a stream read by parallel windows or by a pool of partitions fails with the generic outcome.
 A run whose budget cannot hold the destination's writer buffer and the 2 x (`resources.batch_bytes` + `resources.record_bytes`)
 kept free for the reader stops before its first request with the same event and `limit: "destination_buffer"`:
 it has no `stream_sha256` or `stream_index`, and carries `destination_buffer_bytes`, `head_reserve_bytes` and
 `required_memory_bytes` (the budget that admits it) beside `memory_limit_bytes`.
 Filter with `jsonPayload.message="runnel_run_budget_refused"`.
+
+A pipeline with no `limits` block runs with `max_requests` 100, `max_pages` 100, `max_records` 100,000
+and `max_partitions` 1,000; the ceilings the loader accepts are 10,000, 10,000, 1,000,000 and 10,000.
+A fan-out over more than 1,000 parents (or more requests than the limit) therefore reads what the
+budget allows and then stops with this event, `limit: partitions` or `requests`, and `remedy` naming
+the setting. It is not a quiet end of the run: set `limits.max_partitions` and `limits.max_requests`
+for a stream that has a large parent. A parent state larger than the 64 KiB a stream keeps for its
+partitions is trimmed (first the partitions the parent no longer lists, then those with the oldest cursor), and `runnel_partition_states_evicted` says so; the
+partition read again after that starts from its first page, so its records can repeat, not vanish.
+A parent whose kept rows exceed `resources.parent_cache_bytes` (64 MiB by default) is refused, not
+read in a stream; see [memory sizing](memory-sizing.md#parent-stream-rows).
 
 A deduplicating run (`append_deduped`, `overwrite_deduped`) its destination refuses emits one
 `runnel_run_dedup_refused` event at `ERROR` severity: `code` is the registered code of the refusal,
@@ -394,7 +405,11 @@ retry attempts: `retry_exhausted` remains false. Authentication reasons use
 `oauth_token_endpoint`, `oauth_token_malformed`, `oauth_token_missing`, and the
 corresponding `session_login_endpoint`, `session_token_malformed`, and
 `session_token_missing` values. A token endpoint retry-delay budget now reports
-its actual budget stop rather than the former generic endpoint failure.
+its actual budget stop rather than the former generic endpoint failure. A token
+endpoint that answers 429 or a 5xx with `Retry-After` is waited for that long; a
+wait that does not fit the retry budget or the run deadline stops the run before
+sleeping with `stop_reason` `wait_exceeds_budget`, and one past 300 seconds with
+`wait_exceeds_maximum`, as for a source request.
 
 The context lasts only for the request being retried and is cleared after a
 successful response. If the adapter refuses an oversized response body, it keeps
@@ -429,16 +444,36 @@ alerts by. It is derived from `stop_reason` when there is one, and otherwise fro
 | `deadline` | The run deadline stopped a request |
 | `other` | A failed run without HTTP evidence; its `error_code` says why |
 
+### Can this failure be retried
+
+The same `error` object, and the JSON a failed `runnel run --json` prints (its error object and the
+stored result of a failed key), also carry two fields for a scheduler that must decide whether to run
+again. They are written to the output only; nothing about them is stored in the run record.
+
+| Field | Values |
+| --- | --- |
+| `retry_class` | `transient`: no response, 408, 429, a 5xx, a retry-wait or run budget, the run deadline, a token endpoint that stayed unavailable. `config`: 401, 403, a refused or missing token, a secret that failed. `input`: another 4xx, a redirect, an invalid manifest or configuration. `unknown`: anything else. |
+| `retryable` | `false` for `config` and `input`, where running the same input again cannot succeed; `true` for `transient` and `unknown`. |
+
+Exit codes do not change: a failed run still exits `3`. A failure with no `retry_class` (a build before
+this field, or a stored failure that predates it) is read as `retryable`, as before. The
+[result classifier](orchestrators.md#the-result-classifier) reads the field, so a `config` or `input`
+failure is not retried with a new key.
+
 `runnel serve` forwards `http_error` with only its `status`, `category`, `action`,
-`attempts`, `retry_exhausted` and `stop_reason` fields, `error` with only `kind`, and
+`attempts`, `retry_exhausted` and `stop_reason` fields, `error` with only `kind`, `retryable` and `retry_class`, and
 `component`, `step`, `diagnostic`, `transport_kind` and `reason` when each is a closed identifier
 or code. It forwards `file_key` only when it is 1 to 256 bytes of printable ASCII (see
 [File landing failures](#file-landing-failures)). A failed Kafka, Pub/Sub or Sheets destination
 names its `step` and a closed `reason` class the same way; see
 [Stream and sheet destination failures](observability.md#stream-and-sheet-destination-failures).
-The failing stream name and the transport cause (DNS, TLS, reset, timeout) are not in
-the event yet: a failure is written once per selected stream, and the transport cause
-is not kept. Those need a persisted-record change, which is deferred.
+The failing stream name and the transport cause are not in the terminal event: a failure
+is written once per selected stream, and the persisted record does not keep the cause (that
+needs a record change, which is deferred). The cause of each attempt that got no answer is in
+the telemetry instead: the `cause` attribute of `runnel.http.requests` and
+`runnel.http.request.duration` and the `runnel.request.cause` attribute of the request span,
+one of `dns`, `connect`, `tls`, `timeout`, `reset` or `other` (see
+[Observability](observability.md#metrics)).
 
 ## File landing failures
 
@@ -503,6 +538,34 @@ What the run retries before it stops:
   `runnel.file.retries` and `runnel.file.attempts` (see [File landing signals](observability.md#file-landing-signals)).
 - Any other landing failure stops the run at once. A run that stopped leaves its uploaded objects,
   and the next run adopts them without a source call.
+
+## Records the mapper refuses
+
+A record that cannot be written under the stream's schema (a required field it lacks, a value that
+does not fit its column, a field named like a Runnel column, a record that is not an object) stops
+the run. The run's outcome code is the refusal's own registered code, one of `RNL-MAPPING-REQUIRED`,
+`RNL-MAPPING-INCOMPATIBLE`, `RNL-MAPPING-PAYLOAD-COLLISION`, `RNL-MAPPING-METADATA-COLLISION`,
+`RNL-MAPPING-PAYLOAD-INVALID`, `RNL-MAPPING-METADATA-INVALID` or `RNL-MAPPING-RECORD-INVALID`, not
+`execution_failed`; the run record stores it, so `runnel status` and a replay of the same idempotency
+key report it too. The cursor does not move.
+
+The failed `runnel_run_terminal` and `runnel_run_lifecycle` events and the `Failure:` line of the text output say where it stopped, and never the value:
+
+- `stream`, the stream's name.
+- `field`, the JSON pointer of the column the refusal names (`/id`, `/items/0/id`; a `/` in a name is
+  written `~1`). It is absent when the whole record is refused. A pointer longer than 256 bytes or not
+  printable ASCII is left out.
+- `record_ordinal`, the record's zero-based position among the records of its stream, as the run numbers them.
+
+```bash
+jq -R -c 'fromjson? | select(.event == "runnel_run_terminal" and (.error_code // "" | startswith("RNL-MAPPING-"))) | {run_id, error_code, stream, field, record_ordinal}' run.log
+```
+
+Only the `RNL-MAPPING-*` codes become the outcome code. A record that the date partitioning or a
+deduplicating write refuses keeps its own outcome (`execution_failed`, or the deduplication code a
+repair reports) and names its code in `diagnostic`; the same three fields say where it stopped. A run
+that ends on a mapping code counts under `error_class` `other` (see
+[Observability](observability.md)).
 
 ## Reset one stream cursor
 
@@ -625,6 +688,37 @@ counts on stderr, without record values. Checkpoints store cumulative snapshots:
 published snapshot, while a completed run reports its full extraction. DuckDB
 staging and BigQuery query intents retain observations through publication retries.
 Old records without observations remain readable and do not invent counts.
+
+### Schema validation of a run
+
+The mapper writes a value as null when its JSON type is not the one its optional column declares
+(see the [output contract](../reference/output-contract.md)); the row keeps the value in
+`_runnel_data_json` and lists the change in `_runnel_metadata_json`. A run counts these values
+beside the observations, and `runnel run --json` reports both as `schema_validation`, by stream key:
+
+```json
+{
+  "schema_validation": {
+    "[null,\"orders\"]": {
+      "examined": 1200,
+      "matching": 1188,
+      "mismatching": 12,
+      "rows_with_nulled_values": 12,
+      "nulled_by_field": {"amount": 12}
+    }
+  }
+}
+```
+
+`nulled_by_field` lists at most 20 declared field names, the ones with most values;
+`nulled_in_other_fields` counts the values of the rest and is left out when it is 0. A stream the
+run validated nothing of is absent. The numbers are the run's own: unlike the observations they are
+not stored in the run record, so a result read back later (`runnel status`) does not carry them. The
+`runnel_schema_validation` event and the `runnel.schema.records` and `runnel.schema.field_changes`
+metrics report the same counts (see [Observability](observability.md)), and the
+[`valid_records`](../reference/quality-checks.md) check stops a commit that holds too many invalid
+records. A run with a record that did not match or a value written as null prints a line naming the
+stream and the counts.
 
 ## Deduplicating finish failures
 

@@ -13,7 +13,7 @@ fn context<'a>(config: &'a Map<String, Value>, empty: &'a Map<String, Value>) ->
 }
 
 fn manifest() -> Value {
-    json!({"type":"SyncTokenCursor", "token_path":["meta", "token"],
+    json!({"type":"TokenCursor", "token_path":["meta", "token"],
         "token_option":{"type":"RequestOption", "inject_into":"request_parameter", "field_name":"sync"}})
 }
 
@@ -78,7 +78,7 @@ fn completion_checks_its_context_before_coercing_token() {
     let empty = Map::new();
     let ctx = context(&config, &empty);
     let mut value = manifest();
-    value["$parameters"] = json!({"expected":"yes"});
+    value["$params"] = json!({"expected":"yes"});
     value["completion_condition"] = json!(
         "{{ config.enabled and response.complete and headers['x-status'] == parameters.expected and not stream_slice.get('stop') }}"
     );

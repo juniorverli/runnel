@@ -1,4 +1,4 @@
-//! `JwtAuthenticator`: a JSON Web Token signed in memory with the declared
+//! `JwtAuth`: a JSON Web Token signed in memory with the declared
 //! algorithm, headers, and claims. The signing key is a sole `config` reference to a secret reference: the raw
 //! secret for the HMAC algorithms (optionally base64-encoded first, as
 //! `base64_encode_secret_key` says), or an unencrypted PKCS#1 or PKCS#8
@@ -21,7 +21,7 @@ use chrono::{DateTime, Utc};
 use jsonwebtoken::{Algorithm, AlgorithmFamily, EncodingKey};
 use serde_json::{Map, Value};
 
-/// The `JwtAuthenticator` fields of the `runnel/v1` manifest schema. Every
+/// The `JwtAuth` fields of the `runnel/v1` manifest schema. Every
 /// one of them runs.
 pub(crate) const JWT_FIELDS: &[&str] = &[
     "secret_key",
@@ -225,7 +225,7 @@ fn extra(
         .collect()
 }
 
-/// The shared `JwtAuthenticator` check: validation and the compiler both
+/// The shared `JwtAuth` check: validation and the compiler both
 /// call it, so both reach one verdict.
 pub(in crate::execution) fn check(
     a: &Value,

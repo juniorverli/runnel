@@ -47,6 +47,7 @@ pub use conditional_get::take_not_modified;
 mod continuation;
 mod cursor;
 mod cursor_boundary;
+pub(crate) mod cursor_meaning;
 mod decode;
 pub(crate) mod destination_secret;
 mod download_origin;
@@ -93,9 +94,12 @@ pub use repair_range::{
 };
 mod request_observer;
 mod requester_transport;
+#[cfg(feature = "otel")]
+pub(crate) use request_observer::peek_transport_cause;
 pub(crate) use request_observer::status_class_of;
 pub use request_observer::{
-    RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass,
+    RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass, TransportCause,
+    note_transport_cause, take_transport_cause,
 };
 mod secret_class;
 pub use secret_class::{RotationStage, SecretClass};
@@ -139,15 +143,21 @@ pub use continuation::{
 pub use destination_secret::{DestinationSecretPin, resolve_destination_secret};
 pub use error::{
     ExecutionError, ExecutionFailure, FailureKind, FailureStep, FileLandingFault, SourceHttpAction,
-    SourceHttpDiagnostic, SourceHttpFailureCategory, SourceHttpStopReason,
+    SourceHttpDiagnostic, SourceHttpFailureCategory, SourceHttpStopReason, is_retryable,
+    retry_class,
 };
 pub use execute_commit::{CommittedExecution, CommittedExecutionError};
 pub use execute_publish::DestinationRunContext;
 pub use lease::DestinationRunControl;
 pub use limits::{BufferedRows, retained_value_bytes};
+pub use limits::{
+    DEFAULT_SOFT_STOP, Limits, Mode, PIPELINE_LIMIT_FIELDS, PipelineLimits, SOFT_STOP_FIELD,
+    SOFT_STOP_RANGE,
+};
 pub(crate) use limits::{KEY_SET, OBJECT_MAP, VALUE_BYTES, allocated_bytes, number_text_bytes};
-pub use limits::{Limits, Mode, PIPELINE_LIMIT_FIELDS, PipelineLimits};
-pub(crate) use limits::{validate_pipeline_limits, validate_pipeline_resources};
+pub(crate) use limits::{
+    pipeline_soft_stop, validate_pipeline_limits, validate_pipeline_resources,
+};
 pub use memory::{
     AdmissionRefusal, DEFAULT_BATCH_BYTES, DEFAULT_BATCH_RECORDS, DEFAULT_BODY_PREFETCH_BYTES,
     DEFAULT_MEMORY_BYTES, DEFAULT_PARENT_CACHE_BYTES, DEFAULT_RECORD_BYTES, InvalidResources,
@@ -173,14 +183,17 @@ pub use preparation::prepare_record_metadata;
 pub use profile::{InstanceLimits, MIB, ResourceProfile};
 pub use safe_url::{safe_https_url, safe_url};
 mod schema_observation;
-pub use schema_observation::SourceSchemaObservation;
+pub use schema_observation::{
+    MAX_NULLED_FIELDS_LISTED, NulledValues, SchemaValidation, SchemaValidationSlot,
+    SourceSchemaObservation,
+};
 
 pub use runner::{
-    ExecutionOutcome, ExecutionReport, PARTITION_STATE_EVICTION_WARNING, PartitionEvictions,
-    RepairRunReport, RepairStop, SourceSampleOutcome,
+    CursorBeyondCeiling, ExecutionOutcome, ExecutionReport, PARTITION_STATE_EVICTION_WARNING,
+    PartitionEvictions, RepairRunReport, RepairStop, SourceSampleOutcome,
 };
 pub use source_job::{
-    AsyncJobStatusMap, AsyncPollResult, SourceJobIdentity, SourceJobRecord, SourceJobStatus,
+    AsyncPollResult, JobStatusMap, SourceJobIdentity, SourceJobRecord, SourceJobStatus,
     execute_async_job,
 };
 

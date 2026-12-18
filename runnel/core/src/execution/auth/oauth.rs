@@ -1,4 +1,4 @@
-//! `OAuthAuthenticator` runs in three forms: a `refresh_token` grant, a
+//! `OAuth2Auth` runs in three forms: a `refresh_token` grant, a
 //! `client_credentials` grant, or a pre-supplied `access_token_value`. Every
 //! credential is a config key mapped to a secret reference, so the
 //! run's secret pins cover it. The two grants POST an RFC 6749 form to the
@@ -25,7 +25,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The `OAuthAuthenticator` fields of the `runnel/v1` manifest schema that
+/// The `OAuth2Auth` fields of the `runnel/v1` manifest schema that
 /// Runnel runs. Every other field (`token_expiry_date`) is rejected.
 pub(crate) const OAUTH_FIELDS: &[&str] = &[
     "client_id_name",
@@ -51,10 +51,10 @@ pub(crate) const OAUTH_FIELDS: &[&str] = &[
     "refresh_token_error_messages",
     "use_profile_assertion",
     "profile_assertion",
-    "refresh_token_updater",
+    "token_rotation",
 ];
 
-/// The `refresh_token_updater` fields Runnel reads. Config paths hold names, never values.
+/// The `token_rotation` fields Runnel reads. Config paths hold names, never values.
 const UPDATER_FIELDS: &[&str] = &[
     "refresh_token_name",
     "access_token_config_path",
@@ -66,7 +66,7 @@ const UPDATER_FIELDS: &[&str] = &[
     "refresh_token_error_values",
 ];
 
-/// A `refresh_token_updater` (AD-7 option a): the response field that carries a rotated refresh
+/// A `token_rotation` (AD-7 option a): the response field that carries a rotated refresh
 /// token and the secret-backed config key it replaces. The access token and its expiry are
 /// held in memory only, so their config paths are accepted and not used.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,7 +115,7 @@ pub(in crate::execution) struct Refresh {
     access_token_name: String,
     expires_in_name: String,
     expiry_format: Option<String>,
-    /// `refresh_token_updater`: where a rotated refresh token goes.
+    /// `token_rotation`: where a rotated refresh token goes.
     updater: Option<Updater>,
     /// The value-free classification applied to a returned token endpoint failure.
     error_classifier: OAuthErrorClassifier,
@@ -275,7 +275,7 @@ pub(crate) enum OAuthIssue {
     DuplicateHeader,
     /// A body or header template reads more than `config`.
     Template,
-    /// A `refresh_token_updater` that is malformed, or whose refresh-token path is not the
+    /// A `token_rotation` that is malformed, or whose refresh-token path is not the
     /// secret reference the grant reads (AD-7).
     Updater,
 }
@@ -305,7 +305,7 @@ impl OAuthIssue {
                 "OAuth credentials must map to Runnel secret references; an Authorization refresh header may read only secret references."
             }
             Self::Updater => {
-                "An OAuth refresh_token_updater needs only refresh_token_name and config paths of strings, on a refresh_token grant, and its refresh_token_config_path must be the config key of the refresh_token secret reference that the grant reads (AD-7: the rotated token becomes a new version of that secret only)."
+                "An OAuth token_rotation needs only refresh_token_name and config paths of strings, on a refresh_token grant, and its refresh_token_config_path must be the config key of the refresh_token secret reference that the grant reads (AD-7: the rotated token becomes a new version of that secret only)."
             }
             _ => {
                 "OAuth authenticator uses a field or form outside the supported refresh-token, client-credentials, and access-token forms."
@@ -354,7 +354,7 @@ pub(crate) fn oauth_form(a: &Value, inert: &[&str]) -> std::result::Result<OAuth
             Err(OAuthIssue::Unsupported)
         };
     }
-    // The JWT-bearer flow: the assertion is a `JwtAuthenticator`, and the client fields and
+    // The JWT-bearer flow: the assertion is a `JwtAuth`, and the client fields and
     // the `grant_type` are not read (only the bearer grant and the assertion are sent).
     // An assertion the flag does not enable would never be sent: refuse it.
     if a.get("profile_assertion").is_some()
@@ -366,8 +366,7 @@ pub(crate) fn oauth_form(a: &Value, inert: &[&str]) -> std::result::Result<OAuth
         && flag != &Value::Bool(false)
     {
         return if flag == &Value::Bool(true)
-            && a.pointer("/profile_assertion/type").and_then(Value::as_str)
-                == Some("JwtAuthenticator")
+            && a.pointer("/profile_assertion/type").and_then(Value::as_str) == Some("JwtAuth")
         {
             Ok(OAuthForm::Assertion)
         } else {
@@ -383,7 +382,7 @@ pub(crate) fn oauth_form(a: &Value, inert: &[&str]) -> std::result::Result<OAuth
     }
 }
 
-/// The `refresh_token_updater`, if declared. Validation and the compiler share this verdict.
+/// The `token_rotation`, if declared. Validation and the compiler share this verdict.
 /// `is_leaf` answers whether a config key is exactly one secret reference (not an object that
 /// holds one). The updater needs the `refresh_token` grant, and its `refresh_token_config_path`
 /// (default `credentials.refresh_token`) must be the key the grant reads, so the
@@ -393,7 +392,7 @@ pub(crate) fn oauth_updater(
     form: OAuthForm,
     is_leaf: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<Option<Updater>, OAuthIssue> {
-    let Some(updater) = a.get("refresh_token_updater") else {
+    let Some(updater) = a.get("token_rotation") else {
         return Ok(None);
     };
     let bad = OAuthIssue::Updater;
@@ -596,15 +595,23 @@ pub(crate) fn oauth_templates(
 
 /// `refresh_request_headers`, lower-cased: sendable names, no duplicates, a
 /// literal form `Content-Type` only, and an `Authorization` value that reads
-/// only secret references.
+/// secret references and, as a Basic user name does, the plain config value
+/// the client ID names; at least one of what it reads is a secret.
 pub(crate) fn oauth_headers(
     a: &Value,
+    config: &Map<String, Value>,
     is_secret: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<Vec<(String, Template)>, OAuthIssue> {
     let headers: Vec<(String, Template)> = oauth_templates(a, "refresh_request_headers")?
         .into_iter()
         .map(|(name, template)| (name.to_ascii_lowercase(), template))
         .collect();
+    let client_id = a
+        .get("client_id")
+        .and_then(Value::as_str)
+        .and_then(|s| Template::parse(s).ok())
+        .and_then(|t| t.sole_config_path())
+        .filter(|key| crate::secret_paths::lookup(config, key).is_some());
     let mut seen = BTreeSet::new();
     let empty = Map::new();
     for (name, template) in &headers {
@@ -624,7 +631,12 @@ pub(crate) fn oauth_headers(
         {
             return Err(OAuthIssue::Unsupported);
         }
-        if name == "authorization" && (keys.is_empty() || keys.iter().any(|k| !is_secret(k))) {
+        if name == "authorization"
+            && (!keys.iter().any(|k| is_secret(k))
+                || keys
+                    .iter()
+                    .any(|k| !is_secret(k) && client_id.as_deref() != Some(k.as_str())))
+        {
             return Err(OAuthIssue::Secret);
         }
     }
@@ -665,7 +677,7 @@ pub(in crate::execution) fn token_source(
     let credential = |field: &str| -> Result<String> {
         Ok(oauth_credential_in(a, field, context.config, &is_secret)?)
     };
-    let form = oauth_form(a, &["refresh_token_updater"])?;
+    let form = oauth_form(a, &["token_rotation"])?;
     let updater = oauth_updater(a, form, &|key| secrets.resource(key).is_some())?;
     let refresh = match form {
         OAuthForm::Grant { refresh } => refresh,
@@ -696,7 +708,7 @@ pub(in crate::execution) fn token_source(
             .map(|_| static_name(a, field))
             .unwrap_or_else(|| Ok(default.into()))
     };
-    let headers = oauth_headers(a, &is_secret)?;
+    let headers = oauth_headers(a, context.config, &is_secret)?;
     let required = oauth_credentials(a, form);
     for field in &required {
         credential(field)?;

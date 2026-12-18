@@ -13,6 +13,19 @@ mod metadata;
 pub mod record_metadata;
 mod stream_mode;
 pub(crate) use lossless::{lossless_json, lossless_json_entries, write_lossless_json};
+
+/// The field a record carries from the normalization to the mapper when the normalization
+/// converted a value: the record's text as the source sent it, which is what the raw payload
+/// column holds. Never reaches a destination: [`take_as_sent`] takes it off before the mapping.
+pub(crate) const AS_SENT_FIELD: &str = "__runnel_as_sent";
+
+/// Take the as-sent text off `record`, if the normalization left one.
+pub(crate) fn take_as_sent(record: &mut Value) -> Option<String> {
+    match record.as_object_mut()?.remove(AS_SENT_FIELD)? {
+        Value::String(text) => Some(text),
+        _ => None,
+    }
+}
 use metadata::METADATA_POLICY;
 pub use metadata::{
     MetadataNames, RUNNEL_COLUMN_PREFIX, RUNNEL_EXTRACTED_AT_COLUMN, RUNNEL_GENERATION_ID_COLUMN,
@@ -210,6 +223,30 @@ impl MappingError {
     pub fn path(&self) -> &str {
         &self.path
     }
+
+    /// The code a run reports and records for this refusal: its own mapping code, or
+    /// `None` for a code the run record's closed vocabulary does not hold (a partition date or a
+    /// missing deduplication key, which keep their own paths).
+    pub fn run_code(&self) -> Option<&'static str> {
+        is_run_code(self.code).then_some(self.code)
+    }
+}
+
+/// The mapping codes a failed run records as its outcome code instead of the generic
+/// `execution_failed`.
+pub const RUN_CODES: [&str; 7] = [
+    "RNL-MAPPING-INCOMPATIBLE",
+    "RNL-MAPPING-METADATA-COLLISION",
+    "RNL-MAPPING-METADATA-INVALID",
+    "RNL-MAPPING-PAYLOAD-COLLISION",
+    "RNL-MAPPING-PAYLOAD-INVALID",
+    "RNL-MAPPING-RECORD-INVALID",
+    "RNL-MAPPING-REQUIRED",
+];
+
+/// Whether `code` is one of [`RUN_CODES`].
+pub fn is_run_code(code: &str) -> bool {
+    RUN_CODES.contains(&code)
 }
 
 impl std::fmt::Display for MappingError {
@@ -697,8 +734,30 @@ impl Mapper {
         generated: Map<String, Value>,
     ) -> Result<Value, MappingError> {
         self.map_record_leniently(stream_index, record_index, record, generated, None)
+            .map(|(mapped, _)| mapped)
     }
 
+    /// The top-level fields of `record` that no declared column holds: the ones that go to the raw
+    /// payload column only. Names, never values. A record that is not an object has none.
+    pub fn undeclared_fields<'a>(
+        &'a self,
+        record: &'a Value,
+    ) -> impl Iterator<Item = &'a str> + 'a {
+        record
+            .as_object()
+            .into_iter()
+            .flat_map(|object| object.keys())
+            .map(String::as_str)
+            .filter(move |name| {
+                *name != crate::expression::PARENT_SLICE_TAG
+                    && *name != AS_SENT_FIELD
+                    && !self.fields.iter().any(|field| field.name == *name)
+            })
+    }
+
+    /// The mapped record, and the names of the declared fields whose value was written as null
+    /// (see [`null_mistyped_values`](Self::null_mistyped_values)); the names are empty without a
+    /// lenient mapping.
     fn map_record_leniently(
         &self,
         stream_index: usize,
@@ -706,7 +765,7 @@ impl Mapper {
         record: &Value,
         generated: Map<String, Value>,
         lenient: Option<&[&str]>,
-    ) -> Result<Value, MappingError> {
+    ) -> Result<(Value, Vec<String>), MappingError> {
         let source = record.as_object().ok_or_else(|| {
             MappingError::new("RNL-MAPPING-RECORD-INVALID", stream_index, record_index, "")
         })?;
@@ -773,9 +832,9 @@ impl Mapper {
             mapped.insert(name, value);
         }
         let mut mapped = Value::Object(mapped);
-        if let Some(key_fields) = lenient {
-            self.null_mistyped_values(&mut mapped, key_fields);
-        }
+        let nulled = lenient.map_or_else(Vec::new, |key_fields| {
+            self.null_mistyped_values(&mut mapped, key_fields)
+        });
         if let Some(error) = self.validator.iter_errors(&mapped).next() {
             let path = match error.kind() {
                 // A missing property is reported at its parent: name the column.
@@ -809,7 +868,7 @@ impl Mapper {
                 })?);
             }
         }
-        Ok(mapped)
+        Ok((mapped, nulled))
     }
 }
 
@@ -819,13 +878,14 @@ impl Mapper {
     /// `type_mismatch`), so one malformed value does not fail the run. Only a
     /// JSON type mismatch of a whole top-level value is nulled, in an optional column outside
     /// `key_fields`, and only when a meta column records it; any other error (a constraint, a
-    /// format, a nested value, a required or key column) still fails the record.
-    fn null_mistyped_values(&self, mapped: &mut Value, key_fields: &[&str]) {
+    /// format, a nested value, a required or key column) still fails the record. Returns the
+    /// names of the fields written as null, never a value.
+    fn null_mistyped_values(&self, mapped: &mut Value, key_fields: &[&str]) -> Vec<String> {
         let Some(names) = &self.metadata_names else {
-            return;
+            return Vec::new();
         };
         if self.validator.is_valid(mapped) {
-            return;
+            return Vec::new();
         }
         let mistyped = self
             .validator
@@ -839,9 +899,10 @@ impl Mapper {
             .filter_map(|error| top_level_field(&error.instance_path().to_string()))
             .collect::<std::collections::BTreeSet<_>>();
         let Some(object) = mapped.as_object_mut() else {
-            return;
+            return Vec::new();
         };
         let mut changes = Vec::new();
+        let mut nulled = Vec::new();
         for name in mistyped {
             if !key_fields.contains(&name.as_str())
                 && self
@@ -850,6 +911,7 @@ impl Mapper {
                     .any(|field| field.name == name && !field.required)
                 && object.remove(&name).is_some()
             {
+                nulled.push(name.clone());
                 changes.push(
                     crate::output_contract::FieldChange {
                         field_name: name,
@@ -861,7 +923,7 @@ impl Mapper {
             }
         }
         if changes.is_empty() {
-            return;
+            return nulled;
         }
         // Add to the field changes the meta already lists.
         let mut meta = object
@@ -883,6 +945,7 @@ impl Mapper {
         if let Ok(text) = lossless_json(&meta) {
             object.insert(names.meta.clone(), Value::String(text));
         }
+        nulled
     }
 }
 

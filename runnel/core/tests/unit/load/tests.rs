@@ -623,14 +623,14 @@ fn source_execution_compiles_manifest_and_pipeline_without_destination() {
 #[test]
 fn http_dynamic_stream_records_are_mapped_before_final_selection() {
     let mut source = serde_json::json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "streams":[],
         "dynamic_streams":[{
-            "type":"DynamicDeclarativeStream",
-            "stream_template":{"type":"DeclarativeStream","name":"placeholder","retriever":{"type":"SimpleRetriever","requester":{"type":"HttpRequester","url":"https://example.invalid/"}},"schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","properties":{}}}},
-            "components_resolver":{"type":"HttpComponentsResolver","retriever":{"type":"SimpleRetriever"},"components_mapping":[
-                {"type":"ComponentMappingDefinition","field_path":["name"],"value":"{{ components_values['metadata']['name'] }}","create_or_update":true},
-                {"type":"ComponentMappingDefinition","field_path":["retriever","requester","path"],"value":"{{ components_values.metadata.path }}","create_or_update":true}
+            "type":"DynamicManifestStream",
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder","reader":{"type":"PageReader","request":{"type":"Request","url":"https://example.invalid/"}},"schema_source":{"type":"InlineSchema","schema":{"type":"object","properties":{}}}},
+            "components_from":{"type":"HttpComponents","reader":{"type":"PageReader"},"component_map":[
+                {"type":"ComponentMapping","field_path":["name"],"value":"{{ components_values['metadata']['name'] }}","create_or_update":true},
+                {"type":"ComponentMapping","field_path":["reader","request","path"],"value":"{{ components_values.metadata.path }}","create_or_update":true}
             ]}
         }]
     });
@@ -653,7 +653,7 @@ fn http_dynamic_stream_records_are_mapped_before_final_selection() {
         Some(&Value::String("users".into()))
     );
     assert_eq!(
-        source.pointer("/streams/0/retriever/requester/path"),
+        source.pointer("/streams/0/reader/request/path"),
         Some(&Value::String("/users".into()))
     );
     assert_eq!(
@@ -661,7 +661,7 @@ fn http_dynamic_stream_records_are_mapped_before_final_selection() {
         Some(&Value::String("groups".into()))
     );
     assert_eq!(
-        source.pointer("/streams/1/retriever/requester/path"),
+        source.pointer("/streams/1/reader/request/path"),
         Some(&Value::String("/groups".into()))
     );
     assert_eq!(source["dynamic_streams"], serde_json::json!([]));
@@ -670,30 +670,30 @@ fn http_dynamic_stream_records_are_mapped_before_final_selection() {
 #[test]
 fn offline_loading_keeps_http_dynamic_resolution_rejected_without_fetching_records() {
     let mut source = serde_json::json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "streams":[],
         "dynamic_streams":[{
-            "type":"DynamicDeclarativeStream",
-            "stream_template":{"type":"DeclarativeStream","name":"placeholder"},
-            "components_resolver":{"type":"HttpComponentsResolver","retriever":{"type":"SimpleRetriever"},"components_mapping":[]}
+            "type":"DynamicManifestStream",
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder"},
+            "components_from":{"type":"HttpComponents","reader":{"type":"PageReader"},"component_map":[]}
         }]
     });
     let error = expand_dynamic_streams(&mut source, &Map::new(), &BTreeSet::new())
         .expect_err("offline expansion must not invent resolver results");
     assert_eq!(error.0[0].code, "RNL-MANIFEST-COMPONENT-UNSUPPORTED");
-    assert!(error.0[0].path.ends_with("/components_resolver/retriever"));
+    assert!(error.0[0].path.ends_with("/components_from/reader"));
 
-    source["dynamic_streams"][0]["components_resolver"]["components_mapping"] = serde_json::json!([{
-        "type":"ComponentMappingDefinition",
+    source["dynamic_streams"][0]["components_from"]["component_map"] = serde_json::json!([{
+        "type":"ComponentMapping",
         "field_path":[],
         "value":"literal"
     }]);
     let error = expand_dynamic_streams(&mut source, &Map::new(), &BTreeSet::new())
         .expect_err("invalid mappings must fail before any HTTP resolution");
-    assert!(error.0[0].path.contains("/components_mapping/0"));
+    assert!(error.0[0].path.contains("/component_map/0"));
 
-    source["dynamic_streams"][0]["components_resolver"]["components_mapping"] = serde_json::json!([{
-        "type":"ComponentMappingDefinition",
+    source["dynamic_streams"][0]["components_from"]["component_map"] = serde_json::json!([{
+        "type":"ComponentMapping",
         "field_path":["name"],
         "value":"resolved",
         "condition":"{{ components_values.get('enabled', None) }}",
@@ -701,7 +701,7 @@ fn offline_loading_keeps_http_dynamic_resolution_rejected_without_fetching_recor
     }]);
     let error = expand_dynamic_streams(&mut source, &Map::new(), &BTreeSet::new())
         .expect_err("HTTP resolver conditions the engine does not support must fail offline");
-    assert!(error.0[0].path.ends_with("/components_mapping/0/condition"));
+    assert!(error.0[0].path.ends_with("/component_map/0/condition"));
 }
 
 fn bundled_schema_fixture(name: &str) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -924,24 +924,24 @@ fn bundled_json_schema_loader_enforces_its_byte_limit() {
 #[test]
 fn config_dynamic_mapping_conditions_gate_fields_from_stream_config_values() {
     let mut source = serde_json::json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "streams":[],
         "dynamic_streams":[{
-            "type":"DynamicDeclarativeStream",
-            "stream_template":{"type":"DeclarativeStream","name":"placeholder"},
-            "components_resolver":{
-                "type":"ConfigComponentsResolver",
-                "stream_config":{"type":"StreamConfig","configs_pointer":["stream_definitions"]},
-                "components_mapping":[
+            "type":"DynamicManifestStream",
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder"},
+            "components_from":{
+                "type":"ConfigComponents",
+                "config_streams":{"type":"ConfigStreams","configs_pointer":["stream_definitions"]},
+                "component_map":[
                     {
-                        "type":"ComponentMappingDefinition",
+                        "type":"ComponentMapping",
                         "field_path":["name"],
                         "value":"{{ components_values.name }}",
                         "create_or_update":true,
                         "condition":"{{ '_incremental' in components_values.get('metadata').get('stream_name', '') }}"
                     },
                     {
-                        "type":"ComponentMappingDefinition",
+                        "type":"ComponentMapping",
                         "field_path":["namespace"],
                         "value":"{{ components_values.namespace }}",
                         "create_or_update":true,
@@ -976,16 +976,16 @@ fn config_dynamic_mapping_conditions_gate_fields_from_stream_config_values() {
 #[test]
 fn dynamic_mapping_conditions_reject_expressions_outside_the_bounded_subset() {
     let mut source = serde_json::json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "streams":[],
         "dynamic_streams":[{
-            "type":"DynamicDeclarativeStream",
-            "stream_template":{"type":"DeclarativeStream","name":"placeholder"},
-            "components_resolver":{
-                "type":"ConfigComponentsResolver",
-                "stream_config":{"type":"StreamConfig","configs_pointer":["stream_definitions"]},
-                "components_mapping":[{
-                    "type":"ComponentMappingDefinition",
+            "type":"DynamicManifestStream",
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder"},
+            "components_from":{
+                "type":"ConfigComponents",
+                "config_streams":{"type":"ConfigStreams","configs_pointer":["stream_definitions"]},
+                "component_map":[{
+                    "type":"ComponentMapping",
                     "field_path":["name"],
                     "value":"{{ components_values.name }}",
                     "create_or_update":true,
@@ -1001,22 +1001,22 @@ fn dynamic_mapping_conditions_reject_expressions_outside_the_bounded_subset() {
             .unwrap_err();
 
     assert_eq!(failure.0[0].code, "RNL-MANIFEST-COMPONENT-UNSUPPORTED");
-    assert!(failure.0[0].path.contains("components_mapping/0"));
+    assert!(failure.0[0].path.contains("component_map/0"));
 }
 
 #[test]
 fn config_dynamic_mapping_conditions_cannot_read_secret_config_keys() {
     let mut source = serde_json::json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "streams":[],
         "dynamic_streams":[{
-            "type":"DynamicDeclarativeStream",
-            "stream_template":{"type":"DeclarativeStream","name":"placeholder"},
-            "components_resolver":{
-                "type":"ConfigComponentsResolver",
-                "stream_config":{"type":"StreamConfig","configs_pointer":["stream_definitions"]},
-                "components_mapping":[{
-                    "type":"ComponentMappingDefinition",
+            "type":"DynamicManifestStream",
+            "stream_pattern":{"type":"ManifestStream","name":"placeholder"},
+            "components_from":{
+                "type":"ConfigComponents",
+                "config_streams":{"type":"ConfigStreams","configs_pointer":["stream_definitions"]},
+                "component_map":[{
+                    "type":"ComponentMapping",
                     "field_path":["name"],
                     "value":"{{ components_values.name }}",
                     "create_or_update":true,
@@ -1341,7 +1341,7 @@ fn conditional_streams_expand_from_config_before_selection_and_validate_all_bran
     let clean = source.clone();
     source["streams"][1]["auth"] = serde_json::json!({
         "type": "custom",
-        "raw": {"type": "CustomAuthenticator", "class_name": "source_example.components.Auth"}
+        "raw": {"type": "CustomAuth", "class_name": "source_example.components.Auth"}
     });
     write_source(&source);
     let partial = load(false).unwrap();
@@ -1351,7 +1351,7 @@ fn conditional_streams_expand_from_config_before_selection_and_validate_all_bran
     // too, with the diagnostic code it fails with.
     source = clean;
     source["streams"][1]["auth"] =
-        serde_json::json!({"type": "custom", "raw": {"type": "SessionTokenAuthenticator"}});
+        serde_json::json!({"type": "custom", "raw": {"type": "SessionTokenAuth"}});
     write_source(&source);
     let partial = load(false).unwrap();
     assert_eq!(partial.ignored_streams.count, 1);
@@ -1536,7 +1536,7 @@ fn a_conditional_stream_condition_cannot_read_a_secret_config_key_however_it_is_
 // FINDING: a native `schema.from_endpoint` does not load. The lowering writes `types_map` (a null
 // when the manifest has none) into the engine's `schema_type_identifier`, which accepts
 // `types_mapping` only, so the load stops with RNL-MANIFEST-COMPONENT-UNSUPPORTED at
-// `/streams/0/schema_loader/schema_type_identifier`. The test is the old one, ported.
+// `/streams/0/schema_source/schema_type_identifier`. The test is the old one, ported.
 #[test]
 #[ignore = "FINDING: native schema.from_endpoint lowers to types_map, which the engine refuses"]
 fn dynamic_schema_loader_passes_offline_manifest_and_pipeline_validation() {
@@ -1875,7 +1875,7 @@ fn parametrized_dynamic_streams_enforce_the_expansion_limit_before_selection() {
     assert!(
         failure.0.iter().any(|diagnostic| {
             diagnostic.code == "RNL-MANIFEST-COMPONENT-UNSUPPORTED"
-                && diagnostic.path.ends_with("/stream_config")
+                && diagnostic.path.ends_with("/config_streams")
         }),
         "{failure:?}"
     );

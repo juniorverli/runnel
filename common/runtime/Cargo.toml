@@ -15,6 +15,9 @@ otel = ["dep:opentelemetry", "runnel-core/otel", "runnel-pubsub?/otel"]
 otel-otlp = ["otel", "dep:opentelemetry-otlp", "opentelemetry/logs", "dep:opentelemetry_sdk", "dep:tracing", "dep:reqwest", "dep:rustls"]
 # Cloud secret backend: Secret Manager.
 secrets = ["dep:runnel-secret-manager"]
+# AWS Secrets Manager references (`awssm:`): a read-only secret backend over the shared HTTP stack with
+# AWS Signature Version 4 and no AWS SDK.
+aws-secrets = ["dep:runnel-aws-secrets"]
 # The derived-output runner (`runnel_runtime::derived`): the input run, the output pipelines and the
 # commit protocol for tools that write tables derived from a pipeline's committed rows. Arrow and the
 # format crate only; no SQL engine.
@@ -62,6 +65,7 @@ runnel-gcp-auth = { path = "../../providers/gcp/gcp-auth", optional = true }
 runnel-gcs-client = { path = "../../providers/gcp/gcs-client", optional = true }
 runnel-pubsub = { path = "../../providers/gcp/pubsub", optional = true }
 runnel-secret-manager = { path = "../../providers/gcp/secret-manager", optional = true }
+runnel-aws-secrets = { path = "../../providers/aws/secrets", optional = true }
 runnel-gcs = { path = "../../providers/gcp/gcs", default-features = false, optional = true }
 runnel-iceberg = { path = "../../adapters/iceberg", default-features = false }
 runnel-local = { path = "../../adapters/local", optional = true }

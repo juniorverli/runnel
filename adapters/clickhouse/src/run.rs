@@ -233,10 +233,12 @@ impl ClickHouseRuntime {
                 generations.insert(stream.source_index, generation);
             }
             // The committed cursor of every incremental stream is read from the markers of the
-            // control table before the source is read. A cursor that belongs to another cursor
-            // field or kind is refused: reading with it would skip or repeat a range.
+            // control table before the source is read.
             let mut committed_cursor_states = BTreeMap::new();
             let mut boundaries = BTreeMap::new();
+            // The cursors the markers hold now, so the marker of a changed cursor keeps the one it
+            // replaces in its `previous` slot.
+            let mut stored_cursors = BTreeMap::new();
             for stream in selected
                 .iter()
                 .filter(|stream| stream.source_mode == SourceSyncMode::Incremental)
@@ -253,13 +255,23 @@ impl ClickHouseRuntime {
                 else {
                     continue;
                 };
-                if loaded.plan.cursor_identity_of(stream.source_index)
-                    != Some(&record.checkpoint.identity)
-                {
-                    return Err(CommitError::CursorIdentityMismatch.into());
-                }
-                committed_cursor_states.insert(stream.source_index, record.checkpoint.value);
-                boundaries.insert(stream.source_index, record.checkpoint.boundary_records);
+                stored_cursors.insert(stream.source_index, record.checkpoint.clone());
+                // A cursor whose meaning changed is continued from when its value still reads,
+                // and otherwise the stream starts again from its configured start. The control
+                // table only gains markers, so the earlier cursor stays recorded there.
+                let Some(checkpoint) = loaded
+                    .plan
+                    .adopt_committed_checkpoint(
+                        stream.source_index,
+                        &stream.stream_key,
+                        record.checkpoint,
+                    )
+                    .map_err(RunFailure::from)?
+                else {
+                    continue;
+                };
+                committed_cursor_states.insert(stream.source_index, checkpoint.value);
+                boundaries.insert(stream.source_index, checkpoint.boundary_records);
             }
             let mut supervisor = CommittedBoundary(boundaries);
             let mut buffer = ClickHouseBufferSink {
@@ -341,7 +353,10 @@ impl ClickHouseRuntime {
                         .zip(buffer.generations.get(&stream.source_index))
                         .map(|(checkpoint, generation)| CursorRecord {
                             generation: *generation,
-                            checkpoint: checkpoint.clone(),
+                            checkpoint: runnel_core::commit::carry_previous_cursor(
+                                stored_cursors.get(&stream.source_index),
+                                checkpoint.clone(),
+                            ),
                         }),
                 })
                 .collect();

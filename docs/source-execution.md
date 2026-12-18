@@ -66,7 +66,18 @@ per-request handler limits (five retries) still apply independently. A 429 or
 default backoff waits 1, 2, 4, 8 and 16 seconds,
 plus up to 20 percent of jitter; under the default 30-second budget the fifth
 wait does not fit and ends the request.
-One request waits at most 300 seconds. Backoff,
+A manifest that knows its API needs longer waits can say so with
+`max_total_wait_seconds` (1 to 3,600) in its `retry` block or in a handler: the
+run's retry-wait budget is then the larger of the 30-second default and that
+value. A Pipeline that sets `limits.max_retry_delay_seconds` to anything but 30
+decides alone, higher or lower than the manifest; a Pipeline value of exactly 30
+reads as unset. The run deadline bounds every wait whatever the budget says.
+The OAuth and session token endpoints wait like a source request: a
+`Retry-After` (seconds or an HTTP date, at most 300 seconds) when the response
+carries one, otherwise the same default backoff, within the same budgets.
+A manifest `max_attempts` above six therefore promises retries that never
+happen, and `runnel validate` refuses it.
+One request waits at most 300 seconds; a manifest may set a lower limit with `timeout_seconds`, or `timeout` (`connect_seconds`, `read_seconds`, `total_seconds`), and a timed-out attempt is retried like a request that got no answer. Backoff,
 request counts, response sizes, and waits are bounded by the run's configured
 limits. A decoded page reaches the sink only after the full response page has
 been decoded and validated.
@@ -108,9 +119,10 @@ is not a child and has no partition routers, with a stepped datetime cursor, on
 a destination that takes checkpoints: DuckDB, or GCS with `write_mode: append`;
 on GCS its output may be date partitioned, and each checkpoint then publishes the
 open part of every date the window touched) commits each
-datetime window as it is read: its rows and its cursor together. BigQuery
-accepts the setting too, but commits the windows a run read only with the run
-(a run that fails keeps none of them, as without it); it gains the backfill over
+datetime window as it is read: its rows and its cursor together. BigQuery,
+PostgreSQL, MySQL, SQL Server, Snowflake and Redshift accept the setting too, but
+commit the windows a run read only with the run
+(a run that fails keeps none of them, as without it); they gain the backfill over
 several runs described below, and, as for the others, its cursor becomes the
 last window's end rather than the greatest record's (use a lookback for sources
 that index records late). On GCS a
@@ -149,12 +161,13 @@ starts there, so a backfill finishes over
 several runs, each succeeding, provided the partition limit is what stops each
 run: size `max_partitions` so a run's windows fit its deadline and, on
 BigQuery, the run's record and byte stage limits, since a run stopped by any
-other limit fails (and on BigQuery keeps nothing). `runnel run --max-runs N`
+other limit fails (and on BigQuery, PostgreSQL, MySQL, SQL Server, Snowflake and
+Redshift keeps nothing). `runnel run --max-runs N`
 chains such runs in one process: while a run succeeds with `windows_remaining`,
 the next starts (its own run ID, derived from the idempotency key, and its own
 deadline), up to `N` runs; `--json` prints the last run's result with `runs`.
-On BigQuery, which commits a checkpointed run's windows only with the run,
-`max_partitions` is then the number of windows published together: with `1`
+On BigQuery, PostgreSQL, MySQL, SQL Server, Snowflake and Redshift, which commit a
+checkpointed run's windows only with the run, `max_partitions` is then the number of windows published together: with `1`
 (plus room for the window re-read, see above) each window is published as soon as
 it is read. Each run re-reads the window its
 last checkpoint ended in (the start is inclusive, minus any lookback), so give

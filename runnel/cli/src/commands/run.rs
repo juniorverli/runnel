@@ -255,9 +255,12 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         args.max_runs
     };
     let mut runs = 0;
+    // Every run of the chain, in order: `--json` prints one object for the chain, which lists them.
+    let mut run_ids: Vec<String> = Vec::new();
     loop {
         runs += 1;
         let run_id = chained_run_id(&loaded.pipeline_id, &idempotency_key, runs);
+        run_ids.push(run_id.clone());
         if host.process_context {
             super::panic_hook::set_run(&run_id);
         }
@@ -327,6 +330,10 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         let _ = runnel_core::sources::failure::take_failure();
         let _ = runnel_core::schema_drift::take_applied();
         let _ = runnel_core::schema_drift::take_refused();
+        let _ = runnel_core::schema_drift::take_undeclared();
+        let _ = runnel_core::schema_drift::take_coerced();
+        let _ = runnel_core::commit::identity_change::take_changed();
+        let _ = runnel_core::commit::identity_change::take_migrated();
         let result = (|| {
             // Validation rejects a destination this build left out, so this fails closed only if
             // that guarantee is ever broken.
@@ -355,12 +362,36 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         // What the schema drift check decided for this run: a refusal is printed with the field
         // and the types it names, and an applied change goes into the run's status output.
         let drift_applied = runnel_core::schema_drift::take_applied();
+        // The fields the records carried that no column holds (`schema_drift.undeclared`): each
+        // report is an event, and the ones the run went on from are warnings in its output.
+        let drift_undeclared = runnel_core::schema_drift::take_undeclared();
+        super::telemetry::emit_schema_undeclared(&run_id, &loaded.pipeline_id, &drift_undeclared);
+        super::telemetry::emit_schema_coerced(
+            &run_id,
+            &loaded.pipeline_id,
+            &runnel_core::schema_drift::take_coerced(),
+        );
+        super::telemetry::emit_stream_definition_changes(
+            &run_id,
+            &loaded.pipeline_id,
+            &runnel_core::commit::identity_change::take_changed(),
+        );
+        super::telemetry::emit_state_identity_migrated(
+            &run_id,
+            &loaded.pipeline_id,
+            &runnel_core::commit::identity_change::take_migrated(),
+        );
+        let undeclared_warnings = drift_undeclared
+            .into_iter()
+            .filter(|report| report.outcome == "reported")
+            .collect::<Vec<_>>();
         // The streams that answered `304 Not Modified`: the run read nothing of them.
         let not_modified = runnel_core::execution::take_not_modified();
         print_schema_drift_refusals(console, args.json);
         let (terminal_state, error_code) = runnel_core::commit::run_outcome_state(&result);
         let is_reused = matches!(&result, Ok((_, true)));
         let quality = super::quality::last_report(&loaded, is_reused);
+        let schema_validation = super::schema_validation::last(&loaded, is_reused);
         let emitted_step_failure = result::is_failure_state(terminal_state).then(|| {
             step_failure
                 .clone()
@@ -461,7 +492,9 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                             insecure,
                             ResultNotes {
                                 quality: quality.as_ref(),
+                                schema_validation: &schema_validation,
                                 schema_changes: &drift_applied,
+                                schema_undeclared: &undeclared_warnings,
                                 not_modified: &not_modified,
                             },
                         );
@@ -472,8 +505,10 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                     let mut value = run_result_value(&manifest, reused, display_idempotency_key);
                     super::insecure_transport::mark_result(&mut value, insecure);
                     super::quality::mark_result(&mut value, quality.as_ref());
+                    super::schema_validation::mark_result(&mut value, &schema_validation);
                     mark_not_modified(&mut value, &manifest, &not_modified);
                     value["runs"] = serde_json::json!(runs);
+                    value["run_ids"] = serde_json::json!(run_ids);
                     console.out(&value.to_string());
                 } else {
                     print_run_result(
@@ -485,7 +520,9 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                         insecure,
                         ResultNotes {
                             quality: quality.as_ref(),
+                            schema_validation: &schema_validation,
                             schema_changes: &drift_applied,
+                            schema_undeclared: &undeclared_warnings,
                             not_modified: &not_modified,
                         },
                     );
@@ -510,6 +547,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                     runnel_core::execution::quality_failure(&loaded.plan)
                         .filter(|_| failure.safe_code() == runnel_core::quality::CODE_CHECK_FAILED),
                     failure.history_diagnostic(),
+                    &run_ids,
                 );
                 return failure_exit;
             }
@@ -535,11 +573,15 @@ fn start_failed(
     result::start_failed(console, json, run_id, idempotency_key, code, details)
 }
 
-/// What a run reports beyond its manifest: the quality results, the schema changes it applied and
-/// the streams that answered `304 Not Modified`.
+/// What a run reports beyond its manifest: the quality results, what it validated of each stream's
+/// records, the schema changes it applied and the streams that answered `304 Not Modified`.
 struct ResultNotes<'a> {
     quality: Option<&'a runnel_core::quality::QualityReport>,
+    schema_validation:
+        &'a std::collections::BTreeMap<String, runnel_core::execution::SchemaValidation>,
     schema_changes: &'a [runnel_core::schema_drift::DriftDiagnostic],
+    /// The fields the records carried that the schema does not declare, under `warn`.
+    schema_undeclared: &'a [runnel_core::schema_drift::DriftDiagnostic],
     not_modified: &'a [String],
 }
 
@@ -567,7 +609,9 @@ fn print_run_result(
 ) {
     let ResultNotes {
         quality,
+        schema_validation,
         schema_changes,
+        schema_undeclared,
         not_modified,
     } = notes;
     result::print_run_result_with(
@@ -586,16 +630,27 @@ fn print_run_result(
                     change.code, change.message
                 )
             }));
+            lines.extend(
+                schema_undeclared
+                    .iter()
+                    .map(|report| format!("Schema warning ({}): {}", report.code, report.message)),
+            );
             lines
         },
         |value| {
             super::insecure_transport::mark_result(value, insecure);
             super::quality::mark_result(value, quality);
+            super::schema_validation::mark_result(value, schema_validation);
             mark_not_modified(value, manifest, not_modified);
             if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
                 && !schema_changes.is_empty()
             {
                 value["schema_changes"] = serde_json::json!(schema_changes);
+            }
+            if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
+                && !schema_undeclared.is_empty()
+            {
+                value["schema_undeclared"] = serde_json::json!(schema_undeclared);
             }
         },
     );
@@ -607,6 +662,9 @@ fn print_run_result(
     }
     if let Some(report) = quality.filter(|_| !json) {
         super::quality::print_lines(console, report);
+    }
+    if !json {
+        super::schema_validation::print_lines(console, schema_validation);
     }
 }
 
@@ -636,6 +694,7 @@ fn run_result_value(
     result::run_result_value_with(manifest, reused, idempotency_key, |_| None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn print_run_error_with_history(
     console: &mut dyn Console,
     json: bool,
@@ -644,8 +703,9 @@ fn print_run_error_with_history(
     code: &str,
     details: Option<runnel_core::ValidationFailure>,
     history_error: Option<&runnel_core::commit::HistoryReadDiagnostic>,
+    run_ids: &[String],
 ) {
-    result::print_run_error_with_history(
+    result::print_run_error_in_chain(
         console,
         json,
         run_id,
@@ -653,6 +713,7 @@ fn print_run_error_with_history(
         code,
         details,
         history_error,
+        run_ids,
     );
 }
 

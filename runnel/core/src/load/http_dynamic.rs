@@ -51,9 +51,9 @@ pub(super) fn load_merged_documents_with_ports(
     };
     if !dynamic_streams.iter().any(|dynamic| {
         dynamic
-            .pointer("/components_resolver/type")
+            .pointer("/components_from/type")
             .and_then(Value::as_str)
-            == Some("HttpComponentsResolver")
+            == Some("HttpComponents")
     }) {
         return load_resolved_documents(
             source_bytes,
@@ -242,9 +242,9 @@ pub(crate) fn preflight_http_dynamic_documents(
         .flatten()
         .filter(|dynamic| {
             dynamic
-                .pointer("/components_resolver/type")
+                .pointer("/components_from/type")
                 .and_then(Value::as_str)
-                != Some("HttpComponentsResolver")
+                != Some("HttpComponents")
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -301,9 +301,9 @@ pub(super) fn prepare_source_only_http_preflight(
         .flatten()
         .filter(|dynamic| {
             dynamic
-                .pointer("/components_resolver/type")
+                .pointer("/components_from/type")
                 .and_then(Value::as_str)
-                != Some("HttpComponentsResolver")
+                != Some("HttpComponents")
         })
         .cloned()
         .collect::<Vec<_>>();
@@ -397,7 +397,7 @@ fn append_http_template_probes(
         .unwrap_or_default();
     // `DISCOVER` has no configured catalog yet. Use the manifest's check names
     // to name the bounded dynamic-template probes so offline compilation can
-    // validate a CheckStream that targets dynamically resolved streams. The
+    // validate a StreamCheck that targets dynamically resolved streams. The
     // fully resolved manifest is compiled again after resolution and remains
     // authoritative for the actual names.
     if selected.is_empty() {
@@ -436,22 +436,22 @@ fn append_http_template_probes(
     let mut generated_names = BTreeMap::<String, Vec<String>>::new();
     for (index, declaration) in declarations.iter().enumerate().filter(|(_, entry)| {
         entry
-            .pointer("/components_resolver/type")
+            .pointer("/components_from/type")
             .and_then(Value::as_str)
-            == Some("HttpComponentsResolver")
+            == Some("HttpComponents")
     }) {
-        let template = declaration.get("stream_template").ok_or_else(|| {
-            unsupported_dynamic(&format!("/dynamic_streams/{index}/stream_template"))
+        let template = declaration.get("stream_pattern").ok_or_else(|| {
+            unsupported_dynamic(&format!("/dynamic_streams/{index}/stream_pattern"))
         })?;
-        let resolver = declaration.get("components_resolver").ok_or_else(|| {
-            unsupported_dynamic(&format!("/dynamic_streams/{index}/components_resolver"))
+        let resolver = declaration.get("components_from").ok_or_else(|| {
+            unsupported_dynamic(&format!("/dynamic_streams/{index}/components_from"))
         })?;
         let mappings = resolver
-            .get("components_mapping")
+            .get("component_map")
             .and_then(Value::as_array)
             .ok_or_else(|| {
                 unsupported_dynamic(&format!(
-                    "/dynamic_streams/{index}/components_resolver/components_mapping"
+                    "/dynamic_streams/{index}/components_from/component_map"
                 ))
             })?;
         let candidate = validate_dynamic_mappings(
@@ -468,7 +468,7 @@ fn append_http_template_probes(
                 .map(crate::secret_paths::key_set_of)
                 .unwrap_or_default(),
             false,
-            &format!("/dynamic_streams/{index}/components_resolver/components_mapping"),
+            &format!("/dynamic_streams/{index}/components_from/component_map"),
         )?;
         let mut probes = Vec::new();
         for selection in &selected {
@@ -556,9 +556,9 @@ fn validate_dynamic_http_manifest(
         .flatten()
         .any(|dynamic| {
             dynamic
-                .pointer("/components_resolver/type")
+                .pointer("/components_from/type")
                 .and_then(Value::as_str)
-                == Some("HttpComponentsResolver")
+                == Some("HttpComponents")
         });
     if crate::egress::network_field(pipeline, crate::egress::CLIENT_CERTIFICATE_FIELD).is_some()
         && resolves_over_http
@@ -572,7 +572,7 @@ fn validate_dynamic_http_manifest(
     }
     // Dynamic declarations are checked through their compiled stream-template
     // probes and resolver retrievers below. The `runnel/v1` manifest schema's interpolation
-    // contexts for ComponentMappingDefinition do not include the runtime's
+    // contexts for ComponentMapping do not include the runtime's
     // `components_values` context, so validate the non-dynamic source envelope
     // here and validate mappings with the native bounded parser.
     let mut offline_source = source.clone();
@@ -595,7 +595,7 @@ fn validate_dynamic_http_manifest(
 /// copy the router's slice (its partition fields and each parent's `extra_fields`) into every
 /// record under [`RESOLVER_SLICE`]. Both are empty for a retriever with no router.
 fn resolver_router_inputs(retriever: &Value) -> (Vec<Value>, Vec<Value>) {
-    let routers: Vec<&Value> = match retriever.get("partition_router") {
+    let routers: Vec<&Value> = match retriever.get("partition_by") {
         Some(Value::Array(routers)) => routers.iter().collect(),
         Some(router) => vec![router],
         None => Vec::new(),
@@ -604,21 +604,21 @@ fn resolver_router_inputs(retriever: &Value) -> (Vec<Value>, Vec<Value>) {
     let mut fields = Vec::new();
     let mut copy = |path: Vec<&str>, accessor: String| {
         fields.push(serde_json::json!({
-            "type":"AddedFieldDefinition",
+            "type":"FieldSpec",
             "path":std::iter::once(RESOLVER_SLICE).chain(path).collect::<Vec<_>>(),
             "value":format!("{{{{ {accessor} }}}}"),
         }));
     };
     for router in routers {
         match router.get("type").and_then(Value::as_str) {
-            Some("ListPartitionRouter") => {
+            Some("ListPartitions") => {
                 if let Some(field) = router.get("cursor_field").and_then(Value::as_str) {
                     copy(vec![field], format!("stream_slice.{field}"));
                 }
             }
-            Some("SubstreamPartitionRouter") => {
+            Some("ParentPartitions") => {
                 for config in router
-                    .get("parent_stream_configs")
+                    .get("parent_links")
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
@@ -654,7 +654,7 @@ fn resolver_router_inputs(retriever: &Value) -> (Vec<Value>, Vec<Value>) {
     let transformations = if fields.is_empty() {
         Vec::new()
     } else {
-        vec![serde_json::json!({"type":"AddFields","fields":fields})]
+        vec![serde_json::json!({"type":"FieldAdd","fields":fields})]
     };
     (parents, transformations)
 }
@@ -671,30 +671,28 @@ fn compile_http_resolver_plan(
         .and_then(Value::as_array)
         .ok_or_else(|| unsupported_dynamic("/dynamic_streams"))?;
     for (dynamic_index, declaration) in dynamic.iter().enumerate() {
-        let resolver = declaration.get("components_resolver").filter(|resolver| {
-            resolver.get("type").and_then(Value::as_str) == Some("HttpComponentsResolver")
+        let resolver = declaration.get("components_from").filter(|resolver| {
+            resolver.get("type").and_then(Value::as_str) == Some("HttpComponents")
         });
         let Some(resolver) = resolver else { continue };
         let retriever = resolver
-            .get("retriever")
-            .filter(|retriever| {
-                retriever.get("type").and_then(Value::as_str) == Some("SimpleRetriever")
-            })
+            .get("reader")
+            .filter(|retriever| retriever.get("type").and_then(Value::as_str) == Some("PageReader"))
             .ok_or_else(|| {
                 unsupported_dynamic(&format!(
-                    "/dynamic_streams/{dynamic_index}/components_resolver/retriever"
+                    "/dynamic_streams/{dynamic_index}/components_from/reader"
                 ))
             })?;
         let mappings = resolver
-            .get("components_mapping")
+            .get("component_map")
             .and_then(Value::as_array)
             .ok_or_else(|| {
                 unsupported_dynamic(&format!(
-                    "/dynamic_streams/{dynamic_index}/components_resolver/components_mapping"
+                    "/dynamic_streams/{dynamic_index}/components_from/component_map"
                 ))
             })?;
-        let template = declaration.get("stream_template").ok_or_else(|| {
-            unsupported_dynamic(&format!("/dynamic_streams/{dynamic_index}/stream_template"))
+        let template = declaration.get("stream_pattern").ok_or_else(|| {
+            unsupported_dynamic(&format!("/dynamic_streams/{dynamic_index}/stream_pattern"))
         })?;
         let config = pipeline
             .get("config")
@@ -707,7 +705,7 @@ fn compile_http_resolver_plan(
             &config,
             secret_references,
             false,
-            &format!("/dynamic_streams/{dynamic_index}/components_resolver/components_mapping"),
+            &format!("/dynamic_streams/{dynamic_index}/components_from/component_map"),
         )?;
         // The retriever's partition router reads other streams: they join the plan, unselected,
         // and each record the resolver reads carries the slice it came from.
@@ -719,11 +717,11 @@ fn compile_http_resolver_plan(
         }
         let index = resolver_streams.len();
         resolver_streams.push(serde_json::json!({
-            "type":"DeclarativeStream",
+            "type":"ManifestStream",
             "name":format!("__runnel_dynamic_resolver_{dynamic_index}"),
-            "retriever":retriever,
+            "reader":retriever,
             "transformations":slice_fields,
-            "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","additionalProperties":true}}
+            "schema_source":{"type":"InlineSchema","schema":{"type":"object","additionalProperties":true}}
         }));
         selected.push((dynamic_index, index));
     }
@@ -731,9 +729,9 @@ fn compile_http_resolver_plan(
         return Err(unsupported_dynamic("/dynamic_streams"));
     }
     let mut resolver_source = serde_json::json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "version":source.get("version").cloned().unwrap_or_else(|| Value::String(RESOLVER_VERSION.into())),
-        "check":{"type":"CheckStream","stream_names":selected.iter().map(|(dynamic_index, _)| format!("__runnel_dynamic_resolver_{dynamic_index}")).collect::<Vec<_>>()},
+        "check":{"type":"StreamCheck","stream_names":selected.iter().map(|(dynamic_index, _)| format!("__runnel_dynamic_resolver_{dynamic_index}")).collect::<Vec<_>>()},
         "streams":resolver_streams
     });
     if let Some(budget) = source.get("api_budget") {

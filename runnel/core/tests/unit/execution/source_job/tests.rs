@@ -316,8 +316,8 @@ fn active_source_jobs_cannot_resume_after_expiry_but_terminal_records_are_readab
 
 #[test]
 fn async_status_maps_are_case_insensitive_and_reject_ambiguous_states() {
-    let mapping = AsyncJobStatusMap::compile(&serde_json::json!({
-        "type":"AsyncJobStatusMap",
+    let mapping = JobStatusMap::compile(&serde_json::json!({
+        "type":"JobStatusMap",
         "running":["IN_PROGRESS"],
         "completed":["DONE"],
         "failed":["ERROR"],
@@ -334,8 +334,8 @@ fn async_status_maps_are_case_insensitive_and_reject_ambiguous_states() {
         SourceJobStatus::Skipped
     );
     assert!(
-        AsyncJobStatusMap::compile(&serde_json::json!({
-            "type":"AsyncJobStatusMap",
+        JobStatusMap::compile(&serde_json::json!({
+            "type":"JobStatusMap",
             "running":["DONE"],
             "completed":["done"],
             "failed":["ERROR"],
@@ -353,8 +353,8 @@ fn completed_async_job_resumes_download_without_recreating_or_repolling() {
         elapsed: Duration::ZERO,
         sleeps: 0,
     };
-    let statuses = AsyncJobStatusMap::compile(&serde_json::json!({
-        "type":"AsyncJobStatusMap",
+    let statuses = JobStatusMap::compile(&serde_json::json!({
+        "type":"JobStatusMap",
         "running":["RUNNING"],
         "completed":["DONE"],
         "failed":["ERROR"],
@@ -419,8 +419,8 @@ fn completed_async_job_resumes_download_without_recreating_or_repolling() {
 
 #[test]
 fn explicit_ignore_is_durable_in_every_phase_and_cas_refusal_fails_the_run() {
-    let statuses = AsyncJobStatusMap::compile(&serde_json::json!({
-        "type":"AsyncJobStatusMap", "running":["RUNNING"], "completed":["DONE"],
+    let statuses = JobStatusMap::compile(&serde_json::json!({
+        "type":"JobStatusMap", "running":["RUNNING"], "completed":["DONE"],
         "failed":["ERROR"], "timeout":["EXPIRED"]
     }))
     .unwrap();
@@ -530,8 +530,8 @@ fn ambiguous_create_remains_creating_and_fails_closed_on_resume() {
         elapsed: Duration::ZERO,
         sleeps: 0,
     };
-    let statuses = AsyncJobStatusMap::compile(&serde_json::json!({
-        "type":"AsyncJobStatusMap",
+    let statuses = JobStatusMap::compile(&serde_json::json!({
+        "type":"JobStatusMap",
         "running":["RUNNING"],"completed":["DONE"],"failed":["ERROR"],"timeout":["EXPIRED"]
     }))
     .unwrap();
@@ -579,8 +579,8 @@ fn oversized_async_download_fails_before_returning_bytes() {
         elapsed: Duration::ZERO,
         sleeps: 0,
     };
-    let statuses = AsyncJobStatusMap::compile(&serde_json::json!({
-        "type":"AsyncJobStatusMap",
+    let statuses = JobStatusMap::compile(&serde_json::json!({
+        "type":"JobStatusMap",
         "running":["RUNNING"],"completed":["DONE"],"failed":["ERROR"],"timeout":["EXPIRED"]
     }))
     .unwrap();
@@ -620,8 +620,8 @@ fn running_async_job_resumes_after_the_poll_limit_without_creating_a_duplicate()
         elapsed: Duration::ZERO,
         sleeps: 0,
     };
-    let statuses = AsyncJobStatusMap::compile(&serde_json::json!({
-        "type":"AsyncJobStatusMap",
+    let statuses = JobStatusMap::compile(&serde_json::json!({
+        "type":"JobStatusMap",
         "running":["RUNNING"],
         "completed":["DONE"],
         "failed":["ERROR"],
@@ -687,8 +687,8 @@ fn running_async_job_resumes_after_the_poll_limit_without_creating_a_duplicate()
 
 #[test]
 fn failed_and_timed_out_provider_jobs_are_persisted_as_terminal_errors() {
-    let statuses = AsyncJobStatusMap::compile(&serde_json::json!({
-        "type":"AsyncJobStatusMap",
+    let statuses = JobStatusMap::compile(&serde_json::json!({
+        "type":"JobStatusMap",
         "running":["RUNNING"],
         "completed":["DONE"],
         "failed":["ERROR"],
@@ -733,8 +733,8 @@ fn failed_and_timed_out_provider_jobs_are_persisted_as_terminal_errors() {
 
 #[test]
 fn poll_wait_that_cannot_fit_fails_before_sleeping() {
-    let statuses = AsyncJobStatusMap::compile(&serde_json::json!({
-        "type":"AsyncJobStatusMap",
+    let statuses = JobStatusMap::compile(&serde_json::json!({
+        "type":"JobStatusMap",
         "running":["RUNNING"],
         "completed":["DONE"],
         "failed":["ERROR"],

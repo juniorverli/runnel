@@ -232,7 +232,7 @@ pub(crate) fn run_attempt(
         loaded,
         run_id,
         attempt_id,
-        &mut SteppingClock::from_seconds(start_second),
+        &mut SteppingClock::fine_from_seconds(start_second),
         &NotCancelled,
         http,
     )
@@ -248,7 +248,7 @@ pub(crate) struct LaggingClock {
 impl LaggingClock {
     pub(crate) fn new(start_second: i64, lag: Arc<AtomicU64>) -> Self {
         Self {
-            inner: SteppingClock::from_seconds(start_second),
+            inner: SteppingClock::fine_from_seconds(start_second),
             lag,
         }
     }
@@ -316,7 +316,12 @@ pub(crate) fn succeeded(result: Result<(RunManifest, bool), RunFailure>) -> RunM
             assert_eq!(manifest.status, TerminalStatus::Succeeded);
             manifest
         }
-        Err(failure) => panic!("the run failed: {failure:?}"),
+        // The step the run noted (component, step, closed code; never a value) says which
+        // execution error ended it, which the generic `execution_failed` does not.
+        Err(failure) => {
+            let noted = runnel_core::sources::failure::take_failure();
+            panic!("the run failed: {failure:?}; noted step: {noted:?}")
+        }
     }
 }
 

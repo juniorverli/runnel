@@ -276,7 +276,7 @@ const URL_KEYS: [&str; 3] = ["url_base", "url", "token_refresh_endpoint"];
 const DATA_KEYS: [&str; 13] = [
     "spec",
     "schemas",
-    "schema_loader",
+    "schema_source",
     "examples",
     "default",
     "description",

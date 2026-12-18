@@ -304,8 +304,8 @@ fn each_type_accepts_its_natural_type_and_its_safe_widenings_only() {
         ),
         (
             ColumnType::Number,
-            vec![Float32, Float64],
-            vec![Float16, Int8, Int32, Int64, UInt32, Utf8, Decimal128(10, 2)],
+            vec![Float32, Float64, Int8, Int32, Int64, UInt32],
+            vec![Float16, Utf8, Decimal128(10, 2)],
         ),
         (ColumnType::Boolean, vec![Boolean], vec![Int8, Utf8, UInt8]),
         (

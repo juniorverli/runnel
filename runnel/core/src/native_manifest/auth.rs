@@ -32,8 +32,8 @@ pub(super) fn lower_auth(
             )?;
             require_fields(auth, path, &["login", "session_token_path", "inject"])?;
             let mut lowered = json!({
-                "type": "SessionTokenAuthenticator",
-                "login_requester": lower_login(&auth["login"], &format!("{path}/login"))?,
+                "type": "SessionTokenAuth",
+                "login_request": lower_login(&auth["login"], &format!("{path}/login"))?,
                 "session_token_path": auth["session_token_path"],
                 "request_authentication": lower_session_injection(
                     &auth["inject"],
@@ -62,6 +62,8 @@ pub(super) fn lower_auth(
                     "access_token_name",
                     "expires_in_name",
                     "token_expiry_date_format",
+                    "client_auth",
+                    "token_headers",
                 ],
             )?;
             require_fields(auth, path, &["token_url", "username", "password"])?;
@@ -73,7 +75,7 @@ pub(super) fn lower_auth(
             body["username"] = auth["username"].clone();
             body["password"] = auth["password"].clone();
             let mut lowered = json!({
-                "type": "OAuthAuthenticator",
+                "type": "OAuth2Auth",
                 "grant_type": "password",
                 "token_refresh_endpoint": auth["token_url"],
                 "refresh_request_body": body,
@@ -90,6 +92,7 @@ pub(super) fn lower_auth(
                     ("token_expiry_date_format", "token_expiry_date_format"),
                 ],
             );
+            lower_token_headers(auth, path, &mut lowered)?;
             return Ok(lowered);
         }
         "jwt" => {
@@ -109,7 +112,7 @@ pub(super) fn lower_auth(
             )?;
             require_fields(auth, path, &["secret_key", "algorithm"])?;
             let mut lowered = json!({
-                "type": "JwtAuthenticator",
+                "type": "JwtAuth",
                 "secret_key": auth["secret_key"],
                 "algorithm": auth["algorithm"],
             });
@@ -134,7 +137,7 @@ pub(super) fn lower_auth(
             )?;
             require_fields(auth, path, &["credentials"])?;
             let mut lowered = json!({
-                "type": "CustomAuthenticator",
+                "type": "CustomAuth",
                 "class_name": "runnel.ext.token_pool",
                 "credentials": auth["credentials"],
             });
@@ -145,6 +148,78 @@ pub(super) fn lower_auth(
                     ("header", "header"),
                     ("prefix", "prefix"),
                     ("default_rest_seconds", "default_rest_seconds"),
+                ],
+            );
+            return Ok(lowered);
+        }
+        "sigv4" => {
+            allow_fields(
+                auth,
+                path,
+                &[
+                    "access_key_id",
+                    "secret_access_key",
+                    "session_token",
+                    "region",
+                    "service",
+                    "content_type",
+                ],
+            )?;
+            require_fields(
+                auth,
+                path,
+                &["access_key_id", "secret_access_key", "region", "service"],
+            )?;
+            let mut lowered = json!({
+                "type": "CustomAuth",
+                "class_name": "runnel.ext.sigv4",
+            });
+            copy_fields(
+                auth,
+                &mut lowered,
+                &[
+                    ("access_key_id", "access_key_id"),
+                    ("secret_access_key", "secret_access_key"),
+                    ("session_token", "session_token"),
+                    ("region", "region"),
+                    ("service", "service"),
+                    ("content_type", "content_type"),
+                ],
+            );
+            return Ok(lowered);
+        }
+        "hmac" => {
+            allow_fields(
+                auth,
+                path,
+                &[
+                    "secret",
+                    "algorithm",
+                    "encoding",
+                    "signature_header",
+                    "timestamp_header",
+                    "string_to_sign",
+                ],
+            )?;
+            require_fields(
+                auth,
+                path,
+                &["secret", "signature_header", "string_to_sign"],
+            )?;
+            let mut lowered = json!({
+                "type": "CustomAuth",
+                "class_name": "runnel.ext.hmac",
+            });
+            copy_fields(
+                auth,
+                &mut lowered,
+                &[
+                    ("secret", "secret"),
+                    ("algorithm", "algorithm"),
+                    ("encoding", "encoding"),
+                    ("signature_header", "signature_header"),
+                    ("timestamp_header", "timestamp_header"),
+                    ("string_to_sign", "string_to_sign"),
                 ],
             );
             return Ok(lowered);
@@ -166,8 +241,8 @@ pub(super) fn lower_auth(
                 );
             }
             return Ok(json!({
-                "type": "SelectiveAuthenticator",
-                "authenticator_selection_path": auth["selection_path"],
+                "type": "SelectiveAuth",
+                "auth_selection_path": auth["selection_path"],
                 "authenticators": Value::Object(lowered_map),
             }));
         }
@@ -189,7 +264,7 @@ pub(super) fn lower_auth(
                 && auth.get("param").is_none()
                 && auth.get("prefix").is_none()
             {
-                return Ok(json!({"type": "BearerAuthenticator", "api_token": auth["token"]}));
+                return Ok(json!({"type": "BearerAuth", "api_token": auth["token"]}));
             }
             let mut destinations = [
                 ("header", "header"),
@@ -212,7 +287,7 @@ pub(super) fn lower_auth(
             let api_token = format!("{prefix}{token}");
             if header_shorthand {
                 return Ok(json!({
-                    "type": "ApiKeyAuthenticator", "api_token": api_token, "header": auth["header"]
+                    "type": "ApiKeyAuth", "api_token": api_token, "header": auth["header"]
                 }));
             }
             let injection = if let Some((field, destination)) = destination {
@@ -225,12 +300,12 @@ pub(super) fn lower_auth(
                     "API key auth requires an injection destination.",
                 ));
             };
-            json!({"type": "ApiKeyAuthenticator", "api_token": api_token, "inject_into": injection})
+            json!({"type": "ApiKeyAuth", "api_token": api_token, "inject_into": injection})
         }
         "basic" => {
             allow_fields(auth, path, &["username", "password"])?;
             require_fields(auth, path, &["username"])?;
-            let mut basic = json!({"type": "BasicHttpAuthenticator", "username": auth["username"]});
+            let mut basic = json!({"type": "BasicAuth", "username": auth["username"]});
             copy_fields(auth, &mut basic, &[("password", "password")]);
             basic
         }
@@ -244,7 +319,10 @@ pub(super) fn lower_auth(
                 "access_token_name",
                 "expires_in_name",
                 "token_expiry_date_format",
+                "client_auth",
+                "token_headers",
                 "refresh_token",
+                "rotate",
             ];
             let refresh = kind == "oauth2_refresh_token";
             allow_fields(
@@ -253,12 +331,12 @@ pub(super) fn lower_auth(
                 if refresh {
                     &fields
                 } else {
-                    &fields[..fields.len() - 1]
+                    &fields[..fields.len() - 2]
                 },
             )?;
             require_fields(auth, path, &fields[..3])?;
             let mut oauth = json!({
-                "type": "OAuthAuthenticator",
+                "type": "OAuth2Auth",
                 "grant_type": if refresh { "refresh_token" } else { "client_credentials" },
                 "token_refresh_endpoint": auth["token_url"],
                 "client_id": auth["client_id"],
@@ -279,11 +357,101 @@ pub(super) fn lower_auth(
                     ("token_expiry_date_format", "token_expiry_date_format"),
                 ],
             );
+            lower_token_headers(auth, path, &mut oauth)?;
+            if let Some(updater) = lower_rotation(auth, path)? {
+                oauth["token_rotation"] = updater;
+            }
             oauth
         }
         _ => return Err(invalid(path, "Unknown authentication type.")),
     };
     Ok(lowered)
+}
+
+/// The headers of an OAuth token request: `client_auth: basic` sends the client as an HTTP Basic
+/// `Authorization` header (RFC 6749 section 2.3.1) and keeps it out of the form; `token_headers`
+/// adds the declared headers beside it. An `Authorization` header declared in `token_headers`
+/// collides with `client_auth: basic`.
+fn lower_token_headers(auth: &Value, path: &str, lowered: &mut Value) -> Result<(), Diagnostic> {
+    let mut headers = serde_json::Map::new();
+    if auth.get("client_auth").and_then(Value::as_str) == Some("basic") {
+        require_fields(auth, path, &["client_id", "client_secret"])?;
+        let client_id = sole_template_expression(&auth["client_id"], &format!("{path}/client_id"))?;
+        let client_secret =
+            sole_template_expression(&auth["client_secret"], &format!("{path}/client_secret"))?;
+        headers.insert(
+            "Authorization".into(),
+            json!(format!(
+                "Basic {{{{ [{client_id}, {client_secret}] | join(':') | base64encode }}}}"
+            )),
+        );
+    }
+    if let Some(extra) = auth.get("token_headers").and_then(Value::as_object) {
+        if !headers.is_empty()
+            && extra
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("authorization"))
+        {
+            return Err(diagnostic(
+                "RNL-AUTH-OPTION-COLLISION",
+                "source",
+                format!("{path}/token_headers"),
+                "Basic client authentication conflicts with an Authorization token header; remove the duplicate header.",
+            ));
+        }
+        for (name, value) in extra {
+            headers.insert(name.clone(), value.clone());
+        }
+    }
+    if !headers.is_empty() {
+        lowered["refresh_request_headers"] = Value::Object(headers);
+    }
+    Ok(())
+}
+
+/// The expression inside a template that is one `{{ ... }}` block, for `client_auth: basic` to
+/// join the client ID and secret.
+fn sole_template_expression<'a>(value: &'a Value, path: &str) -> Result<&'a str, Diagnostic> {
+    value
+        .as_str()
+        .and_then(|text| text.trim().strip_prefix("{{")?.strip_suffix("}}"))
+        .map(str::trim)
+        .filter(|inner| !inner.is_empty() && !inner.contains(['{', '}']))
+        .ok_or_else(|| {
+            invalid(
+                path,
+                "Basic client authentication needs this field to be one config reference.",
+            )
+        })
+}
+
+/// `rotate` on a refresh-token grant: the response field that carries the new refresh token, and
+/// the config key it replaces, which is the key the grant reads. `rotate: true` reads the field
+/// `refresh_token`; `rotate: false` is no rotation.
+fn lower_rotation(auth: &Value, path: &str) -> Result<Option<Value>, Diagnostic> {
+    let field = match auth.get("rotate") {
+        None | Some(Value::Bool(false)) => return Ok(None),
+        Some(Value::Bool(true)) => "refresh_token",
+        Some(rotate) => rotate
+            .get("response_field")
+            .and_then(Value::as_str)
+            .filter(|field| !field.is_empty())
+            .unwrap_or("refresh_token"),
+    };
+    let key = auth["refresh_token"]
+        .as_str()
+        .and_then(|text| crate::expression::Template::parse(text).ok())
+        .and_then(|template| template.sole_config_path())
+        .ok_or_else(|| {
+            invalid(
+                format!("{path}/rotate"),
+                "Rotation needs refresh_token to be one config read.",
+            )
+        })?;
+    Ok(Some(json!({
+        "refresh_token_name": field,
+        "refresh_token_config_path": key.split('.').collect::<Vec<_>>(),
+    })))
 }
 
 /// The request that returns a session token, in the graph's requester form.
@@ -295,7 +463,7 @@ pub(super) fn lower_login(login: &Value, path: &str) -> Result<Value, Diagnostic
             "url", "base_url", "path", "method", "params", "headers", "body", "auth",
         ],
     )?;
-    let mut requester = json!({"type": "HttpRequester"});
+    let mut requester = json!({"type": "Request"});
     match (login.get("url"), login.get("base_url")) {
         (Some(url), None) if login.get("path").is_none() => requester["url"] = url.clone(),
         (None, Some(base)) => requester["url_base"] = base.clone(),
@@ -321,7 +489,7 @@ pub(super) fn lower_login(login: &Value, path: &str) -> Result<Value, Diagnostic
         requester[key] = value;
     }
     if let Some(auth) = login.get("auth") {
-        requester["authenticator"] = lower_auth(auth, &format!("{path}/auth"), false)?;
+        requester["request_auth"] = lower_auth(auth, &format!("{path}/auth"), false)?;
     }
     Ok(requester)
 }

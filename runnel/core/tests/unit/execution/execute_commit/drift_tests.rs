@@ -136,6 +136,7 @@ fn policy(
         additive,
         removal,
         widening,
+        ..DriftPolicy::default()
     }
 }
 
@@ -231,7 +232,6 @@ fn run(
         mode,
         Current {
             identity: &new_identity,
-            cursor: None,
             definition: now,
             policy,
         },

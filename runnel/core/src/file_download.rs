@@ -922,6 +922,7 @@ fn attempt_once(
         connect_timeout: Some(policy.timeouts.first_byte),
         read_timeout: Some(policy.timeouts.idle),
         tcp_keepalive: None,
+        total_timeout: None,
     };
     let options = if http.supports_transport_options(&options) {
         options

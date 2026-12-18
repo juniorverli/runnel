@@ -91,9 +91,9 @@ fn parallel_streams_under_a_small_budget_finish_in_order_without_starving_the_he
         source["streams"] = json!(names.map(stream));
         source["check"]["stream_names"] = json!(["items0"]);
         for (index, name) in names.iter().enumerate() {
-            let retriever = &mut source["streams"][index]["retriever"];
-            retriever["decoder"] = json!({"type":"JsonlDecoder"});
-            retriever["record_selector"]["extractor"]["field_path"] = json!([]);
+            let retriever = &mut source["streams"][index]["reader"];
+            retriever["decoder"] = json!({"type":"JsonlDecode"});
+            retriever["record_select"]["extractor"]["field_path"] = json!([]);
             let _ = name;
         }
         pipeline["streams"] =
@@ -216,9 +216,9 @@ fn two_stream_overwrite_jsonl_plan() -> ExecutionPlan {
         .push(stream("other"));
     source["check"]["stream_names"] = json!(["items", "other"]);
     for index in 0..2 {
-        let retriever = &mut source["streams"][index]["retriever"];
-        retriever["decoder"] = json!({"type":"JsonlDecoder"});
-        retriever["record_selector"]["extractor"]["field_path"] = json!([]);
+        let retriever = &mut source["streams"][index]["reader"];
+        retriever["decoder"] = json!({"type":"JsonlDecode"});
+        retriever["record_select"]["extractor"]["field_path"] = json!([]);
     }
     let pipeline = json!({
         "id":"test",
@@ -410,7 +410,7 @@ fn an_unused_subtree_costs_nothing_however_large_it_grows() {
     // The audit's case: a large document whose selected array is tiny and whose rest is unused.
     let peaks = [20_000usize, 80_000].map(|unused| {
         let plan = plan_with(
-            json!({"type":"JsonItemsDecoder","items_path":"items"}),
+            json!({"type":"JsonItemsDecode","items_path":"items"}),
             json!([]),
             |_| {},
         );
@@ -449,17 +449,17 @@ fn jsonl_from(first: u64, count: u64) -> Parts {
 }
 
 pub(super) fn offset_paginator(source: &mut Value) {
-    source["streams"][0]["retriever"]["paginator"] = json!({
-        "type":"DefaultPaginator",
-        "pagination_strategy":{"type":"OffsetIncrement","page_size":100,"inject_on_first_request":true},
-        "page_size_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"limit"},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"offset"}
+    source["streams"][0]["reader"]["paging_rule"] = json!({
+        "type":"Paginator",
+        "paging_mode":{"type":"OffsetPaging","page_size":100,"inject_on_first_request":true},
+        "paging_size":{"type":"RequestOption","inject_into":"request_parameter","field_name":"limit"},
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"offset"}
     });
 }
 
 #[test]
 fn a_count_paginator_follows_streamed_pages_until_a_short_one() {
-    let plan = plan_with(json!({"type":"JsonlDecoder"}), json!([]), offset_paginator);
+    let plan = plan_with(json!({"type":"JsonlDecode"}), json!([]), offset_paginator);
     let mut http = Lazy::new(vec![
         jsonl_from(0, 100),
         jsonl_from(100, 100),
@@ -481,14 +481,14 @@ fn a_count_paginator_follows_streamed_pages_until_a_short_one() {
 
 #[test]
 fn a_refused_streamed_page_is_asked_for_again_smaller_at_the_same_offset() {
-    let plan = plan_with(json!({"type":"JsonlDecoder"}), json!([]), |source| {
+    let plan = plan_with(json!({"type":"JsonlDecode"}), json!([]), |source| {
         offset_paginator(source);
-        let retriever = &mut source["streams"][0]["retriever"];
+        let retriever = &mut source["streams"][0]["reader"];
         retriever["page_size_reduction"] =
             json!({"type":"PageSizeReduction","backoff_seconds":0,"minimum_page_size":25});
-        retriever["requester"]["error_handler"] = json!({
-            "type":"DefaultErrorHandler",
-            "response_filters":[{"type":"HttpResponseFilter","http_codes":[413],"action":"REDUCE_PAGE_SIZE"}]
+        retriever["request"]["error_rules"] = json!({
+            "type":"ErrorRules",
+            "response_rules":[{"type":"ResponseRule","http_codes":[413],"action":"REDUCE_PAGE_SIZE"}]
         });
     });
     let mut http = Lazy::new(vec![

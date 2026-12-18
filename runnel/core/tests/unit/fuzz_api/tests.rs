@@ -19,8 +19,8 @@ fn fuzz_api_accepts_seed_and_empty_inputs() {
         strict_json(bytes);
     }
     for bytes in [
-        b"type: DeclarativeSource\nversion: 0.1.0\n".as_slice(),
-        br#"{"type":"DeclarativeSource"}"#.as_slice(),
+        b"type: ManifestSource\nversion: 0.1.0\n".as_slice(),
+        br#"{"type":"ManifestSource"}"#.as_slice(),
         b"a: [".as_slice(),
         b"".as_slice(),
     ] {

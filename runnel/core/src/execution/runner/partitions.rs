@@ -38,7 +38,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
             len = len.saturating_add(rows.len());
             if len > self.limits.partitions {
-                return Err(ExecutionError::Budget);
+                return Err(self.usage.note_fan_out_refusal());
             }
             sources.push(ParentSource {
                 rows,
@@ -91,7 +91,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         values.push(parent_slice(record, parent_key, paths)?);
                     }
                     if values.len() > self.limits.partitions {
-                        return Err(ExecutionError::Budget);
+                        return Err(self.usage.note_fan_out_refusal());
                     }
                 }
                 (values, field)
@@ -132,7 +132,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         values.push(value);
                     }
                     if values.len() > self.limits.partitions {
-                        return Err(ExecutionError::Budget);
+                        return Err(self.usage.note_fan_out_refusal());
                     }
                 }
                 (
@@ -166,7 +166,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         };
         if values.len() > self.limits.partitions {
-            return Err(ExecutionError::Budget);
+            return Err(self.usage.note_fan_out_refusal());
         }
         Ok((values, field.clone()))
     }

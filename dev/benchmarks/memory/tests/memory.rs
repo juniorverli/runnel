@@ -1808,17 +1808,17 @@ enum PageCase {
     /// `JsonUnused` with a paginator that reads one fixed object key of the response: the page is
     /// read as it arrives, and the paginator is evaluated over the value it captured.
     JsonCursorFixed,
-    /// The same document through `JsonItemsDecoder`, which drops unselected subtrees.
+    /// The same document through `JsonItemsDecode`, which drops unselected subtrees.
     ItemsUnused,
     /// Many selected records under a one-record limit, ordinary JSON: a budget error.
     SelectedLimit,
     /// `RecordExpander` keeping its parent in each of 128 children, ordinary JSON.
     Expander,
-    /// A dense array of selected records through `JsonItemsDecoder`: every record arrives.
+    /// A dense array of selected records through `JsonItemsDecode`: every record arrives.
     ItemsSelected,
     /// `ItemsSelected` under a one-record limit: a budget error at the second record.
     ItemsSelectedLimit,
-    /// `RecordExpander` keeping its parent, through `JsonItemsDecoder`.
+    /// `RecordExpander` keeping its parent, through `JsonItemsDecode`.
     ItemsExpander,
 }
 
@@ -1848,7 +1848,7 @@ impl PageCase {
         }
     }
 
-    /// Whether the manifest reads the page through `JsonItemsDecoder`.
+    /// Whether the manifest reads the page through `JsonItemsDecode`.
     fn items_decoder(self) -> bool {
         matches!(
             self,
@@ -1879,7 +1879,7 @@ impl PageCase {
     }
 
     /// Whether the executor reads the page incrementally in this configuration: the transport
-    /// streams and nothing reads the response. Ordinary JSON with a static `DpathExtractor`
+    /// streams and nothing reads the response. Ordinary JSON with a static `PathExtractor`
     /// streams too, with the audit's manifests unchanged.
     fn streams(self) -> bool {
         !self.reads_response()
@@ -2475,7 +2475,7 @@ fn selected_records_over_the_limit_fail_with_a_budget_error_and_emit_nothing() {
 
 #[test]
 fn a_streamed_page_over_the_record_limit_stops_without_reading_the_rest() {
-    // Ordinary JSON and `JsonItemsDecoder` read the 4 MiB page as it arrives and stop at the
+    // Ordinary JSON and `JsonItemsDecode` read the 4 MiB page as it arrives and stop at the
     // second record, so neither holds more than the page's own bytes in this harness.
     for case in [PageCase::SelectedLimit, PageCase::ItemsSelectedLimit] {
         let page = assert_page(case, PAGE_BYTES_LARGE);

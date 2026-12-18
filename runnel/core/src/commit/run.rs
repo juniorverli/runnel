@@ -152,6 +152,7 @@ pub fn safe_execution_error(error: &crate::execution::CommittedExecutionError) -
                 ExecutionError::CheckpointCommit => "commit_failed",
                 ExecutionError::DedupBufferExceeded => "RNL-EXECUTION-DEDUP-BUFFER-EXCEEDED",
                 ExecutionError::SourceOriginMismatch => "RNL-EXECUTION-SOURCE-ORIGIN-MISMATCH",
+                ExecutionError::CursorBeyondCeiling => "RNL-EXECUTION-CURSOR-BEYOND-CEILING",
                 ExecutionError::RepairCursorMissing => "RNL-REPAIR-CURSOR-MISSING",
                 ExecutionError::RepairDedupMemory(_) => "RNL-REPAIR-DEDUP-MEMORY",
                 ExecutionError::RepairDedupRead => "RNL-REPAIR-DEDUP-READ",
@@ -159,6 +160,16 @@ pub fn safe_execution_error(error: &crate::execution::CommittedExecutionError) -
                     if mapping.code() == crate::dedup::PRIMARY_KEY_MISSING_CODE =>
                 {
                     crate::dedup::PRIMARY_KEY_MISSING_CODE
+                }
+                ExecutionError::Mapping(mapping)
+                    if mapping.code() == crate::schema_drift::CODE_UNDECLARED =>
+                {
+                    crate::schema_drift::CODE_UNDECLARED
+                }
+                // A record the mapper refused keeps its own registered code; the stream, field
+                // and record ordinal travel in the run's terminal event.
+                ExecutionError::Mapping(mapping) if error.source_http_diagnostic().is_none() => {
+                    mapping.run_code().unwrap_or("execution_failed")
                 }
                 ExecutionError::EmptyOverwriteRejected => "empty_overwrite_rejected",
                 ExecutionError::QualityCheckFailed => crate::quality::CODE_CHECK_FAILED,
@@ -527,25 +538,13 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
         ) if loaded.plan.repair().is_some()
             && safe_execution_error(&error) == crate::dedup::PRIMARY_KEY_MISSING_CODE =>
         {
-            if let crate::execution::CommittedExecutionError::Execution(ExecutionError::Mapping(
-                mapping,
-            )) = &error
-            {
-                eprintln!("run {run_id}: {mapping}");
-            }
             Err(RunFailure::Execution(
                 crate::dedup::PRIMARY_KEY_MISSING_CODE,
             ))
         }
         Err(error) => {
-            // The persisted outcome code stays generic; a record the mapper refused names its
-            // code and column here (never the value), so the failure can be fixed from the log.
-            if let crate::execution::CommittedExecutionError::Execution(ExecutionError::Mapping(
-                mapping,
-            )) = &error
-            {
-                eprintln!("run {run_id}: {mapping}");
-            }
+            // A record the mapper refused persists its own mapping code; the stream, field
+            // and record ordinal (never the value) are in the run's terminal event.
             let materialized = crate::commit::materialize_run_manifest(
                 control,
                 &loaded.pipeline_id,

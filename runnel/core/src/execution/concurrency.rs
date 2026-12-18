@@ -6,13 +6,13 @@ use serde_json::{Map, Value};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 #[cfg(test)]
-use std::{collections::VecDeque, sync::atomic::AtomicBool, thread};
+use std::{collections::VecDeque, thread};
 
-const MAX_RUN_CONCURRENCY: usize = 32;
+pub(super) const MAX_RUN_CONCURRENCY: usize = 32;
 
 /// The run counters a reservation settles against: borrowed for a call that settles before it
 /// returns, shared for a streamed response that carries its grant while the body is read.
@@ -206,7 +206,7 @@ pub(crate) fn resolve_concurrency_level(
         || object.keys().any(|key| {
             !matches!(
                 key.as_str(),
-                "type" | "default_concurrency" | "max_concurrency" | "$parameters"
+                "type" | "default_concurrency" | "max_concurrency" | "$params"
             )
         })
     {
@@ -255,11 +255,18 @@ pub(super) struct RunUsage {
     records: AtomicUsize,
     partitions: AtomicUsize,
     retries: AtomicUsize,
+    /// What the last response that asked the client to wait (`Retry-After`) asked for, in
+    /// milliseconds; zero when none. A streaming reconnect reads it once, so it waits as long as
+    /// the server said instead of by its own backoff.
+    server_wait_millis: AtomicU64,
     async_polls: AtomicUsize,
     sample_pages: AtomicUsize,
     /// Estimated heap bytes of the parent-stream rows held now, across every worker.
     parent_bytes: AtomicUsize,
     parent_refusals: AtomicUsize,
+    /// A fan-out refused for having more partitions than `limits.max_partitions`, before any was
+    /// read, and not yet told to the sink.
+    fan_out_refusal: AtomicBool,
     /// The run's shared retained-memory budget: decoded batches, queued chunks and buffered
     /// documents, across every worker.
     memory: Arc<MemoryBudget>,
@@ -391,6 +398,18 @@ impl RunUsage {
         self.parent_refusals.load(Ordering::Acquire)
     }
 
+    /// Note a fan-out refused at the partition ceiling and give the budget error that ends it.
+    pub(super) fn note_fan_out_refusal(&self) -> ExecutionError {
+        self.fan_out_refusal.store(true, Ordering::Release);
+        ExecutionError::Budget
+    }
+
+    /// Whether a fan-out was refused at the partition ceiling since this was last asked; the
+    /// refusal is told once, by the stream whose fan-out it was.
+    pub(super) fn take_fan_out_refusal(&self) -> bool {
+        self.fan_out_refusal.swap(false, Ordering::AcqRel)
+    }
+
     pub(super) fn release_parent_bytes(&self, amount: usize) {
         let released =
             self.parent_bytes
@@ -411,6 +430,20 @@ impl RunUsage {
 
     pub(super) fn reserve_retry(&self, limit: usize) -> Result<()> {
         Self::reserve(&self.retries, 1, limit).map(|_| ())
+    }
+
+    /// Keep the wait a response asked for, or forget the last one when `wait` is none.
+    pub(super) fn note_server_wait(&self, wait: Option<std::time::Duration>) {
+        let millis = wait.map_or(0, |wait| {
+            u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)
+        });
+        self.server_wait_millis.store(millis, Ordering::Release);
+    }
+
+    /// The wait the last response asked for, once: reading it forgets it.
+    pub(super) fn take_server_wait(&self) -> Option<std::time::Duration> {
+        let millis = self.server_wait_millis.swap(0, Ordering::AcqRel);
+        (millis > 0).then(|| std::time::Duration::from_millis(millis))
     }
 
     pub(super) fn reserve_async_poll(&self, limit: usize) -> Result<()> {

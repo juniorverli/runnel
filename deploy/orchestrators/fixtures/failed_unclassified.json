@@ -1,0 +1,21 @@
+{
+  "name": "failed_unclassified",
+  "recorded": false,
+  "source": "written by hand from common/runtime/src/result.rs; not recorded from a binary",
+  "exit_code": 3,
+  "stdout": "{\"code\":\"RNL-EXECUTION-FAILED\",\"run_id\":\"4292e6a0-80d6-58ea-9fab-5429880617b9\",\"idempotency_key\":\"airflow-demo-1\",\"retryable\":true,\"retry_class\":\"unknown\"}\n",
+  "stderr": "",
+  "expected": {
+    "kind": "failed",
+    "retryable": true,
+    "next_key": "new",
+    "run_id": "4292e6a0-80d6-58ea-9fab-5429880617b9",
+    "error_code": "RNL-EXECUTION-FAILED",
+    "reused": false,
+    "idle": false,
+    "records": 0,
+    "windows_remaining": false,
+    "exit_code": 3,
+    "retry_class": "unknown"
+  }
+}

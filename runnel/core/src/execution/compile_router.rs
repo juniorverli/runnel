@@ -17,8 +17,8 @@ pub(super) fn compile_router(
     declarations: &[Value],
 ) -> Result<Option<Partition>> {
     Ok(match p["type"].as_str() {
-        Some("ListPartitionRouter") => {
-            fields_of(p, "ListPartitionRouter")?;
+        Some("ListPartitions") => {
+            fields_of(p, "ListPartitions")?;
             let values = partition_values(p, context)?;
             for v in &values {
                 scalar(v)?;
@@ -29,8 +29,8 @@ pub(super) fn compile_router(
                 option: optional_option(p, "request_option")?,
             })
         }
-        Some("GroupingPartitionRouter") => {
-            fields_of(p, "GroupingPartitionRouter")?;
+        Some("GroupedPartitions") => {
+            fields_of(p, "GroupedPartitions")?;
             let group_size = p["group_size"]
                 .as_u64()
                 .and_then(|size| usize::try_from(size).ok())
@@ -43,8 +43,8 @@ pub(super) fn compile_router(
             };
             let underlying = &p["underlying_partition_router"];
             match underlying["type"].as_str() {
-                Some("ListPartitionRouter") => {
-                    fields_of(underlying, "ListPartitionRouter")?;
+                Some("ListPartitions") => {
+                    fields_of(underlying, "ListPartitions")?;
                     let values = partition_values(underlying, context)?;
                     if values.len() > 10_000 {
                         return Err(ExecutionError::Budget);
@@ -62,9 +62,9 @@ pub(super) fn compile_router(
                         option: optional_option(underlying, "request_option")?,
                     })
                 }
-                Some("SubstreamPartitionRouter") => {
-                    fields_of(underlying, "SubstreamPartitionRouter")?;
-                    let parents = underlying["parent_stream_configs"]
+                Some("ParentPartitions") => {
+                    fields_of(underlying, "ParentPartitions")?;
+                    let parents = underlying["parent_links"]
                         .as_array()
                         .filter(|parents| (1..=MAX_PARENTS).contains(&parents.len()))
                         .ok_or(ExecutionError::Unsupported)?;
@@ -84,9 +84,9 @@ pub(super) fn compile_router(
                 _ => Err(ExecutionError::Unsupported)?,
             }
         }
-        Some("SubstreamPartitionRouter") => {
-            fields_of(p, "SubstreamPartitionRouter")?;
-            let parents = p["parent_stream_configs"]
+        Some("ParentPartitions") => {
+            fields_of(p, "ParentPartitions")?;
+            let parents = p["parent_links"]
                 .as_array()
                 .filter(|parents| (1..=MAX_PARENTS).contains(&parents.len()))
                 .ok_or(ExecutionError::Unsupported)?;
@@ -108,21 +108,48 @@ pub(super) fn compile_router(
     })
 }
 
-/// `ListPartitionRouter.values`: a list written in the manifest, or a template that
+/// `partition_concurrency` of a retriever: how many partitions the stream reads at once, from 1
+/// (one after the other, the default) to the run's worker limit. It needs a partition router.
+pub(super) fn partition_concurrency(retriever: &Value, partitioned: bool) -> Result<usize> {
+    match retriever.get("partition_concurrency") {
+        None => Ok(1),
+        Some(value) if partitioned => value
+            .as_u64()
+            .and_then(|level| usize::try_from(level).ok())
+            .filter(|level| (1..=super::concurrency::MAX_RUN_CONCURRENCY).contains(level))
+            .ok_or(ExecutionError::Configuration),
+        Some(_) => Err(ExecutionError::Configuration),
+    }
+}
+
+/// `ListPartitions.values`: a list written in the manifest, or a template that
 /// evaluates to one.
+///
+/// The list is never empty (a stream with no partition would read nothing and say nothing), has at
+/// most 10,000 values, and every value is a string or a number.
 pub(super) fn partition_values(router: &Value, context: &Context<'_>) -> Result<Vec<Value>> {
-    match router.get("values") {
-        Some(Value::Array(items)) if items.len() <= 10_000 => Ok(items.clone()),
-        Some(Value::Array(_)) => Err(ExecutionError::Budget),
+    let values = match router.get("values") {
+        Some(Value::Array(items)) => items.clone(),
         _ => Template::parse(&string(router, "values")?)?
             .value(context)?
             .as_array()
             .cloned()
-            .ok_or(ExecutionError::Configuration),
+            .ok_or(ExecutionError::Configuration)?,
+    };
+    if values.len() > 10_000 {
+        return Err(ExecutionError::Budget);
     }
+    if values.is_empty()
+        || !values
+            .iter()
+            .all(|value| matches!(value, Value::String(_) | Value::Number(_)))
+    {
+        return Err(ExecutionError::Configuration);
+    }
+    Ok(values)
 }
 
-/// The parents of a `SubstreamPartitionRouter`, in order: the field and request option they
+/// The parents of a `ParentPartitions`, in order: the field and request option they
 /// all fill, and each parent's stream index and key. Every parent's partitions are one
 /// stream of slices, so they must land in the same field and request option.
 /// The field and request option every parent fills, each parent's `(stream index, key)`, and
@@ -173,7 +200,7 @@ pub(super) fn parent_links(
     let mut fields_seen = Vec::with_capacity(parents.len());
     let mut extras = Vec::with_capacity(parents.len());
     for parent in parents {
-        fields_of(parent, "ParentStreamConfig")?;
+        fields_of(parent, "ParentLink")?;
         extras.push(extra_field_paths(parent)?);
         match parent.get("incremental_dependency") {
             None | Some(Value::Bool(_)) => {}
@@ -216,15 +243,15 @@ pub(super) const MAX_PARENTS: usize = 8;
 fn without_nested_parents(stream: &Value) -> Value {
     let mut stream = stream.clone();
     let routers = stream
-        .get_mut("retriever")
-        .and_then(|retriever| retriever.get_mut("partition_router"));
+        .get_mut("reader")
+        .and_then(|retriever| retriever.get_mut("partition_by"));
     let routers = match routers {
         Some(Value::Array(routers)) => routers.iter_mut().collect::<Vec<_>>(),
         Some(other) => vec![other],
         None => Vec::new(),
     };
     for router in routers {
-        if let Some(Value::Array(parents)) = router.get_mut("parent_stream_configs") {
+        if let Some(Value::Array(parents)) = router.get_mut("parent_links") {
             for parent in parents {
                 if let Some(nested) = parent.get_mut("stream") {
                     *nested = Value::Null;

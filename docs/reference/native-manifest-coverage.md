@@ -18,24 +18,27 @@ Each capability below has a native key, and the key is part of Runnel's contract
 | Configuration parameters as JSON Schema, with secrets marked `secret: true` | `config_schema` | [Example 1](runnel-manifest.md#1-pokeapi-full-refresh-offset-pagination) |
 | The streams `runnel check` reads | `check.stream_names` | none |
 | Authentication: none, bearer token, API key (in a header, a query parameter or a JSON body field), HTTP basic | `auth.type`: `none`, `bearer`, `api_key`, `basic` | [Example 1](runnel-manifest.md#1-pokeapi-full-refresh-offset-pagination) |
-| OAuth 2.0 client credentials, refresh token and password grants, with the token response field names | `auth.type`: `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password` | [Example 3](runnel-manifest.md#3-oauth2--parent-child-resolve) |
+| OAuth 2.0 client credentials, refresh token and password grants, with the token response field names, the client sent in the form or as HTTP Basic, and extra token request headers | `auth.type`: `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`; `client_auth` (`body` or `basic`), `token_headers` | [Example 3](runnel-manifest.md#3-oauth2--parent-child-resolve) |
 | Signed JWT authentication | `auth.type: jwt` with `secret_key`, `algorithm`, `header_prefix`, `token_duration`, `base64_encode_secret_key`, `jwt_headers`, `jwt_payload` | [Example 10](runnel-manifest.md#10-jwt-and-selective-authenticators) |
+| Refresh-token rotation: a refresh-token grant whose token response carries a new refresh token that replaces the one in use | `auth.rotate` on `oauth2_refresh_token`: `true`, or `{response_field}` | [Rotating refresh tokens](runnel-manifest.md#rotating-refresh-tokens) |
+| Request signing: AWS Signature Version 4 (header form, any service but object storage), and a generic HMAC over a declared text (method, path, query, host, body digest, time) | `auth.type: sigv4` with `access_key_id`, `secret_access_key`, `session_token`, `region`, `service`, `content_type`; `auth.type: hmac` with `secret`, `algorithm`, `encoding`, `signature_header`, `timestamp_header`, `string_to_sign` | [Signed requests](runnel-manifest.md#signed-requests) |
 | Choosing the authenticator from a configuration value | `auth.type: selective` with `selection_path` and `authenticators` | [Example 10](runnel-manifest.md#10-jwt-and-selective-authenticators) |
 | Login with a session token | `auth.type: session_token` with `login`, `session_token_path`, `expiration_duration`, `inject` | [Example 13](runnel-manifest.md#13-session-token-concurrency-and-rate-policies) |
-| Pagination: offset, page number, a cursor token read from the response, a next-page URL read from the response, the `Link` header, or none | `pagination.type`: `offset`, `page_number`, `cursor`, `next_url`, `link_header`, `none`; with `page_size`, `limit_param`, `expression`, `stop_condition`, `stop_on_empty` | [Example 1](runnel-manifest.md#1-pokeapi-full-refresh-offset-pagination) |
+| Pagination: offset, page number, a cursor token read from the response, a next-page URL read from the response, the `Link` header, or none | `pagination.type`: `offset`, `page_number`, `cursor`, `next_url`, `link_header`, `none`; with `page_size`, `limit_param`, `expression`, `stop_condition` (also on `offset` and `page_number`), `stop_on_empty` | [Example 1](runnel-manifest.md#1-pokeapi-full-refresh-offset-pagination) |
 | Where a page token goes: a query parameter, a header or a JSON body field; a cursor token can also replace the request path | `pagination.inject_into` | none |
 | Pagination recovery: smaller pages (offset and cursor pagination only), with the divisor, minimum, attempts, backoff, retries at the minimum, failure message and reset policy; pagination reset after a number of records | `pagination.reduce_page_size`, `pagination.reset`, triggered by a `retry.rules` action `reduce_page_size` or `reset_pagination` | none |
 | Request window splitting | `incremental.split_window`, triggered by a `retry.rules` action `split_request_window` | none |
 | Response decoding: JSON, JSON Lines, XML, CSV (with `delimiter`, `encoding` and `set_values_to_none`), iterable, JSON items, and gzip or zip around a parser | `decoder`; `{type: gzip, decoder: ...}` and `{type: zip, decoder: ...}` | [Example 6](runnel-manifest.md#6-decoders-and-typed-bodies) |
 | Request bodies: JSON object, plain text, URL-encoded form, GraphQL | `body`: object, string, `{form: ...}`, `{graphql: {query, variables}}` | [Example 6](runnel-manifest.md#6-decoders-and-typed-bodies) |
 | Shared stream schemas | `schemas` (top-level) | [Example 7](runnel-manifest.md#7-requester-cache-selector-options-and-shared-schemas) |
-| Retries: attempts, an ordered list of backoff strategies, response rules, and several handlers tried in order | `retry.max_attempts`, `retry.backoff` (`constant`, `exponential`, `from_header`, `until_header`, `from_response`), `retry.rules`, `retry.handlers` | [Example 9](runnel-manifest.md#9-retry-rules-and-backoff-strategies) |
+| Retries: attempts, an ordered list of backoff strategies, response rules, and several handlers tried in order | `retry.max_attempts`, `retry.max_total_wait_seconds`, `retry.backoff` (`constant`, `exponential`, `from_header`, `until_header`, `from_response`), `retry.rules`, `retry.handlers` | [Example 9](runnel-manifest.md#9-retry-rules-and-backoff-strategies) |
 | Rate policies: fixed window, moving window, unlimited, each narrowed by request matchers; the response header and status codes that signal a limit | `api_budget.policies`; the shorthand `api_budget.max_requests` with `window_seconds`; `reset_header`, `remaining_header`, `rate_limit_statuses` | [Example 13](runnel-manifest.md#13-session-token-concurrency-and-rate-policies) |
 | Request concurrency | `concurrency` (`default`, `max`) | [Example 13](runnel-manifest.md#13-session-token-concurrency-and-rate-policies) |
-| Static partitions, optionally grouped into batches | `partitions.values`, `param`, `partition_field`, `inject_into`, `group_size`, `deduplicate` | none |
-| Parent-child streams: one parent stream, with an incremental dependency and extra parent fields; the parent is a stream of the manifest or one declared only as a parent | `partitions.resolve`, `parent_streams` | [Example 3](runnel-manifest.md#3-oauth2--parent-child-resolve) |
+| Static partitions, from a list or from a config template, optionally grouped into batches | `partitions.values` (a list, or a template such as `"{{ config.ids }}"`), `param`, `partition_field`, `inject_into`, `group_size`, `deduplicate` | [Example 8](runnel-manifest.md#8-nested-field-transforms-typed-values-and-cursor-options) |
+| Parent-child partitions grouped into batches, and partitions read several at once, in order | `partitions.resolve` with `group_size`, `deduplicate`; `partitions.concurrency` | [Grouped and concurrent partitions](runnel-manifest.md#grouped-and-concurrent-partitions) |
+| Parent-child streams: one parent stream, with an incremental dependency and extra parent fields; the parent is a stream of the manifest or one declared only as a parent | `partitions.resolve` (with `scope`: one cursor for each partition, or one for all), `parent_streams` | [Example 3](runnel-manifest.md#3-oauth2--parent-child-resolve) |
 | Flattening records, renaming keys (lower case, snake case, replacing text), expanding a nested list into one record per item, with the parent fields copied onto each item | `transformations.flatten`, `transformations.keys`, `transformations.expand` | none |
-| Incrementing-count cursors, with the start value sent as a request option; sync-token cursors, with the token path, where the token goes, a completion condition and an initial token | `incremental.type`: `incrementing_count`, `sync_token`; `start`, `start_param`, `token_path`, `token_param`, `completion_condition`, `initial_token`, `inject_into` | none |
+| Incrementing-count cursors, with the start value sent as a request option; sync-token cursors, with the token path, where the token goes, a completion condition and an initial token | `incremental.type`: `incrementing_count`, `sync_token`; `start`, `start_param`, `start_offset`, `token_path`, `token_param`, `completion_condition`, `initial_token`, `inject_into` | none |
 | Promoting the fields of a nested object, with optional key prefix and suffix | `transformations.flatten_object` with `path`, `remove_original`, `replace_record`, `prefix`, `suffix` | none |
 | Request properties, chunked, or fetched from an endpoint | `query_properties` | [Example 11](runnel-manifest.md#11-query-properties-and-chunking) |
 | A schema read from an endpoint, stream groups, and streams enabled by a configuration value | `schema.from_endpoint`, `stream_groups`, `streams[].when` | [Example 12](runnel-manifest.md#12-dynamic-schema-stream-groups-and-conditional-streams) |
@@ -49,10 +52,10 @@ Each capability below has a native key, and the key is part of Runnel's contract
 
 | Capability | What works | What does not |
 |---|---|---|
-| HTTP requests | `base_url` and `path`, or a complete `url`; `GET` and `POST`; `params`, `headers`, `use_cache`; `body` | Other methods, request timeouts |
-| OAuth 2.0 | The three grants above | Refresh-token rotation, a signed JWT assertion for a token request, custom token-error classification |
+| HTTP requests | `base_url` and `path`, or a complete `url`; `GET` and `POST`; `params`, `headers`, `use_cache`; `body`; per-attempt time limits `timeout_seconds` or `timeout` (`connect_seconds`, `read_seconds`, `total_seconds`) | Other methods |
+| OAuth 2.0 | The three grants above, and rotation of the refresh token (`rotate`) | A signed JWT assertion for a token request, custom token-error classification |
 | JWT | The keys above | `additional_jwt_headers`, `additional_jwt_payload`, `passphrase` and `request_option` |
-| Incremental reads by a datetime cursor ([example 2](runnel-manifest.md#2-fixed-window-incremental-date-cursor)) | `incremental`: `cursor_field`, `format`, `start`, `end`, `read_formats`, `step`, `lookback`, `granularity`, `start_param`, `end_param`, `inject_into`, `is_data_feed`, `is_client_side_incremental` | `partition_field_start` and `partition_field_end` (the engine accepts only the default names), `clamping`, `is_compare_strictly`, `global_substream_cursor`, `allow_catalog_defined_cursor_field` |
+| Incremental reads by a datetime cursor ([example 2](runnel-manifest.md#2-fixed-window-incremental-date-cursor)) | `incremental`: `cursor_field`, `format`, `start`, `end`, `read_formats`, `step`, `lookback`, `granularity`, `beyond`, `start_param`, `end_param`, `inject_into`, `is_data_feed`, `is_client_side_incremental` | `partition_field_start` and `partition_field_end` (the engine accepts only the default names), `clamping`, `is_compare_strictly`, `allow_catalog_defined_cursor_field` |
 | Parent-child streams | One parent stream per child, declared in `streams` or in `parent_streams` | Several parents for one child, `lazy_read_pointer` |
 | Several partition routers at once, or a custom one | Not expressed | Several routers on one stream; a custom router |
 | Conditional requests for a snapshot that is pulled at short intervals | `conditional_get: true` on a GET stream of one request with an `incrementing_count` cursor (the validators of the last committed response go back as `If-None-Match` and `If-Modified-Since`; a `304` ends the read with no record) | Pagination, partitions, a body, `job`, `files` and `streaming` on the same stream; a secret in the url or the path, a credential sent in the query; any cursor but `incrementing_count`. Unbuilt as of this revision: written without a compiler, not run |
@@ -72,18 +75,18 @@ The native manifest has no field for these components of the engine's model.
 
 | Component | Native manifest boundary |
 |---|---|
-| `CheckDynamicStream` | Checks cannot select generated streams. |
 | `CombineMode` | Record selection cannot combine several extractors with a union or first-match policy. |
-| `CombinedExtractor` | Record selection cannot combine several extractors with a union or first-match policy. |
+| `CombinedRecords` | Record selection cannot combine several extractors with a union or first-match policy. |
 | `ConfigMigration` | Stored configuration migrations are outside the manifest contract. |
-| `DpathValidator` | Declare configuration constraints in config_schema. |
+| `PathValidator` | Declare configuration constraints in config_schema. |
+| `DynamicStreamCheck` | Checks cannot select generated streams. |
 | `JsonSchemaPropertySelector` | Query properties cannot be selected by catalog columns. |
 | `PredicateValidator` | Configuration validation does not evaluate arbitrary values before applying constraints. |
 | `QuotaStatusSource` | A native `token_pool` rests a credential on its rate-limit response; it does not query a quota endpoint. |
-| `RateLimitedMultipleTokenAuthenticator` | A native `token_pool` rotates secret references and rests a rate-limited one; it does not read quota from an endpoint. |
-| `StateDelegatingStream` | A stream cannot switch request definitions based on committed state. |
+| `RateLimitedMultipleTokenAuth` | A native `token_pool` rotates secret references and rests a rate-limited one; it does not read quota from an endpoint. |
+| `StateSwitchStream` | A stream cannot switch request definitions based on committed state. |
 | `TokenQuota` | Authentication cannot track per-token quota pools. |
-| `UnionPartitionRouter` | A stream cannot combine partitions from several routers. |
+| `UnionPartitions` | A stream cannot combine partitions from several routers. |
 | `ValidateAdheresToSchema` | Configuration validation cannot take its schema from an expression or apply a schema as a normalization step. |
 
 ## Never offered
@@ -95,7 +98,7 @@ The native manifest has no field for these components of the engine's model.
 
 ## Direction
 
-The native manifest is Runnel's contract. It has one raw component: `auth.type: custom` with `raw`, which carries an authenticator object of the engine's component model that the engine implements. This page states the present only and makes no promise of dates.
+The native manifest is Runnel's contract. It has one raw component: `auth.type: custom` with `raw`, which carries an auth object of the engine's component model that the engine implements; its `type` is a Runnel component name (`BearerAuth`, `OAuth2Auth`, `JwtAuth` and the others listed in the manifest reference). This page states the present only and makes no promise of dates.
 
 ## Authoring tools
 

@@ -87,7 +87,7 @@ fn stream(name: &str, path: &str) -> Value {
 /// The raw authenticator no engine implements: a stream that reaches it is not supported.
 fn custom_authenticator() -> Value {
     json!({"type":"custom",
-        "raw":{"type":"CustomAuthenticator","class_name":"source_x.components.Auth"}})
+        "raw":{"type":"CustomAuth","class_name":"source_x.components.Auth"}})
 }
 
 /// A stream that reaches a component Runnel cannot run.
@@ -296,7 +296,7 @@ fn the_clean_stream_validates_and_runs_while_the_custom_paginator_stream_is_refu
             diagnostic.path
         );
         assert!(
-            diagnostic.path.contains("CustomAuthenticator")
+            diagnostic.path.contains("CustomAuth")
                 && diagnostic.path.contains("source_x.components.Auth"),
             "{}",
             diagnostic.path
@@ -327,7 +327,7 @@ fn a_substream_whose_parent_is_custom_is_refused_with_its_parent_and_the_clean_s
             "{name}: {failure}"
         );
         assert!(
-            failure.0[0].path.contains("CustomAuthenticator"),
+            failure.0[0].path.contains("CustomAuth"),
             "{}",
             failure.0[0].path
         );
@@ -422,7 +422,7 @@ fn the_report_counts_and_names_the_ignored_streams() {
     assert_eq!(names, ["custom_paged", "custom_extracted"]);
     assert_eq!(
         report.ignored_streams.streams[0].custom_component,
-        "CustomAuthenticator (source_x.components.Auth)"
+        "CustomAuth (source_x.components.Auth)"
     );
     let json = serde_json::to_value(&report).unwrap();
     assert_eq!(json["ignored_streams"]["count"], 2);
@@ -476,7 +476,7 @@ fn a_definition_shared_with_a_custom_component_ignores_each_stream_that_uses_it(
             "{name}: {failure}"
         );
         assert!(
-            failure.0[0].path.contains("CustomAuthenticator"),
+            failure.0[0].path.contains("CustomAuth"),
             "{}",
             failure.0[0].path
         );
@@ -626,7 +626,7 @@ fn the_report_names_the_cause_and_the_code_of_every_ignored_stream() {
         .clone();
     assert_eq!(
         leaky_path,
-        "/streams/1/retriever/requester/authenticator/api_token"
+        "/streams/1/reader/request/request_auth/api_token"
     );
 }
 
@@ -720,7 +720,7 @@ fn an_unsupported_branch_the_config_does_not_select_does_not_matter_either() {
     let mut selective = selective_manifest();
     let branches = &mut selective["auth"]["authenticators"];
     branches.as_object_mut().unwrap().remove("oauth");
-    branches["weird"] = json!({"type":"custom","raw":{"type":"NotAnAuthenticator"}});
+    branches["weird"] = json!({"type":"custom","raw":{"type":"NotAnAuth"}});
     let fixture = Fixture::new(&selective).with_config(json!({"auth_type":"none"}));
     let configuration = fixture
         .source_only(&["clean"])

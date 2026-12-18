@@ -1,9 +1,10 @@
 //! Data-quality checks on what a run is about to commit (see `docs/reference/quality-checks.md`).
 //!
-//! A stream declares up to three checks, in its Pipeline entry or as defaults in its source
+//! A stream declares up to four checks, in its Pipeline entry or as defaults in its source
 //! manifest: `min_records` (the least records the commit unit holds), `not_null` (field paths that
-//! no record may leave null) and `freshness` (the newest value of a timestamp field is no older
-//! than a duration). Each check says what a failure does: `on_fail: fail` (the default) stops the
+//! no record may leave null), `freshness` (the newest value of a timestamp field is no older
+//! than a duration) and `valid_records` (the share of records that do not match the declared
+//! schema or had a value written as null stays within a ratio). Each check says what a failure does: `on_fail: fail` (the default) stops the
 //! commit, so the previous committed result and the cursor stay, and `on_fail: warn` records the
 //! failure and lets the commit go on.
 //!
@@ -30,7 +31,7 @@ pub const QUALITY_FIELD: &str = "quality";
 /// list of `{namespace, name, quality}`.
 pub const DEFAULTS_METADATA: &str = "runnel_quality";
 /// The checks a `quality` block may hold.
-pub const QUALITY_CHECKS: &[&str] = &["min_records", "not_null", "freshness"];
+pub const QUALITY_CHECKS: &[&str] = &["min_records", "not_null", "freshness", "valid_records"];
 
 /// The code of a malformed `quality` block.
 pub const CODE_CONFIG: &str = "RNL-QUALITY-CONFIG-INVALID";
@@ -40,6 +41,8 @@ pub const CODE_MIN_RECORDS: &str = "RNL-QUALITY-MIN-RECORDS-FAILED";
 pub const CODE_NOT_NULL: &str = "RNL-QUALITY-NOT-NULL-FAILED";
 /// The code of a `freshness` check that failed or warned.
 pub const CODE_FRESHNESS: &str = "RNL-QUALITY-FRESHNESS-FAILED";
+/// The code of a `valid_records` check that failed or warned.
+pub const CODE_VALID_RECORDS: &str = "RNL-QUALITY-VALID-RECORDS-FAILED";
 /// The code of a `quality` block on a stream of a source family that has its own document format.
 pub const CODE_SOURCE_UNSUPPORTED: &str = "RNL-QUALITY-SOURCE-UNSUPPORTED";
 /// The returned and persisted code when a failed check stops a commit.
@@ -98,12 +101,22 @@ pub struct Freshness {
     pub on_fail: OnFail,
 }
 
+/// `valid_records`: at most `max_invalid_ratio` of the records of the commit unit do not match the
+/// stream's declared schema or had a value written as null. The ratio is `0` unless given: no
+/// record may be invalid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ValidRecords {
+    pub max_invalid_ratio: f64,
+    pub on_fail: OnFail,
+}
+
 /// The checks of one stream.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct QualityConfig {
     pub min_records: Option<MinRecords>,
     pub not_null: Option<NotNull>,
     pub freshness: Option<Freshness>,
+    pub valid_records: Option<ValidRecords>,
 }
 
 fn config_error(path: &str, message: &'static str) -> Diagnostic {
@@ -246,6 +259,33 @@ fn parse_freshness(block: &Value, path: &str, errors: &mut Vec<Diagnostic>) -> O
     })
 }
 
+/// `valid_records` takes a ratio from 0 to 1, `0` unless given. `max_invalid_ratio` is a number,
+/// not text, and not NaN or infinite.
+fn parse_valid_records(
+    block: &Value,
+    path: &str,
+    errors: &mut Vec<Diagnostic>,
+) -> Option<ValidRecords> {
+    let object = check_object(block, path, &["max_invalid_ratio", "on_fail"], errors)?;
+    let ratio = match object.get("max_invalid_ratio") {
+        None => Some(0.0),
+        Some(value) => value
+            .as_f64()
+            .filter(|ratio| ratio.is_finite() && (0.0..=1.0).contains(ratio)),
+    };
+    if ratio.is_none() {
+        errors.push(config_error(
+            &format!("{path}/max_invalid_ratio"),
+            "valid_records.max_invalid_ratio must be a number from 0 to 1.",
+        ));
+    }
+    let on_fail = on_fail_of(object, path, errors);
+    Some(ValidRecords {
+        max_invalid_ratio: ratio?,
+        on_fail: on_fail?,
+    })
+}
+
 impl QualityConfig {
     /// Read the `quality` block found at `path` (for example `/streams/0/quality`).
     ///
@@ -267,10 +307,14 @@ impl QualityConfig {
         if let Some(block) = object.get("freshness") {
             config.freshness = parse_freshness(block, &format!("{path}/freshness"), &mut errors);
         }
+        if let Some(block) = object.get("valid_records") {
+            config.valid_records =
+                parse_valid_records(block, &format!("{path}/valid_records"), &mut errors);
+        }
         if object.is_empty() {
             errors.push(config_error(
                 path,
-                "A quality block declares at least one check: min_records, not_null or freshness.",
+                "A quality block declares at least one check: min_records, not_null, freshness or valid_records.",
             ));
         }
         if errors.is_empty() {
@@ -283,7 +327,10 @@ impl QualityConfig {
     /// Whether no check is declared.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.min_records.is_none() && self.not_null.is_none() && self.freshness.is_none()
+        self.min_records.is_none()
+            && self.not_null.is_none()
+            && self.freshness.is_none()
+            && self.valid_records.is_none()
     }
 
     /// The checks of `self`, each replaced by the same check of `over` when `over` declares it: a
@@ -294,6 +341,7 @@ impl QualityConfig {
             min_records: over.min_records.or(self.min_records),
             not_null: over.not_null.or(self.not_null),
             freshness: over.freshness.or(self.freshness),
+            valid_records: over.valid_records.or(self.valid_records),
         }
     }
 
@@ -322,6 +370,15 @@ impl QualityConfig {
                 json!({
                     "field": check.field.as_str(),
                     "max_age_seconds": check.max_age.num_seconds(),
+                    "on_fail": check.on_fail.as_str(),
+                }),
+            );
+        }
+        if let Some(check) = &self.valid_records {
+            checks.insert(
+                "valid_records".into(),
+                json!({
+                    "max_invalid_ratio": check.max_invalid_ratio,
                     "on_fail": check.on_fail.as_str(),
                 }),
             );
@@ -357,7 +414,7 @@ pub(crate) fn refuse_for_family(pipeline: &Value, errors: &mut Vec<Diagnostic>) 
 }
 
 /// One selected stream's effective checks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StreamQuality {
     /// The stream key the results name.
     pub key: String,

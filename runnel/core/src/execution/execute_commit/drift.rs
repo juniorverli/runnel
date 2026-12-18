@@ -1,20 +1,19 @@
 //! The schema drift check of a run (experimental): before any source request or output write, a
-//! stream's current schema, key and cursor are compared with those of its last committed run, and
-//! the stream's policy decides. A refusal ends the run before anything is written, so the cursor
-//! does not move.
-use crate::commit::{CommitControlPort, CommitError, CursorIdentity, WriteMode};
+//! stream's current schema and key are compared with those of its last committed run, and the
+//! stream's policy decides. A refusal ends the run before anything is written, so the cursor does
+//! not move. A change of the cursor is not compared here: it never stops a stream, and the cursor
+//! layer says what the run did about it (`ExecutionPlan::continue_from`).
+use crate::commit::{CommitControlPort, CommitError, WriteMode};
 use crate::mapping::OutputIdentity;
 use crate::schema_drift::{
     CURSOR_FIELD, Change, DriftClass, DriftPolicy, StreamDefinition, classes, classify,
-    columns_differ_only, compare_definitions, decide, definition_change, definition_difference,
-    note, shape_of,
+    columns_differ_only, compare_definitions, decide, note, shape_of,
 };
 use std::time::Duration;
 
 /// What the run is about to write a stream under.
 pub(super) struct Current<'a> {
     pub identity: &'a OutputIdentity,
-    pub cursor: Option<&'a CursorIdentity>,
     pub definition: &'a StreamDefinition,
     pub policy: &'a DriftPolicy,
 }
@@ -28,9 +27,8 @@ pub(super) struct Current<'a> {
 /// the commit protocol's own identity check decides.
 ///
 /// The primary key matters where it decides what is stored: in a deduplicating mode and in a
-/// table. A key or cursor change is breaking; the old definition is the one recorded beside the
-/// committed state, and a stream committed before it was recorded is compared by its cursor
-/// digest alone.
+/// table. A key change is breaking; the old definition is the one recorded beside the committed
+/// state. The cursor of the definition is recorded too, and replaced by the run that continues.
 pub(super) fn check(
     store: &mut impl CommitControlPort,
     pipeline_id: &str,
@@ -41,7 +39,6 @@ pub(super) fn check(
 ) -> Result<(), CommitError> {
     let Current {
         identity,
-        cursor,
         definition,
         policy,
     } = current;
@@ -70,10 +67,8 @@ pub(super) fn check(
             mode,
             committed,
             recorded.as_ref().map(|(_, old)| old),
-            rebaseline,
             &Current {
                 identity,
-                cursor,
                 definition,
                 policy,
             },
@@ -104,7 +99,6 @@ fn decide_committed(
     mode: WriteMode,
     committed: &crate::commit::CommittedOutput,
     recorded: Option<&StreamDefinition>,
-    rebaseline: bool,
     current: &Current<'_>,
     timeout: Duration,
 ) -> Result<(), CommitError> {
@@ -113,26 +107,10 @@ fn decide_committed(
     let mut changes: Vec<Change> = recorded
         .map(|old| compare_definitions(old, current.definition, deduplicates || committed.external))
         .unwrap_or_default();
-    if committed.cursor.is_none() {
-        changes.retain(|change| change.field != CURSOR_FIELD);
-    }
-    // A re-baseline neither keeps nor changes the cursor, so only an incremental run is compared.
-    let digest_changed = !rebaseline
-        && matches!(
-            (committed.cursor.as_ref(), current.cursor),
-            (Some(before), Some(now)) if before.cursor_definition_sha256 != now.cursor_definition_sha256
-        );
-    if digest_changed && !changes.iter().any(|change| change.field == CURSOR_FIELD) {
-        // The digest moved without a named difference: say what the committed state still holds.
-        changes.push(match committed.cursor_kind {
-            Some(kind) => definition_difference(
-                CURSOR_FIELD,
-                format!("a {} cursor", kind_name(kind)),
-                current.definition.describe_cursor(),
-            ),
-            None => definition_change(CURSOR_FIELD),
-        });
-    }
+    // A change of the cursor is not drift: it never stops the stream. The cursor layer decides
+    // whether the stored value is continued from or the stream starts again, and says so
+    // (`ExecutionPlan::continue_from`); the rows already written stay.
+    changes.retain(|change| change.field != CURSOR_FIELD);
     if committed.identity.schema != current.identity.schema
         && committed.identity.format == current.identity.format
         && (appends || committed.external)
@@ -178,14 +156,6 @@ fn decide_committed(
         return Err(CommitError::AppendIdentityMismatch);
     }
     Ok(())
-}
-
-fn kind_name(kind: crate::commit::CursorStateKind) -> &'static str {
-    match kind {
-        crate::commit::CursorStateKind::Datetime => "datetime",
-        crate::commit::CursorStateKind::Incrementing => "incrementing",
-        crate::commit::CursorStateKind::SyncToken => "sync_token",
-    }
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ stability: stable
 dual_source: true
 cdc_supported: true
 write_modes: ["append", "overwrite", "append_deduped", "overwrite_deduped"]
-formats: ["parquet", "jsonl", "avro"]
+formats: []
 schema_drift:
   typed_columns: true
   additive: ["apply", "refuse"]

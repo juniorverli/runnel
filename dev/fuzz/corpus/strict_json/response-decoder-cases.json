@@ -1,19 +1,19 @@
 [
   {
     "name": "json-lines",
-    "decoder": {"type": "JsonlDecoder"},
+    "decoder": {"type": "JsonlDecode"},
     "body": "{\"id\":1}\n\n{\"id\":2}\n",
     "decoded": [{"id": 1}, {"id": 2}]
   },
   {
     "name": "iterable-lines",
-    "decoder": {"type": "IterableDecoder"},
+    "decoder": {"type": "IterableDecode"},
     "body": "alpha\nbeta\n",
     "decoded": [{"record": "alpha"}, {"record": "beta"}]
   },
   {
     "name": "csv-quoted-and-null",
-    "decoder": {"type": "CsvDecoder", "set_values_to_none": ["note"]},
+    "decoder": {"type": "CsvDecode", "set_values_to_none": ["note"]},
     "body": "id,name,note\n1,\"Smith, Jane\",\n2,Bob,ok\n",
     "decoded": [
       {"id": "1", "name": "Smith, Jane", "note": null},
@@ -22,13 +22,13 @@
   },
   {
     "name": "xml-root-attributes-repeated-children-and-mixed-text",
-    "decoder": {"type": "XmlDecoder"},
+    "decoder": {"type": "XmlDecode"},
     "body": "<root id=\"7\">before<item>A</item><item>B</item>after</root>",
     "decoded": {"root": {"@id": "7", "item": ["A", "B"], "#text": "beforeafter"}}
   },
   {
     "name": "json-items-dot-path",
-    "decoder": {"type": "JsonItemsDecoder", "items_path": "data.items"},
+    "decoder": {"type": "JsonItemsDecode", "items_path": "data.items"},
     "body": "{\"data\":{\"items\":[{\"id\":1},{\"id\":2}]},\"ignored\":true}",
     "decoded": [{"id": 1}, {"id": 2}]
   }

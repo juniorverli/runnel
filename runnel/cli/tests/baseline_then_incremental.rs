@@ -249,6 +249,9 @@ enum Phase {
 
 struct OrdersApi {
     phase: Phase,
+    /// Where the listing must start when the run goes on from a stored cursor, in place of the
+    /// start the phase implies.
+    listing_from: Option<&'static str>,
     listings: usize,
     details: Vec<u32>,
 }
@@ -257,8 +260,18 @@ impl OrdersApi {
     fn new(phase: Phase) -> Self {
         Self {
             phase,
+            listing_from: None,
             listings: 0,
             details: vec![],
+        }
+    }
+
+    /// A run that goes on from a stored cursor: its listing starts at `from`, the stored cursor
+    /// less the lookback.
+    fn continuing(phase: Phase, from: &'static str) -> Self {
+        Self {
+            listing_from: Some(from),
+            ..Self::new(phase)
         }
     }
 
@@ -296,7 +309,9 @@ impl HttpPort for OrdersApi {
                     // The listing is one stream of the manifest and carries its own cursor, so a
                     // full refresh of the detail stream lists with the cursor at its start, the
                     // epoch: a native manifest cannot drop the cursor of a parent by mode.
-                    let expected = if matches!(self.phase, Phase::Baseline | Phase::Initial) {
+                    let expected = if let Some(from) = self.listing_from {
+                        from
+                    } else if matches!(self.phase, Phase::Baseline | Phase::Initial) {
                         "1970-01-01T00:00:00.000000Z"
                     } else {
                         "2026-10-13T00:00:00.000000Z"
@@ -564,16 +579,16 @@ fn full_refresh_baseline_survives_incremental_append_interruption_and_resume() {
         ]
     );
     let changed = load_with_options(&dir, true, "created_at", "");
-    assert_cursor_refusal(
+    assert_cursor_change_goes_on(
         &mut store,
         &changed,
         "change-after-handoff",
-        "created_at (datetime)",
+        "2026-10-17T00:00:00.000000Z",
     );
 }
 
 #[test]
-fn a_recorded_incremental_cursor_cannot_be_changed() {
+fn a_recorded_incremental_cursor_can_be_changed_and_the_run_goes_on() {
     register_rules();
     let dir = FixtureDir::new();
     let incremental = load(&dir, true);
@@ -585,17 +600,17 @@ fn a_recorded_incremental_cursor_cannot_be_changed() {
         "seed-incremental",
         &mut OrdersApi::new(Phase::Initial),
     );
-    assert_cursor_refusal(
+    assert_cursor_change_goes_on(
         &mut store,
         &changed,
         "change-cursor",
-        "created_at (datetime)",
+        "2026-10-13T00:00:00.000000Z",
     );
 }
 
 /// A full refresh after incremental runs is a re-baseline, not a cursor change: it commits in
 /// each write mode that does not need a key. An append leaves the cursor state as it was, and an
-/// incremental run after it is still held to the cursor the stream recorded.
+/// incremental run after it goes on from the cursor the stream recorded.
 #[test]
 fn a_full_refresh_after_incremental_runs_commits_in_every_keyless_write_mode() {
     register_rules();
@@ -624,14 +639,14 @@ fn a_full_refresh_after_incremental_runs_commits_in_every_keyless_write_mode() {
             "{write_mode}: {manifest:?}"
         );
         if write_mode == "append" {
-            // An append keeps the cursor state, and the next incremental run is held to it.
+            // An append keeps the cursor state, and the next incremental run goes on from it.
             assert_eq!(pointer(&mut store).cursor_states, cursors, "{write_mode}");
             let changed = load_in_mode(&dir, true, "created_at", "", "append");
-            assert_cursor_refusal(
+            assert_cursor_change_goes_on(
                 &mut store,
                 &changed,
                 "change-after-rebaseline",
-                "created_at (datetime)",
+                "2026-10-13T00:00:00.000000Z",
             );
         } else {
             // An overwrite replaces the committed state, cursor included.
@@ -640,43 +655,28 @@ fn a_full_refresh_after_incremental_runs_commits_in_every_keyless_write_mode() {
     }
 }
 
-fn assert_cursor_refusal(
+/// A changed cursor never stops the stream: the run is not refused by the drift check or by the
+/// cursor, and it says what it did (it continued from the stored value, or started again).
+fn assert_cursor_change_goes_on(
     store: &mut Store,
     plan: &runnel_core::ValidatedConfiguration,
     run_id: &str,
-    new: &str,
+    listing_from: &'static str,
 ) {
-    let before = pointer(store);
-    let mut http = OrdersApi::new(Phase::Initial);
+    let _ = runnel_core::schema_drift::take_refused();
+    let mut http = OrdersApi::continuing(Phase::Initial, listing_from);
     let result = execute_run(plan, store, run_id, &mut http);
-    assert_eq!(
-        commit::run_outcome_state(&result),
-        ("failed", Some("RNL-SCHEMA-DRIFT-BREAKING")),
-        "{result:?}"
+    let (_, code) = commit::run_outcome_state(&result);
+    assert_ne!(code, Some("RNL-SCHEMA-DRIFT-BREAKING"), "{result:?}");
+    assert_ne!(code, Some("RNL-STATE-IDENTITY-MISMATCH"), "{result:?}");
+    let warned = runnel_core::schema_drift::take_refused();
+    assert!(
+        warned
+            .iter()
+            .any(|warning| warning.code == "RNL-STATE-IDENTITY-MISMATCH"
+                && matches!(warning.outcome.as_str(), "continued" | "restarted")),
+        "{warned:?}"
     );
-    assert_eq!((http.listings, http.details.len()), (0, 0));
-    let record = pointer(store)
-        .terminal_outcomes
-        .into_iter()
-        .find(|outcome| outcome.path == format!("outcomes/{PIPELINE}/{run_id}/attempt.json"))
-        .unwrap();
-    let json: Value =
-        serde_json::from_slice(&store.read(&record.path, TIMEOUT).unwrap().unwrap().bytes).unwrap();
-    assert_eq!(json["safe_error_code"], "RNL-SCHEMA-DRIFT-BREAKING");
-    let change = &json["step_failure"]["schema_changes"][0];
-    assert_eq!(change["code"], "RNL-SCHEMA-DRIFT-BREAKING");
-    assert_eq!(change["class"], "breaking");
-    assert_eq!(change["field"], "cursor");
-    assert_eq!(change["old_type"], "updated_at (datetime)");
-    assert_eq!(change["new_type"], new);
-    assert_eq!(change["outcome"], "refused");
-    let (manifest, _) = result.expect("a refused run has a materialized terminal record");
-    let output = runnel_runtime::result::run_result_value_with(&manifest, false, None, |_| None);
-    assert_eq!(output["code"], "RNL-SCHEMA-DRIFT-BREAKING");
-    assert_eq!(output["schema_changes"][0], *change);
-    let after = pointer(store);
-    assert_eq!(after.streams, before.streams);
-    assert_eq!(after.cursor_states, before.cursor_states);
 }
 
 #[test]

@@ -98,8 +98,8 @@ impl HttpPort for RefreshHttp {
 fn ordinary_data_refreshes_expired_tokens_after_capacity_and_api_budget_waits() {
     for expire_during in [ExpireDuring::Capacity, ExpireDuring::ApiBudget] {
         let (mut source, mut pipeline) = documents();
-        source["streams"][0]["retriever"]["requester"]["authenticator"] = json!({
-            "type":"OAuthAuthenticator",
+        source["streams"][0]["reader"]["request"]["request_auth"] = json!({
+            "type":"OAuth2Auth",
             "client_id":"{{ config['client_id'] }}",
             "client_secret":"{{ config['client_secret'] }}",
             "refresh_token":"{{ config['refresh_token'] }}",
@@ -111,8 +111,8 @@ fn ordinary_data_refreshes_expired_tokens_after_capacity_and_api_budget_waits() 
             "refresh_token":"projects/test/secrets/refresh-token/versions/1",
         });
         source["api_budget"] = json!({
-            "type":"HTTPAPIBudget",
-            "policies":[{"type":"FixedWindowCallRatePolicy","period":"PT90S","call_limit":1,"matchers":[]}]
+            "type":"RequestBudget",
+            "policies":[{"type":"FixedWindowRate","period":"PT90S","call_limit":1,"matchers":[]}]
         });
         let plan = compile(&source, &pipeline).unwrap();
         let usage = Arc::new(RunUsage::default());
@@ -712,8 +712,8 @@ fn data_and_auth_dispatch_refresh_bounds_after_a_capacity_grant() {
                 |http, clock, cancellation, lease, usage, limits| {
                     let (mut source, pipeline) = documents();
                     source["api_budget"] = json!({
-                        "type":"HTTPAPIBudget",
-                        "policies":[{"type":"FixedWindowCallRatePolicy","period":"PT10S","call_limit":1,"matchers":[]}]
+                        "type":"RequestBudget",
+                        "policies":[{"type":"FixedWindowRate","period":"PT10S","call_limit":1,"matchers":[]}]
                     });
                     let plan = compile(&source, &pipeline).unwrap();
                     let stream = plan

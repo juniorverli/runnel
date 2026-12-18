@@ -6,12 +6,13 @@ use std::sync::Arc;
 
 mod features;
 pub use features::{
-    FeatureMetrics, partition_states_evicted, secret_fetch, with_feature_metrics,
-    with_feature_pipeline,
+    FeatureMetrics, cursor_beyond_ceiling, partition_states_evicted, responses_ignored,
+    secret_fetch, soft_stop, with_feature_metrics, with_feature_pipeline,
 };
 pub(crate) use features::{
-    cdc_record, commit_conflict, destination_retry, destination_swallowed, quality_check,
-    repair_commit, schema_drift, streaming_commit, streaming_reconnect,
+    cdc_record, commit_conflict, definition_change, destination_retry, destination_swallowed,
+    quality_check, repair_commit, schema_coerced, schema_drift, schema_undeclared,
+    schema_validation, streaming_commit, streaming_reconnect,
 };
 
 #[derive(Clone)]
@@ -147,6 +148,14 @@ fn request_of<T>(
             span.set_attribute(opentelemetry::KeyValue::new(
                 "http.response.status_code",
                 i64::from(status),
+            ));
+        }
+        if matches!(result, Err(crate::execution::ExecutionError::Http))
+            && let Some(cause) = crate::execution::peek_transport_cause()
+        {
+            span.set_attribute(opentelemetry::KeyValue::new(
+                "runnel.request.cause",
+                cause.as_str(),
             ));
         }
         if result.is_err() || status.is_some_and(|status| status >= 400) {

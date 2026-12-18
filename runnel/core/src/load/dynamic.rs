@@ -128,7 +128,7 @@ pub(super) fn expand_conditional_streams(
             )]));
         }
         for child in children {
-            if child.get("type").and_then(Value::as_str) != Some("DeclarativeStream") {
+            if child.get("type").and_then(Value::as_str) != Some("ManifestStream") {
                 return Err(unsupported_dynamic(&format!("/streams/{index}/streams")));
             }
             resolved_bytes = resolved_bytes.saturating_add(
@@ -222,54 +222,50 @@ fn expand_dynamic_streams_internal(
             .unwrap_or_else(|| format!("dynamic_stream_{dynamic_index}"));
         declared_dynamic_names.push(dynamic_name.clone());
         let template = declaration
-            .get("stream_template")
+            .get("stream_pattern")
             .filter(|value| value.is_object())
             .ok_or_else(|| unsupported_dynamic(&base_path))?;
-        if template.get("type").and_then(Value::as_str) != Some("DeclarativeStream") {
+        if template.get("type").and_then(Value::as_str) != Some("ManifestStream") {
             return Err(unsupported_dynamic(&base_path));
         }
         let resolver = declaration
-            .get("components_resolver")
-            .ok_or_else(|| unsupported_dynamic(&format!("{base_path}/components_resolver")))?;
+            .get("components_from")
+            .ok_or_else(|| unsupported_dynamic(&format!("{base_path}/components_from")))?;
         let mappings = resolver
-            .get("components_mapping")
+            .get("component_map")
             .and_then(Value::as_array)
-            .ok_or_else(|| unsupported_dynamic(&format!("{base_path}/components_resolver")))?;
+            .ok_or_else(|| unsupported_dynamic(&format!("{base_path}/components_from")))?;
         let allow_conditions =
-            resolver.get("type").and_then(Value::as_str) == Some("ConfigComponentsResolver");
+            resolver.get("type").and_then(Value::as_str) == Some("ConfigComponents");
         validate_dynamic_mappings(
             template,
             mappings,
             config,
             secret_references,
             allow_conditions,
-            &format!("{base_path}/components_resolver/components_mapping"),
+            &format!("{base_path}/components_from/component_map"),
         )?;
         let parameter_sets = match resolver.get("type").and_then(Value::as_str) {
-            Some("ParametrizedComponentsResolver") => {
+            Some("ParamComponents") => {
                 let sets = resolver
-                    .pointer("/stream_parameters/list_of_parameters_for_stream")
+                    .pointer("/stream_params/list_of_parameters_for_stream")
                     .and_then(Value::as_array)
                     .filter(|sets| !sets.is_empty())
-                    .ok_or_else(|| {
-                        unsupported_dynamic(&format!("{base_path}/components_resolver"))
-                    })?;
+                    .ok_or_else(|| unsupported_dynamic(&format!("{base_path}/components_from")))?;
                 sets.clone()
             }
-            Some("ConfigComponentsResolver") => {
+            Some("ConfigComponents") => {
                 resolve_config_stream_values(resolver, config, secret_references, &base_path)?
             }
-            Some("HttpComponentsResolver") => http_results
+            Some("HttpComponents") => http_results
                 .and_then(|results| results.get(&dynamic_index))
                 .filter(|records| !records.is_empty())
                 .cloned()
                 .ok_or_else(|| {
-                    unsupported_dynamic(&format!("{base_path}/components_resolver/retriever"))
+                    unsupported_dynamic(&format!("{base_path}/components_from/reader"))
                 })?,
             _ => {
-                return Err(unsupported_dynamic(&format!(
-                    "{base_path}/components_resolver"
-                )));
+                return Err(unsupported_dynamic(&format!("{base_path}/components_from")));
             }
         };
         if mappings.len() > 256
@@ -278,7 +274,7 @@ fn expand_dynamic_streams_internal(
             return Err(ValidationFailure(vec![diagnostic(
                 "RNL-MANIFEST-BUDGET-EXCEEDED",
                 "source",
-                format!("{base_path}/components_resolver"),
+                format!("{base_path}/components_from"),
                 "Resolved dynamic streams exceed the bounded expansion limit.",
             )]));
         }
@@ -286,7 +282,7 @@ fn expand_dynamic_streams_internal(
             let mut values = components_values
                 .as_object()
                 .ok_or_else(|| unsupported_dynamic(&format!(
-                    "{base_path}/components_resolver/stream_parameters/list_of_parameters_for_stream/{parameter_index}"
+                    "{base_path}/components_from/stream_params/list_of_parameters_for_stream/{parameter_index}"
                 )))?
                 .clone();
             // An HTTP resolver's record carries the slice its partition router read it under.
@@ -304,7 +300,7 @@ fn expand_dynamic_streams_internal(
                 return Err(ValidationFailure(vec![diagnostic(
                     "RNL-MANIFEST-BUDGET-EXCEEDED",
                     "source",
-                    format!("{base_path}/components_resolver/stream_parameters"),
+                    format!("{base_path}/components_from/stream_params"),
                     "Dynamic stream parameters exceed the 1 MiB limit.",
                 )]));
             }
@@ -320,7 +316,7 @@ fn expand_dynamic_streams_internal(
                     config,
                     secret_references,
                     allow_conditions,
-                    &format!("{base_path}/components_resolver/components_mapping/{mapping_index}"),
+                    &format!("{base_path}/components_from/component_map/{mapping_index}"),
                 )?;
             }
             if stream
@@ -331,7 +327,7 @@ fn expand_dynamic_streams_internal(
                 return Err(ValidationFailure(vec![diagnostic(
                     "RNL-MANIFEST-DYNAMIC-STREAM-INVALID",
                     "source",
-                    format!("{base_path}/stream_template/name"),
+                    format!("{base_path}/stream_pattern/name"),
                     "Resolved dynamic streams require a non-empty name.",
                 )]));
             }
@@ -395,7 +391,7 @@ pub(super) fn resolve_dynamic_stream_checks(
     let Some(check) = source.get_mut("check").and_then(Value::as_object_mut) else {
         return Ok(());
     };
-    if check.get("type").and_then(Value::as_str) != Some("CheckStream") {
+    if check.get("type").and_then(Value::as_str) != Some("StreamCheck") {
         return Ok(());
     }
     let Some(configs) = check.get("dynamic_streams_check_configs") else {
@@ -418,7 +414,7 @@ pub(super) fn resolve_dynamic_stream_checks(
         if object
             .keys()
             .any(|key| !["type", "dynamic_stream_name", "stream_count"].contains(&key.as_str()))
-            || object.get("type").and_then(Value::as_str) != Some("DynamicStreamCheckConfig")
+            || object.get("type").and_then(Value::as_str) != Some("DynamicCheckSpec")
         {
             return Err(unsupported_dynamic(&path));
         }
@@ -489,7 +485,7 @@ pub(super) fn validate_dynamic_mappings(
         if mapping
             .get("type")
             .and_then(Value::as_str)
-            .is_none_or(|kind| kind != "ComponentMappingDefinition")
+            .is_none_or(|kind| kind != "ComponentMapping")
         {
             return Err(unsupported_dynamic(&format!("{path}/{index}")));
         }
@@ -845,19 +841,19 @@ pub(super) fn resolve_config_stream_values(
     secret_references: &BTreeSet<String>,
     base_path: &str,
 ) -> Result<Vec<Value>, ValidationFailure> {
-    let stream_config = resolver
-        .get("stream_config")
+    let config_streams = resolver
+        .get("config_streams")
         .filter(|value| value.is_object())
         .ok_or_else(|| {
-            unsupported_dynamic(&format!("{base_path}/components_resolver/stream_config"))
+            unsupported_dynamic(&format!("{base_path}/components_from/config_streams"))
         })?;
-    let path = stream_config
+    let path = config_streams
         .get("configs_pointer")
         .and_then(Value::as_array)
         .filter(|parts| !parts.is_empty() && parts.len() <= 16)
         .ok_or_else(|| {
             unsupported_dynamic(&format!(
-                "{base_path}/components_resolver/stream_config/configs_pointer"
+                "{base_path}/components_from/config_streams/configs_pointer"
             ))
         })?;
     let mut selected = Some(Value::Object(config.clone()));
@@ -871,7 +867,7 @@ pub(super) fn resolve_config_stream_values(
             })
             .ok_or_else(|| {
                 unsupported_dynamic(&format!(
-                    "{base_path}/components_resolver/stream_config/configs_pointer/{index}"
+                    "{base_path}/components_from/config_streams/configs_pointer/{index}"
                 ))
             })?;
         selected = selected
@@ -887,10 +883,10 @@ pub(super) fn resolve_config_stream_values(
         Some(Value::Array(values)) => values,
         Some(_) => {
             return Err(unsupported_dynamic(&format!(
-                "{base_path}/components_resolver/stream_config/configs_pointer"
+                "{base_path}/components_from/config_streams/configs_pointer"
             )));
         }
-        None => stream_config
+        None => config_streams
             .get("default_values")
             .and_then(Value::as_array)
             .cloned()
@@ -903,7 +899,7 @@ pub(super) fn resolve_config_stream_values(
             .any(|value| !value.is_object() || contains_secret_key(value, secret_references))
     {
         return Err(unsupported_dynamic(&format!(
-            "{base_path}/components_resolver/stream_config"
+            "{base_path}/components_from/config_streams"
         )));
     }
     Ok(values)
@@ -942,7 +938,7 @@ pub(super) fn apply_component_mapping(
             "create_or_update",
         ]
         .contains(&key.as_str())
-    }) || mapping.get("type").and_then(Value::as_str) != Some("ComponentMappingDefinition")
+    }) || mapping.get("type").and_then(Value::as_str) != Some("ComponentMapping")
     {
         return Err(unsupported_dynamic(path));
     }

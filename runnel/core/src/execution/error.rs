@@ -391,6 +391,31 @@ impl SourceHttpDiagnostic {
             Some(_) => "other",
         }
     }
+    /// Whether running again can end differently, as one closed class (see [`retry_class`]).
+    /// Derived from [`Self::kind`] and the status of a token endpoint, so there is one rule.
+    pub fn retry_class(&self) -> &'static str {
+        let kind = self.kind();
+        // A token endpoint that stayed unavailable is the provider's state, not a refused
+        // credential: the same run can pass later.
+        if kind == "auth"
+            && matches!(
+                self.stop_reason,
+                Some(
+                    SourceHttpStopReason::OAuthTokenEndpoint
+                        | SourceHttpStopReason::SessionLoginEndpoint
+                )
+            )
+            && matches!(self.status, None | Some(408 | 429 | 500..=599))
+        {
+            return "transient";
+        }
+        match kind {
+            "transport" | "rate_limited" | "server" | "budget" | "deadline" => "transient",
+            "auth" | "permission" => "config",
+            "not_found" | "rejected" | "redirect" => "input",
+            _ => "unknown",
+        }
+    }
     pub(super) fn exhausted(mut self) -> Self {
         self.retry_exhausted = true;
         self
@@ -603,12 +628,16 @@ pub enum ExecutionError {
     /// A run named a `budget_group` whose earlier members in this process declare other
     /// `api_budget` limits: every member of a group must declare the same limits.
     BudgetGroupMismatch,
-    /// An OAuth `refresh_token_updater` the manifest declares is malformed or cannot be served
+    /// An OAuth `token_rotation` the manifest declares is malformed or cannot be served
     /// by this runtime (AD-7). Displays as its validation code.
     RefreshTokenUpdater,
     /// An origin object does not match the reference its committed pointer records: its bytes,
     /// digest, generation or row count differ, or its bytes do not decode. Nothing from it is emitted.
     SourceObjectIntegrity,
+    /// A record's cursor value is dated after the cursor's ceiling (the earlier of the window end
+    /// and the run's clock) and the stream says `incremental.beyond: fail`: the run fails rather
+    /// than move the cursor past the ceiling or deliver the record.
+    CursorBeyondCeiling,
     /// A committed source cursor cannot be read: it is corrupt, or it names another schema version.
     /// The run refuses to start from it; resetting the stream's state reads the origin again.
     SourceCursorInvalid,
@@ -689,7 +718,7 @@ impl ExecutionError {
             | Self::TokenPoolExhausted
             | Self::RefreshTokenUpdater => FailureKind::Auth,
             Self::Sink | Self::FileLanding(_) => FailureKind::Sink,
-            Self::SourceCursorInvalid => FailureKind::SourceCursor,
+            Self::SourceCursorInvalid | Self::CursorBeyondCeiling => FailureKind::SourceCursor,
             Self::SourceHttp(_) => FailureKind::Http,
             Self::SourceObjectIntegrity => FailureKind::SourceIntegrity,
             Self::SourceOriginMismatch => FailureKind::SourceOriginMismatch,
@@ -774,6 +803,7 @@ impl ExecutionError {
             Self::BudgetGroupWaitExceeded => "RNL-EXECUTION-BUDGET-GROUP-WAIT-EXCEEDED",
             Self::BudgetGroupMismatch => "RNL-EXECUTION-BUDGET-GROUP-MISMATCH",
             Self::SourceObjectIntegrity => "RNL-EXECUTION-SOURCE-OBJECT-INTEGRITY",
+            Self::CursorBeyondCeiling => "RNL-EXECUTION-CURSOR-BEYOND-CEILING",
             Self::SourceCursorInvalid => "RNL-EXECUTION-SOURCE-CURSOR-INVALID",
             Self::SourceOriginMismatch => "RNL-EXECUTION-SOURCE-ORIGIN-MISMATCH",
             // `primary_error` never returns a wrapper.
@@ -882,6 +912,43 @@ impl std::error::Error for ExecutionError {
     }
 }
 pub(super) type Result<T> = std::result::Result<T, ExecutionError>;
+
+/// Whether a failed run can end differently when it runs again, as a closed class for schedulers
+/// and monitors: `transient` (the network, a server error, a rate limit, a budget or a deadline),
+/// `config` (a refused or missing credential or secret), `input` (a request the API rejects, or a
+/// manifest or configuration that is invalid) and `unknown`. A failure with an HTTP diagnostic is
+/// judged by [`SourceHttpDiagnostic::retry_class`]; any other by its code.
+pub fn retry_class(
+    http_error: Option<&SourceHttpDiagnostic>,
+    error_code: Option<&str>,
+) -> &'static str {
+    if let Some(diagnostic) = http_error {
+        return diagnostic.retry_class();
+    }
+    match error_code {
+        Some(
+            "deadline_exceeded"
+            | "budget_exceeded"
+            | "storage_failed"
+            | "commit_concurrent_modification"
+            | "commit_outcome_unknown"
+            | "cancelled"
+            | "RNL-COMMIT-STORE-FAILURE"
+            | "RNL-COMMIT-OUTCOME-UNKNOWN",
+        ) => "transient",
+        Some("configuration_invalid") => "input",
+        Some(code) if code.starts_with("RNL-MANIFEST-") => "input",
+        Some("RNL-EXECUTION-SECRET") => "config",
+        _ => "unknown",
+    }
+}
+
+/// False only when running the same input again cannot succeed: the `config` and `input`
+/// classes. An `unknown` failure stays retryable, as every failed run was before the class
+/// existed.
+pub fn is_retryable(class: &str) -> bool {
+    !matches!(class, "config" | "input")
+}
 
 #[cfg(test)]
 #[path = "../../tests/unit/execution/error/tests.rs"]

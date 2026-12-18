@@ -30,24 +30,23 @@ fn partitioned_child_plan_for(dependency: bool, mode: &str) -> ExecutionPlan {
     let (mut source, mut pipeline) = documents();
     let mut parent = stream("parents");
     if dependency {
-        parent["incremental_sync"] = json!({
-            "type":"DatetimeBasedCursor","cursor_field":"updated","datetime_format":"%Y-%m-%d",
+        parent["cursor_sync"] = json!({
+            "type":"DatetimeCursor","cursor_field":"updated","datetime_format":"%Y-%m-%d",
             "start_datetime":"2026-09-01"
         });
     }
     let mut child = stream("children");
-    child["retriever"]["requester"]["path"] = json!("children/{{ stream_partition.parent_id }}");
-    child["retriever"]["partition_router"] = json!({
-        "type":"SubstreamPartitionRouter","parent_stream_configs":[{
-            "type":"ParentStreamConfig","stream":parent.clone(),"parent_key":"id","partition_field":"parent_id"
+    child["reader"]["request"]["path"] = json!("children/{{ stream_partition.parent_id }}");
+    child["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions","parent_links":[{
+            "type":"ParentLink","stream":parent.clone(),"parent_key":"id","partition_field":"parent_id"
         }]
     });
     if dependency {
-        child["retriever"]["partition_router"]["parent_stream_configs"][0]["incremental_dependency"] =
-            json!(true);
+        child["reader"]["partition_by"]["parent_links"][0]["incremental_dependency"] = json!(true);
     }
-    child["incremental_sync"] = json!({
-        "type":"DatetimeBasedCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+    child["cursor_sync"] = json!({
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "start_datetime":"2026-09-01",
         "start_time_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"since"}
     });
@@ -218,12 +217,12 @@ fn rounded_async_partition_and_request_id_fail_before_job_lookup_claim_or_creati
     for unsafe_request in [false, true] {
         let (mut source, pipeline) = async_documents();
         if unsafe_request {
-            source["streams"][0]["retriever"]["creation_requester"]["request_body_json"] = json!({
+            source["streams"][0]["reader"]["creation_request"]["request_body_json"] = json!({
                 "jsonrpc":"2.0","method":"startExport","id":ROUNDED_ID
             });
         } else {
-            source["streams"][0]["retriever"]["partition_router"] = json!({
-                "type":"ListPartitionRouter","values":[ROUNDED_ID],"cursor_field":"account_id"
+            source["streams"][0]["reader"]["partition_by"] = json!({
+                "type":"ListPartitions","values":[ROUNDED_ID],"cursor_field":"account_id"
             });
         }
         let plan = compile(&source, &pipeline).unwrap();

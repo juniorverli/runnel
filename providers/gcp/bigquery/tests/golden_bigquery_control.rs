@@ -85,10 +85,13 @@ fn checkpoint() -> CursorCheckpoint {
             manifest_version: "7.28.0".into(),
             manifest_sha256: "3".repeat(64),
             cursor_definition_sha256: "4".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,
         value: serde_json::json!("2026-09-29"),
+        previous: None,
     }
 }
 

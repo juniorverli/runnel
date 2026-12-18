@@ -17,19 +17,19 @@ The output identity of a date-partitioned stream is the schema-document identity
 | Policy | When | `declarations_sha256` hashes |
 | --- | --- | --- |
 | `partition-record-composition-v1` | the stream has composition, but no transformation outside the safe set | the fragment only: transformations, record filter condition, normalization flags and source schema, `transform_before_filtering`, `pipeline_operations: null` |
-| `partition-scope-composition-v3` | some transformation is not partition-composition-safe (`transform.rs`, `partition_composition_safe`) | the stream's resolved definition (with the `#/` definitions it references), the config keys that definition reads, the secret references for those same keys, the stream name and namespace, and the fragment |
+| `partition-scope-composition-v4` | some transformation is not partition-composition-safe (`transform.rs`, `partition_composition_safe`) | what gives the partitions their meaning, from the native form: each partition router's kind, keys, values (or the parent and key of a `resolve`), `group_size` and `scope`, the config keys and secret references the stream's transformations read, the stream name and namespace, and the fragment |
 
-Under v3, "the config keys that definition reads" means the top-level keys that its `{{ }}` and `{% %}` templates
+Under v4 (v3 hashed the stream's whole resolved definition, so an edit of authentication or pagination changed it), "the config keys the transformations read" means the top-level keys that its `{{ }}` and `{% %}` templates
 and selective-authenticator path reference (`source_identity.rs`, `stream_referenced_config_keys`). The config
 subset keeps only the keys that are present, so a key that is absent hashes differently from a key that is set.
 
-Pipeline `config` values are therefore in the output identity only through v3, and only for the keys the stream
-reads. The fragment and the resolved definition are the same for a backfill and its live continuation.
+Pipeline `config` values are therefore in the output identity only through v4, and only for the keys the stream's
+transformations and partitions read. The fragment and the resolved definition are the same for a backfill and its live continuation.
 
 ## Why the window pair differs
 
 A backfill with `end_date` set and a live pipeline without it have the same resolved definition, the same
-columns and the same fragment. The v3 config subset differs: the backfill holds `end_date` (and `start_date`, if
+columns and the same fragment. The v4 config subset differs: the backfill holds `end_date` (and `start_date`, if
 the definition references it) and the live pipeline does not. The declarations digest therefore differs, and
 so does the schema identity. The append is refused with `AppendIdentityMismatch` (publish, and the preflight in
 `view.rs`).
@@ -49,6 +49,10 @@ The same resolved definition and cursor fields give the same cursor identity, so
 checkpoint would pass the cursor preflight of the live pipeline. The refusal is on the output identity alone.
 This is consistent with `docs/operations/source-identity.md`, which says a config change alone reuses the
 previous cursor.
+
+Since 0.1.6 the section above is out of date in one respect: `cursor_definition_sha256` is the digest of the
+cursor's meaning (see `docs/reference/schema-drift.md#cursor-identity`), and `manifest_sha256` no longer blocks
+a resume. The conclusion for the window pair is the same.
 
 ## Options
 
@@ -100,3 +104,14 @@ carry.
 Whether `start_date` and `end_date` are output-schema concerns (B) or cursor concerns (A or C). The window code
 decides which. Until that is settled, keep the composition. For the dev window pair, option C avoids a replay; the
 current release (A) replays the stream.
+
+## Since 0.1.6
+
+The v3 digest hashed the stream's whole resolved definition, so editing authentication, pagination or headers of
+a partitioned stream changed its output identity and stopped extraction. Under the rule that editing a manifest
+never stops extraction, v4 hashes only what gives the partitions their meaning (the table above), from the
+native form and never from the internal component graph. A view written under v3 is accepted once: the
+current definition is written back in the 0.1.5 form (`state_identity_legacy::scope_compositions`), its v3
+identity is a predecessor of the v4 identity, and the first commit continues the view and writes v4. The
+record composition v1 has the same predecessor for the renamed transformations. A stream that stays idle
+keeps the old form until it commits.

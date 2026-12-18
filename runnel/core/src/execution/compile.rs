@@ -22,12 +22,12 @@ use std::{
 
 pub(super) use super::compile_common::{
     fields, fields_of, literal_origin, option, optional_option, secret_reads,
-    source_contains_refresh_token_updater, static_name, string,
+    source_contains_token_rotation, static_name, string,
 };
 #[path = "compile/helpers.rs"]
 mod helpers;
 use super::compile_groups::compile_stream_groups;
-use super::compile_router::{MAX_PRODUCT_ROUTERS, compile_router};
+use super::compile_router::{MAX_PRODUCT_ROUTERS, compile_router, partition_concurrency};
 use helpers::{client_certificate, synthesize_manifest_inputs};
 
 #[cfg(test)]
@@ -88,7 +88,7 @@ pub(super) fn compile_with_declarations(
 ) -> Result<ExecutionPlan> {
     let normalized = super::hidden_parents::with_hidden_parents(source)?;
     let source = normalized.as_ref();
-    fields_of(source, "DeclarativeSource")?;
+    fields_of(source, "ManifestSource")?;
     let config = pipeline
         .get("config")
         .map(|c| c.as_object().cloned().ok_or(ExecutionError::Configuration))
@@ -139,7 +139,7 @@ pub(super) fn compile_with_declarations(
         .transpose()?
         .unwrap_or_default();
     if !check_config_overrides.is_empty()
-        && (source_contains_refresh_token_updater(source)
+        && (source_contains_token_rotation(source)
             || check_config_overrides
                 .keys()
                 .any(|key| secrets.contains_key(key)))
@@ -245,9 +245,8 @@ pub(super) fn compile_with_declarations(
         }
         #[cfg(test)]
         super::selection_load_tests::record_compilation(declaration);
-        let v = if declaration.get("type").and_then(Value::as_str) == Some("StateDelegatingStream")
-        {
-            // narrower than the registry list of StateDelegatingStream: the literal differs only by `$parameters`, which the registry omits.
+        let v = if declaration.get("type").and_then(Value::as_str) == Some("StateSwitchStream") {
+            // narrower than the registry list of StateSwitchStream: the literal differs only by `$params`, which the registry omits.
             fields(
                 declaration,
                 &[
@@ -256,10 +255,10 @@ pub(super) fn compile_with_declarations(
                     "full_refresh_stream",
                     "incremental_stream",
                     "api_retention_period",
-                    "$parameters",
+                    "$params",
                 ],
             )?;
-            if declaration.get("$parameters").is_some() {
+            if declaration.get("$params").is_some() {
                 return Err(ExecutionError::Unsupported);
             }
             let descriptor = &descriptors[stream_index];
@@ -274,7 +273,7 @@ pub(super) fn compile_with_declarations(
                     || branch
                         .get("type")
                         .and_then(Value::as_str)
-                        .is_some_and(|kind| kind != "DeclarativeStream")
+                        .is_some_and(|kind| kind != "ManifestStream")
                 {
                     return Err(ExecutionError::Configuration);
                 }
@@ -309,14 +308,14 @@ pub(super) fn compile_with_declarations(
         };
         if v.get("type")
             .and_then(Value::as_str)
-            .is_some_and(|kind| kind != "DeclarativeStream")
+            .is_some_and(|kind| kind != "ManifestStream")
         {
             return Err(ExecutionError::Unsupported);
         }
-        fields_of(v, "DeclarativeStream")?;
-        let async_definition = v.get("retriever").filter(|retriever| {
-            retriever.get("type").and_then(Value::as_str) == Some("AsyncRetriever")
-        });
+        fields_of(v, "ManifestStream")?;
+        let async_definition = v
+            .get("reader")
+            .filter(|retriever| retriever.get("type").and_then(Value::as_str) == Some("JobReader"));
         let (normalized_async_retriever, async_plan) =
             if let Some(async_definition) = async_definition {
                 let (plan, download_requester) = super::compile_async::compile_async_retriever(
@@ -330,17 +329,17 @@ pub(super) fn compile_with_declarations(
                     .get("download_extractor")
                     .filter(|extractor| !extractor.is_null());
                 let response_to_file = download_extractor.is_some_and(|extractor| {
-                    extractor.get("type").and_then(Value::as_str) == Some("ResponseToFileExtractor")
+                    extractor.get("type").and_then(Value::as_str) == Some("FileRecords")
                 });
-                // AsyncRetriever downloads each response through its own
-                // retriever/extractor. Its outer RecordSelector receives the
+                // JobReader downloads each response through its own
+                // retriever/extractor. Its outer RecordSelect receives the
                 // extracted records and applies only filtering/transforms.
-                let mut async_record_selector = async_definition["record_selector"].clone();
+                let mut async_record_selector = async_definition["record_select"].clone();
                 async_record_selector["extractor"] = if response_to_file {
-                    serde_json::json!({"type":"DpathExtractor","field_path":[]})
+                    serde_json::json!({"type":"PathExtractor","field_path":[]})
                 } else {
                     download_extractor.cloned().unwrap_or_else(
-                        || serde_json::json!({"type":"DpathExtractor","field_path":[]}),
+                        || serde_json::json!({"type":"PathExtractor","field_path":[]}),
                     )
                 };
                 let decoder = if response_to_file {
@@ -355,27 +354,25 @@ pub(super) fn compile_with_declarations(
                     async_definition
                         .get("download_decoder")
                         .cloned()
-                        .unwrap_or_else(|| serde_json::json!({"type":"JsonDecoder"}))
+                        .unwrap_or_else(|| serde_json::json!({"type":"JsonDecode"}))
                 };
                 let mut normalized = serde_json::json!({
-                "requester": download_requester,
-                    "record_selector": async_record_selector,
+                "request": download_requester,
+                    "record_select": async_record_selector,
                     "decoder": decoder,
-                    "paginator": {"type":"NoPagination"}
+                    "paging_rule": {"type":"NoPaging"}
                 });
-                if let Some(partition_router) = async_definition.get("partition_router") {
-                    normalized["partition_router"] = partition_router.clone();
+                if let Some(partition_by) = async_definition.get("partition_by") {
+                    normalized["partition_by"] = partition_by.clone();
                 }
                 (Some(normalized), Some(Box::new(plan)))
             } else {
                 (None, None)
             };
-        let r = normalized_async_retriever
-            .as_ref()
-            .unwrap_or(&v["retriever"]);
-        fields_of(r, "SimpleRetriever")?;
+        let r = normalized_async_retriever.as_ref().unwrap_or(&v["reader"]);
+        fields_of(r, "PageReader")?;
         let decoder = json_decoder(r)?;
-        let q = &r["requester"];
+        let q = &r["request"];
         super::requester_transport::check_fields(q)?;
         // A parent's responses are not cached in a local file; Runnel never caches, so the
         // flag changes nothing but request volume.
@@ -401,23 +398,17 @@ pub(super) fn compile_with_declarations(
             // The four body wrapper types share one registry list. Any other or missing type
             // fails the match below; it takes the same list, so the check is unchanged.
             let wrapper_type = wrapper.get("type").and_then(Value::as_str).filter(|kind| {
-                matches!(
-                    *kind,
-                    "RequestBodyJsonObject"
-                        | "RequestBodyPlainText"
-                        | "RequestBodyUrlEncodedForm"
-                        | "RequestBodyGraphQL"
-                )
+                matches!(*kind, "JsonBody" | "TextBody" | "FormBody" | "GraphqlBody")
             });
-            fields_of(wrapper, wrapper_type.unwrap_or("RequestBodyJsonObject"))?;
+            fields_of(wrapper, wrapper_type.unwrap_or("JsonBody"))?;
             if q.get("request_body_json").is_some() || q.get("request_body_data").is_some() {
                 return Err(ExecutionError::Configuration);
             }
             let value = wrapper.get("value").ok_or(ExecutionError::Configuration)?;
             let format = match wrapper.get("type").and_then(Value::as_str) {
-                Some("RequestBodyJsonObject") | Some("RequestBodyGraphQL") => BodyFormat::Json,
-                Some("RequestBodyPlainText") => BodyFormat::PlainText,
-                Some("RequestBodyUrlEncodedForm") => BodyFormat::UrlEncodedForm,
+                Some("JsonBody") | Some("GraphqlBody") => BodyFormat::Json,
+                Some("TextBody") => BodyFormat::PlainText,
+                Some("FormBody") => BodyFormat::UrlEncodedForm,
                 _ => return Err(ExecutionError::Unsupported),
             };
             let body = match format {
@@ -437,7 +428,7 @@ pub(super) fn compile_with_declarations(
                     if !value.is_object() {
                         return Err(ExecutionError::Configuration);
                     }
-                    if wrapper["type"] == "RequestBodyGraphQL" {
+                    if wrapper["type"] == "GraphqlBody" {
                         if !value.get("query").is_some_and(Value::is_string) {
                             return Err(ExecutionError::Configuration);
                         }
@@ -488,7 +479,7 @@ pub(super) fn compile_with_declarations(
             (value, body, BodyFormat::Json)
         };
         let graphql_query = q.get("request_body").and_then(|body| body.get("type"))
-            == Some(&Value::String("RequestBodyGraphQL".into()));
+            == Some(&Value::String("GraphqlBody".into()));
         // A body on a GET is sent (`requests` does); several catalog
         // connectors declare one.
         let json_rpc = configured_body
@@ -616,25 +607,25 @@ pub(super) fn compile_with_declarations(
         }
         let auth = auth::compile(q, &secrets, &context, token_declarations)?;
         body_format = super::compile_common::form_key_format(&auth, body.is_some(), body_format)?;
-        let record_selector = &r["record_selector"];
-        fields_of(record_selector, "RecordSelector")?;
+        let record_select = &r["record_select"];
+        fields_of(record_select, "RecordSelect")?;
         // A stream defaults to filtering before transforming, and flips that
         // only for a client-side incremental stream (`is_client_side_incremental`); the
         // default is resolved once the stream's cursor is compiled.
         let transform_before_filtering_setting =
-            match record_selector.get("transform_before_filtering") {
+            match record_select.get("transform_before_filtering") {
                 None => None,
                 Some(Value::Bool(value)) => Some(*value),
                 Some(_) => return Err(ExecutionError::Configuration),
             };
-        let schema_normalization = match record_selector.get("schema_normalization") {
+        let schema_normalization = match record_select.get("schema_normalization") {
             None => SchemaNormalization::None,
             Some(Value::String(value)) if value == "None" => SchemaNormalization::None,
             Some(Value::String(value)) if value == "Default" => SchemaNormalization::Default,
             Some(_) => return Err(ExecutionError::Unsupported),
         };
         let extraction = super::compile_properties::compile_extractor(
-            &record_selector["extractor"],
+            &record_select["extractor"],
             0,
             &config,
             &is_secret,
@@ -642,7 +633,7 @@ pub(super) fn compile_with_declarations(
         if extraction.combined() && decoder.streaming() {
             return Err(ExecutionError::Unsupported);
         }
-        let record_filter = record_selector
+        let record_filter = record_select
             .get("record_filter")
             .map(|filter| {
                 fields_of(filter, "RecordFilter")?;
@@ -661,15 +652,15 @@ pub(super) fn compile_with_declarations(
             })
             .transpose()?
             .flatten();
-        let record_filter_parameters = record_selector
+        let record_filter_parameters = record_select
             .get("record_filter")
-            .and_then(|filter| filter.get("$parameters"))
+            .and_then(|filter| filter.get("$params"))
             .cloned()
             .unwrap_or_else(|| Value::Object(Map::new()));
         let pagination = pagination::compile(r, &context, &secrets)?;
         // A list of routers is their cross product; a list of one is that
         // router, and a longer one becomes a `Product` of up to four routers.
-        let partition = match r.get("partition_router") {
+        let partition = match r.get("partition_by") {
             // An empty list is no router.
             None => None,
             Some(Value::Array(list)) if list.is_empty() => None,
@@ -684,7 +675,7 @@ pub(super) fn compile_with_declarations(
                     // Only plain routers cross, each on a field of its own.
                     if !matches!(
                         router["type"].as_str(),
-                        Some("ListPartitionRouter" | "SubstreamPartitionRouter")
+                        Some("ListPartitions" | "ParentPartitions")
                     ) || !matches!(part, Partition::List { .. } | Partition::Parent { .. })
                         || parts
                             .iter()
@@ -702,7 +693,7 @@ pub(super) fn compile_with_declarations(
             }
         };
         let cursor = v
-            .get("incremental_sync")
+            .get("cursor_sync")
             .map(|definition| {
                 if let Some(field) = definition.get("incremental_cursor")
                     && field != &definition["cursor_field"]
@@ -715,7 +706,7 @@ pub(super) fn compile_with_declarations(
                     return Err(ExecutionError::Configuration);
                 }
                 if let Some(path_alias) = definition.get("path")
-                    && path_alias.as_str() != v["retriever"]["requester"]["path"].as_str()
+                    && path_alias.as_str() != v["reader"]["request"]["path"].as_str()
                 {
                     return Err(ExecutionError::Configuration);
                 }
@@ -726,15 +717,15 @@ pub(super) fn compile_with_declarations(
             .unwrap_or_else(|| cursor.as_ref().is_some_and(|cursor| cursor.client_side));
         let mut dynamic_schema = None;
         let schema_document = v
-            .get("schema_loader")
+            .get("schema_source")
             .map(|loader| match loader.get("type").and_then(Value::as_str) {
-                Some("InlineSchemaLoader") => {
-                    fields_of(loader, "InlineSchemaLoader")?;
+                Some("InlineSchema") => {
+                    fields_of(loader, "InlineSchema")?;
                     let mut schema = loader["schema"].clone();
                     super::schema_fixes::dedupe_types(&mut schema);
                     Ok(Some(Arc::new(schema)))
                 }
-                Some("DynamicSchemaLoader") => {
+                Some("DynamicSchema") => {
                     dynamic_schema =
                         Some(Box::new(super::compile_properties::dynamic_schema_loader(
                             loader,
@@ -748,9 +739,12 @@ pub(super) fn compile_with_declarations(
             })
             .transpose()?
             .flatten();
-        // A stream's schema is passed on as written and records are never validated against it, so
-        // a schema that is not valid JSON Schema (a provider writes `int` and
-        // `timestamp_without_timezone` as types) leaves the stream with no record validator.
+        // Each page is observed against the stream's schema (counts of matching and mismatching
+        // records; a record that does not match is still delivered here), and the destination's
+        // mapper checks each record against the document as written (a mapping code). The
+        // document compiles to a validator only when it is valid JSON Schema (a provider writes
+        // `int` and `timestamp_without_timezone` as types), so a schema that is not leaves the
+        // stream with no record validator and no observation.
         let schema = schema_document
             .as_ref()
             .and_then(|schema| jsonschema::validator_for(schema).ok().map(Arc::new));
@@ -791,13 +785,13 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        let pagination_reset = super::compile_recovery::pagination_reset_plan(
+        let paging_reset = super::compile_recovery::pagination_reset_plan(
             r,
             cursor.as_ref(),
             record_filter.is_some(),
         )?;
         let rules = q
-            .get("error_handler")
+            .get("error_rules")
             .map(|handler| rules(handler, &config, &is_secret))
             .transpose()?
             .unwrap_or_else(default_rules);
@@ -810,7 +804,7 @@ pub(super) fn compile_with_declarations(
             return Err(ExecutionError::Unsupported);
         }
         // The default pagination reset restarts at the first page, with no record limit.
-        let pagination_reset = pagination_reset.or_else(|| {
+        let paging_reset = paging_reset.or_else(|| {
             rules
                 .iter()
                 .any(|rule| rule.action == "RESET_PAGINATION")
@@ -834,12 +828,12 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        let request_window_splitting =
+        let window_split =
             super::compile_recovery::request_window_splitting_plan(r, cursor.as_ref())?;
         if rules
             .iter()
             .any(|rule| rule.action == "SPLIT_REQUEST_WINDOW")
-            && request_window_splitting.is_none()
+            && window_split.is_none()
         {
             return Err(ExecutionError::Unsupported);
         }
@@ -852,7 +846,7 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        if pagination_reset.is_some()
+        if paging_reset.is_some()
             && (async_plan.is_some()
                 || pagination.is_none()
                 || query.iter().any(|(_, parameter)| {
@@ -861,7 +855,7 @@ pub(super) fn compile_with_declarations(
         {
             return Err(ExecutionError::Unsupported);
         }
-        if request_window_splitting.is_some()
+        if window_split.is_some()
             && (async_plan.is_some()
                 || query.iter().any(|(_, parameter)| {
                     matches!(parameter, QueryParameter::DynamicProperties { .. })
@@ -891,9 +885,10 @@ pub(super) fn compile_with_declarations(
             extraction,
             pagination,
             rules,
-            pagination_reset,
-            request_window_splitting,
+            paging_reset,
+            window_split,
             conditional_get: super::conditional_get::declared(r)?,
+            partition_concurrency: partition_concurrency(r, partition.is_some())?,
             partition,
             cursor,
             // Unused or unsupported key forms compile as "no key". Dedup modes
@@ -1005,8 +1000,8 @@ pub(super) fn compile_with_declarations(
         .collect::<Result<Vec<_>>>()?;
     let stream_group_indices = compile_stream_groups(source, &descriptors, &streams)?;
     let (checks, check_availability) = match check_type {
-        "CheckStream" => {
-            // narrower than the registry list of CheckStream: the literal omits `dynamic_streams_check_configs`.
+        "StreamCheck" => {
+            // narrower than the registry list of StreamCheck: the literal omits `dynamic_streams_check_configs`.
             fields(check, &["type", "stream_names", "config_overrides"])?;
             let names = check
                 .get("stream_names")
@@ -1030,8 +1025,8 @@ pub(super) fn compile_with_declarations(
                 .collect::<Result<Vec<_>>>()?;
             (indices, true)
         }
-        "CheckDynamicStream" => {
-            fields_of(check, "CheckDynamicStream")?;
+        "DynamicStreamCheck" => {
+            fields_of(check, "DynamicStreamCheck")?;
             let count = check
                 .get("stream_count")
                 .and_then(Value::as_i64)
@@ -1144,10 +1139,12 @@ pub(super) fn compile_with_declarations(
         insecure_http_hosts,
         interval: None,
         run_deadline_seconds: super::Limits::run_default().elapsed.as_secs(),
+        soft_stop: super::DEFAULT_SOFT_STOP,
         maintenance: None,
         file_landing: super::FileLanding::default(),
         partition_retry: Default::default(),
         quality: Default::default(),
+        schema_validation: Default::default(),
         streaming: Default::default(),
     };
     plan.preflight_locating(DateTime::from_timestamp(0, 0).unwrap(), failed_stream)?;

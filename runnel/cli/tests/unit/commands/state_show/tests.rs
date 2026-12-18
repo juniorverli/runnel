@@ -78,6 +78,37 @@ fn a_redacted_or_partitioned_cursor_never_prints_a_value() {
 }
 
 #[test]
+fn the_cursor_a_change_replaced_is_named_and_hidden_with_the_others() {
+    let mut value = view();
+    value["streams"][0]["cursor"]["previous"] = json!({
+        "kind": "incrementing",
+        "manifest_version": "1",
+        "definition": "abcdef012345",
+        "value": 41,
+        "redacted": false,
+        "value_kept": true
+    });
+    let text = state_lines(&value).join("\n");
+    assert!(
+        text.contains("Previous cursor (kept when the cursor changed): incrementing, manifest 1, definition abcdef012345; value 41"),
+        "{text}"
+    );
+
+    value["streams"][0]["cursor"]["previous"]["redacted"] = json!(true);
+    value["streams"][0]["cursor"]["previous"]["value"] = serde_json::Value::Null;
+    let text = state_lines(&value).join("\n");
+    assert!(
+        text.contains("definition abcdef012345; value hidden by --redact-cursors"),
+        "{text}"
+    );
+
+    value["streams"][0]["cursor"]["previous"]["redacted"] = json!(false);
+    value["streams"][0]["cursor"]["previous"]["value_kept"] = json!(false);
+    let text = state_lines(&value).join("\n");
+    assert!(text.contains("value not kept: it was too large"), "{text}");
+}
+
+#[test]
 fn an_active_run_is_named_first() {
     let mut value = view();
     value["active_run"] = json!({"run_id": "run-10", "started_at": "2026-12-02T00:00:00Z"});

@@ -23,7 +23,7 @@ pub(super) fn compile_stream_groups(
             .get("action")
             .and_then(|action| action.get("type"))
             .and_then(Value::as_str)
-            != Some("BlockSimultaneousSyncsAction")
+            != Some("BlockParallelRuns")
         {
             return Err(ExecutionError::Unsupported);
         }

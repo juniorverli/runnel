@@ -16,6 +16,8 @@ fn cursor_identity() -> CursorIdentity {
         manifest_version: "1.4.0".into(),
         manifest_sha256: digest("5"),
         cursor_definition_sha256: digest("a"),
+        cursor_meaning: None,
+        accepts: None,
     }
 }
 
@@ -300,6 +302,8 @@ fn the_key_is_the_canonical_digest_of_the_documented_document() {
         manifest_version: "1.4.0".into(),
         manifest_sha256: format!("5c1e{}", "0".repeat(60)),
         cursor_definition_sha256: format!("a90b{}", "0".repeat(60)),
+        cursor_meaning: None,
+        accepts: None,
     };
     let output = OutputIdentity {
         schema: format!("77d2{}", "0".repeat(60)),
@@ -316,7 +320,7 @@ fn the_key_is_the_canonical_digest_of_the_documented_document() {
     };
     assert_eq!(
         key.digest().unwrap(),
-        "bc1136782ae565480cb5ee663ab22bb8819dab05529927478c00e0895b35cab4"
+        "8ca5ecb2d6436695e919e1917533e5e2dd70364083786ad8dbef86757e35c698"
     );
 }
 
@@ -355,6 +359,15 @@ fn every_part_of_the_key_changes_it() {
         format: "avro".into(),
         ..output.clone()
     };
+    // The digest of the whole definition and the manifest version are informational: an edit that
+    // changes only them is the same repair.
+    for same in [&other_cursor, &other_version] {
+        let key = RepairKey {
+            cursor_identity: same,
+            ..base.clone()
+        };
+        assert_eq!(key.digest().unwrap(), reference);
+    }
     let variants = [
         RepairKey {
             pipeline_id: "other",
@@ -381,15 +394,7 @@ fn every_part_of_the_key_changes_it() {
             ..base.clone()
         },
         RepairKey {
-            cursor_identity: &other_cursor,
-            ..base.clone()
-        },
-        RepairKey {
             cursor_identity: &other_definition,
-            ..base.clone()
-        },
-        RepairKey {
-            cursor_identity: &other_version,
             ..base.clone()
         },
         RepairKey {

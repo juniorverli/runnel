@@ -1253,9 +1253,12 @@ fn all_supported_mode_pairs_publish_rows_cursors_and_terminal_receipts() {
                         manifest_version: "v1".to_owned(),
                         manifest_sha256: "a".repeat(64),
                         cursor_definition_sha256: "b".repeat(64),
+                        cursor_meaning: None,
+                        accepts: None,
                     },
                     sync_mode: SourceSyncMode::Incremental,
                     value: serde_json::json!("2024-01-02T00:00:00Z"),
+                    previous: None,
                 },
             )])
         } else {
@@ -1417,9 +1420,12 @@ fn invalid_cursor_rolls_back_output_checkpoint_and_terminal_receipt() {
                 manifest_version: "v1".to_owned(),
                 manifest_sha256: "a".repeat(64),
                 cursor_definition_sha256: "b".repeat(64),
+                cursor_meaning: None,
+                accepts: None,
             },
             sync_mode: SourceSyncMode::Incremental,
             value: serde_json::json!("2024-01-02T00:00:00Z"),
+            previous: None,
         },
     )]);
     let active = active_run("run-invalid-cursor", "attempt-1");
@@ -1568,9 +1574,12 @@ fn checkpoint_schema_snapshots_survive_failure_and_expiry_without_double_countin
                     manifest_version: "v1".into(),
                     manifest_sha256: "a".repeat(64),
                     cursor_definition_sha256: "b".repeat(64),
+                    cursor_meaning: None,
+                    accepts: None,
                 },
                 sync_mode: SourceSyncMode::Incremental,
                 value: serde_json::json!(format!("2026-01-0{position}")),
+                previous: None,
             };
             if expire && position == 1 {
                 let calls = std::cell::Cell::new(0);

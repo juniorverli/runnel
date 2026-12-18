@@ -154,13 +154,13 @@ enum Position {
     Component,
     /// A direct entry of the root `definitions` map: a reusable component.
     Definition,
-    /// A requester's `authenticator`.
-    Authenticator,
-    /// The `refresh_token_updater` of an authenticator-position OAuth.
+    /// A requester's `request_auth`.
+    Auth,
+    /// The `token_rotation` of an authenticator-position OAuth.
     Updater,
     /// The `authenticators` map of an authenticator-position selective
     /// authenticator: names, each holding an authenticator.
-    Authenticators,
+    AuthMap,
     /// The `request_authentication` of an authenticator-position session
     /// token authenticator.
     SessionInjection,
@@ -168,7 +168,7 @@ enum Position {
     Data,
 }
 
-/// `OAuthAuthenticator` fields that hold names, an endpoint, formats, or
+/// `OAuth2Auth` fields that hold names, an endpoint, formats, or
 /// error classifiers, never credentials. Unknown fields are scanned.
 const OAUTH_STRUCTURE: &[&str] = &[
     "client_id_name",
@@ -185,22 +185,19 @@ const OAUTH_STRUCTURE: &[&str] = &[
     "refresh_token_error_key",
     "refresh_token_error_values",
     "refresh_token_error_messages",
-    "refresh_token_updater",
+    "token_rotation",
 ];
 
 /// Token-authenticator fields whose names look like credentials but hold
 /// durations, flags, paths, or response keys.
 const TOKEN_AUTH_STRUCTURE: &[(&str, &str)] = &[
-    ("JwtAuthenticator", "token_duration"),
-    ("JwtAuthenticator", "base64_encode_secret_key"),
-    ("SessionTokenAuthenticator", "session_token_path"),
-    (
-        "LegacySessionTokenAuthenticator",
-        "session_token_response_key",
-    ),
+    ("JwtAuth", "token_duration"),
+    ("JwtAuth", "base64_encode_secret_key"),
+    ("SessionTokenAuth", "session_token_path"),
+    ("LegacySessionTokenAuth", "session_token_response_key"),
 ];
 
-/// `refresh_token_updater` fields that hold names and config paths.
+/// `token_rotation` fields that hold names and config paths.
 const UPDATER_STRUCTURE: &[&str] = &[
     "refresh_token_name",
     "access_token_config_path",
@@ -236,14 +233,14 @@ fn scan_inline_secrets(
                 .filter(|_| source && position != Position::Data);
             // Only an OAuth object in an authenticator position has
             // structure; a look-alike in a request map is data.
-            let authenticator = matches!(position, Position::Authenticator | Position::Definition);
-            let oauth = component == Some("OAuthAuthenticator") && authenticator;
+            let authenticator = matches!(position, Position::Auth | Position::Definition);
+            let oauth = component == Some("OAuth2Auth") && authenticator;
             for (key, child) in object {
                 let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
                 if (document == "pipeline" && key == "secrets")
                     || (component.is_some()
                         && manifest::metadata_field(component, key)
-                        && !(component == Some("OAuthAuthenticator")
+                        && !(component == Some("OAuth2Auth")
                             && key == "refresh_token_error_messages"
                             && !oauth))
                     || (document == "destination"
@@ -251,9 +248,9 @@ fn scan_inline_secrets(
                 {
                     continue;
                 }
-                let structural = (component == Some("DefaultPaginator")
-                    && key == "page_token_option")
-                    || (component == Some("SyncTokenCursor")
+                let structural = (component == Some("Paginator")
+                    && key == "paging_token")
+                    || (component == Some("TokenCursor")
                         && matches!(key.as_str(), "token_option" | "token_path" | "initial_token"))
                     || (oauth
                         && OAUTH_STRUCTURE.contains(&key.as_str())
@@ -274,7 +271,7 @@ fn scan_inline_secrets(
                             .as_str()
                             .is_some_and(crate::execution::TokenTemplate::plain))
                     // Entries of an authenticators map are names.
-                    || position == Position::Authenticators
+                    || position == Position::AuthMap
                     // A config option that is an address (`token_refresh_endpoint`, `base_url`) holds
                     // an `https` URL without userinfo or credential-like query parameters.
                     || (document == "pipeline"
@@ -283,7 +280,7 @@ fn scan_inline_secrets(
                             .iter()
                             .any(|end| key.to_ascii_lowercase().ends_with(end)))
                     // The one-character placeholder beside an API key sent as the user name.
-                    || (component == Some("BasicHttpAuthenticator")
+                    || (component == Some("BasicAuth")
                         && key == "password"
                         && child
                             .as_str()
@@ -298,14 +295,14 @@ fn scan_inline_secrets(
                 // inside it is scanned on its own below.
                 let names_a_component = source
                     && child.as_object().is_some_and(|entry| {
-                        entry.get("type").and_then(Value::as_str) == Some("DeclarativeStream")
-                            || entry.contains_key("retriever")
+                        entry.get("type").and_then(Value::as_str) == Some("ManifestStream")
+                            || entry.contains_key("reader")
                             // A reusable authenticator filed under its own name
-                            // (`WarehouseTokenAuthenticator`): what is inside is scanned on its own.
+                            // (`WarehouseTokenAuth`): what is inside is scanned on its own.
                             || entry
                                 .get("type")
                                 .and_then(Value::as_str)
-                                .is_some_and(|kind| kind.ends_with("Authenticator"))
+                                .is_some_and(|kind| kind.ends_with("Auth"))
                             // Any other component type filed under a credential-looking name. A
                             // value in a request map is data, not a component.
                             || (position != Position::Data
@@ -318,7 +315,7 @@ fn scan_inline_secrets(
                 // `token_field`) is a page value or a response field name.
                 let pagination_literal = matches!(
                     component,
-                    Some("CursorPagination" | "PageIncrement" | "OffsetIncrement")
+                    Some("CursorPaging" | "PageNumberPaging" | "OffsetPaging")
                 ) && match child {
                     Value::Number(_) | Value::Bool(_) => true,
                     Value::String(text) => text.len() <= 256 && !text.contains(['{', '}']),
@@ -406,29 +403,29 @@ fn scan_inline_secrets(
                     || crate::components::request_map(component, key)
                 {
                     Position::Data
-                } else if oauth && key == "refresh_token_updater" {
+                } else if oauth && key == "token_rotation" {
                     Position::Updater
                 } else if authenticator
-                    && component == Some("SelectiveAuthenticator")
+                    && component == Some("SelectiveAuth")
                     && key == "authenticators"
                 {
-                    Position::Authenticators
+                    Position::AuthMap
                 } else if authenticator
-                    && component == Some("SessionTokenAuthenticator")
+                    && component == Some("SessionTokenAuth")
                     && key == "request_authentication"
                 {
                     Position::SessionInjection
-                } else if position == Position::Authenticators
-                    || (component == Some("HttpRequester") && key == "authenticator")
-                    // A reusable fragment (`definitions.linked.HttpRequester`) has no `type` of
-                    // its own, but its `authenticator` is still an authenticator.
-                    || (key == "authenticator"
+                } else if position == Position::AuthMap
+                    || (component == Some("Request") && key == "request_auth")
+                    // A reusable fragment (`definitions.linked.Request`) has no `type` of
+                    // its own, but its `request_auth` is still an authenticator.
+                    || (key == "request_auth"
                         && child
                             .get("type")
                             .and_then(Value::as_str)
-                            .is_some_and(|kind| kind.ends_with("Authenticator")))
+                            .is_some_and(|kind| kind.ends_with("Auth")))
                 {
-                    Position::Authenticator
+                    Position::Auth
                 } else {
                     Position::Component
                 };
@@ -822,13 +819,15 @@ pub(crate) fn validate_configs(
     errors
 }
 
+/// The digest of the selected streams' incremental declarations, for the validation report only.
+/// It follows the internal graph, so no resume is decided by it (see `stream_cursor_identity`).
 fn cursor_map_digest(
     source: &Value,
     descriptors: impl IntoIterator<Item = StreamDescriptor>,
 ) -> Result<String, Diagnostic> {
     let mut cursors = Map::new();
     for d in descriptors {
-        if let Some(c) = declared_stream(source, &d).and_then(|s| s.get("incremental_sync")) {
+        if let Some(c) = declared_stream(source, &d).and_then(|s| s.get("cursor_sync")) {
             cursors.insert(
                 format!("{}:{}", d.namespace.as_deref().unwrap_or(""), d.name),
                 c.clone(),
@@ -842,11 +841,16 @@ pub(crate) fn cursor_identity(source: &Value, selected: &[Value]) -> Result<Stri
     cursor_map_digest(source, selected.iter().filter_map(stream_descriptor))
 }
 
+/// The cursor identity of one selected stream. The digest is that of `meaning`, the canonical
+/// description of what the stream's stored cursor value means (see `execution::cursor_meaning`):
+/// editing anything else about the stream never changes it. `manifest_sha256` is the digest of
+/// the stream's whole resolved definition; it is recorded for the operator and never blocks a run.
 pub(crate) fn stream_cursor_identity(
     source: &Value,
     descriptor: &StreamDescriptor,
     pipeline: &Value,
     manifest_version: &str,
+    meaning: Option<Value>,
 ) -> Result<crate::commit::CursorIdentity, Diagnostic> {
     let declaration = declared_stream(source, descriptor).ok_or_else(|| {
         diagnostic(
@@ -857,11 +861,19 @@ pub(crate) fn stream_cursor_identity(
         )
     })?;
     let resolved = crate::source_identity::stream_resolved_definition(source, declaration);
-    let cursor_digest = cursor_map_digest(source, std::iter::once(descriptor.clone()))?;
+    let meaning = meaning.unwrap_or_else(|| {
+        serde_json::json!({
+            "version": 1,
+            "stream": descriptor.name,
+        })
+    });
+    let cursor_digest = semantic_sha256(&meaning)?;
     Ok(crate::commit::CursorIdentity {
         manifest_version: manifest_version.to_owned(),
         manifest_sha256: semantic_sha256(&resolved)?,
         cursor_definition_sha256: bind_source_identity(pipeline, cursor_digest)?,
+        cursor_meaning: Some(meaning),
+        accepts: crate::state_identity_legacy::accepted_digest(source, descriptor, pipeline),
     })
 }
 
@@ -1155,16 +1167,11 @@ pub(crate) fn validate_stream_selections(
                 Some("incremental") => {
                     if declared_stream(source, &descriptor).is_some_and(|stream| {
                         stream
-                            .get("incremental_sync")
+                            .get("cursor_sync")
                             .and_then(|cursor| cursor.get("type"))
                             .and_then(Value::as_str)
                             .is_none_or(|kind| {
-                                !matches!(
-                                    kind,
-                                    "DatetimeBasedCursor"
-                                        | "IncrementingCountCursor"
-                                        | "SyncTokenCursor"
-                                )
+                                !matches!(kind, "DatetimeCursor" | "CountCursor" | "TokenCursor")
                             })
                     }) {
                         errors.push(diagnostic(

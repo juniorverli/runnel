@@ -28,7 +28,7 @@ impl ResponseWait {
         if reads_secret(&template, is_secret) {
             return Err(BackoffIssue::ResponseTemplate);
         }
-        let parameters = match object.get("$parameters") {
+        let parameters = match object.get("$params") {
             Some(Value::Object(bag))
                 if bag.len() <= 64
                     && serde_json::to_vec(bag).is_ok_and(|bytes| bytes.len() <= 16_384) =>

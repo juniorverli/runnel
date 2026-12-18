@@ -242,6 +242,8 @@ struct World {
     port: u16,
     /// Further lines of the destination document, each ending in a newline.
     extra: String,
+    /// Further lines of the pipeline document before its streams, each ending in a newline.
+    pipeline_extra: String,
     stream: String,
     /// The field the stream's rows are keyed on.
     key: String,
@@ -268,6 +270,7 @@ impl World {
             dir,
             port: server_port(),
             extra: String::new(),
+            pipeline_extra: String::new(),
             stream: "items".into(),
             key: "id".into(),
         }
@@ -305,7 +308,8 @@ impl World {
         std::fs::write(
             &pipeline,
             format!(
-                "id: {pipeline_id}\nstreams:\n  - name: {}\n    sync_mode: {sync_mode}\nconfig: {{}}\n",
+                "id: {pipeline_id}\n{}streams:\n  - name: {}\n    sync_mode: {sync_mode}\nconfig: {{}}\n",
+                self.pipeline_extra,
                 json!(self.stream)
             ),
         )
@@ -1389,6 +1393,160 @@ fn a_table_of_the_earlier_release_loses_its_internal_key_column_and_keeps_its_ro
         world.table("runnel_items").replace('\'', "''")
     ));
     assert_eq!(left[0][0].as_deref(), Some("0"));
+}
+
+// ---- window commits --------------------------------------------------------------------------
+
+/// One record per day: the record of `2024-01-0N` has id N. It answers the window a request
+/// names by its `start`, as a source that applies both bounds, and fails the day `fail_on`.
+struct DailyHttp {
+    days: Arc<Mutex<Vec<String>>>,
+    fail_on: Option<String>,
+}
+
+impl HttpPort for DailyHttp {
+    fn send(
+        &mut self,
+        request: &HttpRequest,
+        _: usize,
+        _: Duration,
+    ) -> Result<HttpResponse, ExecutionError> {
+        let day = request
+            .url
+            .split("start=")
+            .nth(1)
+            .and_then(|rest| rest.split('&').next())
+            .unwrap()
+            .to_owned();
+        self.days.lock().unwrap().push(day.clone());
+        if self.fail_on.as_deref() == Some(day.as_str()) {
+            return Err(ExecutionError::Http);
+        }
+        let id: i64 = day[8..].parse().unwrap();
+        Ok(HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: serde_json::to_vec(
+                &json!({ "results": [dated(id, &format!("day-{id}"), &day)] }),
+            )
+            .unwrap(),
+        })
+    }
+}
+
+/// A run that holds at most `partitions` windows.
+fn run_daily(
+    loaded: &runnel_core::ValidatedConfiguration,
+    run_id: &str,
+    http: &mut DailyHttp,
+    partitions: usize,
+) -> RunResult {
+    runnel_mssql::run(
+        loaded,
+        run_id,
+        &format!("attempt-{run_id}"),
+        "owner",
+        &Limits {
+            partitions,
+            ..limits()
+        },
+        60,
+        http,
+        &mut Password,
+        &mut SystemClock::default(),
+        &NotCancelled,
+    )
+}
+
+#[test]
+#[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
+fn a_backfill_with_more_windows_than_the_partition_limit_finishes_over_chained_runs() {
+    // Four daily windows, two per run: each run reads what it can hold and commits it with its
+    // cursor, ends with `windows_remaining`, and the next run starts at that cursor.
+    let mut world = World::new("windows");
+    world.pipeline_extra = "commit_granularity: window\n".to_owned();
+    let loaded = world.load(
+        "append_deduped",
+        &cursor_properties(),
+        &["id", "name", "updated_at"],
+        true,
+    );
+    let days = Arc::new(Mutex::new(Vec::new()));
+    for run in 1..=3 {
+        let mut http = DailyHttp {
+            days: days.clone(),
+            fail_on: None,
+        };
+        let (manifest, reused) = run_daily(&loaded, &format!("run-{run}"), &mut http, 2)
+            .unwrap_or_else(|failure| panic!("run {run} failed: {failure:?}"));
+        assert!(!reused, "run {run}");
+        assert_eq!(manifest.status, TerminalStatus::Succeeded, "run {run}");
+        assert_eq!(manifest.windows_remaining, run < 3, "run {run}");
+    }
+    assert_eq!(
+        id_name(&world, "id"),
+        pairs(&[(1, "day-1"), (2, "day-2"), (3, "day-3"), (4, "day-4")]),
+        "nothing lost or repeated"
+    );
+    assert_eq!(
+        days.lock().unwrap().clone(),
+        [
+            "2024-01-01",
+            "2024-01-02",
+            "2024-01-02",
+            "2024-01-03",
+            "2024-01-03",
+            "2024-01-04"
+        ]
+    );
+}
+
+#[test]
+#[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
+fn a_failure_in_a_later_chained_run_keeps_the_windows_of_the_runs_before_it() {
+    let mut world = World::new("windowfail");
+    world.pipeline_extra = "commit_granularity: window\n".to_owned();
+    let loaded = world.load(
+        "append_deduped",
+        &cursor_properties(),
+        &["id", "name", "updated_at"],
+        true,
+    );
+    let days = Arc::new(Mutex::new(Vec::new()));
+    let mut first = DailyHttp {
+        days: days.clone(),
+        fail_on: None,
+    };
+    let (manifest, _) = run_daily(&loaded, "run-1", &mut first, 2).unwrap();
+    assert!(manifest.windows_remaining);
+    // The second run fails reading the third day: it commits nothing, and the first run's
+    // windows and cursor stay.
+    let mut failing = DailyHttp {
+        days: days.clone(),
+        fail_on: Some("2024-01-03".to_owned()),
+    };
+    let failed = run_daily(&loaded, "run-2", &mut failing, 2);
+    assert!(
+        !matches!(&failed, Ok((manifest, _)) if manifest.status == TerminalStatus::Succeeded),
+        "the run reading the failing day must not succeed"
+    );
+    assert_eq!(id_name(&world, "id"), pairs(&[(1, "day-1"), (2, "day-2")]));
+    // A new key starts again from the last committed window end.
+    days.lock().unwrap().clear();
+    let mut healthy = DailyHttp {
+        days: days.clone(),
+        fail_on: None,
+    };
+    let (manifest, _) = run_daily(&loaded, "run-3", &mut healthy, 2).unwrap();
+    assert_eq!(manifest.status, TerminalStatus::Succeeded);
+    assert_eq!(
+        days.lock().unwrap().first().map(String::as_str),
+        Some("2024-01-02")
+    );
+    assert_eq!(
+        id_name(&world, "id"),
+        pairs(&[(1, "day-1"), (2, "day-2"), (3, "day-3")])
+    );
 }
 
 // ---- types -----------------------------------------------------------------------------------

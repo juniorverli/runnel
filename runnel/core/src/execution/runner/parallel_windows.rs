@@ -33,8 +33,7 @@ pub(super) fn eligible_stream(stream: &execution::Stream) -> bool {
         && !stream.auth.as_ref().is_some_and(|auth| {
             matches!(
                 auth,
-                execution::auth::Authenticator::Session(_)
-                    | execution::auth::Authenticator::Legacy(_)
+                execution::auth::RequestAuth::Session(_) | execution::auth::RequestAuth::Legacy(_)
             )
         })
         && stream.cursor.as_ref().is_some_and(|cursor| {
@@ -97,16 +96,30 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     }
 
     /// Read queued windows in batches with the preflighted handles and take each batch in order.
+    /// `completed_end` is the end of the window read before them. Between two batches the run's
+    /// soft stop can end the stream at the end of the last batch it took, with the windows left
+    /// dropped from the queue: the result is then `false`, otherwise `true`.
     pub(super) fn read_windows_in_parallel(
         &mut self,
         window: &Window<'_>,
         intervals: &mut VecDeque<(Map<String, Value>, usize)>,
+        mut completed_end: Option<Value>,
     ) -> Result<bool> {
         let concurrency = self.plan.concurrency_level;
         while !intervals.is_empty() {
+            if self.soft_stop_before(window, completed_end.as_ref(), intervals.len())? {
+                intervals.clear();
+                return Ok(false);
+            }
             let batch = intervals
                 .drain(..concurrency.min(intervals.len()))
                 .collect::<Vec<_>>();
+            // Every window of the batch is taken in order or the batch fails, so its last
+            // window's end is where the stream stands once the batch is taken.
+            let batch_end = batch
+                .last()
+                .and_then(|(interval, _)| interval.get("end_time"))
+                .cloned();
             let ports = self
                 .window_workers
                 .iter()
@@ -122,6 +135,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     .map(|(position, (item, ports))| (position, item, ports))
                     .collect(),
             )?;
+            completed_end = batch_end;
         }
         Ok(true)
     }
@@ -345,14 +359,19 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         coordinator.report.partitions += output.report.partitions;
                         coordinator.report.retries += output.report.retries;
                         coordinator.report.merge_credentials(&output.report);
+                        coordinator.report.merge_ignored(&output.report);
                         coordinator.report.schemas_validated += output.report.schemas_validated;
+                        coordinator.report.merge_schema_observations(&output.report);
                         coordinator
                             .report
-                            .merge_schema_observations(&output.report.source_schema_observations);
+                            .merge_nulled_values(&output.report.nulled_values);
                         for (&stream, &evictions) in &output.report.partition_evictions_by_stream {
                             coordinator
                                 .report
                                 .record_partition_evictions(stream, evictions);
+                        }
+                        for (&stream, &beyond) in &output.report.cursor_beyond_by_stream {
+                            coordinator.report.record_cursor_beyond(stream, beyond);
                         }
                         coordinator.take_window(window, output)
                     }
@@ -371,11 +390,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             self.report.partitions += report.partitions;
             self.report.retries += report.retries;
             self.report.merge_credentials(&report);
+            self.report.merge_ignored(&report);
             self.report.schemas_validated += report.schemas_validated;
-            self.report
-                .merge_schema_observations(&report.source_schema_observations);
+            self.report.merge_schema_observations(&report);
+            self.report.merge_nulled_values(&report.nulled_values);
             for (stream, evictions) in report.partition_evictions_by_stream {
                 self.report.record_partition_evictions(stream, evictions);
+            }
+            for (stream, beyond) in report.cursor_beyond_by_stream {
+                self.report.record_cursor_beyond(stream, beyond);
             }
         }
         self.report.records = self.report.records.saturating_sub(replayed_records);
@@ -418,7 +441,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
 }
 
 // Reports from later workers still count even when their records are discarded.
-fn window_report_snapshot(report: &ExecutionReport) -> ExecutionReport {
+pub(super) fn window_report_snapshot(report: &ExecutionReport) -> ExecutionReport {
     ExecutionReport {
         requests: report.requests,
         pages: report.pages,
@@ -428,9 +451,14 @@ fn window_report_snapshot(report: &ExecutionReport) -> ExecutionReport {
         retries: report.retries,
         schemas_validated: report.schemas_validated,
         source_schema_observations: report.source_schema_observations.clone(),
+        nulled_values: report.nulled_values.clone(),
+        coerced_values: report.coerced_values.clone(),
         partition_states_evicted: report.partition_states_evicted,
         partition_states_evicted_by_stream: report.partition_states_evicted_by_stream.clone(),
         partition_evictions_by_stream: report.partition_evictions_by_stream.clone(),
+        cursor_beyond_by_stream: report.cursor_beyond_by_stream.clone(),
+        ignored_responses: report.ignored_responses,
+        ignored_responses_by_stream: report.ignored_responses_by_stream.clone(),
         ..ExecutionReport::default()
     }
 }

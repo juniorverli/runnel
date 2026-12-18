@@ -28,6 +28,7 @@ mod checkpoints;
 mod continuation;
 mod file_landing;
 mod helpers;
+mod parallel_partitions;
 mod parallel_windows;
 pub(super) mod parent_rows;
 mod partition_retry;
@@ -39,6 +40,7 @@ pub(in crate::execution) mod repair_dedup;
 mod report;
 mod reset;
 mod shared_lease;
+mod soft_stop;
 mod state;
 mod stream;
 mod streaming;
@@ -48,7 +50,7 @@ mod sync_token;
 mod window;
 pub(super) use async_cleanup::{AsyncCleanupRequest, run_async_cleanups};
 use helpers::{deep_merge_json, replace_json_path, value_at_path};
-pub use report::PartitionEvictions;
+pub use report::{CursorBeyondCeiling, PartitionEvictions};
 pub use report::{ExecutionReport, PARTITION_STATE_EVICTION_WARNING, RepairRunReport, RepairStop};
 use shared_lease::SharedLease;
 
@@ -389,14 +391,24 @@ impl ExecutionPlan {
                             report.retries += output.report.retries;
                             report.merge_credentials(&output.report);
                             report.merge_conditional(&output.report);
+                            report.merge_ignored(&output.report);
                             report.incomplete_sampling |= output.report.incomplete_sampling;
                             report.checked_streams += output.report.checked_streams;
                             report.schemas_validated += output.report.schemas_validated;
-                            report.merge_schema_observations(
-                                &output.report.source_schema_observations,
-                            );
+                            report.merge_schema_observations(&output.report);
+                            report.merge_nulled_values(&output.report.nulled_values);
                             for (stream, evictions) in output.report.partition_evictions_by_stream {
                                 report.record_partition_evictions(stream, evictions);
+                            }
+                            for (stream, beyond) in output.report.cursor_beyond_by_stream {
+                                report.record_cursor_beyond(stream, beyond);
+                            }
+                            // The worker's sink is its buffer: a stream that stopped at its soft
+                            // stop tells the run's own sink here.
+                            for (stream, windows_left) in output.report.soft_stops {
+                                report.soft_stops.insert(stream, windows_left);
+                                report.windows_remaining = true;
+                                http_sink.windows_remaining(stream);
                             }
                             for (index, state) in output.cursor_candidates {
                                 cursor_candidates.insert(index, state);
@@ -726,6 +738,7 @@ impl ExecutionPlan {
         sample: Option<SampleRunOptions>,
         mut repair_source_count: Option<&mut repair_dedup::RepairSourceCountState<'lease>>,
     ) -> Result<(ExecutionOutcome, bool)> {
+        self.schema_validation.begin();
         with_step(SourceType::API.as_str(), "limits", |_| {
             if self.requires_dynamic_resolution {
                 return Err(ExecutionError::Unsupported);
@@ -865,8 +878,35 @@ impl ExecutionPlan {
             } else {
                 Vec::new()
             };
-            let window_workers = if !window_indices.is_empty() {
-                (0..self.concurrency_level)
+            // Streams that read their partitions at once (`partitions.concurrency`) borrow the same
+            // handles: a pool of the most any of them asks for.
+            let partition_pool_indices = if worker_ports.is_empty()
+                && sample.is_none()
+                && matches!(mode, Mode::Extract | Mode::Read)
+            {
+                indices
+                    .iter()
+                    .copied()
+                    .filter(|&index| {
+                        self.partition_pool(
+                            index,
+                            self.execution_stream(index, &cursor_states, now),
+                        ) > 1
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            let handles = partition_pool_indices
+                .iter()
+                .map(|&index| {
+                    self.partition_pool(index, self.execution_stream(index, &cursor_states, now))
+                })
+                .chain((!window_indices.is_empty()).then_some(self.concurrency_level))
+                .max()
+                .unwrap_or(0);
+            let window_workers = if handles > 1 {
+                (0..handles)
                     .map(|_| {
                         Some(WorkerPorts {
                             http: http.fork_for_worker()?,
@@ -882,8 +922,13 @@ impl ExecutionPlan {
             } else {
                 Vec::new()
             };
+            let handle_indices = window_indices
+                .iter()
+                .chain(&partition_pool_indices)
+                .copied()
+                .collect::<Vec<_>>();
             for worker in &window_workers {
-                self.check_transport_support(&*worker.http, &window_indices)?;
+                self.check_transport_support(&*worker.http, &handle_indices)?;
             }
             let window_workers = window_workers
                 .into_iter()
@@ -1150,10 +1195,32 @@ impl ExecutionPlan {
             let mut report = report;
             super::conditional_get::note_not_modified(&report.not_modified);
             report.memory = usage.memory().metrics();
+            // The last commit unit of each stream ends here: `schema_drift.undeclared` judges it
+            // before anything is published.
+            for (index, fields) in std::mem::take(&mut report.undeclared_fields) {
+                self.settle_undeclared_unit(index, &fields)?;
+            }
+            for (&index, &count) in &report.coerced_values {
+                self.note_coerced_values(index, count);
+            }
             sink.source_schema_observations(&report.source_schema_observations);
+            for (index, windows_left) in &report.soft_stops {
+                sink.soft_stopped(*index, *windows_left);
+            }
+            let validations = report.schema_validations();
+            sink.schema_validations(&validations);
+            self.schema_validation().publish(validations);
             for (index, evictions) in &report.partition_evictions_by_stream {
                 sink.partition_states_evicted(*index, evictions.total());
                 sink.partition_state_evictions(*index, *evictions);
+            }
+            for (index, beyond) in &report.cursor_beyond_by_stream {
+                sink.cursor_beyond_ceiling(*index, *beyond);
+            }
+            for (index, classes) in &report.ignored_responses_by_stream {
+                for (class, count) in classes {
+                    sink.response_ignored(*index, class, true, *count);
+                }
             }
             Ok((
                 ExecutionOutcome {

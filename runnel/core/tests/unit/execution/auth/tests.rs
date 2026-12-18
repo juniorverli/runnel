@@ -1,4 +1,4 @@
-//! OAuthAuthenticator compile and runtime tests. Every credential
+//! OAuth2Auth compile and runtime tests. Every credential
 //! and token is a `CANARY` value that must never reach an error or report.
 use super::oauth::{FORM_CONTENT_TYPE, expires_at};
 use super::token::{DEFAULT_LIFETIME_SECS, refresh_at};
@@ -47,6 +47,8 @@ struct Sent {
 /// Scripted replies; each send advances the clock by `step` seconds and
 /// the run's elapsed time by `elapsed_step` seconds.
 struct Http {
+    /// The headers of the replies, in order; a reply past the end has none.
+    reply_headers: VecDeque<BTreeMap<String, String>>,
     replies: VecDeque<(u16, Vec<u8>)>,
     sent: Vec<Sent>,
     clock: TestClock,
@@ -65,6 +67,7 @@ impl Http {
     }
     fn raw(clock: &TestClock, replies: Vec<(u16, Vec<u8>)>) -> Self {
         Self {
+            reply_headers: VecDeque::new(),
             replies: replies.into(),
             sent: Vec::new(),
             clock: clock.clone(),
@@ -106,7 +109,7 @@ impl HttpPort for Http {
         let (status, body) = self.replies.pop_front().ok_or(ExecutionError::Http)?;
         Ok(HttpResponse {
             status,
-            headers: BTreeMap::new(),
+            headers: self.reply_headers.pop_front().unwrap_or_default(),
             body,
         })
     }
@@ -136,9 +139,9 @@ impl RecordSink for Sink {
 }
 
 fn stream(name: &str, auth: &Value) -> Value {
-    json!({"type":"DeclarativeStream","name":name,"retriever":{"type":"SimpleRetriever",
-        "requester":{"type":"HttpRequester","url_base":"https://api.example.invalid/","path":name,"authenticator":auth},
-        "record_selector":{"type":"RecordSelector","extractor":{"type":"DpathExtractor","field_path":["items"]}}}})
+    json!({"type":"ManifestStream","name":name,"reader":{"type":"PageReader",
+        "request":{"type":"Request","url_base":"https://api.example.invalid/","path":name,"request_auth":auth},
+        "record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}}})
 }
 
 /// One `items` stream with `auth`, and a pipeline whose `secrets` are
@@ -154,7 +157,7 @@ fn documents(auth: Value, secrets: &[&str]) -> (Value, Value) {
         })
         .collect();
     (
-        json!({"type":"DeclarativeSource","version":"0.1.0","check":{"type":"CheckStream","stream_names":["items"]},"streams":[stream("items", &auth)]}),
+        json!({"type":"ManifestSource","version":"0.1.0","check":{"type":"StreamCheck","stream_names":["items"]},"streams":[stream("items", &auth)]}),
         json!({"id":"test","streams":[{"name":"items","sync_mode":"full_refresh"}],
             "config":{"tenant":"acme"},"secrets":references}),
     )
@@ -162,7 +165,7 @@ fn documents(auth: Value, secrets: &[&str]) -> (Value, Value) {
 
 fn refresh_grant() -> Value {
     json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}",
         "refresh_token":"{{ config['refresh_token'] }}",
@@ -174,7 +177,7 @@ const GRANT_SECRETS: &[&str] = &["client_id", "client_secret", "refresh_token"];
 #[test]
 fn a_token_url_read_from_config_may_carry_a_query_but_a_written_one_may_not() {
     let grant = |endpoint: &str| {
-        json!({"type":"OAuthAuthenticator","grant_type":"client_credentials",
+        json!({"type":"OAuth2Auth","grant_type":"client_credentials",
             "client_id":"{{ config['client_id'] }}","client_secret":"{{ config['client_secret'] }}",
             "token_refresh_endpoint":endpoint})
     };
@@ -217,7 +220,7 @@ fn a_token_endpoint_may_choose_between_https_hosts_with_an_if_else() {
     let endpoint = "{{ 'https://sandbox.example.invalid/oauth/token' if config['environment'] == 'Sandbox' else 'https://auth.example.invalid/oauth/token' }}";
     let build = |endpoint: &str, environment: &str| {
         let (source, mut pipeline) = documents(
-            json!({"type":"OAuthAuthenticator","grant_type":"client_credentials",
+            json!({"type":"OAuth2Auth","grant_type":"client_credentials",
                 "client_id":"{{ config['client_id'] }}","client_secret":"{{ config['client_secret'] }}",
                 "token_refresh_endpoint":endpoint}),
             &["client_id", "client_secret"],
@@ -257,12 +260,12 @@ fn plan(auth: Value, secrets: &[&str]) -> ExecutionPlan {
     compile(&source, &pipeline).unwrap()
 }
 
-/// One page per record: a `PageIncrement` paginator with page size 1.
+/// One page per record: a `PageNumberPaging` paginator with page size 1.
 fn paged(auth: Value, secrets: &[&str]) -> ExecutionPlan {
     let (mut source, pipeline) = documents(auth, secrets);
-    source["streams"][0]["retriever"]["paginator"] = json!({"type":"DefaultPaginator",
-        "pagination_strategy":{"type":"PageIncrement","page_size":1,"start_from_page":1},
-        "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
+    source["streams"][0]["reader"]["paging_rule"] = json!({"type":"Paginator",
+        "paging_mode":{"type":"PageNumberPaging","page_size":1,"start_from_page":1},
+        "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}});
     compile(&source, &pipeline).unwrap()
 }
 
@@ -334,7 +337,7 @@ fn an_empty_refresh_token_is_sent_empty() {
     // auth0: `refresh_token: ""` beside a plain client ID and a secret; the standard
     // arguments always carry the field, and `requests` writes it with no value.
     let auth = json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}",
         "refresh_token":"",
@@ -372,7 +375,7 @@ fn a_token_endpoint_may_read_a_secret_in_its_path_after_a_literal_host() {
     // Microsoft: `https://login.microsoftonline.com/{{ config['tenant_id'] }}/oauth2/v2.0/token`,
     // a tenant the spec marks `secret`; the owner allowed a secret in a path.
     let grant = |endpoint: &str| {
-        json!({"type":"OAuthAuthenticator","grant_type":"client_credentials",
+        json!({"type":"OAuth2Auth","grant_type":"client_credentials",
             "client_id":"{{ config['client_id'] }}","client_secret":"{{ config['client_secret'] }}",
             "token_refresh_endpoint":endpoint})
     };
@@ -392,7 +395,7 @@ fn a_token_endpoint_may_read_a_secret_in_its_path_after_a_literal_host() {
     let nested =
         "https://auth.example.invalid/{{ config['credentials']['tenant_id'] }}/oauth2/token";
     let (source, pipeline) = nested_documents(
-        json!({"type":"OAuthAuthenticator","grant_type":"client_credentials",
+        json!({"type":"OAuth2Auth","grant_type":"client_credentials",
             "client_id":"{{ config['credentials']['client_id'] }}",
             "client_secret":"{{ config['credentials']['client_secret'] }}",
             "token_refresh_endpoint":nested}),
@@ -494,7 +497,7 @@ fn oauth_refresh_token_grant_posts_a_form_and_applies_bearer() {
 #[test]
 fn oauth_client_credentials_grant_sends_scopes_and_extras() {
     let auth = json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "grant_type":"client_credentials",
         "client_id_name":"app_id",
         "client_id":"{{ config['client_id'] }}",
@@ -546,7 +549,7 @@ fn oauth_client_credentials_grant_sends_scopes_and_extras() {
 #[test]
 fn oauth_authorization_refresh_header_replaces_form_client_credentials() {
     let auth = json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "grant_type":"client_credentials",
         "token_refresh_endpoint":"https://auth.example.invalid/token",
         "refresh_request_headers":{"Authorization":"Basic {{ config['basic'] }}"}
@@ -565,10 +568,72 @@ fn oauth_authorization_refresh_header_replaces_form_client_credentials() {
     );
 }
 
+/// The Basic header the native manifest's `client_auth: basic` lowers to.
+fn basic_client_auth() -> Value {
+    json!({
+        "type":"OAuth2Auth",
+        "grant_type":"client_credentials",
+        "token_refresh_endpoint":"https://auth.example.invalid/token",
+        "client_id":"{{ config['client_id'] }}",
+        "client_secret":"{{ config['client_secret'] }}",
+        "refresh_request_headers":{
+            "Authorization":"Basic {{ [config['client_id'], config['client_secret']] | join(':') | base64encode }}"
+        }
+    })
+}
+
+#[test]
+fn oauth_basic_client_auth_joins_the_two_credentials_and_keeps_them_out_of_the_form() {
+    let plan = plan(basic_client_auth(), &["client_id", "client_secret"]);
+    let clock = TestClock::default();
+    let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-1", json!(60)), page(1)]);
+    run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
+    assert_eq!(
+        http.form(0),
+        [("grant_type".to_owned(), "client_credentials".to_owned())]
+    );
+    assert_eq!(
+        http.authorization(),
+        [
+            Some("Basic Q0FOQVJZLWNsaWVudF9pZDpDQU5BUlktY2xpZW50X3NlY3JldA=="),
+            Some("Bearer CANARY-ACCESS-1")
+        ]
+    );
+}
+
+#[test]
+fn oauth_basic_client_auth_accepts_a_plain_client_id_and_refuses_other_plain_reads() {
+    // The client ID names the application: a plain config value is a Basic user name.
+    let (source, mut pipeline) = documents(basic_client_auth(), &["client_secret"]);
+    pipeline["config"]["client_id"] = json!("plain-id");
+    let plan = compile(&source, &pipeline).unwrap();
+    let clock = TestClock::default();
+    let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-1", json!(60)), page(1)]);
+    run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
+    assert_eq!(
+        http.authorization(),
+        [
+            Some("Basic cGxhaW4taWQ6Q0FOQVJZLWNsaWVudF9zZWNyZXQ="),
+            Some("Bearer CANARY-ACCESS-1")
+        ]
+    );
+    // The header may still read no plain value besides the client ID, and no header without a
+    // secret in it.
+    for header in [
+        "Basic {{ [config['client_id'], config['tenant']] | join(':') | base64encode }}",
+        "Basic {{ config['client_id'] | base64encode }}",
+    ] {
+        let mut changed = basic_client_auth();
+        changed["refresh_request_headers"]["Authorization"] = json!(header);
+        let (source, mut pipeline) = documents(changed, &["client_secret"]);
+        pipeline["config"]["client_id"] = json!("plain-id");
+        assert!(compile(&source, &pipeline).is_err(), "{header}");
+    }
+}
+
 #[test]
 fn oauth_supplied_access_token_is_sent_and_never_refreshed() {
-    let auth =
-        json!({"type":"OAuthAuthenticator","access_token_value":"{{ config['access_token'] }}"});
+    let auth = json!({"type":"OAuth2Auth","access_token_value":"{{ config['access_token'] }}"});
     let plan = paged(auth, &["access_token"]);
     let clock = TestClock::default();
     let mut http = Http::new(&clock, vec![page(1), page(2), (200, json!({"items":[]}))]);
@@ -629,10 +694,10 @@ fn oauth_retry_after_expiry_sends_a_refreshed_token() {
     let mut auth = refresh_grant();
     auth["expires_in_name"] = json!("lifetime");
     let (mut source, pipeline) = documents(auth, GRANT_SECRETS);
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = json!({
-        "type":"DefaultErrorHandler",
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[503],"action":"RETRY"}],
-        "backoff_strategies":[{"type":"ConstantBackoffStrategy","backoff_time_in_seconds":70}]
+    source["streams"][0]["reader"]["request"]["error_rules"] = json!({
+        "type":"ErrorRules",
+        "response_rules":[{"type":"ResponseRule","http_codes":[503],"action":"RETRY"}],
+        "backoffs":[{"type":"ConstantBackoff","backoff_time_in_seconds":70}]
     });
     let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
@@ -871,16 +936,18 @@ fn oauth_token_endpoint_failures_fail_safely_without_values() {
             )),
             ExecutionError::OAuthTokenEndpoint,
         ),
+        // A retried status waits as a source request does (1, 2, 4, 8 s, then 16 s), and the fifth
+        // retry no longer fits the run's 30 s retry-wait budget.
         (
             Some((503, canary(json!({"access_token":"CANARY-ACCESS-1"})))),
-            ExecutionError::OAuthTokenEndpoint,
+            ExecutionError::WaitExceedsBudget,
         ),
         (
             Some((302, canary(json!({"location":"CANARY-url"})))),
             ExecutionError::OAuthTokenEndpoint,
         ),
         // The port could not reach the endpoint.
-        (None, ExecutionError::OAuthTokenEndpoint),
+        (None, ExecutionError::WaitExceedsBudget),
         (
             Some((200, b"access_token=CANARY-ACCESS-1".to_vec())),
             ExecutionError::OAuthTokenMalformed,
@@ -950,15 +1017,11 @@ fn oauth_token_endpoint_failures_fail_safely_without_values() {
             serde_json::to_string(&error).unwrap()
         ));
         assert!(sink.0.is_empty(), "no record reaches the sink");
-        // 503 and transport failures are retried under the per-request cap
-        // (the token endpoint's rule allows five); nothing else is. The stream
-        // request is never sent.
+        // 503 and transport failures are retried under the per-request cap and the run's
+        // retry-wait budget: the waits 1, 2, 4 and 8 s fit the 30 s default, the fifth (16 s)
+        // does not; nothing else is retried. The stream request is never sent.
         let retried = matches!(&reply, None | Some((503, _)));
-        let attempts = if retried {
-            1 + Limits::default().request_retries(5)
-        } else {
-            1
-        };
+        let attempts = if retried { 5 } else { 1 };
         assert_eq!(http.sent.len(), attempts);
         assert!(
             http.sent
@@ -1027,17 +1090,17 @@ fn oauth_unsupported_fields_and_forms_fail_compilation() {
         auth
     };
     let supplied =
-        json!({"type":"OAuthAuthenticator","access_token_value":"{{ config['refresh_token'] }}"});
+        json!({"type":"OAuth2Auth","access_token_value":"{{ config['refresh_token'] }}"});
     let mut supplied_with_endpoint = supplied.clone();
     supplied_with_endpoint["token_refresh_endpoint"] = json!("https://auth.example.invalid/token");
     for (auth, expected) in [
         (
             // The default path is no secret reference of this pipeline (AD-7: rotation needs one).
-            with("refresh_token_updater", json!({})),
+            with("token_rotation", json!({})),
             ExecutionError::RefreshTokenUpdater,
         ),
         (
-            with("profile_assertion", json!({"type":"JwtAuthenticator"})),
+            with("profile_assertion", json!({"type":"JwtAuth"})),
             ExecutionError::Unsupported,
         ),
         // The flag without an assertion has nothing to sign.
@@ -1141,7 +1204,7 @@ fn oauth_unsupported_fields_and_forms_fail_compilation() {
         ),
         (supplied_with_endpoint, ExecutionError::Unsupported),
         (
-            json!({"type":"OAuthAuthenticator","access_token_value":"{{ config['tenant'] }}"}),
+            json!({"type":"OAuth2Auth","access_token_value":"{{ config['tenant'] }}"}),
             ExecutionError::Secret,
         ),
     ] {
@@ -1154,8 +1217,7 @@ fn oauth_unsupported_fields_and_forms_fail_compilation() {
     }
     // An explicit Authorization request header would collide with the token.
     let (mut source, pipeline) = documents(base, GRANT_SECRETS);
-    source["streams"][0]["retriever"]["requester"]["request_headers"] =
-        json!({"authorization":"spoof"});
+    source["streams"][0]["reader"]["request"]["request_headers"] = json!({"authorization":"spoof"});
     assert_eq!(
         compile(&source, &pipeline).err(),
         Some(ExecutionError::Collision)
@@ -1179,10 +1241,8 @@ fn oauth_token_endpoint_retries_429_5xx_and_transport_failures() {
     let report = outcome.unwrap().report;
     assert_eq!((report.requests, report.retries), (3, 1));
     assert_eq!(sink.0.len(), 1);
-    assert_eq!(
-        clock.now.get(),
-        crate::execution::retry::TOKEN_RETRY_DELAY.as_secs() as i64
-    );
+    // The first retry waits the default backoff's first step: one second.
+    assert_eq!(clock.now.get(), 1);
     assert_eq!(http.authorization()[2], Some("Bearer CANARY-ACCESS-1"));
 
     // A 429 and a transport failure retry too.
@@ -1225,7 +1285,7 @@ fn oauth_token_endpoint_retries_429_5xx_and_transport_failures() {
     };
     let (outcome, _) = run(&plan, &mut http, &clock, &limits);
     let error = outcome.err().unwrap();
-    assert_eq!(error.primary_error(), &ExecutionError::Budget);
+    assert_eq!(error.primary_error(), &ExecutionError::WaitExceedsBudget);
     let diagnostic = error.source_http_diagnostic().unwrap();
     assert_eq!((diagnostic.status, diagnostic.attempts), (Some(503), 2));
     assert!(!diagnostic.retry_exhausted);
@@ -1236,7 +1296,7 @@ fn oauth_token_endpoint_retries_429_5xx_and_transport_failures() {
     let (outcome, _) = run(&plan, &mut http, &clock, &Limits::default());
     assert_eq!(
         outcome.err().map(|error| error.primary_error().clone()),
-        Some(ExecutionError::Deadline)
+        Some(ExecutionError::WaitExceedsBudget)
     );
     assert_eq!(http.sent.len(), 1);
 }
@@ -1292,7 +1352,7 @@ fn validate(auth: &Value, pipeline: &Value) -> Vec<&'static str> {
         .cloned()
         .collect();
     let requester =
-        json!({"type":"HttpRequester","url":"https://api.example.invalid/","authenticator":auth});
+        json!({"type":"Request","url":"https://api.example.invalid/","request_auth":auth});
     let mut errors = Vec::new();
     crate::components::validate_component_semantics(
         &requester,
@@ -1475,7 +1535,7 @@ const NESTED_GRANT_SECRETS: &[&str] = &[
 
 fn nested_grant() -> Value {
     json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "client_id":"{{ config['credentials']['client_id'] }}",
         "client_secret":"{{ config[\"credentials\"][\"client_secret\"] }}",
         "refresh_token":"{{ config['credentials']['refresh_token'] }}",
@@ -1526,10 +1586,10 @@ fn a_selective_authenticator_drops_a_stream_name_pasted_into_it() {
     // lever-hiring: `name: opportunities` beside the selection, which is never read.
     let selective = |extra: (&str, Value)| {
         let mut a = json!({
-            "type":"SelectiveAuthenticator",
-            "authenticator_selection_path":["credentials","auth_method"],
+            "type":"SelectiveAuth",
+            "auth_selection_path":["credentials","auth_method"],
             "authenticators":{
-                "api_key": {"type":"BearerAuthenticator","api_token":"{{ config['credentials']['api_key'] }}"}
+                "api_key": {"type":"BearerAuth","api_token":"{{ config['credentials']['api_key'] }}"}
             }
         });
         a[extra.0] = extra.1;
@@ -1546,11 +1606,11 @@ fn a_selective_authenticator_drops_a_stream_name_pasted_into_it() {
 #[test]
 fn a_selective_authenticator_chooses_by_the_literal_half_of_the_object() {
     let selective = json!({
-        "type":"SelectiveAuthenticator",
-        "authenticator_selection_path":["credentials","auth_method"],
+        "type":"SelectiveAuth",
+        "auth_selection_path":["credentials","auth_method"],
         "authenticators":{
             "oauth2.0": nested_grant(),
-            "api_key": {"type":"BearerAuthenticator","api_token":"{{ config['credentials']['api_key'] }}"}
+            "api_key": {"type":"BearerAuth","api_token":"{{ config['credentials']['api_key'] }}"}
         }
     });
     // OAuth selected.
@@ -1593,9 +1653,9 @@ fn a_selective_authenticator_chooses_by_the_literal_half_of_the_object() {
 #[test]
 fn a_selection_that_points_at_a_secret_leaf_cannot_be_made() {
     let selective = json!({
-        "type":"SelectiveAuthenticator",
-        "authenticator_selection_path":["credentials","auth_method"],
-        "authenticators":{"x": {"type":"BearerAuthenticator","api_token":"{{ config['credentials']['api_key'] }}"}}
+        "type":"SelectiveAuth",
+        "auth_selection_path":["credentials","auth_method"],
+        "authenticators":{"x": {"type":"BearerAuth","api_token":"{{ config['credentials']['api_key'] }}"}}
     });
     // `auth_method` is itself a secret reference, so the compile-time config does not hold it.
     let (source, mut pipeline) = nested_documents(
@@ -1636,34 +1696,34 @@ type Place = fn(&mut Value, &str);
 fn places() -> [(&'static str, Place); 8] {
     [
         ("path", |source, t| {
-            source["streams"][0]["retriever"]["requester"]["path"] = t.into()
+            source["streams"][0]["reader"]["request"]["path"] = t.into()
         }),
         ("url_base", |source, t| {
-            source["streams"][0]["retriever"]["requester"]["url_base"] =
+            source["streams"][0]["reader"]["request"]["url_base"] =
                 format!("https://api.example.invalid/{t}/").into()
         }),
         ("request_parameters", |source, t| {
-            source["streams"][0]["retriever"]["requester"]["request_parameters"] = json!({"q": t})
+            source["streams"][0]["reader"]["request"]["request_parameters"] = json!({"q": t})
         }),
         ("request_headers", |source, t| {
-            source["streams"][0]["retriever"]["requester"]["request_headers"] = json!({"X-Leak": t})
+            source["streams"][0]["reader"]["request"]["request_headers"] = json!({"X-Leak": t})
         }),
         ("request_body_json", |source, t| {
-            source["streams"][0]["retriever"]["requester"]["request_body_json"] = json!({"q": t})
+            source["streams"][0]["reader"]["request"]["request_body_json"] = json!({"q": t})
         }),
         ("request_body_data", |source, t| {
-            source["streams"][0]["retriever"]["requester"]["request_body_data"] = json!({"q": t})
+            source["streams"][0]["reader"]["request"]["request_body_data"] = json!({"q": t})
         }),
         ("paginator cursor_value", |source, t| {
-            source["streams"][0]["retriever"]["paginator"] = json!({
-                "type":"DefaultPaginator",
-                "pagination_strategy":{"type":"CursorPagination","cursor_value":t},
-                "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"c"}
+            source["streams"][0]["reader"]["paging_rule"] = json!({
+                "type":"Paginator",
+                "paging_mode":{"type":"CursorPaging","cursor_value":t},
+                "paging_token":{"type":"RequestOption","inject_into":"request_parameter","field_name":"c"}
             })
         }),
-        ("AddFields value", |source, t| {
+        ("FieldAdd value", |source, t| {
             source["streams"][0]["transformations"] = json!([
-                {"type":"AddFields","fields":[{"type":"AddedFieldDefinition","path":["leak"],"value":t}]}
+                {"type":"FieldAdd","fields":[{"type":"FieldSpec","path":["leak"],"value":t}]}
             ])
         }),
     ]
@@ -1763,15 +1823,15 @@ fn a_nested_secret_is_not_in_the_error_of_a_failed_run() {
 
 fn refresh_on_401() -> Value {
     json!({
-        "type":"DefaultErrorHandler","max_retries":2,
-        "response_filters":[{"type":"HttpResponseFilter","http_codes":[401],"action":"REFRESH_TOKEN_THEN_RETRY"}]
+        "type":"ErrorRules","max_retries":2,
+        "response_rules":[{"type":"ResponseRule","http_codes":[401],"action":"REFRESH_TOKEN_THEN_RETRY"}]
     })
 }
 
 #[test]
 fn a_401_refreshes_the_token_and_retries_once_and_a_second_401_fails() {
     let (mut source, pipeline) = documents(refresh_grant(), GRANT_SECRETS);
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = refresh_on_401();
+    source["streams"][0]["reader"]["request"]["error_rules"] = refresh_on_401();
     let plan = compile(&source, &pipeline).unwrap();
     let clock = TestClock::default();
     let mut http = Http::new(
@@ -1817,17 +1877,17 @@ fn a_401_refreshes_the_token_and_retries_once_and_a_second_401_fails() {
 fn refresh_then_retry_needs_a_token_to_refresh() {
     // A static credential has nothing to refresh: the filter is refused at compilation.
     let (mut source, pipeline) = documents(
-        json!({"type":"BearerAuthenticator","api_token":"{{ config['api_token'] }}"}),
+        json!({"type":"BearerAuth","api_token":"{{ config['api_token'] }}"}),
         &["api_token"],
     );
-    source["streams"][0]["retriever"]["requester"]["error_handler"] = refresh_on_401();
+    source["streams"][0]["reader"]["request"]["error_rules"] = refresh_on_401();
     assert!(compile(&source, &pipeline).is_err());
 }
 
 #[test]
 fn oauth_password_grant_posts_the_extras_and_never_leaks_the_credentials() {
     let auth = json!({
-        "type":"OAuthAuthenticator",
+        "type":"OAuth2Auth",
         "grant_type":"password",
         "client_id":"{{ config['client_id'] }}",
         "client_secret":"{{ config['client_secret'] }}",
@@ -2179,3 +2239,5 @@ fn a_pin_may_name_the_project_by_number_when_the_reference_names_it_by_id() {
 
 #[path = "tests/classification.rs"]
 mod classification;
+#[path = "tests/token_wait.rs"]
+mod token_wait;

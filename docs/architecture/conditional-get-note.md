@@ -16,7 +16,7 @@ filter of the manifest drops what it already committed. A server that supports v
 The stream should be able to ask for this:
 
 - the manifest declares it on a stream (proposed: `conditional_get: true`, a Runnel key of the
-  `SimpleRetriever`, next to `pagination_reset`);
+  `PageReader`, next to `paging_reset`);
 - the first request of a read sends `If-None-Match` with the last `ETag` and `If-Modified-Since`
   with the last `Last-Modified`, whichever the last response carried;
 - a `304` ends the read of the stream with zero records, writes nothing and succeeds; the run is
@@ -96,7 +96,7 @@ On the surface:
 - The count reaches `runnel run --json` through the closure `print_run_result` already gives
   `result::print_run_result_with` (`runnel/cli/src/commands/run.rs:545`), as the quality results and
   the schema changes do. A run that is idle already reports `idle: true`; `not_modified` says why.
-- The manifest key: the `SimpleRetriever` field list (`manifest/registry.rs:243`), the native
+- The manifest key: the `PageReader` field list (`manifest/registry.rs:243`), the native
   lowering (`native_manifest.rs`), `schemas/runnel-manifest.schema.json`, and a case in
   `tests/manifest_schema_coverage.rs`.
 

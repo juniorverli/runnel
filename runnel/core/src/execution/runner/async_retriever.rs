@@ -18,21 +18,21 @@ enum AsyncRequestPhase {
 }
 
 fn rotating_static_credentials(
-    auth: Option<&super::super::auth::Authenticator>,
+    auth: Option<&super::super::auth::RequestAuth>,
     rotating_keys: &BTreeSet<String>,
 ) -> Vec<String> {
-    use super::super::auth::{Authenticator, BasicPassword, BasicUser, TokenPart};
+    use super::super::auth::{BasicPassword, BasicUser, RequestAuth, TokenPart};
     let mut keys = match auth {
-        Some(Authenticator::Bearer { token }) => vec![token.clone()],
-        Some(Authenticator::ApiKeyBody { key, .. }) => vec![key.clone()],
-        Some(Authenticator::ApiKey { parts, .. }) => parts
+        Some(RequestAuth::Bearer { token }) => vec![token.clone()],
+        Some(RequestAuth::ApiKeyBody { key, .. }) => vec![key.clone()],
+        Some(RequestAuth::ApiKey { parts, .. }) => parts
             .iter()
             .filter_map(|part| match part {
                 TokenPart::Secret(key) => Some(key.clone()),
                 TokenPart::Text(_) => None,
             })
             .collect(),
-        Some(Authenticator::Basic { username, password }) => {
+        Some(RequestAuth::Basic { username, password }) => {
             let mut keys = Vec::new();
             if let BasicUser::Config(key) = username {
                 keys.push(key.clone());
@@ -74,7 +74,7 @@ pub(super) struct AsyncDownload<'p> {
 /// An open paged download: the job's results are read one page at a time, each page going to the
 /// sink before the next is asked for, so memory follows the page and not the job.
 pub(super) struct PagedDownload<'p> {
-    plan: &'p super::super::plan::AsyncRetrieverPlan,
+    plan: &'p super::super::plan::JobReaderPlan,
     /// Where the records of a download page sit.
     records_path: &'p [String],
     /// The headers of the first page, which the body of the download is.
@@ -105,7 +105,7 @@ fn records_document(path: &[String], records: Vec<Value>) -> Value {
 impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
     pub(super) fn run_async_retriever<'p>(
         &mut self,
-        async_plan: &'p super::super::plan::AsyncRetrieverPlan,
+        async_plan: &'p super::super::plan::JobReaderPlan,
         stream_index: usize,
         partition: &Map<String, Value>,
         interval: &Map<String, Value>,
@@ -882,7 +882,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             )?;
             drop(body);
             drop(body_permit);
-            let records = downloader.extraction.extract(
+            let (records, items) = downloader.extraction.extract_counted(
                 &json,
                 self.limits
                     .records
@@ -907,6 +907,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         headers: &headers,
                         last_record: records.last().unwrap_or(&Value::Null),
                         records: records.len(),
+                        items,
                         base: &base,
                     },
                     true,

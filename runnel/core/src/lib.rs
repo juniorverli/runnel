@@ -66,6 +66,7 @@ pub mod serve_auth;
 pub mod serve_contract;
 mod source_identity;
 pub mod sources;
+mod state_identity_legacy;
 mod stream_refusal;
 pub mod streaming;
 mod strict_json;

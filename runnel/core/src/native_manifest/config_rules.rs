@@ -2,8 +2,8 @@
 //! translation to and from the `ConfigNormalizationRules` transformations the engine applies.
 //!
 //! The rules run once, in order, when a Pipeline loads, before its config is checked against
-//! `config_schema`. A rule is one transformation: `add_fields` (`ConfigAddFields`),
-//! `remap` (`ConfigRemapField`) or `remove_fields` (`ConfigRemoveFields`). Every rule keeps the
+//! `config_schema`. A rule is one transformation: `add_fields` (`ConfigFieldAdd`),
+//! `remap` (`ConfigRemapField`) or `remove_fields` (`ConfigFieldRemove`). Every rule keeps the
 //! engine's bounds: at most 64 rules, 256 fields, 64 path segments of 256 bytes each.
 
 use super::*;
@@ -69,7 +69,7 @@ fn lower_rule(rule: &Value, path: &str) -> Result<Value, Diagnostic> {
                 }
             };
             let mut field = json!({
-                "type": "AddedFieldDefinition",
+                "type": "FieldSpec",
                 "path": segments(&field_path, name, false)?,
                 "value": template
             });
@@ -78,7 +78,7 @@ fn lower_rule(rule: &Value, path: &str) -> Result<Value, Diagnostic> {
             }
             added.push(field);
         }
-        let mut node = json!({"type": "ConfigAddFields", "fields": added});
+        let mut node = json!({"type": "ConfigFieldAdd", "fields": added});
         copy_fields(rule, &mut node, &[("when", "condition")]);
         return Ok(node);
     }
@@ -105,7 +105,7 @@ fn lower_rule(rule: &Value, path: &str) -> Result<Value, Diagnostic> {
             .map(Value::Array)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let mut node = json!({"type": "ConfigRemoveFields", "field_pointers": pointers});
+    let mut node = json!({"type": "ConfigFieldRemove", "field_pointers": pointers});
     copy_fields(rule, &mut node, &[("when", "condition")]);
     Ok(node)
 }
