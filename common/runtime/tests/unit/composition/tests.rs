@@ -111,10 +111,11 @@ fn local_store_rejects_duplicate_reference_and_entry_fields_from_raw_json() {
     }
 }
 
-/// No build has an AWS route: an AWS Secrets Manager reference reaches no backend, and no AWS call
-/// is made to resolve it.
+/// A build without `aws-secrets` has no AWS route: an AWS Secrets Manager reference reaches no
+/// backend, and no AWS call is made to resolve it.
+#[cfg(not(feature = "aws-secrets"))]
 #[test]
-fn aws_secret_references_have_no_route_in_any_build() {
+fn aws_secret_references_have_no_route_without_the_aws_secrets_feature() {
     let mut secrets = Secrets::new(Backend::Local(read(&json!({})).unwrap()));
     let reference = "awssm:eu-west-1/x#0123456789abcdef0123456789abcdef";
     assert!(matches!(
@@ -152,14 +153,18 @@ fn a_reference_check_answers_for_each_backend_without_a_value() {
     // A reference the file holds, and an environment variable that is set.
     assert!(secrets.check_reference(held, timeout).is_ok());
     assert!(secrets.check_reference("env:PATH", timeout).is_ok());
-    // One the file lacks, a variable that is not set, a malformed one, and an AWS reference.
-    for refused in [
+    // One the file lacks, a variable that is not set, a malformed one, and (in a build without
+    // `aws-secrets`) an AWS reference.
+    let mut refused_references = vec![
         "projects/local/secrets/other/versions/1",
         "env:RUNNEL_ABSENT_VARIABLE_FOR_TESTS",
         "env:1-bad",
-        "awssm:eu-west-1/x#0123456789abcdef0123456789abcdef",
         "",
-    ] {
+    ];
+    if cfg!(not(feature = "aws-secrets")) {
+        refused_references.push("awssm:eu-west-1/x#0123456789abcdef0123456789abcdef");
+    }
+    for refused in refused_references {
         assert!(
             matches!(
                 secrets.check_reference(refused, timeout),

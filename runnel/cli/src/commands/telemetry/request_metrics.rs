@@ -2,7 +2,7 @@
 use opentelemetry::KeyValue;
 use opentelemetry::metrics::{Counter, Gauge, Histogram, Meter};
 use runnel_core::execution::{
-    RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass,
+    RequestObserver, RequestPurpose, RetryAttempt, RetryReason, StatusClass, TransportCause,
 };
 use runnel_core::file_download::{FileLandingEvent, FileSignal};
 use runnel_core::sources::failure::is_safe_token;
@@ -235,6 +235,19 @@ impl RequestObserver for PipelineRequests {
             &self.pipeline,
             stream,
             &[KeyValue::new("status_class", status.as_str())],
+        );
+        metrics.requests.add(1, &attributes);
+        metrics.duration.record(duration.as_secs_f64(), &attributes);
+    }
+    fn attempt_failed(&self, stream: &str, cause: TransportCause, duration: Duration) {
+        let metrics = &self.metrics;
+        let attributes = metrics.series(
+            &self.pipeline,
+            stream,
+            &[
+                KeyValue::new("status_class", StatusClass::TransportError.as_str()),
+                KeyValue::new("cause", cause.as_str()),
+            ],
         );
         metrics.requests.add(1, &attributes);
         metrics.duration.record(duration.as_secs_f64(), &attributes);

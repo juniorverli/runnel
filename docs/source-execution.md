@@ -66,6 +66,8 @@ per-request handler limits (five retries) still apply independently. A 429 or
 default backoff waits 1, 2, 4, 8 and 16 seconds,
 plus up to 20 percent of jitter; under the default 30-second budget the fifth
 wait does not fit and ends the request.
+A manifest `max_attempts` above six therefore promises retries that never
+happen, and `runnel validate` refuses it.
 One request waits at most 300 seconds. Backoff,
 request counts, response sizes, and waits are bounded by the run's configured
 limits. A decoded page reaches the sink only after the full response page has

@@ -236,6 +236,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                             .map(Arrival::Whole)
                     }
                 };
+                // A cause left by an earlier attempt of this thread is not this attempt's.
+                let _ = execution::take_transport_cause();
                 #[cfg(feature = "otel")]
                 let sent = crate::telemetry::request(
                     &stream.metric_stream,
@@ -266,11 +268,14 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         }
                         Err(_) => execution::StatusClass::TransportError,
                     };
-                    observer.attempt_finished(
-                        &stream.metric_stream,
-                        status,
-                        self.clock.elapsed().saturating_sub(started),
-                    );
+                    let duration = self.clock.elapsed().saturating_sub(started);
+                    if matches!(sent, Err(ExecutionError::Http)) {
+                        let cause = execution::take_transport_cause()
+                            .unwrap_or(execution::TransportCause::Other);
+                        observer.attempt_failed(&stream.metric_stream, cause, duration);
+                    } else {
+                        observer.attempt_finished(&stream.metric_stream, status, duration);
+                    }
                 }
                 let sent = match sent {
                     Ok(sent) => sent,

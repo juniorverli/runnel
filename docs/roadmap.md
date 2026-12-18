@@ -60,7 +60,7 @@ Wave 2 is also what brings AWS support to Runnel as a whole (object storage, con
 
 Google Cloud, Azure Blob Storage and Amazon S3 have clients in the workspace. The bullets name what is built and what is still planned:
 
-- **AWS**: the S3 object store is built as `s3`, and Amazon Redshift as the `redshift` destination. Still planned: Secrets Manager references, IAM database authentication, and deployment templates for ECS Fargate and Lambda.
+- **AWS**: the S3 object store is built as `s3`, and Amazon Redshift as the `redshift` destination. Secrets Manager references are built as the opt-in `aws-secrets` feature (read-only, never run against the live service). Still planned: rotation of a refresh token on AWS, IAM database authentication, and deployment templates for ECS Fargate and Lambda.
 - **Azure**: the Blob object store and its control records are built as `azure_blob`. Still planned: ADLS Gen2, Key Vault references, and a deployment template for Container Apps Jobs.
 
 The Azure Blob and S3 destinations are written against the object-store port in `runnel-object-store`, which the Cloud Storage destination shares. Neither has its own store code. [ADR 50-3](decisions/ADR-50-3-aws-azure-serverless-contracts.md) keeps the execution contract a serverless container target has to meet.

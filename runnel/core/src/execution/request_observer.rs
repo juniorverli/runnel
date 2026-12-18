@@ -48,6 +48,59 @@ impl RetryReason {
     }
 }
 
+/// Why a request attempt got no answer, as a closed class. The text of the failure (an address,
+/// a host name, a message of the client) never leaves the transport: only this class does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransportCause {
+    /// The host name did not resolve.
+    Dns,
+    /// The connection could not be opened (refused, unreachable, closed during the handshake).
+    Connect,
+    /// The TLS handshake or the TLS session failed for a reason other than the certificate.
+    Tls,
+    /// The attempt ran past its time limit.
+    Timeout,
+    /// An open connection was reset, aborted or cut off.
+    Reset,
+    /// Any other failure to get an answer.
+    Other,
+}
+impl TransportCause {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dns => "dns",
+            Self::Connect => "connect",
+            Self::Tls => "tls",
+            Self::Timeout => "timeout",
+            Self::Reset => "reset",
+            Self::Other => "other",
+        }
+    }
+}
+
+thread_local! {
+    /// The cause of the last attempt this thread's transport failed to answer, until it is read.
+    static LAST_CAUSE: std::cell::Cell<Option<TransportCause>> = const { std::cell::Cell::new(None) };
+}
+
+/// The transport records why the attempt it just failed got no answer. The failure itself is
+/// still `ExecutionError::Http`: the cause rides beside it, on the thread that sent the request,
+/// until the caller reads it with [`take_transport_cause`].
+pub fn note_transport_cause(cause: TransportCause) {
+    LAST_CAUSE.with(|last| last.set(Some(cause)));
+}
+
+/// The cause of the failed attempt, once: reading it forgets it.
+pub fn take_transport_cause() -> Option<TransportCause> {
+    LAST_CAUSE.with(std::cell::Cell::take)
+}
+
+/// The cause of the failed attempt, left in place for the next reader.
+#[cfg(feature = "otel")]
+pub(crate) fn peek_transport_cause() -> Option<TransportCause> {
+    LAST_CAUSE.with(std::cell::Cell::get)
+}
+
 /// What a request that is not a source request is for. A closed set: no value is text of a source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RequestPurpose {
@@ -100,6 +153,12 @@ impl RetryAttempt {
 /// No request, URL, header, error text or record is accepted by this interface.
 pub trait RequestObserver: Send + Sync {
     fn attempt_finished(&self, stream: &str, status: StatusClass, duration: Duration);
+    /// An attempt got no answer, and `cause` says why. The counting is that of
+    /// [`attempt_finished`](Self::attempt_finished) with `TransportError`, which is what an
+    /// observer that does not read the cause gets.
+    fn attempt_failed(&self, stream: &str, _cause: TransportCause, duration: Duration) {
+        self.attempt_finished(stream, StatusClass::TransportError, duration);
+    }
     fn retry_scheduled(&self, stream: &str, reason: RetryReason, attempt: RetryAttempt);
     fn backoff_waited(&self, stream: &str, duration: Duration);
     /// One attempt of a request that is not a source request ended: a raw-file download hop or a

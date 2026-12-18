@@ -149,6 +149,14 @@ fn request_of<T>(
                 i64::from(status),
             ));
         }
+        if matches!(result, Err(crate::execution::ExecutionError::Http))
+            && let Some(cause) = crate::execution::peek_transport_cause()
+        {
+            span.set_attribute(opentelemetry::KeyValue::new(
+                "runnel.request.cause",
+                cause.as_str(),
+            ));
+        }
         if result.is_err() || status.is_some_and(|status| status >= 400) {
             span.set_status(opentelemetry::trace::Status::error(""));
         }

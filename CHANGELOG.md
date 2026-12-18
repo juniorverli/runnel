@@ -7,6 +7,16 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **AWS Secrets Manager references (`awssm:`), as the opt-in `aws-secrets` feature.** A reference is `awssm:<region>/<secret>` for the current version, or `awssm:<region>/<secret>#<version>` for one `VersionId`. The new crate `runnel-aws-secrets` (`providers/aws/secrets`) reads it with one signed `GetSecretValue` call through the hardened HTTP client and the S3 client's SigV4 signer and credential chain (no AWS SDK), never retries it, accepts only a text secret of 1 to 65,536 bytes, refuses an answer for another version than the pin, and tells every failure by the closed classes `denied`, `not_found`, `deadline`, `unavailable` and `invalid`. `runnel validate` and preflight accept the reference in a build with the feature and still refuse it in every other build. It only reads: rotation of a refresh token stays on Secret Manager. Written without a build or a test run.
+- **The cause of an attempt that got no answer is a closed attribute.** A source request attempt that failed without a response carries `cause` (`dns`, `connect`, `tls`, `timeout`, `reset` or `other`) on `runnel.http.requests` and `runnel.http.request.duration` (`status_class` stays `transport_error`), and `runnel.request.cause` on the `runnel.request` span. The transport names the class from the type of the client's error and the kind of its `io::Error`s, never from their text, through the new `RequestObserver::attempt_failed` (an observer that does not override it counts the attempt as before). The persisted record and the terminal event are unchanged. Written without a build or a test run.
+- **A streaming reconnect waits as long as the server asked.** When the open of an HTTP streaming connection is refused with `429` or `503` and the answer carries `Retry-After`, the reconnect waits exactly that long (at most one hour, and within the session's duration), after the run's retry budget for the request has run out, instead of its own backoff. A WebSocket handshake does not read it. Written without a build or a test run.
+
+### Changed
+
+- **`retry.max_attempts` is 1 to 6 in the manifest schema (was 1 to 20).** A request never retries more than five times, so a larger number promised retries that never happened and was cut without a word; `runnel validate` now refuses it. The manifest reference says what `max_attempts`, `exponential.factor` (the wait before retry *n* is `factor × 2^n`), the additive jitter and a `200` error envelope mean, and how to fail a status the default table retries (`402`, `409`, `422`, `501`) with a rule; the default for those statuses is unchanged. Where a secret may be read (`auth`, the URL, and the unchecked `headers`, `params` and `body`) is now written down. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

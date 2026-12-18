@@ -64,6 +64,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> FeedLink
             return Err(host(ExecutionError::Unsupported));
         }
         let stream = self.window.stream;
+        // A wait kept from an earlier request is not this open's.
+        runner.usage.note_server_wait(None);
         let mut state = self.window.state.clone();
         match from {
             Some(position) => {
@@ -107,6 +109,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> FeedLink
         }
         match runner.send_stream_request_as(stream, request, true) {
             Ok(Sent::Streamed(response)) => {
+                // The open answered: a wait a retry of it was told is spent.
+                runner.usage.note_server_wait(None);
                 let reservation = response.reservation;
                 Ok(OpenedStream {
                     status: response.status,
@@ -134,6 +138,10 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> FeedLink
             }
             Err(error) => Err(host(error)),
         }
+    }
+
+    fn retry_after(&mut self) -> Option<Duration> {
+        self.runner.usage.take_server_wait()
     }
 
     fn open_grpc(

@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 
 #[cfg(test)]
@@ -255,6 +255,10 @@ pub(super) struct RunUsage {
     records: AtomicUsize,
     partitions: AtomicUsize,
     retries: AtomicUsize,
+    /// What the last response that asked the client to wait (`Retry-After`) asked for, in
+    /// milliseconds; zero when none. A streaming reconnect reads it once, so it waits as long as
+    /// the server said instead of by its own backoff.
+    server_wait_millis: AtomicU64,
     async_polls: AtomicUsize,
     sample_pages: AtomicUsize,
     /// Estimated heap bytes of the parent-stream rows held now, across every worker.
@@ -411,6 +415,20 @@ impl RunUsage {
 
     pub(super) fn reserve_retry(&self, limit: usize) -> Result<()> {
         Self::reserve(&self.retries, 1, limit).map(|_| ())
+    }
+
+    /// Keep the wait a response asked for, or forget the last one when `wait` is none.
+    pub(super) fn note_server_wait(&self, wait: Option<std::time::Duration>) {
+        let millis = wait.map_or(0, |wait| {
+            u64::try_from(wait.as_millis()).unwrap_or(u64::MAX)
+        });
+        self.server_wait_millis.store(millis, Ordering::Release);
+    }
+
+    /// The wait the last response asked for, once: reading it forgets it.
+    pub(super) fn take_server_wait(&self) -> Option<std::time::Duration> {
+        let millis = self.server_wait_millis.swap(0, Ordering::AcqRel);
+        (millis > 0).then(|| std::time::Duration::from_millis(millis))
     }
 
     pub(super) fn reserve_async_poll(&self, limit: usize) -> Result<()> {

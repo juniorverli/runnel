@@ -32,6 +32,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         response: Option<&HttpResponse>,
         diagnostic: Option<SourceHttpDiagnostic>,
     ) -> Result<()> {
+        // What the server asked for is kept before any budget can refuse the wait: a streaming
+        // reconnect that follows a failed open honours it.
+        self.usage.note_server_wait(
+            response
+                .and_then(|response| super::retry_after_seconds(response, self.clock.now()))
+                .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok()),
+        );
         let exhausted = || {
             diagnostic
                 .clone()

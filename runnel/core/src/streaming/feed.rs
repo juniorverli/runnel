@@ -106,6 +106,13 @@ pub trait FeedLink {
         Err(FeedError::Host(ExecutionError::Unsupported))
     }
 
+    /// The wait the server asked for with the answer that just failed an open (`Retry-After` of
+    /// a `429` or `503`), once. The committer waits that long before it connects again, instead
+    /// of by its own backoff. A host that does not read it keeps this default.
+    fn retry_after(&mut self) -> Option<Duration> {
+        None
+    }
+
     /// Called between waits for an item, so the host can renew what a long wait would let
     /// lapse (the run's lease). A failure ends the call.
     fn keep_alive(&mut self) -> Result<(), FeedError> {
