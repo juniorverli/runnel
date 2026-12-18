@@ -7,7 +7,7 @@ use runnel_runtime::log::HTTP_ERROR_FIELDS;
 
 /// The structured events a `run` child writes that the service forwards to its own log. Every other
 /// event of the child is dropped, so a child's free text never reaches the service log.
-pub(super) const FORWARDED_EVENTS: [&str; 36] = [
+pub(super) const FORWARDED_EVENTS: [&str; 37] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_serve_backoff_skipped",
@@ -32,6 +32,7 @@ pub(super) const FORWARDED_EVENTS: [&str; 36] = [
     "runnel_partition_states_evicted",
     "runnel_partition_state_budget_exceeded",
     "runnel_cursor_beyond_ceiling",
+    "runnel_response_ignored",
     "runnel_file_retry",
     "runnel_secret_rotation_failed",
     "runnel_telemetry_exporter_failed",
@@ -55,6 +56,10 @@ pub(super) const EVICTION_EVENT_FIELDS: [&str; 5] = [
     "limit_bytes",
     "warning",
 ];
+
+/// The fields only `runnel_response_ignored` carries (`count` is checked with the other counts).
+/// Every other forwarded event drops them.
+pub(super) const IGNORED_RESPONSE_FIELDS: [&str; 3] = ["status_class", "position", "count"];
 
 /// The fields only `runnel_telemetry_exporter_failed` carries beyond the shared ones: the signal
 /// that failed and the counts since the child started. Every other forwarded event drops them.
@@ -88,6 +93,7 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
         event_name,
         "runnel_partition_states_evicted" | "runnel_partition_state_budget_exceeded"
     );
+    let ignored_event = event_name == "runnel_response_ignored";
     let etag_event = event_name == "runnel_store_etag_unreadable";
     let beyond_event = event_name == "runnel_cursor_beyond_ceiling";
     let telemetry_event = event_name == "runnel_telemetry_exporter_failed";
@@ -200,6 +206,7 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
                     | "nulled_in_other_fields"
             ) || (eviction_event && EVICTION_EVENT_FIELDS.contains(&key.as_str()))
                 || (beyond_event && key == "action")
+                || (ignored_event && IGNORED_RESPONSE_FIELDS.contains(&key.as_str()))
                 || (telemetry_event && TELEMETRY_EVENT_FIELDS.contains(&key.as_str()))
                 || (enrich_stop && ENRICH_STOP_FIELDS.contains(&key.as_str()))
         });
@@ -248,6 +255,8 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
         "storage_class",
         "stage",
         "signal",
+        "status_class",
+        "position",
     ] {
         let valid = fields
             .get(key)

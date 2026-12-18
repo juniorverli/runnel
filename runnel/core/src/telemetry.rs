@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 mod features;
 pub use features::{
-    FeatureMetrics, cursor_beyond_ceiling, partition_states_evicted, secret_fetch, soft_stop,
-    with_feature_metrics, with_feature_pipeline,
+    FeatureMetrics, cursor_beyond_ceiling, partition_states_evicted, responses_ignored,
+    secret_fetch, soft_stop, with_feature_metrics, with_feature_pipeline,
 };
 pub(crate) use features::{
     cdc_record, commit_conflict, destination_retry, destination_swallowed, quality_check,

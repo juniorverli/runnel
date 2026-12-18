@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Run-scoped events: each carries a non-empty `run_id`. Asserted by
 /// `run::event_tests::every_run_scoped_event_carries_run_id`.
-const RUN_SCOPED_EVENTS: [&str; 21] = [
+const RUN_SCOPED_EVENTS: [&str; 22] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_insecure_transport",
@@ -27,6 +27,7 @@ const RUN_SCOPED_EVENTS: [&str; 21] = [
     "runnel_partition_states_evicted",
     "runnel_partition_state_budget_exceeded",
     "runnel_cursor_beyond_ceiling",
+    "runnel_response_ignored",
 ];
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID

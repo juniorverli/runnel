@@ -1660,8 +1660,11 @@
                   }
                 },
                 "values": {
-                  "type": "array",
-                  "items": { "type": "string" }
+                  "description": "The partition values: a list written here, or a template over the config (for example \"{{ config.queue_ids }}\") that renders to a list of strings or numbers. An empty list is refused.",
+                  "oneOf": [
+                    { "type": "array", "minItems": 1, "maxItems": 10000, "items": { "type": "string" } },
+                    { "type": "string", "pattern": "\\{\\{", "maxLength": 1024 }
+                  ]
                 },
                 "param": { "type": "string" },
                 "partition_field": {

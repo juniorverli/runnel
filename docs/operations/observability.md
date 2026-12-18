@@ -219,7 +219,8 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
 `runnel_raw_folder_refused`, `runnel_flat_parts_publication_pending`,
 `runnel_store_etag_unreadable`, `runnel_partition_states_evicted`,
-`runnel_partition_state_budget_exceeded`, `runnel_cursor_beyond_ceiling`, `runnel_file_retry`,
+`runnel_partition_state_budget_exceeded`, `runnel_cursor_beyond_ceiling`, `runnel_response_ignored`,
+`runnel_file_retry`,
 `runnel_secret_rotation_failed`, `runnel_telemetry_exporter_failed`,
 `runnel_destination_retry`, `runnel_destination_cleanup_failed`, `runnel_step_failed`,
 `runnel_enrich_stopped`, `runnel_enrich_warning`, `runnel_enrich_ledger_entry`,
@@ -470,6 +471,7 @@ Meter `runnel`.
 | `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
 | `runnel.cursor.beyond_ceiling.records` | counter | `{record}` | `pipeline_id`, `action` (`clamp`, `drop`, `fail`) |
 | `runnel.run.soft_stop` | counter | `{stream}` | `pipeline_id` (one per stream that stopped opening request windows at the run's soft stop; see [Soft stop](#soft-stop)) |
+| `runnel.responses.ignored` | counter | `{response}` | `pipeline_id`, `status_class` (`1xx`, `2xx`, `3xx`, `4xx`, `5xx`, `other`), `position` (`first_page`, `later_page`) |
 | `runnel.secret.fetches` | counter | `{fetch}` | `class` (`ok`, `denied`, `not_found`, `deadline`, `unavailable`, `invalid`) |
 
 Streaming batch samples are recorded when the session confirms the commit. Window duration
@@ -500,6 +502,9 @@ at zero for future timestamps. Initial snapshots have no position-lag sample.
 - `runnel.cursor.beyond_ceiling.records` counts the records of a datetime cursor dated after its
   ceiling, by what the stream did with them (see [Cursor ceiling](#cursor-ceiling)). No date, stream
   or value of the source is a label.
+- `runnel.responses.ignored` counts the responses an `ignore` rule dropped, by the class of their
+  status and by whether the read had started paginating (see [Ignored responses](#ignored-responses)).
+  No stream, partition key or response value is a label.
 - `runnel.secret.fetches` counts each read of a secret by `class`: `ok` or why it failed (see
   [Secret and credential signals](#secret-and-credential-signals)). No reference, secret name, path,
   version or value is a label, and the counter has no `pipeline_id`.
@@ -678,6 +683,7 @@ the ceiling existed. Only a datetime cursor has a ceiling.
 **What to do.** If the dates are real, set `incremental.end` to the real end of the data or choose
 `clamp`. If the source puts sentinel or wrong dates in the cursor field, `drop` discards them, and
 `fail` stops the run so the source is fixed first.
+
 ### Soft stop
 
 A run that has used the share of its deadline `limits.soft_stop` names (0.8 by default) opens no new
@@ -699,6 +705,35 @@ continues from there. One event and one counter say that it happened, once per s
 - To read to the deadline as before, set `limits.soft_stop` to `1`.
 
 No cursor value, window bound or record is in the event or on a label.
+
+### Ignored responses
+
+A `retry.rules` entry with the action `ignore` drops a response that is not a page: the read of
+that partition or window gives no record and the stream moves on. When the response is the first of the read, the partition or window is skipped with no
+sign in the data. A parent that answers 404 for good stays missing, and without a signal that is
+invisible. One event and one counter now say it. A `304 Not Modified` answered to a conditional
+request is not counted: it is `not_modified` in the report.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_response_ignored` | WARNING | `run_id`, `pipeline_id`, `stream` (the stream's name, when known), `stream_index`, `stream_sha256`, `status_class` (`1xx` to `5xx`, or `other`), `position` (`first_page`, `later_page`), `count`, `warning` |
+
+- With `position` `first_page` it is one event for each stream and status class, after a successful
+  extraction, and `count` is how many partitions or windows of the stream that class skipped. The
+  report of the run (`--json`) carries the total as `ignored_responses`, left out when it is zero.
+- With `position` `later_page` the read had started paginating, so it is incomplete and the run
+  fails with `RNL-EXECUTION-INCOMPLETE-PAGINATION`. The event is written at once, with `count` 1, so
+  it is there for a run that fails. A read done by a parallel worker has no sink of its own to
+  write it, so that event is not written; the failing run still reports the code
+  `RNL-EXECUTION-INCOMPLETE-PAGINATION`.
+- The counter `runnel.responses.ignored` (`{response}`) carries the labels `pipeline_id`,
+  `status_class` and `position`, and adds the same counts. No stream, partition key or response
+  value is a label.
+
+**What to do.** A `first_page` event with a class of `4xx` on a stream that fans out over a parent
+means some parents answered an error the manifest chose to ignore. Check whether those parents are
+gone for good (then drop them from the parent) or the manifest hides a real failure (then stop
+ignoring that status). The data of the skipped partitions is not read until the source answers.
 
 ### Commit failure classes
 

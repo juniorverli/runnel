@@ -2002,6 +2002,30 @@ mod tests {
     }
 
     #[test]
+    fn partition_values_are_a_list_or_a_template_and_never_empty() {
+        let mut manifest = golden(1);
+        manifest["streams"][0]["partitions"] =
+            json!({"values": "{{ config.queue_ids }}", "param": "ids", "group_size": 2});
+        let ir = lower(&manifest).unwrap();
+        let router = &ir["streams"][0]["retriever"]["partition_router"];
+        assert_eq!(router["type"], "GroupingPartitionRouter");
+        assert_eq!(
+            router["underlying_partition_router"]["values"],
+            json!("{{ config.queue_ids }}")
+        );
+        manifest["streams"][0]["partitions"] =
+            json!({"values": "{{ config.queue_ids }}", "param": "ids"});
+        assert_eq!(
+            lower(&manifest).unwrap()["streams"][0]["retriever"]["partition_router"]["values"],
+            json!("{{ config.queue_ids }}")
+        );
+        for values in [json!([]), json!("queue_ids"), json!({"a": 1}), json!(3)] {
+            manifest["streams"][0]["partitions"] = json!({"values": values, "param": "ids"});
+            assert!(lower(&manifest).is_err(), "{values}");
+        }
+    }
+
+    #[test]
     fn lower_grouping_partition_router() {
         let mut manifest = golden(1);
         manifest["streams"][0]["partitions"] = json!({

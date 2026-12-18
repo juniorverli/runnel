@@ -249,6 +249,17 @@ impl RecordSink for QualitySink<'_> {
         self.inner.cursor_beyond_ceiling(stream_index, beyond);
     }
 
+    fn response_ignored(
+        &mut self,
+        stream_index: usize,
+        status_class: &str,
+        first_page: bool,
+        count: usize,
+    ) {
+        self.inner
+            .response_ignored(stream_index, status_class, first_page, count);
+    }
+
     fn budget_refused(&mut self, stream_index: usize, refusal: &super::BudgetRefusal) {
         self.inner.budget_refused(stream_index, refusal);
     }

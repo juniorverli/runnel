@@ -368,10 +368,10 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 // last commit: the read ends with no record, as an ignored response ends it, and
                 // the run reports the stream as not modified. A `304` to any other request is
                 // the failure every redirect status is.
-                let action = if stream.conditional_get
+                let not_modified = stream.conditional_get
                     && response.status == 304
-                    && execution::conditional_get::carries_validators(&request)
-                {
+                    && execution::conditional_get::carries_validators(&request);
+                let action = if not_modified {
                     self.report
                         .not_modified
                         .insert(stream.metric_stream.clone());
@@ -434,7 +434,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                             }),
                         });
                     }
-                    "IGNORE" => return Err(ExecutionError::ResponseIgnored),
+                    "IGNORE" => {
+                        // The read counts the response (`page_request_failed`); a `304` to a
+                        // conditional request is counted as `not_modified` instead.
+                        self.report.last_ignored_status =
+                            (!not_modified).then_some(response.status);
+                        return Err(ExecutionError::ResponseIgnored);
+                    }
                     // The token was rejected: drop it, log in again and send the request once more.
                     // A second rejection after a refresh is a bad credential, not an expired one.
                     "REFRESH_TOKEN_THEN_RETRY" => {

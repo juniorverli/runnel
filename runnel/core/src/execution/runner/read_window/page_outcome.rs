@@ -1,5 +1,6 @@
 //! What a page leads to once it was read or refused: a smaller page, a restart, a split, or the
 //! next page.
+use super::super::report::status_class;
 use super::*;
 
 impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
@@ -36,6 +37,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     pub(super) fn page_request_failed(
         &mut self,
         error: ExecutionError,
+        index: usize,
         stream: &Stream,
         interval: &mut Map<String, Value>,
         split_depth: usize,
@@ -50,9 +52,18 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             ExecutionError::ResponseIgnored
                 if page_state.is_followup() || split.floor.is_some() =>
             {
+                // The read fails, so the report is not delivered: the sink hears of it at once.
+                if let Some(status) = self.report.last_ignored_status.take() {
+                    self.sink
+                        .response_ignored(index, status_class(status), false, 1);
+                }
                 Err(ExecutionError::IncompletePagination)
             }
             ExecutionError::ResponseIgnored => {
+                if let Some(status) = self.report.last_ignored_status.take() {
+                    self.report
+                        .record_ignored_response(index, status_class(status));
+                }
                 self.note_partition_ignored();
                 Ok(PageFlow::Ignored)
             }

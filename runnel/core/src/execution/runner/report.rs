@@ -119,6 +119,20 @@ pub struct ExecutionReport {
     /// event and the counter, not part of the report's serialized form.
     #[serde(skip)]
     pub cursor_beyond_by_stream: BTreeMap<usize, CursorBeyondCeiling>,
+    /// Responses a `response_filter` of `IGNORE` dropped at the first page of a read (a partition
+    /// or a window skipped with no record), all streams together. A response ignored after
+    /// pagination started fails the read and is not counted here (see
+    /// [`crate::execution::RecordSink::response_ignored`]).
+    #[serde(skip_serializing_if = "is_zero")]
+    pub ignored_responses: usize,
+    /// The same responses by source index, then by the class of their status (`4xx`), for the
+    /// event and the counter. Safe source indexes only; no partition key or value is kept.
+    #[serde(skip)]
+    pub ignored_responses_by_stream: BTreeMap<usize, BTreeMap<&'static str, usize>>,
+    /// The status of the response the last `IGNORE` rule dropped, until the read takes it. `None`
+    /// when that response is one the run counts elsewhere (a `304` to a conditional request).
+    #[serde(skip)]
+    pub(crate) last_ignored_status: Option<u16>,
     pub incomplete_sampling: bool,
     /// A checkpointed stream read the windows its run could hold and left the rest for the
     /// next run, which continues from this run's cursor.
@@ -178,6 +192,19 @@ fn is_zero(count: &usize) -> bool {
     *count == 0
 }
 
+/// The class of an HTTP status as a closed label: `1xx` to `5xx`, or `other` for a code outside
+/// that range. The label of the event and the counter of an ignored response.
+pub(in crate::execution) fn status_class(status: u16) -> &'static str {
+    match status {
+        100..=199 => "1xx",
+        200..=299 => "2xx",
+        300..=399 => "3xx",
+        400..=499 => "4xx",
+        500..=599 => "5xx",
+        _ => "other",
+    }
+}
+
 impl ExecutionReport {
     /// Add what a worker's token pools saw to the run's report.
     pub(in crate::execution) fn merge_credentials(&mut self, other: &Self) {
@@ -199,6 +226,37 @@ impl ExecutionReport {
                 .iter()
                 .map(|(index, validators)| (*index, validators.clone())),
         );
+    }
+
+    /// Add what a worker's reads saw of ignored responses.
+    pub(in crate::execution) fn merge_ignored(&mut self, other: &Self) {
+        self.ignored_responses = self
+            .ignored_responses
+            .saturating_add(other.ignored_responses);
+        for (stream, classes) in &other.ignored_responses_by_stream {
+            let mine = self.ignored_responses_by_stream.entry(*stream).or_default();
+            for (class, count) in classes {
+                let total = mine.entry(*class).or_default();
+                *total = total.saturating_add(*count);
+            }
+        }
+    }
+
+    /// Count one response an `IGNORE` rule dropped at the first page of a read of `stream`. The
+    /// class is that of [`status_class`].
+    pub(in crate::execution) fn record_ignored_response(
+        &mut self,
+        stream: usize,
+        class: &'static str,
+    ) {
+        self.ignored_responses = self.ignored_responses.saturating_add(1);
+        let total = self
+            .ignored_responses_by_stream
+            .entry(stream)
+            .or_default()
+            .entry(class)
+            .or_default();
+        *total = total.saturating_add(1);
     }
 
     pub(in crate::execution) fn merge_schema_observations(

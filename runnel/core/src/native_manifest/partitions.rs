@@ -89,6 +89,18 @@ pub(super) fn lower_partitions(
         Ok(json!({"type": "SubstreamPartitionRouter", "parent_stream_configs": [config]}))
     } else {
         require_fields(partitions, path, &["values", "param"])?;
+        // A list written here, or a template over the config that renders to one when the run
+        // starts. A list with nothing in it would read no partition and say nothing.
+        match &partitions["values"] {
+            Value::Array(items) if !items.is_empty() => {}
+            Value::String(text) if text.contains("{{") => {}
+            _ => {
+                return Err(invalid(
+                    format!("{path}/values"),
+                    "values is a list with at least one value, or a template such as {{ config.ids }} that renders to one.",
+                ));
+            }
+        }
         let location = partitions["inject_into"]
             .as_str()
             .unwrap_or("request_parameter");
