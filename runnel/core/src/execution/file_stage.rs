@@ -952,7 +952,7 @@ fn run_jobs(
     let cancels = (0..workers)
         .map(|_| match control.cancellation {
             None => Some(None),
-            Some(port) => port.fork_for_worker().map(Some),
+            Some(port) => port.fork_scoped().map(Some),
         })
         .collect::<Option<Vec<_>>>();
     let next = AtomicUsize::new(0);

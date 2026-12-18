@@ -40,6 +40,41 @@ impl CancellationPort for BatchCancellation<'_> {
     fn is_cancelled(&self) -> bool {
         self.first_failed.load(Ordering::Acquire) < self.position || self.pool.is_cancelled()
     }
+
+    /// The threads of the file stage's own pool inside this worker share its signal: they stop
+    /// when the pool, the run or an earlier partition of the batch stops. A run whose own
+    /// cancellation cannot be forked keeps the files of a page on the worker's thread.
+    fn fork_scoped(&self) -> Option<Box<dyn CancellationPort + Send + '_>> {
+        let external = match self.pool.external {
+            None => None,
+            Some(port) => Some(port.fork_for_worker()?),
+        };
+        Some(Box::new(ScopedBatchCancellation {
+            pool: self.pool.pool,
+            external,
+            position: self.position,
+            first_failed: self.first_failed,
+        }))
+    }
+}
+
+/// The signal of a [`BatchCancellation`], as one thread of a download pool inside the worker sees it.
+struct ScopedBatchCancellation<'a> {
+    pool: &'a std::sync::atomic::AtomicBool,
+    external: Option<Box<dyn CancellationPort + Send>>,
+    position: usize,
+    first_failed: &'a AtomicUsize,
+}
+
+impl CancellationPort for ScopedBatchCancellation<'_> {
+    fn is_cancelled(&self) -> bool {
+        self.first_failed.load(Ordering::Acquire) < self.position
+            || self.pool.load(Ordering::Acquire)
+            || self
+                .external
+                .as_deref()
+                .is_some_and(CancellationPort::is_cancelled)
+    }
 }
 
 /// What a worker read for one partition.
@@ -459,3 +494,7 @@ impl ExecutionReport {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/execution/runner/parallel_partitions/tests.rs"]
+mod tests;

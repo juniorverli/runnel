@@ -1163,6 +1163,15 @@ pub trait CancellationPort {
     fn fork_for_worker(&self) -> Option<Box<dyn CancellationPort + Send>> {
         None
     }
+
+    /// Fork a view of this signal for threads that end before the port does (a scoped pool of
+    /// downloads inside one worker): the fork may borrow from the port. A port whose signal lives
+    /// only for a batch of workers forks here, where it cannot fork for the whole run. The default
+    /// is [`Self::fork_for_worker`].
+    fn fork_scoped(&self) -> Option<Box<dyn CancellationPort + Send + '_>> {
+        self.fork_for_worker()
+            .map(|port| port as Box<dyn CancellationPort + Send + '_>)
+    }
 }
 
 pub struct NeverCancelled;

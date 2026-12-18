@@ -812,13 +812,20 @@ worker reads the step windows of its partition one after the other, as a serial 
 child of an incremental parent still reads one parent window after the other: inside a window,
 up to `concurrency` partitions are read at once, and the window's checkpoint is published only
 when all of them are done. A stream that lands `files` has each worker land the files of its own
-pages before the run takes them, under the same paths as a serial read (a file already stored
-under its path is reused, see `files.reuse_existing`, so a window read again after a failed run
-repeats no file). The files hold their memory together: `concurrency` x `files.concurrency` x
+pages before the run takes them, with the file stage's own pool: up to `files.concurrency`
+downloads of a page at once, each on its own forked connection, so a run downloads up to
+`concurrency` x `files.concurrency` files at once. The files go under the same paths as a serial
+read (a file already stored under its path is reused, see `files.reuse_existing`, so a window read
+again after a failed run repeats no file). A stream read in turn (`concurrency` 1, or any stream
+the list above keeps serial) lands the files of a page with the same pool, as before. A run whose
+cancellation port cannot be forked for threads keeps the files of a page on the worker's thread, and
+the reservation below is then larger than it needs. The files hold their memory together: `concurrency` x `files.concurrency` x
 (`files.upload_chunk_bytes` plus 1 MiB of read buffers) is reserved before the first request, and a
 memory limit that cannot hold it is refused with `RNL-FILES-POOL-MEMORY`; lower `concurrency` or
 `files.concurrency`, or raise the limit. The run's `api_budget`, rate policies, `limits` and
-response capacity count all the workers together.
+response capacity count all the workers together. File downloads go to the file host, not to the
+API: as in a serial read they are bounded by `files.max_files_per_run` and `files.max_run_bytes`,
+which every worker shares, and not charged to the `api_budget`.
 
 A child of an incremental parent that must stop before the parent window closes (the run used
 its `limits.soft_stop` share of the deadline, or its requests, pages or records or its deadline
@@ -829,8 +836,16 @@ The next run reads the same window and skips the partitions already committed, s
 twice; if the window is not the same (a parent row came or went), it is read in full again and
 nothing is skipped. The run succeeds with `windows_remaining: true` and says so with the event
 `runnel_child_window_partial` (see [observability](../operations/observability.md#partial-parent-windows)).
-A limit crossed inside one partition ends the run as before, and that partition is read again. A
-stream that retries its partitions (`partition_retry`) stops between windows, never inside one.
+
+Limits of the partial commit in 0.1.8:
+
+- A run stops between two partitions (or two batches of a pool), never inside one. A limit crossed
+  inside one partition ends the run as before, and that partition is read again from its own
+  cursor.
+- A stream that retries its partitions (`partition_retry`) stops between windows, never inside
+  one: it never commits a window in part.
+- The progress is kept only while the parent window is the same one: a parent row that came or went
+  before the committed partitions reads the window in full again.
 
 ```yaml
 partitions:

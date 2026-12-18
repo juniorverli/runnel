@@ -107,7 +107,7 @@ streams:
       max_file_bytes: 1048576
       max_run_bytes: 104857600
       max_files_per_run: 100
-      concurrency: 1
+      concurrency: __FILES__
       upload_chunk_bytes: 262144
       timeouts: {first_byte_seconds: 30, idle_seconds: 30, file_seconds: 60}
 output:
@@ -124,6 +124,12 @@ output:
 
 /// The documents of a pipeline whose child reads up to `pool` partitions at once.
 fn load(pool: usize) -> ValidatedConfiguration {
+    load_with(pool, 1)
+}
+
+/// The same, with `files.concurrency` of `files`: each partition lands up to that many files of a
+/// page at once.
+fn load_with(pool: usize, files: usize) -> ValidatedConfiguration {
     common::register_objects();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
         "window-partition-files-{}-{}",
@@ -134,7 +140,7 @@ fn load(pool: usize) -> ValidatedConfiguration {
     let pipeline = dir.join("pipelines/pipeline.yaml");
     for (path, text) in [
         (&manifest, MANIFEST.replace("__POOL__", &pool.to_string())),
-        (&pipeline, PIPELINE.to_owned()),
+        (&pipeline, PIPELINE.replace("__FILES__", &files.to_string())),
     ] {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -143,17 +149,29 @@ fn load(pool: usize) -> ValidatedConfiguration {
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
-/// The scripted API: groups `g1` to `g6`, each with one item and the file it points to.
+/// The scripted API: groups `g1` to `g6`, each with `per_group` items (one when zero) and the file
+/// each points to. The file host keeps each download in flight a moment and counts how many are at
+/// once.
 #[derive(Default)]
 struct World {
+    per_group: usize,
     requests: AtomicUsize,
     active: AtomicUsize,
     maximum: AtomicUsize,
+    downloads_active: AtomicUsize,
+    downloads_maximum: AtomicUsize,
     /// File requests, by file name.
     media: Mutex<Vec<String>>,
 }
 
 impl World {
+    fn with_items(per_group: usize) -> Arc<Self> {
+        Arc::new(Self {
+            per_group,
+            ..Self::default()
+        })
+    }
+
     fn api(&self, url: &url::Url) -> HttpResponse {
         let path = url.path();
         if path == "/groups" {
@@ -171,15 +189,17 @@ impl World {
         self.maximum.fetch_max(active, Ordering::AcqRel);
         std::thread::sleep(Duration::from_millis(30));
         self.active.fetch_sub(1, Ordering::AcqRel);
-        common::scripted::reply(
-            200,
-            json!([{
-                "id": format!("item-{group}"),
-                "groupId": group,
-                "createdAt": "2026-11-21T02:00:00Z",
-                "fileUri": format!("{MEDIA}/{group}.bin"),
-            }]),
-        )
+        let items = (1..=self.per_group.max(1))
+            .map(|n| {
+                json!({
+                    "id": format!("item-{group}-{n}"),
+                    "groupId": group,
+                    "createdAt": "2026-11-21T02:00:00Z",
+                    "fileUri": format!("{MEDIA}/{group}-{n}.bin"),
+                })
+            })
+            .collect::<Vec<_>>();
+        common::scripted::reply(200, json!(items))
     }
 }
 
@@ -216,6 +236,10 @@ impl HttpPort for Network {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(name.to_owned());
+        let in_flight = self.0.downloads_active.fetch_add(1, Ordering::AcqRel) + 1;
+        self.0.downloads_maximum.fetch_max(in_flight, Ordering::AcqRel);
+        std::thread::sleep(Duration::from_millis(150));
+        self.0.downloads_active.fetch_sub(1, Ordering::AcqRel);
         let body = format!("bytes-of-{name}").into_bytes();
         Ok(HttpStreamResponse {
             status: 200,
@@ -434,7 +458,7 @@ fn files_land_under_the_names_a_serial_read_gives_whether_partitions_are_read_in
     requested.sort();
     assert_eq!(
         requested,
-        ["g1.bin", "g2.bin", "g3.bin", "g4.bin", "g5.bin", "g6.bin"]
+        ["g1-1.bin", "g2-1.bin", "g3-1.bin", "g4-1.bin", "g5-1.bin", "g6-1.bin"]
     );
     assert_eq!(pooled.state, serial.state);
 }
@@ -513,4 +537,48 @@ fn a_memory_limit_without_room_for_every_workers_downloads_is_refused_before_a_r
             ..small
         })
         .unwrap();
+}
+
+/// Run `per_group` items to a partition, with `pool` partitions read at once and `files` downloads
+/// at once for each, and return what the file host saw at most at once, the rows and the files.
+fn files_in_flight(pool: usize, files: usize, per_group: usize) -> (usize, Ran, Objects) {
+    let world = World::with_items(per_group);
+    let objects = Objects::default();
+    let ran = run(&load_with(pool, files), &world, &objects, &limits(), false);
+    ran.result.as_ref().unwrap();
+    (world.downloads_maximum.load(Ordering::Acquire), ran, objects)
+}
+
+#[test]
+fn a_worker_lands_the_files_of_its_page_with_the_file_stages_own_pool() {
+    // Three files to a page, three downloads at once for each of two workers: more than one
+    // worker's three are in flight at once, and never more than both workers' share.
+    let (most, pooled, pooled_objects) = files_in_flight(2, 3, 3);
+    assert!(
+        (4..=6).contains(&most),
+        "{most} downloads at once: the files of a page were landed in turn inside a worker, or the \
+         pool grew past partitions.concurrency x files.concurrency"
+    );
+    // Whatever the overlap, the rows and the files are those of a read in turn.
+    let (_, serial, serial_objects) = files_in_flight(1, 1, 3);
+    assert_eq!(pooled.rows.len(), 18);
+    assert_eq!(pooled.rows, serial.rows);
+    assert_eq!(
+        pooled_objects.lock().unwrap().clone(),
+        serial_objects.lock().unwrap().clone()
+    );
+    assert_eq!(pooled.state, serial.state);
+}
+
+#[test]
+fn a_stream_read_in_turn_keeps_its_parallel_downloads_exactly() {
+    // `partitions.concurrency` 1: the run lands the files of a page with the file stage's pool, as
+    // 0.1.7 did: `files.concurrency` downloads at once, no more, and all of them are of one page.
+    let (most, ran, objects) = files_in_flight(1, 3, 3);
+    assert_eq!(most, 3, "{most} downloads at once with files.concurrency 3");
+    assert_eq!(ran.rows.len(), 18);
+    assert_eq!(objects.lock().unwrap().len(), 18);
+    // `files.concurrency` 1 downloads one file at a time.
+    let (one, _, _) = files_in_flight(1, 1, 3);
+    assert_eq!(one, 1);
 }
