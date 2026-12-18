@@ -99,6 +99,25 @@ fn every_run_scoped_event_carries_run_id() {
         "runnel_schema_coerced",
     );
     assert_run_id(
+        &crate::commands::telemetry::stream_definition_changed_event(
+            "run-1",
+            "conn",
+            &runnel_core::commit::identity_change::DefinitionChange {
+                stream: "memos".to_owned(),
+                previous_version: "1".to_owned(),
+                current_version: "2".to_owned(),
+                previous_digest: "aaaaaaaaaaaa".to_owned(),
+                current_digest: "bbbbbbbbbbbb".to_owned(),
+                cursor: "unchanged",
+            },
+        ),
+        "runnel_stream_definition_changed",
+    );
+    assert_run_id(
+        &crate::commands::telemetry::state_identity_migrated_event("run-1", "conn", "memos"),
+        "runnel_state_identity_migrated",
+    );
+    assert_run_id(
         &crate::commands::schema_validation::event(
             "run-1",
             "conn",

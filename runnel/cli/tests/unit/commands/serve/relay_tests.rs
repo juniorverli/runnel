@@ -29,6 +29,8 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_transform_serve_unauthorized",
         "runnel_transform_serve_rejected",
         "runnel_transform_serve_receive_failed",
+        "runnel_stream_definition_changed",
+        "runnel_state_identity_migrated",
     ] {
         assert_eq!(
             FORWARDED_EVENTS
@@ -897,4 +899,48 @@ fn the_soft_stop_event_is_forwarded_with_its_count_and_drops_anything_else() {
     }))
     .unwrap();
     assert!(text.get("windows_left").is_none(), "{text}");
+}
+
+#[test]
+fn the_definition_change_event_is_forwarded_with_its_closed_fields_only() {
+    let event = forwarded(&json!({
+        "severity": "INFO",
+        "message": "runnel_stream_definition_changed",
+        "pipeline_id": "orders",
+        "run_id": "r1",
+        "stream": "orders",
+        "previous_manifest_version": "1.0.0",
+        "current_manifest_version": "1.1.0",
+        "previous_manifest_sha256": "0123456789ab",
+        "current_manifest_sha256": "ba9876543210",
+        "cursor": "compatible",
+        "definition": "canary",
+    }))
+    .expect("the event is forwarded");
+    assert_eq!(event["cursor"], "compatible");
+    assert_eq!(event["previous_manifest_sha256"], "0123456789ab");
+    assert!(event.get("definition").is_none());
+    let wrong = forwarded(&json!({
+        "message": "runnel_stream_definition_changed",
+        "previous_manifest_sha256": "not a digest",
+        "cursor": "other",
+        "current_manifest_version": "two words",
+    }))
+    .expect("the event is forwarded");
+    for field in [
+        "previous_manifest_sha256",
+        "cursor",
+        "current_manifest_version",
+    ] {
+        assert!(wrong.get(field).is_none(), "{field}");
+    }
+    // No other event carries the fields.
+    let other = forwarded(&json!({
+        "message": "runnel_state_identity_migrated",
+        "stream": "orders",
+        "cursor": "compatible",
+    }))
+    .expect("the event is forwarded");
+    assert!(other.get("cursor").is_none());
+    assert_eq!(other["stream"], "orders");
 }

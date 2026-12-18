@@ -69,6 +69,69 @@ pub(crate) fn emit_schema_coerced(run_id: &str, pipeline_id: &str, coerced: &[(S
     }
 }
 
+/// Write the event of each stream that went on from state written under another definition of it.
+pub(crate) fn emit_stream_definition_changes(
+    run_id: &str,
+    pipeline_id: &str,
+    changes: &[runnel_core::commit::identity_change::DefinitionChange],
+) {
+    for change in changes {
+        log::emit(&stream_definition_changed_event(
+            run_id,
+            pipeline_id,
+            change,
+        ));
+    }
+}
+
+/// Write the event of each stream whose state, written in the form of 0.1.5 and earlier, a run
+/// accepted once.
+pub(crate) fn emit_state_identity_migrated(run_id: &str, pipeline_id: &str, streams: &[String]) {
+    for stream in streams {
+        log::emit(&state_identity_migrated_event(run_id, pipeline_id, stream));
+    }
+}
+
+/// The structured event of a stream whose definition (authentication, headers, pagination,
+/// retries, windows, schema, version) differs from the one its state was written under, and which
+/// went on from that state. Digest prefixes only: never a definition. `cursor` is `unchanged`
+/// when the stored cursor means what it did, `compatible` when its format changed and the new
+/// format still reads the stored value.
+pub(crate) fn stream_definition_changed_event(
+    run_id: &str,
+    pipeline_id: &str,
+    change: &runnel_core::commit::identity_change::DefinitionChange,
+) -> serde_json::Value {
+    serde_json::json!({
+        "severity": "INFO",
+        "message": "runnel_stream_definition_changed",
+        "run_id": run_id,
+        "pipeline_id": pipeline_id,
+        "stream": change.stream,
+        "previous_manifest_version": change.previous_version,
+        "current_manifest_version": change.current_version,
+        "previous_manifest_sha256": change.previous_digest,
+        "current_manifest_sha256": change.current_digest,
+        "cursor": change.cursor,
+    })
+}
+
+/// The structured event of a stream whose state was written in the form of 0.1.5 and earlier and
+/// accepted once; the run's commit writes it in the current form.
+pub(crate) fn state_identity_migrated_event(
+    run_id: &str,
+    pipeline_id: &str,
+    stream: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "severity": "INFO",
+        "message": "runnel_state_identity_migrated",
+        "run_id": run_id,
+        "pipeline_id": pipeline_id,
+        "stream": stream,
+    })
+}
+
 /// Write the event of each undeclared-field report a run noted.
 pub(crate) fn emit_schema_undeclared(
     run_id: &str,

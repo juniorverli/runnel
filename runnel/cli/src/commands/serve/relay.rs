@@ -7,7 +7,7 @@ use runnel_runtime::log::HTTP_ERROR_FIELDS;
 
 /// The structured events a `run` child writes that the service forwards to its own log. Every other
 /// event of the child is dropped, so a child's free text never reaches the service log.
-pub(super) const FORWARDED_EVENTS: [&str; 39] = [
+pub(super) const FORWARDED_EVENTS: [&str; 41] = [
     "runnel_run_lifecycle",
     "runnel_run_terminal",
     "runnel_serve_backoff_skipped",
@@ -18,6 +18,8 @@ pub(super) const FORWARDED_EVENTS: [&str; 39] = [
     "runnel_schema_validation",
     "runnel_schema_undeclared",
     "runnel_schema_coerced",
+    "runnel_stream_definition_changed",
+    "runnel_state_identity_migrated",
     "runnel_run_budget_refused",
     "runnel_run_dedup_refused",
     "runnel_run_soft_stop",
@@ -63,6 +65,18 @@ pub(super) const EVICTION_EVENT_FIELDS: [&str; 5] = [
 /// Every other forwarded event drops them.
 pub(super) const IGNORED_RESPONSE_FIELDS: [&str; 3] = ["status_class", "position", "count"];
 
+/// The fields only `runnel_stream_definition_changed` carries beyond the shared ones: the
+/// manifest version and the first digits of the manifest digest before and after, and whether the
+/// stored cursor meant the same (`unchanged`) or only its value format changed (`compatible`).
+/// Every other forwarded event drops them.
+pub(super) const DEFINITION_CHANGE_FIELDS: [&str; 5] = [
+    "previous_manifest_version",
+    "current_manifest_version",
+    "previous_manifest_sha256",
+    "current_manifest_sha256",
+    "cursor",
+];
+
 /// The fields only `runnel_telemetry_exporter_failed` carries beyond the shared ones: the signal
 /// that failed and the counts since the child started. Every other forwarded event drops them.
 pub(super) const TELEMETRY_EVENT_FIELDS: [&str; 5] =
@@ -100,6 +114,7 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
     let beyond_event = event_name == "runnel_cursor_beyond_ceiling";
     let telemetry_event = event_name == "runnel_telemetry_exporter_failed";
     let enrich_stop = event_name == "runnel_enrich_stopped";
+    let definition_change = event_name == "runnel_stream_definition_changed";
     if let Some(fields) = event.as_object_mut() {
         // The etag refusal names `unknown form` with a space, which the closed-token check
         // below would drop, so the three values the producer writes are kept apart.
@@ -212,7 +227,11 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
                 || (ignored_event && IGNORED_RESPONSE_FIELDS.contains(&key.as_str()))
                 || (telemetry_event && TELEMETRY_EVENT_FIELDS.contains(&key.as_str()))
                 || (enrich_stop && ENRICH_STOP_FIELDS.contains(&key.as_str()))
+                || (definition_change && DEFINITION_CHANGE_FIELDS.contains(&key.as_str()))
         });
+        if definition_change {
+            project_definition_change(fields);
+        }
         project_partition_warning(fields, "warning");
         project_error_fields(fields);
         project_relay_fields(fields);
@@ -232,6 +251,35 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
         return Some(event);
     }
     None
+}
+
+/// A definition-change event keeps its two versions as bounded printable names, its two digest
+/// prefixes as hex, and `cursor` as one of its two closed words.
+fn project_definition_change(fields: &mut serde_json::Map<String, serde_json::Value>) {
+    for key in ["previous_manifest_version", "current_manifest_version"] {
+        if fields.get(key).is_some_and(|value| {
+            !value
+                .as_str()
+                .is_some_and(|text| is_plain_name(text, COLUMN_MAX_BYTES))
+        }) {
+            fields.remove(key);
+        }
+    }
+    for key in ["previous_manifest_sha256", "current_manifest_sha256"] {
+        if fields.get(key).is_some_and(|value| {
+            !value.as_str().is_some_and(|text| {
+                text.len() <= 12 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        }) {
+            fields.remove(key);
+        }
+    }
+    if fields
+        .get("cursor")
+        .is_some_and(|value| !matches!(value.as_str(), Some("unchanged" | "compatible")))
+    {
+        fields.remove("cursor");
+    }
 }
 
 /// The names of a `history_error` object that leave the process: the failure class and three

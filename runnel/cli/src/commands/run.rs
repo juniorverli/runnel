@@ -332,6 +332,8 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         let _ = runnel_core::schema_drift::take_refused();
         let _ = runnel_core::schema_drift::take_undeclared();
         let _ = runnel_core::schema_drift::take_coerced();
+        let _ = runnel_core::commit::identity_change::take_changed();
+        let _ = runnel_core::commit::identity_change::take_migrated();
         let result = (|| {
             // Validation rejects a destination this build left out, so this fails closed only if
             // that guarantee is ever broken.
@@ -368,6 +370,16 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
             &run_id,
             &loaded.pipeline_id,
             &runnel_core::schema_drift::take_coerced(),
+        );
+        super::telemetry::emit_stream_definition_changes(
+            &run_id,
+            &loaded.pipeline_id,
+            &runnel_core::commit::identity_change::take_changed(),
+        );
+        super::telemetry::emit_state_identity_migrated(
+            &run_id,
+            &loaded.pipeline_id,
+            &runnel_core::commit::identity_change::take_migrated(),
         );
         let undeclared_warnings = drift_undeclared
             .into_iter()

@@ -544,6 +544,8 @@ fn seed_cursor(store: &mut impl CommitControlPort) {
                 manifest_version: "0.1.0".into(),
                 manifest_sha256: "b".repeat(64),
                 cursor_definition_sha256: "c".repeat(64),
+                cursor_meaning: None,
+                accepts: None,
             },
             sync_mode: SourceSyncMode::Incremental,
             value: serde_json::json!("2026-09-27T12:30:00Z"),
