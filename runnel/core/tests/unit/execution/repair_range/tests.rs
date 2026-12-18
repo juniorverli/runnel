@@ -610,6 +610,32 @@ fn the_start_date_and_the_live_cursor_come_from_the_configuration_and_the_pointe
     assert_eq!(resolved.stream_index, 0);
 }
 
+#[test]
+fn an_append_deduped_stream_resolves_with_dedup_none_and_keeps_its_write_mode() {
+    let (source, pipeline) = with_cursor(day_cursor());
+    let plan = plan_for(
+        &source,
+        &pipeline,
+        destination(DestinationFormat::Parquet, WriteMode::AppendDeduped),
+    );
+    let pointer = pointer(&plan, "2026-05-01");
+    let resolved = plan
+        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
+        .unwrap();
+    assert_eq!(resolved.write_mode, WriteMode::AppendDeduped);
+    assert_eq!(resolved.dedup, RepairDedup::None);
+    assert_eq!(resolved.live_cursor, at("2026-05-01"));
+    let appended = day_plan_and_pointer();
+    let resolved = appended
+        .0
+        .resolve_repair(
+            &request("2026-03-01", "2026-03-04", "P1D"),
+            Some(&appended.1),
+        )
+        .unwrap();
+    assert_eq!(resolved.write_mode, WriteMode::Append);
+}
+
 /// One row of design D and E, or of the pointer rules: what the repair is asked of and the code it is
 /// refused with. Each row is checked before any request: the resolver has no port to send one.
 struct Row {
@@ -756,10 +782,44 @@ fn rows() -> Vec<Row> {
             },
         },
         Row {
-            name: "append_deduped",
+            name: "overwrite_deduped",
             code: Code::WriteModeUnsupported,
             build: || {
                 let (source, pipeline) = with_cursor(day_cursor());
+                let plan = plan_for(
+                    &source,
+                    &pipeline,
+                    destination(DestinationFormat::Parquet, WriteMode::OverwriteDeduped),
+                );
+                let pointer = pointer(&plan, "2026-05-01");
+                (plan, pointer, day_request())
+            },
+        },
+        Row {
+            name: "append_deduped with skip_existing",
+            code: Code::DedupNotApplicable,
+            build: || {
+                let (source, pipeline) = with_cursor(day_cursor());
+                let plan = plan_for(
+                    &source,
+                    &pipeline,
+                    destination(DestinationFormat::Parquet, WriteMode::AppendDeduped),
+                );
+                let pointer = pointer(&plan, "2026-05-01");
+                let mut asked = day_request();
+                asked.dedup = RepairDedup::SkipExisting;
+                (plan, pointer, asked)
+            },
+        },
+        Row {
+            name: "append_deduped without a primary key",
+            code: Code::DedupRequiresKey,
+            build: || {
+                let (mut source, pipeline) = with_cursor(day_cursor());
+                source["streams"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("primary_key");
                 let plan = plan_for(
                     &source,
                     &pipeline,
@@ -940,6 +1000,7 @@ fn every_refusal_code_is_a_registered_diagnostic() {
         Code::WriteModeUnsupported,
         Code::DestinationUnsupported,
         Code::DedupRequiresKey,
+        Code::DedupNotApplicable,
         Code::DedupFormatUnsupported,
         Code::NoLiveCursor,
         Code::ToAheadOfCursor,

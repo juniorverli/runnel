@@ -28,8 +28,8 @@ impl ExecutionPlan {
         self.repair = Some(resolution);
     }
 
-    /// Whether the plan selects the one stream its repair names, as an incremental `append`, and the
-    /// sink commits window by window through the control store.
+    /// Whether the plan selects the one stream its repair names, as an incremental `append` or
+    /// `append_deduped`, and the sink commits window by window through the control store.
     pub(super) fn repair_scope_holds(&self, sink_checkpoints: bool) -> bool {
         let Some(repair) = &self.repair else {
             return false;
@@ -37,7 +37,11 @@ impl ExecutionPlan {
         sink_checkpoints
             && self.selected == [repair.stream_index]
             && self.selected_modes.first() == Some(&SyncMode::Incremental)
-            && self.destination_write_modes.first() == Some(&WriteMode::Append)
+            && self.destination_write_modes.first() == Some(&repair.write_mode)
+            && matches!(
+                repair.write_mode,
+                WriteMode::Append | WriteMode::AppendDeduped
+            )
     }
 
     /// Run the repair this plan was given: claim the pipeline with the repair's entry, read the
@@ -180,6 +184,7 @@ pub(super) fn claim_repair<S: CommitControlPort>(
                 repair_id,
                 run_id,
                 done_through,
+                merges_view: resolution.write_mode == WriteMode::AppendDeduped,
             },
         )),
     }

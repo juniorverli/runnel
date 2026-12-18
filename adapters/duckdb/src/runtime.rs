@@ -64,6 +64,13 @@ impl DestinationRuntime for DuckDbRuntime {
         primary_key: &[Vec<String>],
     ) -> Result<(), &'static str> {
         let config = crate::destination_config(loaded).ok_or("destination_invalid")?;
+        // An `append_deduped` stream merges each window by its key and its cursor, so what its
+        // repair needs of the table is what `skip_existing` needs: the key as top-level columns.
+        let dedup = if config.deduplicates() {
+            runnel_core::commit::RepairDedup::SkipExisting
+        } else {
+            dedup
+        };
         crate::apply::repair_columns_supported(&config.schema, dedup, cursor_field, primary_key)
     }
 

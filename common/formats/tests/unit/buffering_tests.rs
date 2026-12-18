@@ -1178,3 +1178,229 @@ fn a_mixed_sink_reuses_the_committed_objects_of_its_deduplicated_stream() {
         2
     );
 }
+
+/// A repair window of an `append_deduped` stream merges into the committed view by the stream's own
+/// rule: the larger `seq` (the cursor) wins, and on a tie the row of the window, extracted later,
+/// wins. These rows carry `seq` as the cursor.
+mod repair_window_merge {
+    use super::*;
+    use runnel_core::dedup::{CursorColumn, CursorType};
+
+    fn deduped_destination() -> DestinationConfig {
+        let mut destination = destination(DestinationFormat::Avro, WriteMode::AppendDeduped);
+        destination.schema = json!({"type":"object","properties":{
+            "id":{"type":"integer"},"seq":{"type":"integer"},"name":{"type":"string"}}});
+        destination
+    }
+
+    fn sink(store: &Store) -> ConfiguredRecordSink<Store> {
+        ConfiguredRecordSink::new(
+            store.clone(),
+            &deduped_destination(),
+            "conn".into(),
+            "run".into(),
+            "attempt".into(),
+            BatchLimits::run_default(),
+        )
+        .unwrap()
+    }
+
+    fn entry(id: i64, seq: i64, name: &str) -> Value {
+        json!({"id":id,"seq":seq,"name":name,"_runnel_data_json":"{}"})
+    }
+
+    fn input(committed: Vec<Vec<u8>>) -> DeduplicationInput {
+        DeduplicationInput {
+            committed_objects: BTreeMap::from([(0, committed)]),
+            primary_keys: BTreeMap::from([(0, vec![vec!["id".into()]])]),
+            cursors: BTreeMap::from([(
+                0,
+                CursorColumn {
+                    field: "seq".into(),
+                    kind: CursorType::Integer,
+                },
+            )]),
+            max_records: 1_000,
+            max_bytes: 16 * 1024 * 1024,
+        }
+    }
+
+    /// The committed view as the objects of an earlier run stage it.
+    fn view(rows: &[Value]) -> Vec<Vec<u8>> {
+        let store = Store::default();
+        let mut earlier = deduped_destination();
+        earlier.write_mode = WriteMode::Append;
+        let mut plain = ConfiguredRecordSink::new(
+            store.clone(),
+            &earlier,
+            "conn".into(),
+            "earlier".into(),
+            "attempt".into(),
+            BatchLimits::run_default(),
+        )
+        .unwrap();
+        plain.page(0, rows).unwrap();
+        plain.finish().unwrap();
+        let objects = store.0.lock().unwrap();
+        objects.iter().map(|(_, bytes)| bytes.clone()).collect()
+    }
+
+    /// One window: the rows are buffered, merged into `committed`, and the merged objects returned
+    /// as bytes (the committed view after the window) with the window's object paths.
+    fn merge(
+        writer: &mut ConfiguredRecordSink<Store>,
+        store: &Store,
+        window: &[Value],
+        committed: Vec<Vec<u8>>,
+    ) -> (Vec<Vec<u8>>, Vec<String>) {
+        writer.page(0, window).unwrap();
+        assert!(writer.repair_merges_window());
+        let objects = writer
+            .merge_repair_window(0, input(committed), &mut NoopDeduplicationProgress)
+            .unwrap();
+        let stored = store.0.lock().unwrap();
+        let bytes = objects
+            .iter()
+            .map(|object| {
+                stored
+                    .iter()
+                    .find(|(path, _)| path == &object.path)
+                    .unwrap()
+                    .1
+                    .clone()
+            })
+            .collect();
+        (
+            bytes,
+            objects.into_iter().map(|object| object.path).collect(),
+        )
+    }
+
+    fn rows_by_id(view: &[Vec<u8>]) -> BTreeMap<i64, (i64, String)> {
+        view.iter()
+            .flat_map(|bytes| decode_avro_records(bytes, bytes.len(), 1_000).unwrap())
+            .map(|row| {
+                (
+                    row["id"].as_i64().unwrap(),
+                    (
+                        row["seq"].as_i64().unwrap(),
+                        row["name"].as_str().unwrap().to_owned(),
+                    ),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_later_extraction_of_the_same_cursor_replaces_the_stored_row() {
+        let store = Store::default();
+        let mut writer = sink(&store);
+        let committed = view(&[entry(1, 5, "stored")]);
+        let (merged, _) = merge(&mut writer, &store, &[entry(1, 5, "repaired")], committed);
+        assert_eq!(
+            rows_by_id(&merged),
+            BTreeMap::from([(1, (5, "repaired".to_owned()))])
+        );
+    }
+
+    #[test]
+    fn a_stored_row_with_a_newer_cursor_stays() {
+        let store = Store::default();
+        let mut writer = sink(&store);
+        let committed = view(&[entry(1, 9, "stored")]);
+        let (merged, _) = merge(&mut writer, &store, &[entry(1, 5, "repaired")], committed);
+        assert_eq!(
+            rows_by_id(&merged),
+            BTreeMap::from([(1, (9, "stored".to_owned()))])
+        );
+    }
+
+    #[test]
+    fn a_new_key_is_added_and_the_keys_the_window_does_not_hold_stay_unchanged() {
+        let store = Store::default();
+        let mut writer = sink(&store);
+        let committed = view(&[entry(1, 5, "one"), entry(4, 7, "four")]);
+        let (merged, _) = merge(&mut writer, &store, &[entry(3, 2, "three")], committed);
+        assert_eq!(
+            rows_by_id(&merged),
+            BTreeMap::from([
+                (1, (5, "one".to_owned())),
+                (3, (2, "three".to_owned())),
+                (4, (7, "four".to_owned())),
+            ])
+        );
+    }
+
+    #[test]
+    fn two_rows_of_one_key_in_a_window_keep_the_greater_cursor_then_the_later_row() {
+        let store = Store::default();
+        let mut writer = sink(&store);
+        let window = [
+            entry(1, 3, "first"),
+            entry(1, 3, "second"),
+            entry(2, 8, "high"),
+            entry(2, 4, "low"),
+        ];
+        let (merged, _) = merge(&mut writer, &store, &window, view(&[]));
+        assert_eq!(
+            rows_by_id(&merged),
+            BTreeMap::from([(1, (3, "second".to_owned())), (2, (8, "high".to_owned()))])
+        );
+    }
+
+    #[test]
+    fn a_window_without_rows_writes_nothing_and_the_sink_ends_empty() {
+        let store = Store::default();
+        let mut writer = sink(&store);
+        let objects = writer
+            .merge_repair_window(
+                0,
+                input(view(&[entry(1, 5, "one")])),
+                &mut NoopDeduplicationProgress,
+            )
+            .unwrap();
+        assert!(objects.is_empty());
+        let finished = writer.finish().unwrap();
+        assert!(finished.objects.is_empty());
+    }
+
+    #[test]
+    fn the_windows_of_one_run_stage_under_names_of_their_own() {
+        let store = Store::default();
+        let mut writer = sink(&store);
+        let (first_view, first) = merge(&mut writer, &store, &[entry(1, 1, "a")], view(&[]));
+        let (_, second) = merge(&mut writer, &store, &[entry(2, 1, "b")], first_view);
+        assert!(first.iter().all(|path| !second.contains(path)));
+        let finished = writer.finish().unwrap();
+        assert!(finished.objects.is_empty());
+    }
+
+    #[test]
+    fn a_range_resumed_after_a_crash_merges_the_next_window_into_what_the_first_committed() {
+        let store = Store::default();
+        let mut before_the_crash = sink(&store);
+        let (after_first, _) = merge(
+            &mut before_the_crash,
+            &store,
+            &[entry(1, 4, "first-window")],
+            view(&[entry(9, 1, "untouched")]),
+        );
+        // The process is lost here: a new sink resumes with the view the first window committed.
+        drop(before_the_crash);
+        let mut resumed = sink(&store);
+        let (after_second, _) = merge(
+            &mut resumed,
+            &store,
+            &[entry(2, 6, "second-window"), entry(1, 3, "older")],
+            after_first,
+        );
+        assert_eq!(
+            rows_by_id(&after_second),
+            BTreeMap::from([
+                (1, (4, "first-window".to_owned())),
+                (2, (6, "second-window".to_owned())),
+                (9, (1, "untouched".to_owned())),
+            ])
+        );
+    }
+}

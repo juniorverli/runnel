@@ -10,6 +10,7 @@ use super::refusal;
 use super::sql::{
     copy_stage_sql, create_stage_sql, drop_stage_sql, insert_staged_sql, qualified,
     repair_delete_changed_sql, repair_delete_window_sql, repair_insert_absent_sql,
+    upsert_winners_sql,
 };
 use super::types::{Column, RowEncoder};
 use runnel_core::commit::SourceSyncMode;
@@ -250,10 +251,11 @@ impl PostgresRecordSink {
         let write_mode = config
             .mode_for_source(source_mode)
             .map_err(|_| "write_mode_unsupported")?;
-        if write_mode != WriteMode::Append {
+        if !matches!(write_mode, WriteMode::Append | WriteMode::AppendDeduped) {
             return Err("checkpoint_unsupported");
         }
-        let key_columns = if window.dedup == RepairDedup::None {
+        let merges = write_mode == WriteMode::AppendDeduped;
+        let key_columns = if window.dedup == RepairDedup::None && !merges {
             Vec::new()
         } else {
             state
@@ -297,13 +299,15 @@ impl PostgresRecordSink {
         let generation = u64::try_from(row.get::<_, i64>(0)).map_err(|_| "pointer_invalid")?;
         let bytes: Vec<u8> = row.get(1);
         ensure_schema(&mut transaction, &config.target_schema)?;
+        let ensure_keys: &[String] = if merges { &key_columns } else { &[] };
         ensure_table(
             &mut transaction,
             &config.target_schema,
             &table,
             &pipeline_id,
             &self.columns,
-            &[],
+            // The merge upserts by key: the table keeps the unique index a live run builds.
+            ensure_keys,
             &[],
         )?;
         let mut counts = window.counts;
@@ -315,6 +319,23 @@ impl PostgresRecordSink {
                     .map_err(|error| super::refusal::saw(&error, "database_write_failed"))
             };
             let inserted = match window.dedup {
+                // The stream's own rule, the live run's statement: one row per key, the version
+                // with the greatest cursor value, and on a tie the row extracted last. Rows of
+                // keys the window does not hold stay as they are.
+                RepairDedup::None if merges => {
+                    let ranked = match cursor.as_deref() {
+                        Some(field) => {
+                            runnel_core::dedup::declared_cursor(&config.schema, field)
+                                .ok_or("cursor_type_invalid")?;
+                            Some(field)
+                        }
+                        None => None,
+                    };
+                    write(
+                        &mut transaction,
+                        &upsert_winners_sql(&target, index, &self.columns, &key_columns, ranked),
+                    )?
+                }
                 RepairDedup::None => {
                     let cursor = cursor
                         .as_deref()

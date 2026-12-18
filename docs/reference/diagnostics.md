@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-877 codes in 106 families.
+878 codes in 106 families.
 
 ## adapter
 
@@ -1067,6 +1067,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-REPAIR-CURSOR-UNSUPPORTED` | A repair names a stream that is not incremental on a datetime cursor, so it has no range to repair. | Run the pipeline; this stream has no range to repair. |
 | `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED` | A repair asks for skip_existing or when_changed on non-Parquet output, which the deduplication read cannot open. | Use --dedup none. |
 | `RNL-REPAIR-DEDUP-MEMORY` | The keys of a folder a repair window touches do not fit the run's memory budget, so nothing of the window was committed. | Raise --memory-limit-bytes, or repair that range with --dedup none. |
+| `RNL-REPAIR-DEDUP-NOT-APPLICABLE` | A repair asks for skip_existing or when_changed on an append_deduped stream, which merges each window by its own rule. | Use --dedup none. |
 | `RNL-REPAIR-DEDUP-READ` | The committed rows of a folder could not be read for a repair's deduplication, so nothing of the window was committed. | Run the repair again once storage is readable. |
 | `RNL-REPAIR-DEDUP-REQUIRES-KEY` | A repair asks for skip_existing or when_changed on a stream that declares no primary key. | Use --dedup none, or declare the key in the manifest. |
 | `RNL-REPAIR-DESTINATION-UNSUPPORTED` | The destination type takes no part in a repair, or not in this mode. Object stores and table destinations that name a repair in their manifest do. | Run the pipeline; this destination type is not repaired in this release. |
@@ -1085,7 +1086,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-REPAIR-TO-AHEAD-OF-CURSOR` | A repair's --to is after the stream's live cursor, so the repair would extract what the live run will extract. | Use the live cursor as --to, or abandon the repair. |
 | `RNL-REPAIR-WINDOW-INVALID` | A repair's --from or --to is not an RFC 3339 instant or a date, or --from is not before --to, so the repair stops before its first request. | Give two instants, --from first. |
 | `RNL-REPAIR-WINDOW-UNALIGNED` | A repair's --from or --to cannot be written exactly in the cursor's format, so the repair stops before its first request. | Use the instants the message names. |
-| `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | A repair names a stream whose write mode is not append, which this release does not repair. | Run the pipeline. |
+| `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | A repair names a stream whose write mode is not append or append_deduped, which this release does not repair. | Run the pipeline. |
 
 ## repartition
 

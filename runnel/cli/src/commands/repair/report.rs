@@ -538,7 +538,7 @@ pub(super) struct PlanReport<'a> {
     pub step_basis: &'static str,
     pub windows: u64,
     pub dedup: &'static str,
-    /// `argument`, `primary_key` or `no_primary_key`.
+    /// `argument`, `primary_key`, `no_primary_key` or `write_mode_append_deduped`.
     pub dedup_basis: &'static str,
     /// The primary key as dotted paths, `None` when the stream declares none.
     pub primary_key: Option<Vec<String>>,

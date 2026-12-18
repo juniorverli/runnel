@@ -205,10 +205,11 @@ RNL-REPAIR-CURSOR-UNSUPPORTED	repair	runnel-core	A repair names a stream that is
 RNL-REPAIR-NO-END-BOUND	repair	runnel-core	A repair names a stream that sends no window end to the API, so a repair could not bound what it reads.	Declare the end option on the incremental block if the API takes one.
 RNL-REPAIR-NO-START-BOUND	repair	runnel-core	A repair names a stream that sends no window start to the API, so each window would read the same data.	Declare the start option on the incremental block.
 RNL-REPAIR-BOUND-FROM-CONFIG	repair	runnel-core	A request template reads a configuration key that the cursor's start or end also reads, so the request would carry the configured date instead of the window's.	Send the window through the start and end options or stream_interval.
-RNL-REPAIR-WRITE-MODE-UNSUPPORTED	repair	runnel-core	A repair names a stream whose write mode is not append, which this release does not repair.	Run the pipeline.
+RNL-REPAIR-WRITE-MODE-UNSUPPORTED	repair	runnel-core	A repair names a stream whose write mode is not append or append_deduped, which this release does not repair.	Run the pipeline.
 RNL-REPAIR-DESTINATION-UNSUPPORTED	repair	runnel-core	The destination type takes no part in a repair, or not in this mode. Object stores and table destinations that name a repair in their manifest do.	Run the pipeline; this destination type is not repaired in this release.
 RNL-REPAIR-DEDUP-REQUIRES-KEY	repair	runnel-core	A repair asks for skip_existing or when_changed on a stream that declares no primary key.	Use --dedup none, or declare the key in the manifest.
 RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED	repair	runnel-core	A repair asks for skip_existing or when_changed on non-Parquet output, which the deduplication read cannot open.	Use --dedup none.
+RNL-REPAIR-DEDUP-NOT-APPLICABLE	repair	runnel-core	A repair asks for skip_existing or when_changed on an append_deduped stream, which merges each window by its own rule.	Use --dedup none.
 RNL-REPAIR-NO-LIVE-CURSOR	repair	runnel-core	A repair names a stream with no committed cursor, so there is no live position for the repair to fill behind.	Run the pipeline with runnel run, then repair.
 RNL-REPAIR-TO-AHEAD-OF-CURSOR	repair	runnel-core	A repair's --to is after the stream's live cursor, so the repair would extract what the live run will extract.	Use the live cursor as --to, or abandon the repair.
 RNL-REPAIR-BEFORE-START-DATE	repair	runnel-core	A repair's --from is before the stream's start date.	Move the start date earlier, or add --allow-before-start-date.

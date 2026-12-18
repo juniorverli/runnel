@@ -66,9 +66,9 @@ fn empty_overwrite_default_preserves_the_legacy_commit_identity() {
 }
 
 #[test]
-fn a_repair_needs_the_append_write_mode() {
+fn a_repair_needs_an_append_write_mode() {
     let base = serde_json::json!({"type":"duckdb", "path":"repair-test.duckdb", "schema":{"type":"object"}});
-    for mode in ["overwrite", "append_deduped", "overwrite_deduped"] {
+    for mode in ["overwrite", "overwrite_deduped"] {
         let mut document = base.clone();
         document["write_mode"] = serde_json::json!(mode);
         let config = DestinationConfig::parse(&document).unwrap();
@@ -78,10 +78,12 @@ fn a_repair_needs_the_append_write_mode() {
             "{mode}"
         );
     }
-    let mut document = base;
-    document["write_mode"] = serde_json::json!("append");
-    let config = DestinationConfig::parse(&document).unwrap();
-    assert_eq!(config.repair_write_mode_supported(), Ok(()));
+    for mode in ["append", "append_deduped"] {
+        let mut document = base.clone();
+        document["write_mode"] = serde_json::json!(mode);
+        let config = DestinationConfig::parse(&document).unwrap();
+        assert_eq!(config.repair_write_mode_supported(), Ok(()), "{mode}");
+    }
 }
 
 #[test]

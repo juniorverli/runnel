@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 use runnel_core::commit::{
-    RepairDedup, RepairEntry, ViewCounts, analyze_days, count_view_by_day, range_days,
+    RepairDedup, RepairEntry, ViewCounts, WriteMode, analyze_days, count_view_by_day, range_days,
     read_pointer_snapshot, stream_label,
 };
 use runnel_core::execution::{
@@ -46,7 +46,7 @@ pub(crate) struct PlanArgs {
     /// Instant the range ends before, excluded [default the live cursor].
     #[arg(long)]
     to: Option<String>,
-    /// Which rows of a window are written [default `skip_existing` with a primary key, else `none`].
+    /// Which rows of a window are written [default `skip_existing` with a primary key, else `none`; with write_mode append_deduped only `none`, and the stream's own rule decides].
     #[arg(long, value_enum)]
     dedup: Option<DedupArg>,
     /// Length of one window, an ISO 8601 duration [default the manifest's step, else `P1D`].
@@ -525,6 +525,9 @@ fn resolve_arguments(
     let (dedup, dedup_basis) = match args.dedup {
         Some(dedup) => (dedup.dedup(), "argument"),
         None if defaults.primary_key.is_empty() => (RepairDedup::None, "no_primary_key"),
+        None if defaults.write_mode == WriteMode::AppendDeduped => {
+            (RepairDedup::None, "write_mode_append_deduped")
+        }
         None => (RepairDedup::SkipExisting, "primary_key"),
     };
     let (step, step_basis) = match (&args.step, &defaults.manifest_step) {

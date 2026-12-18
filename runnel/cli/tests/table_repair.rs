@@ -1877,3 +1877,103 @@ fn duckdb_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
     assert!(err.contains("RNL-REPAIR-CURSOR-COLUMN-TYPE"), "{err}");
     assert_eq!(api.requests(), requests, "a plan sends no request");
 }
+
+#[cfg(feature = "duckdb")]
+#[test]
+fn duckdb_repair_of_an_append_deduped_stream_merges_each_window_by_the_streams_own_rule() {
+    let mut db = DuckDb::new();
+    let api = MockApi::start(initial_rows());
+    let ws = Workspace::new(&db, &api);
+    edit_pipeline(
+        &ws,
+        "  write_mode: append\n",
+        "  write_mode: append_deduped\n",
+    );
+    let (code, live, err) = ws.live();
+    assert_eq!(code, Some(0), "live run: {live} {err}");
+    let seeded = db.rows();
+    assert_eq!(seeded, initial_rows(), "the live run's rows");
+    let cursor_before = pointer_of(&mut db)["cursor_states"].clone();
+
+    // The plan takes no row filter for this write mode, and says where its default comes from.
+    let (code, plan, err) = ws.exec(&[
+        "repair",
+        "plan",
+        "--pipeline",
+        "pipelines/table-repair/pipeline.yaml",
+        "--stream",
+        "events",
+        "--from",
+        "2026-02-01",
+        "--to",
+        "2026-02-06",
+        "--count",
+        "metadata",
+        "--json",
+    ]);
+    assert_eq!(code, Some(0), "plan: {plan} {err}");
+    assert_eq!(plan["dedup"]["value"], "none", "{plan}");
+    assert_eq!(
+        plan["dedup"]["basis"], "write_mode_append_deduped",
+        "{plan}"
+    );
+
+    // A row filter of the append write mode does not apply: it is refused and nothing changes.
+    for dedup in ["skip_existing", "when_changed"] {
+        let refused = ws.exec(&Workspace::repair_args(
+            "run",
+            "2026-02-03",
+            "2026-02-04",
+            dedup,
+        ));
+        assert_eq!(refused.0, Some(2), "{dedup}: {}", printed(&refused));
+        assert!(
+            printed(&refused).contains("RNL-REPAIR-DEDUP-NOT-APPLICABLE"),
+            "{dedup}: {}",
+            printed(&refused)
+        );
+        assert_eq!(db.rows(), seeded, "{dedup}: a refusal changes no row");
+    }
+
+    // Day 3 as the source has it now: key 31 changed, key 32 gone, key 33 new. The repair replaces
+    // the changed key (the same cursor, extracted later), adds the new one, and leaves the key the
+    // window does not hold; the other days stay as they were.
+    api.set_day(3, &[(31, "v2"), (33, "v1")]);
+    let repaired = ws.exec(&Workspace::repair_args(
+        "run",
+        "2026-02-03",
+        "2026-02-04",
+        "none",
+    ));
+    assert_eq!(repaired.0, Some(0), "{}", printed(&repaired));
+    assert_eq!(
+        repaired.1["repair_status"],
+        "complete",
+        "{}",
+        printed(&repaired)
+    );
+    let rows = db.rows();
+    assert_eq!(
+        by_day(&rows, 3),
+        pairs(&[(31, "v2"), (32, "v1"), (33, "v1")]),
+        "day 3"
+    );
+    for n in [1, 2, 4, 5, 6] {
+        assert_eq!(by_day(&rows, n), by_day(&seeded, n), "day {n}");
+    }
+    assert_eq!(
+        pointer_of(&mut db)["cursor_states"],
+        cursor_before,
+        "a repair never moves the live cursor"
+    );
+
+    // The same repair again changes nothing.
+    let again = ws.exec(&Workspace::repair_args(
+        "run",
+        "2026-02-03",
+        "2026-02-04",
+        "none",
+    ));
+    assert_eq!(again.0, Some(0), "{}", printed(&again));
+    assert_eq!(db.rows(), rows, "a repeated repair converges");
+}

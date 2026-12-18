@@ -4,7 +4,7 @@
 use super::cursor::{CursorKind, CursorStep, parse_cursor_datetime};
 use super::repair_range::{RepairRefusal, RepairRefusalCode, cut, parse_step};
 use super::{ExecutionPlan, SyncMode};
-use crate::commit::{CommitPointer, stream_key_of_label};
+use crate::commit::{CommitPointer, WriteMode, stream_key_of_label};
 use crate::expression::Context;
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
@@ -28,6 +28,9 @@ pub struct RepairDefaults {
     pub manifest_step: Option<String>,
     /// The stream's primary key, one path per column; empty when it declares none.
     pub primary_key: Vec<Vec<String>>,
+    /// The destination's write mode for the stream: `append_deduped` takes no row filter in a
+    /// repair, so its default `--dedup` is `none`.
+    pub write_mode: WriteMode,
     /// The source path the stream's date partitioning reads its day from, or `None` for a stream
     /// that is not date-partitioned.
     pub partition_source_path: Option<Vec<String>>,
@@ -99,6 +102,11 @@ impl ExecutionPlan {
             live_cursor,
             manifest_step: cursor.step.map(step_text),
             primary_key: self.streams[index].primary_key.clone(),
+            write_mode: self
+                .destination_write_modes
+                .get(position)
+                .copied()
+                .unwrap_or(WriteMode::Append),
             partition_source_path: self
                 .date_partitioning_of(index)
                 .map(|policy| policy.source_path().to_vec()),

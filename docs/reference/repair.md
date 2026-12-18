@@ -2,7 +2,7 @@
 
 > **Experimental:** `runnel repair` is experimental in this release, and its flags, JSON fields, and repair state format may change before 1.0.
 
-Status: `plan` (`--count metadata|data|source`), `run` (`--dedup none|skip_existing|when_changed`), `list`, `abandon`, and their MCP tools (`repair_plan`, `repair_run`, `repair_list`, `repair_abandon`) are implemented for object-store destinations and, as an experiment, for the table destinations listed in [Repair on table destinations](#repair-on-table-destinations-experimental), with the limits in [Limits of this release](#limits-of-this-release). The state the commands keep is specified in [Repair state contract](repair-state.md), and the design and its reasons in [the repair design note](../architecture/repair-design-2026-12-05.md).
+Status: `plan` (`--count metadata|data|source`), `run` (`--dedup none|skip_existing|when_changed`; only `none` for `write_mode: append_deduped`), `list`, `abandon`, and their MCP tools (`repair_plan`, `repair_run`, `repair_list`, `repair_abandon`) are implemented for object-store destinations and, as an experiment, for the table destinations listed in [Repair on table destinations](#repair-on-table-destinations-experimental), with the limits in [Limits of this release](#limits-of-this-release). The state the commands keep is specified in [Repair state contract](repair-state.md), and the design and its reasons in [the repair design note](../architecture/repair-design-2026-12-05.md).
 
 A repair extracts a named period of one stream again and adds what is missing to the place the stream already
 writes to. Readers then see one stream: the same folder, the same file names and numbering, the same schema and
@@ -267,6 +267,39 @@ manifest declares it, in the same folder of the destination.
   `RNL-EXECUTION-UNSUPPORTED`; the view of another format is read under one schema only.
 - In this release `skip_existing` and `when_changed` read Parquet output only. An Avro stream needs `--dedup none`.
 
+## A repair of an `append_deduped` stream
+
+A stream whose destination writes with `write_mode: append_deduped` keeps one row per primary key. A repair of
+it uses the same rule as a normal run of that stream, and it needs the stream's primary key.
+
+- **The rule.** For each key, the row with the greatest cursor value wins. On a tie, the row extracted last wins
+  (`_runnel_extracted_at`, and the later row of the window when both come from it). A stored row with a newer
+  cursor than the window's row stays. A key the destination does not hold yet is added. A key the window does not
+  hold is not touched, so a row the source no longer returns for the period stays. The repair never removes a key.
+- **`--dedup`.** The stream's own rule decides which rows are written, so there is no row filter to choose: the
+  only value is `none`, and `plan` fills it in (`dedup.basis` is `write_mode_append_deduped`). `skip_existing` and
+  `when_changed` are refused with `RNL-REPAIR-DEDUP-NOT-APPLICABLE` before anything is read. `--dedup none` on
+  an `append_deduped` stream does not delete the period first, as it does on an `append` stream of a table.
+- **Same repair.** The live cursor stays as it was. The repair is resumable window by window, takes the same
+  lease, and has the same history, `list`, `abandon` and telemetry. A killed repair continues at the first window
+  it did not commit, and a window that did commit is not read again.
+- **Object stores** (`gcs`, `local`, `s3`, `azure_blob`). A window's rows are held in memory, merged with the
+  committed view by the code of a normal `append_deduped` run, and written as the stream's new view. The merge
+  reads the whole committed view of the stream into memory, as a normal run does, and every window with rows
+  writes the view again; a view that does not fit the dedup buffer fails the window
+  with a memory-budget diagnostic (for example `RNL-EXECUTION-DEDUP-BUFFER-EXCEEDED`) and commits nothing. A repair
+  does not spill to disk, so `RUNNEL_DEDUP_SPILL_DIR` does not help it; raise `--memory-limit-bytes`. The repair deletes
+  no object: what a normal run keeps of superseded objects and raw files, a repair keeps, and the raw folder of
+  `flat_parts` trails the pointer as it does for every run.
+- **Table destinations** (`duckdb`, `postgres`, `mysql`, `mssql`). The window's rows are merged into the table by the
+  statement a normal run uses for the mode (an upsert or a merge), inside the window's transaction that also
+  records the window in the commit pointer. Every key path must be a top-level column of the destination's schema
+  (`RNL-REPAIR-KEY-COLUMN` otherwise); the cursor column need not be a date or a timestamp.
+- `rows.written` counts the rows the window handed to the merge, not the rows that changed.
+- **Not repaired.** `snowflake` and `redshift` do not list `append_deduped` among their write modes, so their
+  repair stays `append` only. `bigquery`, `databricks`, `clickhouse` and the other destinations that take no part in
+  a repair refuse as before with `RNL-REPAIR-DESTINATION-UNSUPPORTED`.
+
 ## Which streams can be repaired
 
 A repair is checked before its first request. A stream that does not qualify is refused with a diagnostic, and
@@ -281,10 +314,10 @@ nothing is read or written.
 | An incrementing or sync-token cursor, or full refresh | Refused: `RNL-REPAIR-CURSOR-UNSUPPORTED`. They have no datetime range. |
 | A child of a parent stream, a stream with partition routers, an asynchronous job stream, a stream with a `files` block, a stream that switches between a full and an incremental branch, or a stream of a source that is not an API | Refused in this release: `RNL-REPAIR-STREAM-UNSUPPORTED`. |
 | `write_mode: append` | Allowed, with every `--dedup` value. |
-| `write_mode: append_deduped` | Not in this release (`RNL-REPAIR-WRITE-MODE-UNSUPPORTED`). |
+| `write_mode: append_deduped` | Allowed on the destinations that repair `append`, with a primary key and `--dedup none` only: each window is merged by the stream's own rule, see [A repair of an `append_deduped` stream](#a-repair-of-an-append_deduped-stream). Without a primary key: `RNL-REPAIR-DEDUP-REQUIRES-KEY`. With `skip_existing` or `when_changed`: `RNL-REPAIR-DEDUP-NOT-APPLICABLE`. |
 | `write_mode: overwrite` or `overwrite_deduped` | Refused: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`. The folder holds one complete view, and a repair would add rows to a view that the next run replaces. Run the pipeline instead. |
 | A destination that names no repair in its manifest | Refused at preflight: `RNL-REPAIR-DESTINATION-UNSUPPORTED`, naming the destination type and why. The object stores (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, `azure_blob`) repair through the commit pointer; `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift` repair in their tables, see [Repair on table destinations](#repair-on-table-destinations-experimental). `bigquery`, `databricks`, `clickhouse`, `sheets`, `pubsub`, `kafka` and `devnull` are refused before any read or write. |
-| A table destination whose `write_mode` is not `append` | Refused at preflight: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`, naming the destination type. A repair changes rows of a table that a live run only appends to. |
+| A table destination whose `write_mode` is not `append` or `append_deduped` | Refused at preflight: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`, naming the destination type. A repair changes rows of a table that a live run only appends to or merges by key. |
 | The pipeline's documents give another output identity than the committed view (a manifest change that changed the columns or the transformations) | Refused: `RNL-REPAIR-IDENTITY-MISMATCH`. A repair writes into the same folder only under the same identity. |
 
 A window keeps the rows whose cursor value lies in the window. A row the source returns for it that lies in
@@ -334,7 +367,8 @@ the live cursor.
 
 The destination's manifest declares what its repair accepts (`repair.dedup` and `repair.commit`), and the repair
 commands refuse what it does not declare before they read anything. A table destination repairs a stream whose
-`write_mode` is `append`; the other write modes are refused with `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`.
+`write_mode` is `append` or `append_deduped` (`duckdb`, `postgres`, `mysql` and `mssql`; `snowflake` and `redshift` only
+`append`); the other write modes are refused with `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`.
 
 What a window does to the table, in the transaction that also records the window in the commit pointer:
 
@@ -343,6 +377,7 @@ What a window does to the table, in the transaction that also records the window
 | `none` | The rows of the table whose cursor lies in `[begin, end)` are deleted, then the window's rows are inserted: the window replaces what the table held for that period. | A cursor column of a date or a timestamp type (`RNL-REPAIR-CURSOR-COLUMN-TYPE` otherwise), and a column that holds every bound of the range (`RNL-REPAIR-BOUND-UNREPRESENTABLE` otherwise). |
 | `skip_existing` | A row of the window whose primary key the table does not hold is inserted. Nothing is deleted or changed. A key the window holds twice is written once, from the row read last. | Every key path a top-level column of the destination's schema (`RNL-REPAIR-KEY-COLUMN` otherwise). |
 | `when_changed` | A row of the table whose key the window repeats with another payload (`_runnel_data_json`) is deleted, then a row of the window whose key the table no longer holds is inserted. | The same as `skip_existing`. |
+| `none`, on an `append_deduped` stream | The rows of the window are merged into the table by key, as a normal run of the stream merges them. Nothing is deleted by period. | The same as `skip_existing`. |
 
 - A column compares with the window's bounds as the column stores them. A `DATE` column holds midnights only, and a
   timestamp column holds the precision of its type, so a bound the column cannot hold would cut the delete at
@@ -495,7 +530,7 @@ inbox; remove them yourself after the adoption.
 - A repair is at-least-once like every run: rows the source returns twice across two different repairs with
   `--dedup none` are written twice.
 - `skip_existing` compares within one folder. A key that exists in another day is written again.
-- On an object store a repair cannot fix rows that are wrong in the destination: it adds rows and never updates or removes one. On a table destination, only `--dedup none` and `--dedup when_changed` replace rows, and only for the keys or the period the window returned rows for.
+- On an object store a repair of an `append` stream cannot fix rows that are wrong in the destination: it adds rows and never updates or removes one. On a table destination, only `--dedup none` and `--dedup when_changed` replace rows, and only for the keys or the period the window returned rows for. A repair of an `append_deduped` stream replaces a key's row only when the window's row wins by the stream's rule.
 - A repair depends on the source honouring the window's bounds. Rows outside the range are dropped, but a row the
   source leaves out of a window cannot be repaired.
 - The raw folder trails the commit pointer, as for every run.
@@ -504,7 +539,7 @@ inbox; remove them yourself after the adoption.
 
 - One stream per command.
 - Supported destinations: object-store destinations that commit through a commit pointer (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, and `azure_blob`), and, as an experiment, `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift`. Every other destination refuses at preflight with `RNL-REPAIR-DESTINATION-UNSUPPORTED` naming its destination type.
-- `write_mode: append` only (`append_deduped` and overwrite modes are not repaired in this release).
+- `write_mode: append`, and `append_deduped` on the destinations that repair `append` and list it as a write mode, with `--dedup none` only (`overwrite` and `overwrite_deduped` are not repaired in this release).
 - Datetime cursors whose API takes both window bounds only.
 - `skip_existing` and `when_changed` on Parquet output only (an object store); a table destination takes them whatever its columns, with a primary key of top-level columns.
 - Windows are read one after the other, never in parallel.
@@ -527,7 +562,7 @@ Field names are stable. A field that has no value is `null`, never left out.
 | `cursor_field` | string | The stream's cursor field. |
 | `step` | object | `value` (ISO 8601) and `basis` (`argument`, `manifest` or `default`). |
 | `windows` | integer | The windows of the range at that step. |
-| `dedup` | object | `value`, `basis` (`argument`, `primary_key` or `no_primary_key`) and `primary_key` (a list of paths, or `null`). |
+| `dedup` | object | `value`, `basis` (`argument`, `primary_key`, `no_primary_key` or `write_mode_append_deduped`) and `primary_key` (a list of paths, or `null`). |
 | `count` | object | `basis` (`metadata`, `data` or `source`), `partition_column` (the `dt` source path, or `null` when the stream is not date-partitioned), `partition_is_cursor` (boolean), `partial` (boolean: a limit stopped a `source` count) and `counted_through` (RFC 3339, or `null`). |
 | `days` | array | One object per UTC day of the range, oldest first: `day` (`YYYY-MM-DD`), `objects` (committed objects of that day, or `null`), `rows` (committed rows, or `null` when the basis cannot give them), `source_rows`, `would_write`, `would_skip` (integers for a `source` count, otherwise `null`) and `flag` (`empty`, `low` or `null`). |
 | `median_rows` | integer or null | The median of `rows` over the days that have rows. |
@@ -609,12 +644,13 @@ For `dedup: none` and `dedup: when_changed`, `repair_run` also requires the MCP 
 | `RNL-REPAIR-NO-START-BOUND` | The stream sends no window start to the API, so every window would read the same data. | Declare the start option (`incremental.start_param` or a request template reading `stream_interval.start_time`). |
 | `RNL-REPAIR-BOUND-FROM-CONFIG` | A request template reads a configuration key that the cursor's start or end reads. | Send the window through `incremental.start_param` and `end_param`, or `stream_interval`. |
 | `RNL-REPAIR-STREAM-UNSUPPORTED` | The stream has a parent, partition routers, an asynchronous job or a `files` block. | Not in this release. |
-| `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | The stream's write mode is not `append`. | Run the pipeline. |
+| `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | The stream's write mode is not `append` or `append_deduped`. | Run the pipeline. |
+| `RNL-REPAIR-DEDUP-NOT-APPLICABLE` | `skip_existing` or `when_changed` on an `append_deduped` stream, whose own rule decides which rows are written. | Use `--dedup none`. |
 | `RNL-REPAIR-DESTINATION-UNSUPPORTED` | The destination cannot take part in a repair: this release repairs `gcs`, `local`, `s3`, `azure_blob` and, as an experiment, `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift`. The message names the destination type. | Run the pipeline; this destination is not repaired in this release. |
 | `RNL-REPAIR-CURSOR-COLUMN-TYPE` | `--dedup none` on a table destination whose cursor column is not a date or a timestamp. | Use `--dedup skip_existing` or `--dedup when_changed` on a stream with a primary key, or declare the cursor column as a date or a timestamp. |
 | `RNL-REPAIR-KEY-COLUMN` | `--dedup skip_existing` or `when_changed` on a table destination where a primary key path is not a top-level column of the destination's schema. | Use `--dedup none`, or declare each key path as a top-level column. |
 | `RNL-REPAIR-COUNT-UNSUPPORTED` | `plan --count source` with `skip_existing` or `when_changed` on a table destination. | Use `--count metadata` or `--count data`, or `--dedup none`. |
-| `RNL-REPAIR-DEDUP-REQUIRES-KEY` | `skip_existing` or `when_changed` on a stream without a primary key. | Use `--dedup none`, or declare the key in the manifest. |
+| `RNL-REPAIR-DEDUP-REQUIRES-KEY` | `skip_existing` or `when_changed`, or a repair of an `append_deduped` stream, on a stream without a primary key. | Use `--dedup none`, or declare the key in the manifest. |
 | `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED` | `skip_existing` or `when_changed` on non-Parquet output. | Use `--dedup none`. |
 | `RNL-REPAIR-IDENTITY-MISMATCH` | The documents give another output identity than the committed view, or an open repair's. | Restore the documents the view was written with, or abandon the repair. |
 | `RNL-REPAIR-OVERLAP` | The range overlaps an open repair of the same stream. | Continue that repair, or abandon it. |

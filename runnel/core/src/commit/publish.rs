@@ -809,12 +809,16 @@ impl CommitPointer {
 
     /// The view append of one repair window: the rows join the stream's view and the history, and
     /// the live cursor stays as it is (R1). The entry's progress is applied by the caller in the
-    /// same transition.
+    /// same transition. For an `append_deduped` stream the prepared objects are the merge of the
+    /// view and the window, and they replace the view, as an `append_deduped` run's do.
     pub(super) fn prepare_repair_window(
         &self,
         prepared: PreparedStream,
     ) -> Result<Self, CommitError> {
-        if !self.repair_run_active() || prepared.mode != WriteMode::Append {
+        if !self.repair_run_active()
+            || !matches!(prepared.mode, WriteMode::Append | WriteMode::AppendDeduped)
+            || !prepared.kept_objects.is_empty()
+        {
             return Err(CommitError::InvalidPreparedOutput);
         }
         self.prepare_incremental_inner(prepared, None, true)
