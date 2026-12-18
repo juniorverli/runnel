@@ -1,5 +1,5 @@
 //! Decryption of an encrypted PKCS#8 key (`EncryptedPrivateKeyInfo`, RFC 5958 section 3) for
-//! `JwtAuthenticator.passphrase`: PBES2 (RFC 8018 section 6.2) with PBKDF2 over HMAC-SHA-256,
+//! `JwtAuth.passphrase`: PBES2 (RFC 8018 section 6.2) with PBKDF2 over HMAC-SHA-256,
 //! -384 or -512, and AES-128, -192 or -256 in CBC mode with PKCS#7 padding. That is the form
 //! current OpenSSL and the common Python `cryptography` library write. Every other form is refused.
 use super::jwt::element;

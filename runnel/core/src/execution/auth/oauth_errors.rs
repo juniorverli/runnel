@@ -74,7 +74,7 @@ pub(crate) fn oauth_error_classifier(
         return Err(OAuthIssue::Unsupported);
     }
     let primary = triple(object, OAuthIssue::Unsupported)?;
-    let updater = match object.get("refresh_token_updater") {
+    let updater = match object.get("token_rotation") {
         Some(value) => triple(
             value.as_object().ok_or(OAuthIssue::Updater)?,
             OAuthIssue::Updater,

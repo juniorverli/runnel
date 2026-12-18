@@ -1,7 +1,7 @@
 //! Login sessions.
 //!
-//! `SessionTokenAuthenticator` sends its `login_requester` (a safe
-//! `HttpRequester` subset: an `https` endpoint from `url`, or `url_base` and
+//! `SessionTokenAuth` sends its `login_request` (a safe
+//! `Request` subset: an `https` endpoint from `url`, or `url_base` and
 //! `path`; GET or POST; `config`-only `request_headers`,
 //! `request_parameters`, and object `request_body_json`; NoAuth, Basic, or
 //! API-key login authentication), reads the token at `session_token_path`
@@ -10,7 +10,7 @@
 //! It logs in again only once `expiration_duration` (ISO 8601; one hour when
 //! absent, at most 24 hours) is within the shared refresh margin.
 //!
-//! `LegacySessionTokenAuthenticator` uses its pre-defined `session_token`
+//! `LegacySessionTokenAuth` uses its pre-defined `session_token`
 //! after one GET of `validate_session_url` succeeds, or, when there is none
 //! or it answers 401, POSTs `{"username", "password"}` as JSON to
 //! `login_url`; both paths join the requester's base URL by plain
@@ -36,15 +36,15 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The `SessionTokenAuthenticator` fields of the `runnel/v1` manifest schema.
+/// The `SessionTokenAuth` fields of the `runnel/v1` manifest schema.
 pub(crate) const SESSION_FIELDS: &[&str] = &[
-    "login_requester",
+    "login_request",
     "session_token_path",
     "expiration_duration",
     "request_authentication",
     "decoder",
 ];
-/// The login `HttpRequester` fields Runnel sends.
+/// The login `Request` fields Runnel sends.
 const LOGIN_FIELDS: &[&str] = &[
     "url",
     "url_base",
@@ -61,7 +61,7 @@ const LOGIN_FIELDS: &[&str] = &[
     "read_timeout_in_seconds",
     "use_tcp_keepalive",
 ];
-/// The `LegacySessionTokenAuthenticator` fields of the `runnel/v1` manifest schema.
+/// The `LegacySessionTokenAuth` fields of the `runnel/v1` manifest schema.
 pub(crate) const LEGACY_FIELDS: &[&str] = &[
     "header",
     "login_url",
@@ -100,7 +100,7 @@ struct Login {
     auth: Option<LoginAuth>,
 }
 
-/// A `SessionTokenRequestApiKeyAuthenticator.api_token` template: literal
+/// A `SessionTokenRequestApiKeyAuth.api_token` template: literal
 /// text around one or more `{{ session_token }}` placeholders (`None`).
 pub(crate) struct TokenTemplate(Vec<Option<String>>);
 
@@ -438,7 +438,7 @@ fn login_auth(
     };
     Ok(match a.get("type").and_then(Value::as_str) {
         Some("NoAuth") if only(&[]) => None,
-        Some("BasicHttpAuthenticator") if only(&["username", "password"]) => {
+        Some("BasicAuth") if only(&["username", "password"]) => {
             let password = a
                 .get("password")
                 .and_then(Value::as_str)
@@ -451,7 +451,7 @@ fn login_auth(
                 .or_else(|_| plain_user_name(a, "username", config))?;
             Some(LoginAuth::Basic { username, password })
         }
-        Some("ApiKeyAuthenticator") if only(&["api_token", "inject_into", "header"]) => {
+        Some("ApiKeyAuth") if only(&["api_token", "inject_into", "header"]) => {
             let option = match (a.get("inject_into"), a.get("header")) {
                 (Some(o), None) => super::auth_option(o, AuthIssue::SessionUnsupported)?,
                 (None, Some(Value::String(name)))
@@ -481,7 +481,7 @@ fn login(
 ) -> std::result::Result<Login, AuthIssue> {
     let object = r
         .as_object()
-        .filter(|o| o.get("type").and_then(Value::as_str) == Some("HttpRequester"))
+        .filter(|o| o.get("type").and_then(Value::as_str) == Some("Request"))
         .ok_or(AuthIssue::SessionUnsupported)?;
     if object
         .keys()
@@ -494,7 +494,7 @@ fn login(
     // with response filters would change what counts as a failure, and is not supported.
     if let Some(handler) = object.get("error_handler")
         && !handler.as_object().is_some_and(|handler| {
-            handler.get("type").and_then(Value::as_str) == Some("DefaultErrorHandler")
+            handler.get("type").and_then(Value::as_str) == Some("ErrorRules")
                 && handler
                     .keys()
                     .all(|k| matches!(k.as_str(), "type" | "max_retries" | "backoff_strategies"))
@@ -628,7 +628,7 @@ fn login_body(
     ))
 }
 
-/// The shared `SessionTokenAuthenticator` check: validation and the
+/// The shared `SessionTokenAuth` check: validation and the
 /// compiler both call it, so both reach one verdict.
 pub(in crate::execution) fn check(
     a: &Value,
@@ -695,7 +695,7 @@ pub(in crate::execution) fn check(
         }
     };
     let login = login(
-        a.get("login_requester").ok_or(unsupported)?,
+        a.get("login_request").ok_or(unsupported)?,
         config,
         is_secret,
     )?;
@@ -751,7 +751,7 @@ fn legacy_url(
     Ok(joined.into())
 }
 
-/// The shared `LegacySessionTokenAuthenticator` check. `base` is the
+/// The shared `LegacySessionTokenAuth` check. `base` is the
 /// requester's `url` or `url_base` template, which is prefixed to
 /// `login_url` and `validate_session_url`.
 pub(in crate::execution) fn check_legacy(

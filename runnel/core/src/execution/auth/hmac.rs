@@ -73,7 +73,7 @@ pub(in crate::execution) struct Hmac {
     pieces: Vec<Piece>,
 }
 
-/// Check the HMAC declaration `node` (`CustomAuthenticator` with `class_name` `runnel.ext.hmac`)
+/// Check the HMAC declaration `node` (`CustomAuth` with `class_name` `runnel.ext.hmac`)
 /// offline. Validation and the compiler both call it.
 pub(in crate::execution) fn check(
     node: &Value,

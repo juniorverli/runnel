@@ -1,4 +1,4 @@
-//! The semantic rules an `OAuthAuthenticator` must satisfy at validation time.
+//! The semantic rules an `OAuth2Auth` must satisfy at validation time.
 use crate::diagnostics::{Diagnostic, diagnostic};
 use crate::execution::{
     OAUTH_FIELDS, OAuthForm, OAuthIssue, oauth_credential_in, oauth_credentials, oauth_endpoint_in,
@@ -8,10 +8,10 @@ use crate::execution::{
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
-/// The supported `OAuthAuthenticator` forms: a `refresh_token` or
+/// The supported `OAuth2Auth` forms: a `refresh_token` or
 /// `client_credentials` grant against an `https` token endpoint, or a
 /// pre-supplied `access_token_value`. Every credential maps to a secret
-/// reference. A `refresh_token_updater` is accepted under AD-7 option (a) (see `oauth_updater`); profile assertion has its own rejection.
+/// reference. A `token_rotation` is accepted under AD-7 option (a) (see `oauth_updater`); profile assertion has its own rejection.
 /// The endpoint, header, scope, body, and credential rules are the
 /// compiler's own (`execution::oauth_*`), so both reach one verdict.
 pub(super) fn validate_oauth(
@@ -29,10 +29,10 @@ pub(super) fn validate_oauth(
             "RNL-AUTH-OAUTH-PROFILE-ASSERTION",
             "source",
             path,
-            "An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuthenticator`.",
+            "An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuth`.",
         ));
     }
-    const NAMED: &[&str] = &["refresh_token_updater", "profile_assertion"];
+    const NAMED: &[&str] = &["token_rotation", "profile_assertion"];
     let mut issues = Vec::new();
     if object.keys().any(|key| {
         key != "type" && !NAMED.contains(&key.as_str()) && !OAUTH_FIELDS.contains(&key.as_str())
@@ -100,7 +100,7 @@ pub(super) fn validate_oauth(
         errors.push(diagnostic(
             issue.code(),
             "source",
-            format!("{path}/refresh_token_updater"),
+            format!("{path}/token_rotation"),
             issue.message(),
         ));
     }

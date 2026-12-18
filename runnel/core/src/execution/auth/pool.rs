@@ -55,7 +55,7 @@ impl TokenPool {
     }
 }
 
-/// Check the pool declaration `node` (`CustomAuthenticator` with `class_name`
+/// Check the pool declaration `node` (`CustomAuth` with `class_name`
 /// `runnel.ext.token_pool`) offline. Validation and the compiler both call it.
 pub(in crate::execution) fn check(
     node: &Value,
@@ -401,7 +401,7 @@ mod tests {
 
     fn declaration(extra: Value) -> Value {
         let mut node = json!({
-            "type": "CustomAuthenticator", "class_name": "runnel.ext.token_pool",
+            "type": "CustomAuth", "class_name": "runnel.ext.token_pool",
             "credentials": ["{{ config['token_a'] }}", "{{ config['token_b'] }}"]
         });
         for (key, value) in extra.as_object().unwrap() {

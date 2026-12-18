@@ -284,7 +284,7 @@ pub(in crate::execution) struct Sigv4 {
     content_type: Option<String>,
 }
 
-/// Check the SigV4 declaration `node` (`CustomAuthenticator` with `class_name` `runnel.ext.sigv4`)
+/// Check the SigV4 declaration `node` (`CustomAuth` with `class_name` `runnel.ext.sigv4`)
 /// offline. Validation and the compiler both call it.
 pub(in crate::execution) fn check(
     node: &Value,
