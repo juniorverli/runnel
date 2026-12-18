@@ -108,9 +108,10 @@ is not a child and has no partition routers, with a stepped datetime cursor, on
 a destination that takes checkpoints: DuckDB, or GCS with `write_mode: append`;
 on GCS its output may be date partitioned, and each checkpoint then publishes the
 open part of every date the window touched) commits each
-datetime window as it is read: its rows and its cursor together. BigQuery
-accepts the setting too, but commits the windows a run read only with the run
-(a run that fails keeps none of them, as without it); it gains the backfill over
+datetime window as it is read: its rows and its cursor together. BigQuery,
+PostgreSQL, MySQL, SQL Server, Snowflake and Redshift accept the setting too, but
+commit the windows a run read only with the run
+(a run that fails keeps none of them, as without it); they gain the backfill over
 several runs described below, and, as for the others, its cursor becomes the
 last window's end rather than the greatest record's (use a lookback for sources
 that index records late). On GCS a
@@ -149,12 +150,13 @@ starts there, so a backfill finishes over
 several runs, each succeeding, provided the partition limit is what stops each
 run: size `max_partitions` so a run's windows fit its deadline and, on
 BigQuery, the run's record and byte stage limits, since a run stopped by any
-other limit fails (and on BigQuery keeps nothing). `runnel run --max-runs N`
+other limit fails (and on BigQuery, PostgreSQL, MySQL, SQL Server, Snowflake and
+Redshift keeps nothing). `runnel run --max-runs N`
 chains such runs in one process: while a run succeeds with `windows_remaining`,
 the next starts (its own run ID, derived from the idempotency key, and its own
 deadline), up to `N` runs; `--json` prints the last run's result with `runs`.
-On BigQuery, which commits a checkpointed run's windows only with the run,
-`max_partitions` is then the number of windows published together: with `1`
+On BigQuery, PostgreSQL, MySQL, SQL Server, Snowflake and Redshift, which commit a
+checkpointed run's windows only with the run, `max_partitions` is then the number of windows published together: with `1`
 (plus room for the window re-read, see above) each window is published as soon as
 it is read. Each run re-reads the window its
 last checkpoint ended in (the start is inclusive, minus any lookback), so give

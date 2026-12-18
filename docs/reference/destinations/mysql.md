@@ -248,8 +248,11 @@ The destination creates tables and adds columns and never drops anything. It ret
   log until the commit; a very large table needs the disk and the time for that.
 * **`path` is bounded.** A control path over 512 characters is refused by the server.
 * **Checkpoints publish with the run.** Independent window checkpoints are not published: the run
-  publishes once. The terminal record keeps the flag that windows remain for the next run, as the
-  PostgreSQL one does; no test covers a stream that leaves windows.
+  publishes once. With `commit_granularity: window` the run reads as many datetime windows as its
+  `limits.partitions` hold, publishes them with the cursor at the end of the last, and the terminal
+  record keeps the flag that windows remain for the next run, so a backfill of more windows than
+  `max_partitions` is read over chained runs. A run that stops part way does not keep its earlier
+  windows.
 
 ## Refusals
 

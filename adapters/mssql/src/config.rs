@@ -312,7 +312,7 @@ impl DestinationContract for MssqlDestinationContract {
             default_write_mode: Some(WriteMode::Overwrite),
             control_columns: true,
             checkpoint: destinations::CheckpointBehavior::WithRun,
-            checkpoint_write_modes: &[],
+            checkpoint_write_modes: &[WriteMode::Append, WriteMode::AppendDeduped],
             unsupported_config_fields: &[],
         })
     }

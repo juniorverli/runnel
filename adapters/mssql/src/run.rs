@@ -139,7 +139,10 @@ pub fn run(
                 .saturating_mul(16)
                 .saturating_add(256 * 1024),
         );
-    let mut sink = Staging::new(settings, connector, &streams, buffer_limit)?;
+    let mut sink = Staging::new(settings, connector, &streams, buffer_limit)?
+        .with_window_checkpoints(
+            loaded.commit_granularity == runnel_core::CommitGranularity::Window,
+        );
     // A repair commits each window itself and never moves the live cursor: it stages nothing
     // between windows and reads no checkpoint of its own.
     if let Some(repair) = loaded.plan.repair() {

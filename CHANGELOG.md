@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Fixed
+
+- **`commit_granularity: window` now works on PostgreSQL, MySQL, SQL Server, Snowflake and Redshift.** The setting was accepted on these destinations and did nothing (SQL Server refused it, because its capability listed no write mode that takes checkpoints), so a backfill with more datetime windows than `limits.partitions` (`max_partitions`) failed with a budget error before its first request, and the only ways out were a larger `max_partitions`, a larger `step` or an object store. These sinks now take window checkpoints when the pipeline asks for them, as BigQuery already did: the run reads as many windows as `limits.partitions` holds, commits them with the run in one transaction with its cursor at the end of the last window, ends successfully with `windows_remaining: true`, and the next run (`runnel run --max-runs N` chains them) starts there. The default (`commit_granularity: run`) is unchanged, and a run that fails still keeps none of its own windows; the windows of the runs before it stay committed. SQL Server accepts `commit_granularity: window` for `append` and `append_deduped`, as PostgreSQL and MySQL do. Tests: a backfill of four daily windows with two per run completes over three chained runs on PostgreSQL, MySQL, SQL Server (disposable servers), Redshift and Snowflake (stand-ins), and a failure in a later chained run keeps the windows of the runs before it (PostgreSQL, MySQL, SQL Server). Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

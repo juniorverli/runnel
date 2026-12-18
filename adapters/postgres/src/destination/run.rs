@@ -156,7 +156,10 @@ pub fn run_postgres_with_ports(
     )?;
     let mut sink = control
         .record_sink(&config, streams)
-        .map_err(|_| RunFailure::Adapter)?;
+        .map_err(|_| RunFailure::Adapter)?
+        .with_window_checkpoints(
+            loaded.commit_granularity == runnel_core::CommitGranularity::Window,
+        );
     // A repair commits each window itself and never moves the live cursor: it stages nothing
     // between windows and reads no checkpoint of its own.
     if let Some(repair) = loaded.plan.repair() {

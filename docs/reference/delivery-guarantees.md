@@ -83,9 +83,12 @@ best-effort lease log in `<table_prefix>_lease_log`, both in the target database
   same run committed stay committed. Tests
   `cancellation_after_prepare_leaves_the_prepared_record_unreferenced` and
   `a_source_failure_after_checkpoints_keeps_them_and_a_new_key_completes`.
-- BigQuery does not commit a window on its own. It commits the state of all
-  windows with the run, so a failed BigQuery run keeps none of its windows, and
-  the next run reads them again.
+- BigQuery, PostgreSQL, MySQL, SQL Server, Snowflake and Redshift do not commit a
+  window on their own. With `commit_granularity: window` they commit the state of
+  all windows the run read with the run, so a failed run keeps none of its
+  windows, and the next run reads them again. A backfill of more windows than
+  `limits.partitions` holds is read over chained runs (`windows_remaining`), and
+  the windows of the runs that finished stay committed.
 - Staged objects of an uncommitted run can remain in storage. They are not part
   of the committed view.
 - A `full_refresh` stream with `write_mode: overwrite` that runs out of its

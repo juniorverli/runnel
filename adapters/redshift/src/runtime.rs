@@ -403,7 +403,8 @@ fn run(invocation: RunInvocation<'_>, connector: &ConnectorFactory) -> RunResult
         tables,
         &loaded.pipeline_id,
         loaded.plan.repair().map(|_| identity.clone()),
-    )?;
+    )?
+    .with_window_checkpoints(loaded.commit_granularity == runnel_core::CommitGranularity::Window);
     let stages = sink.stage_names();
     let result = loaded
         .plan

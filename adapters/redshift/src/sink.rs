@@ -76,6 +76,9 @@ pub(crate) struct Sink {
     /// Set for a repair run: each window commits its rows and the repair's progress in one
     /// batch. The staging tables then carry the position of each row in the extraction.
     repair: Option<RepairCommit>,
+    /// `commit_granularity: window`: the run reads datetime windows on demand and publishes
+    /// those it read with the run, one transaction (no publication per window).
+    window_checkpoints: bool,
     tables_prepared: bool,
 }
 
@@ -88,6 +91,13 @@ struct RepairCommit {
 }
 
 impl Sink {
+    /// `commit_granularity: window`: the run reads datetime windows on demand, as many as its
+    /// limits hold, and the run's commit publishes them with the cursor at the end of the last.
+    pub fn with_window_checkpoints(mut self, enabled: bool) -> Self {
+        self.window_checkpoints = enabled;
+        self
+    }
+
     /// Make the staging table of every stream, empty. The name is the attempt's own, so replacing
     /// a table of that name removes only what this attempt staged before. A table that exists
     /// with other columns than the run writes is refused here, before the source is read.
@@ -179,6 +189,7 @@ impl Sink {
                 database: config.database.clone(),
                 schema: config.target_schema.clone(),
             }),
+            window_checkpoints: false,
             tables_prepared: false,
         })
     }
@@ -565,7 +576,7 @@ impl RecordSink for Sink {
     }
 
     fn wants_checkpoints(&self) -> bool {
-        self.repair.is_some()
+        self.repair.is_some() || self.window_checkpoints
     }
 
     fn repair_commits_in_destination(&self) -> bool {

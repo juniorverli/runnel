@@ -54,6 +54,9 @@ pub(crate) struct Staging {
     /// Set for a repair run: each window commits its rows and the repair's progress in one
     /// transaction.
     repair: Option<RepairCommit>,
+    /// `commit_granularity: window`: the run reads datetime windows on demand and publishes
+    /// those it read with the run, one transaction (no publication per window).
+    window_checkpoints: bool,
 }
 
 /// What a repair run's sink needs to commit a window.
@@ -169,7 +172,15 @@ impl Staging {
             contexts: BTreeMap::new(),
             connector,
             repair: None,
+            window_checkpoints: false,
         })
+    }
+
+    /// `commit_granularity: window`: the run reads datetime windows on demand, as many as its
+    /// limits hold, and the run's commit publishes them with the cursor at the end of the last.
+    pub(crate) fn with_window_checkpoints(mut self, enabled: bool) -> Self {
+        self.window_checkpoints = enabled;
+        self
     }
 
     /// Commit each window of a repair in one SQL Server transaction: the rows, as the repair's
@@ -438,7 +449,7 @@ impl RecordSink for Staging {
     }
 
     fn wants_checkpoints(&self) -> bool {
-        self.repair.is_some()
+        self.repair.is_some() || self.window_checkpoints
     }
 
     fn repair_commits_in_destination(&self) -> bool {

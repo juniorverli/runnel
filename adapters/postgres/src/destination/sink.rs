@@ -70,6 +70,9 @@ pub struct PostgresRecordSink {
     /// Set for a repair run: each window commits its rows and the repair's progress in one
     /// transaction.
     repair: Option<RepairCommit>,
+    /// `commit_granularity: window`: the run reads datetime windows on demand and publishes
+    /// those it read with the run, one transaction (no publication per window).
+    window_checkpoints: bool,
     /// A record without a primary key is refused, whether or not the pipeline deduplicates.
     require_keys: bool,
 }
@@ -201,6 +204,7 @@ impl PostgresRecordSink {
             source_schema_observations: BTreeMap::new(),
             contexts: BTreeMap::new(),
             repair: None,
+            window_checkpoints: false,
             require_keys: false,
         })
     }
@@ -212,6 +216,13 @@ impl PostgresRecordSink {
             config,
             pipeline_id: pipeline_id.to_owned(),
         });
+        self
+    }
+
+    /// `commit_granularity: window`: the run reads datetime windows on demand, as many as its
+    /// limits hold, and the run's commit publishes them with the cursor at the end of the last.
+    pub fn with_window_checkpoints(mut self, enabled: bool) -> Self {
+        self.window_checkpoints = enabled;
         self
     }
 
@@ -488,7 +499,7 @@ impl runnel_core::execution::RecordSink for PostgresRecordSink {
     }
 
     fn wants_checkpoints(&self) -> bool {
-        self.repair.is_some()
+        self.repair.is_some() || self.window_checkpoints
     }
 
     fn repair_commits_in_destination(&self) -> bool {
