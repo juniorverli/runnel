@@ -5,13 +5,13 @@ use super::{copy_fields, invalid, lower_job_decoder, lower_pagination, lower_req
 use crate::Diagnostic;
 
 const MANAGEMENT_REQUESTS: &[(&str, &str)] = &[
-    ("create", "creation_requester"),
-    ("abort", "abort_requester"),
-    ("delete", "delete_requester"),
+    ("create", "creation_request"),
+    ("abort", "abort_request"),
+    ("delete", "delete_request"),
 ];
 
 fn extractor(path: &Value) -> Value {
-    json!({"type": "DpathExtractor", "field_path": path})
+    json!({"type": "PathExtractor", "field_path": path})
 }
 
 pub(super) fn lower_job(
@@ -74,10 +74,10 @@ pub(super) fn lower_job(
     })?;
 
     let mut retriever = json!({
-        "type": "AsyncRetriever",
+        "type": "JobReader",
         "status_mapping": statuses,
         "status_extractor": extractor(&poll["status_path"]),
-        "polling_requester": job_request(document, &poll["request"], &format!("{path}/poll/request"), false)?,
+        "polling_request": job_request(document, &poll["request"], &format!("{path}/poll/request"), false)?,
     });
     let download_path = format!("{path}/download");
     let requester = job_request(
@@ -112,7 +112,7 @@ pub(super) fn lower_job(
             "Use a complete URL for a URL target, or put the target identifier inside a path under a fixed base_url.",
         ));
     }
-    retriever["download_requester"] = requester;
+    retriever["download_request"] = requester;
 
     if let Some(csv_result) = download.get("csv_result") {
         for key in ["decoder", "records_path"] {
@@ -123,7 +123,7 @@ pub(super) fn lower_job(
                 ));
             }
         }
-        let mut extractor = json!({"type": "ResponseToFileExtractor"});
+        let mut extractor = json!({"type": "FileRecords"});
         copy_fields(
             csv_result,
             &mut extractor,
@@ -149,7 +149,7 @@ pub(super) fn lower_job(
             download.pointer("/request/body"),
         )?
     {
-        if paginator["type"] != "NoPagination" {
+        if paginator["type"] != "NoPaging" {
             if download.get("csv_result").is_some() {
                 return Err(invalid(
                     format!("{download_path}/pagination"),
@@ -204,7 +204,7 @@ pub(super) fn lower_job(
         }
     }
     if let Some(request) = job.get("resolve_target") {
-        retriever["download_target_requester"] = job_request(
+        retriever["download_target_request"] = job_request(
             &Value::Null,
             request,
             &format!("{path}/resolve_target"),

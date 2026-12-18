@@ -2,7 +2,7 @@
 //! declared and downloads nothing.
 //!
 //! * The manifest says how to fetch: the stream's `file_uploader` ([`FileUploader`]).
-//!   `requester` is GET only. Its URL is either the record's download target or a template that
+//!   `request` is GET only. Its URL is either the record's download target or a template that
 //!   reads the record; its query parameters and headers are templates too. Its authenticator, when
 //!   it names one, is a static credential: an API key in a header, basic or bearer. The name comes
 //!   from `filename_extractor` (which reads only `record.*` and `config.*`), and `file_extractor` is
@@ -44,13 +44,13 @@ pub const FILES_TIMEOUT_FIELDS: &[&str] = &["first_byte_seconds", "idle_seconds"
 /// The fields a manifest `file_uploader` may hold.
 pub const FILE_UPLOADER_FIELDS: &[&str] = &[
     "type",
-    "requester",
+    "request",
     "download_target_extractor",
     "list_extractor",
     "inherit_authenticator",
     "file_extractor",
     "filename_extractor",
-    "$parameters",
+    "$params",
 ];
 
 pub const MAX_ALLOWED_ORIGINS: usize = 16;
@@ -516,7 +516,7 @@ impl FileUploader {
                 "file_extractor (a file embedded in JSON) is not supported; the response body is the file.",
             ));
         }
-        let requester = check_requester(object.get("requester"), path, &mut errors);
+        let requester = check_requester(object.get("request"), path, &mut errors);
         let (download_target_path, url_template) = match &requester {
             Some(requester) if crate::execution::is_download_target(&requester.url) => (
                 download_target_path(object.get("download_target_extractor"), path, &mut errors),
@@ -571,7 +571,7 @@ impl FileUploader {
                 if list.is_none() {
                     errors.push(uploader_error(
                         &format!("{path}/list_extractor"),
-                        "The list of files is a DpathExtractor whose field_path is a non-empty list of literal segments.",
+                        "The list of files is a PathExtractor whose field_path is a non-empty list of literal segments.",
                     ));
                 }
                 list
@@ -598,7 +598,7 @@ impl FileUploader {
         if let Some(requester) = &requester {
             if inherits_authenticator && requester.authenticator.is_some() {
                 errors.push(uploader_error(
-                    &format!("{path}/requester/authenticator"),
+                    &format!("{path}/request/authenticator"),
                     "A file that inherits the stream's authenticator names no authenticator of its own.",
                 ));
             }
@@ -606,7 +606,7 @@ impl FileUploader {
                 && (!requester.parameters.is_empty() || !requester.headers.is_empty())
             {
                 errors.push(uploader_error(
-                    &format!("{path}/requester"),
+                    &format!("{path}/request"),
                     "A list of files takes no request parameters or headers: each file is its URL alone.",
                 ));
             }
@@ -636,13 +636,13 @@ struct Requester {
     authenticator: Option<Value>,
 }
 
-/// The requester is a GET `HttpRequester`. Returns what it names, or `None` when it has no URL.
+/// The requester is a GET `Request`. Returns what it names, or `None` when it has no URL.
 fn check_requester(
     value: Option<&Value>,
     path: &str,
     errors: &mut Vec<Diagnostic>,
 ) -> Option<Requester> {
-    let at = format!("{path}/requester");
+    let at = format!("{path}/request");
     let Some(requester) = value.and_then(Value::as_object) else {
         errors.push(uploader_error(
             &at,
@@ -652,12 +652,9 @@ fn check_requester(
     };
     if requester
         .get("type")
-        .is_some_and(|kind| kind.as_str() != Some("HttpRequester"))
+        .is_some_and(|kind| kind.as_str() != Some("Request"))
     {
-        errors.push(uploader_error(
-            &at,
-            "The file requester must be an HttpRequester.",
-        ));
+        errors.push(uploader_error(&at, "The file requester must be a Request."));
     }
     if requester
         .get("http_method")
@@ -743,10 +740,10 @@ fn check_requester(
 fn static_authenticator(auth: &Value) -> Result<Option<Value>, &'static str> {
     match auth.get("type").and_then(Value::as_str) {
         Some("NoAuth") => Ok(None),
-        Some("BearerAuthenticator" | "BasicHttpAuthenticator") => Ok(Some(auth.clone())),
+        Some("BearerAuth" | "BasicAuth") => Ok(Some(auth.clone())),
         // The `header` shorthand, or the canonical `inject_into` option the native manifest writes.
         // Only a header: the credential goes in no URL and no body. Compilation checks it again.
-        Some("ApiKeyAuthenticator")
+        Some("ApiKeyAuth")
             if (auth.get("header").is_some() && auth.get("inject_into").is_none())
                 || (auth.get("header").is_none()
                     && auth
@@ -888,7 +885,7 @@ fn template_map(
     found
 }
 
-/// A `DpathExtractor` whose `field_path` is literal text segments.
+/// A `PathExtractor` whose `field_path` is literal text segments.
 fn download_target_path(
     value: Option<&Value>,
     path: &str,
@@ -904,11 +901,11 @@ fn download_target_path(
     };
     if extractor
         .get("type")
-        .is_some_and(|kind| kind.as_str() != Some("DpathExtractor"))
+        .is_some_and(|kind| kind.as_str() != Some("PathExtractor"))
     {
         errors.push(uploader_error(
             &at,
-            "download_target_extractor must be a DpathExtractor.",
+            "download_target_extractor must be a PathExtractor.",
         ));
         return None;
     }
@@ -931,11 +928,11 @@ fn download_target_path(
     segments.map(|segments| segments.into_iter().map(str::to_owned).collect())
 }
 
-/// The `field_path` of a `list_extractor`, a `DpathExtractor` of literal segments, or `None`.
+/// The `field_path` of a `list_extractor`, a `PathExtractor` of literal segments, or `None`.
 fn literal_list_path(extractor: &Value) -> Option<Vec<String>> {
     if extractor
         .get("type")
-        .is_some_and(|kind| kind.as_str() != Some("DpathExtractor"))
+        .is_some_and(|kind| kind.as_str() != Some("PathExtractor"))
     {
         return None;
     }

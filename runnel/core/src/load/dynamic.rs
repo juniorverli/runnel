@@ -128,7 +128,7 @@ pub(super) fn expand_conditional_streams(
             )]));
         }
         for child in children {
-            if child.get("type").and_then(Value::as_str) != Some("DeclarativeStream") {
+            if child.get("type").and_then(Value::as_str) != Some("ManifestStream") {
                 return Err(unsupported_dynamic(&format!("/streams/{index}/streams")));
             }
             resolved_bytes = resolved_bytes.saturating_add(
@@ -225,7 +225,7 @@ fn expand_dynamic_streams_internal(
             .get("stream_template")
             .filter(|value| value.is_object())
             .ok_or_else(|| unsupported_dynamic(&base_path))?;
-        if template.get("type").and_then(Value::as_str) != Some("DeclarativeStream") {
+        if template.get("type").and_then(Value::as_str) != Some("ManifestStream") {
             return Err(unsupported_dynamic(&base_path));
         }
         let resolver = declaration
@@ -264,7 +264,7 @@ fn expand_dynamic_streams_internal(
                 .filter(|records| !records.is_empty())
                 .cloned()
                 .ok_or_else(|| {
-                    unsupported_dynamic(&format!("{base_path}/components_resolver/retriever"))
+                    unsupported_dynamic(&format!("{base_path}/components_resolver/reader"))
                 })?,
             _ => {
                 return Err(unsupported_dynamic(&format!(
@@ -395,7 +395,7 @@ pub(super) fn resolve_dynamic_stream_checks(
     let Some(check) = source.get_mut("check").and_then(Value::as_object_mut) else {
         return Ok(());
     };
-    if check.get("type").and_then(Value::as_str) != Some("CheckStream") {
+    if check.get("type").and_then(Value::as_str) != Some("StreamCheck") {
         return Ok(());
     }
     let Some(configs) = check.get("dynamic_streams_check_configs") else {

@@ -306,7 +306,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
             match object.get("type").and_then(Value::as_str) {
                 Some("DpathValidator") => validate_dpath_config(value, path, config, errors),
                 Some("FileUploader") => crate::files::check_file_uploader(value, path, errors),
-                Some("HttpRequester") => {
+                Some("Request") => {
                     if crate::execution::parse_requester_transport(object).is_err() {
                         reject_component(path, errors);
                     }
@@ -412,7 +412,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                             Ok(_) => {}
                         }
                         match auth.get("type").and_then(Value::as_str) {
-                            Some("ApiKeyAuthenticator") => {
+                            Some("ApiKeyAuth") => {
                                 let token = auth.get("api_token").and_then(Value::as_str);
                                 let key = token.and_then(config_reference_path);
                                 let all_mapped = crate::execution::api_key_secrets_mapped(
@@ -476,7 +476,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                                     }
                                 }
                             }
-                            Some("BasicHttpAuthenticator") => {
+                            Some("BasicAuth") => {
                                 for field in ["username", "password"] {
                                     let text = auth.get(field).and_then(Value::as_str);
                                     // The compiler's rules: a user name may be a plain config
@@ -526,7 +526,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                                     errors.push(diagnostic("RNL-AUTH-OPTION-COLLISION", "source", path, "Basic authentication conflicts with an Authorization request header; remove the duplicate header."));
                                 }
                             }
-                            Some("BearerAuthenticator") => {
+                            Some("BearerAuth") => {
                                 require_auth_secret(
                                     auth.get("api_token"),
                                     secret_references,
@@ -536,14 +536,14 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                                     errors.push(diagnostic("RNL-AUTH-OPTION-COLLISION", "source", path, "Bearer authentication conflicts with an Authorization request header; remove the duplicate header."));
                                 }
                             }
-                            Some("OAuthAuthenticator") if has_authorization_header(object) => {
+                            Some("OAuth2Auth") if has_authorization_header(object) => {
                                 errors.push(diagnostic("RNL-AUTH-OPTION-COLLISION", "source", path, "OAuth authentication conflicts with an Authorization request header; remove the duplicate header."));
                             }
                             _ => {}
                         }
                     }
                 }
-                Some("ApiKeyAuthenticator") => {
+                Some("ApiKeyAuth") => {
                     let has_header = object.get("header").is_some();
                     let has_inject = object.get("inject_into").is_some();
                     if has_header == has_inject {
@@ -558,12 +558,12 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                         reject_component(path, errors);
                     }
                 }
-                Some("SelectiveAuthenticator") => {
+                Some("SelectiveAuth") => {
                     if let Err(issue) = selected_authenticator(value, config) {
                         push_issue(issue, path, errors);
                     }
                 }
-                Some("SimpleRetriever") => {
+                Some("PageReader") => {
                     // An API key and a cursor token in one body field collide.
                     fn body_field(o: Option<&Value>) -> Option<&str> {
                         o.filter(|o| {
@@ -573,12 +573,10 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                         .and_then(Value::as_str)
                     }
                     let key_field = object
-                        .get("requester")
+                        .get("request")
                         .and_then(|q| q.get("authenticator"))
                         .and_then(|a| effective_authenticator(a, config).ok())
-                        .filter(|a| {
-                            a.get("type").and_then(Value::as_str) == Some("ApiKeyAuthenticator")
-                        })
+                        .filter(|a| a.get("type").and_then(Value::as_str) == Some("ApiKeyAuth"))
                         .and_then(|a| body_field(a.get("inject_into")));
                     let token_field = object
                         .get("paginator")
@@ -587,7 +585,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                         errors.push(diagnostic("RNL-AUTH-OPTION-COLLISION", "source", path, "API-key body injection conflicts with the cursor token body field; remove one of the duplicate fields."));
                     }
                 }
-                Some("OAuthAuthenticator") => {
+                Some("OAuth2Auth") => {
                     oauth::validate_oauth(object, path, secret_references, config, errors);
                 }
                 Some("RequestOption")
@@ -605,18 +603,18 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                 {
                     reject_component(path, errors)
                 }
-                Some("DpathExtractor") => {
+                Some("PathExtractor") => {
                     if field_path_refused(object, config, secret_references) {
                         reject_component(path, errors);
                     }
                 }
-                Some("CustomRecordExtractor")
+                Some("CustomRecords")
                     if crate::extensions::Extension::of(object).is_some()
                         && field_path_refused(object, config, secret_references) =>
                 {
                     reject_component(path, errors);
                 }
-                Some("HttpResponseFilter") => {
+                Some("ResponseRule") => {
                     let action_ok = matches!(
                         object.get("action").and_then(Value::as_str),
                         Some(
@@ -675,11 +673,11 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                     }
                 }
                 Some(
-                    "ConstantBackoffStrategy"
-                    | "ExponentialBackoffStrategy"
-                    | "WaitTimeFromHeader"
-                    | "WaitTimeFromResponse"
-                    | "WaitUntilTimeFromHeader",
+                    "ConstantBackoff"
+                    | "ExponentialBackoff"
+                    | "WaitFromHeader"
+                    | "WaitFromResponse"
+                    | "WaitUntilFromHeader",
                 ) => {
                     let references =
                         crate::execution::SecretRefs::from_reference_set(secret_references);
@@ -688,7 +686,7 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                         push_backoff_issue(issue, path, errors);
                     }
                 }
-                Some("DefaultErrorHandler")
+                Some("ErrorRules")
                     if object
                         .get("backoff_strategies")
                         .and_then(Value::as_array)
@@ -714,20 +712,20 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                         reject_component(path, errors);
                     }
                 }
-                Some("DefaultPaginator") => {
+                Some("Paginator") => {
                     let token = object.get("page_token_option");
                     let token_type = token
                         .and_then(|token| token.get("type"))
                         .and_then(Value::as_str);
                     match paginator_strategy(object) {
-                        Some("PageIncrement" | "OffsetIncrement")
+                        Some("PageNumberPaging" | "OffsetPaging")
                             if token_type != Some("RequestPath") => {}
                         // The cursor token may also be a top-level body (JSON or form)
                         // field or, with `RequestPath`, the whole next-page URL.
                         // With no token option the cursor is never sent: one page, or a
                         // stop (asking for a second page fails the run).
-                        Some("CursorPagination") if token.is_none() => {}
-                        Some("CursorPagination")
+                        Some("CursorPaging") if token.is_none() => {}
+                        Some("CursorPaging")
                             if token_type == Some("RequestPath")
                                 || matches!(
                                     token
@@ -750,22 +748,19 @@ fn semantics(value: &Value, path: &str, rules: &Rules<'_>, errors: &mut Vec<Diag
                 }
                 let kind = object.get("type").and_then(Value::as_str);
                 // The paginator rule above already checked the cursor token option.
-                if kind == Some("DefaultPaginator")
+                if kind == Some("Paginator")
                     && key == "page_token_option"
-                    && paginator_strategy(object) == Some("CursorPagination")
+                    && paginator_strategy(object) == Some("CursorPaging")
                 {
                     continue;
                 }
                 // The shared authenticator check covers API-key body injection.
-                if kind == Some("ApiKeyAuthenticator")
-                    && key == "inject_into"
-                    && api_key_in_body(value)
-                {
+                if kind == Some("ApiKeyAuth") && key == "inject_into" && api_key_in_body(value) {
                     continue;
                 }
                 let child_path = format!("{path}/{}", key.replace('~', "~0").replace('/', "~1"));
                 // Only the selected child must satisfy its credential rules.
-                if kind == Some("SelectiveAuthenticator") && key == "authenticators" {
+                if kind == Some("SelectiveAuth") && key == "authenticators" {
                     if let Ok((name, selected)) = selected_authenticator(value, config) {
                         let name = name.replace('~', "~0").replace('/', "~1");
                         semantics(selected, &format!("{child_path}/{name}"), rules, errors);
@@ -817,14 +812,14 @@ fn paginator_strategy(paginator: &Map<String, Value>) -> Option<&str> {
 /// Request maps hold names and values, never components.
 pub(crate) fn request_map(component: Option<&str>, key: &str) -> bool {
     match component {
-        Some("HttpRequester") => matches!(
+        Some("Request") => matches!(
             key,
             "request_parameters" | "request_headers" | "request_body_json" | "request_body"
         ),
-        Some("OAuthAuthenticator") => {
+        Some("OAuth2Auth") => {
             matches!(key, "refresh_request_body" | "refresh_request_headers")
         }
-        Some("JwtAuthenticator") => {
+        Some("JwtAuth") => {
             matches!(key, "additional_jwt_headers" | "additional_jwt_payload")
         }
         _ => false,

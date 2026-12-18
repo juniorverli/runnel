@@ -186,7 +186,7 @@ pub(super) fn lower_transformations(
             })
             .collect::<Result<Vec<_>, _>>()?;
         if !fields.is_empty() {
-            let mut add_fields = json!({"type": "AddFields", "fields": fields});
+            let mut add_fields = json!({"type": "FieldAdd", "fields": fields});
             if let Some(condition) = transforms.get("add_fields_condition") {
                 add_fields["condition"] = condition.clone();
             }
@@ -216,7 +216,7 @@ pub(super) fn lower_transformations(
                 Ok(json!(segments))
             })
             .collect::<Result<Vec<_>, _>>()?;
-        lowered.push(json!({"type": "RemoveFields", "field_pointers": pointers}));
+        lowered.push(json!({"type": "FieldRemove", "field_pointers": pointers}));
     }
     if let Some(flatten) = transforms.get("flatten") {
         let mut node = json!({"type": "FlattenFields"});
@@ -283,13 +283,13 @@ pub(super) fn lower_transformations(
                     .collect(),
             );
         }
-        stream["retriever"]["record_selector"]["extractor"]["record_expander"] = node;
+        stream["reader"]["record_selector"]["extractor"]["record_expander"] = node;
     }
     if !lowered.is_empty() {
         stream["transformations"] = json!(lowered);
     }
     if let Some(condition) = transforms.get("filter") {
-        stream["retriever"]["record_selector"]["record_filter"] = json!({
+        stream["reader"]["record_selector"]["record_filter"] = json!({
             "type": "RecordFilter", "condition": condition
         });
     }

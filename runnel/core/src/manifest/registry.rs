@@ -95,7 +95,7 @@ pub(crate) fn inert_stray_field(key: &str, value: &serde_json::Value) -> bool {
                 })
         }
         // A cursor strategy's stop condition written on the paginator itself (linkrunner):
-        // `DefaultPaginator` has no such field, it is dropped (`additionalProperties: true`) and
+        // `Paginator` has no such field, it is dropped (`additionalProperties: true`) and
         // the paginator stops on its own strategy. Nothing evaluates it, so a text that never names the
         // config is accepted.
         "stop_condition" => value.as_str().is_some_and(|t| {
@@ -130,7 +130,7 @@ pub(crate) fn inert_stray_field(key: &str, value: &serde_json::Value) -> bool {
         // A stream's `cursor_field` written beside its `incremental_sync` (sentry).
         "cursor_field" => text(value),
         // A record selector written under an older name (`selector`, apple-search-ads) beside the
-        // `retriever` that holds the real one: none of it is read.
+        // `reader` that holds the real one: none of it is read.
         "selector" => value
             .as_object()
             .is_some_and(|fields| fields.len() == 1 && fields.contains_key("extractor")),
@@ -138,10 +138,10 @@ pub(crate) fn inert_stray_field(key: &str, value: &serde_json::Value) -> bool {
         // `RequestOption` is read by its three fields and drops the rest. A plain number cannot carry a
         // template.
         "page_size" => value.as_u64().is_some(),
-        // A first page token written in a cursor strategy (discord): `CursorPagination` has no
+        // A first page token written in a cursor strategy (discord): `CursorPaging` has no
         // such field, it is dropped (`additionalProperties: true`). A plain literal only.
         "initial_token" => plain_literal(value, 0),
-        // A backoff pasted into a response filter (dust, reddit-ads): `HttpResponseFilter` has no
+        // A backoff pasted into a response filter (dust, reddit-ads): `ResponseRule` has no
         // backoff, it is never read there. Accepted only as plain literals, so it cannot
         // carry a template or a credential.
         "backoff_strategy" | "backoff_strategies" => plain_literal(value, 4),
@@ -151,10 +151,7 @@ pub(crate) fn inert_stray_field(key: &str, value: &serde_json::Value) -> bool {
             .get("type")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|kind| {
-                matches!(
-                    kind,
-                    "CursorPagination" | "PageIncrement" | "OffsetIncrement"
-                )
+                matches!(kind, "CursorPaging" | "PageNumberPaging" | "OffsetPaging")
             }),
         _ => false,
     }
@@ -165,7 +162,7 @@ pub(crate) fn component_fields(
     path: &str,
 ) -> Result<Option<&'static [&'static str]>, UnsupportedComponent> {
     Ok(match kind {
-        Some("DeclarativeSource") => Some(&[
+        Some("ManifestSource") => Some(&[
             "version",
             "check",
             "streams",
@@ -184,13 +181,11 @@ pub(crate) fn component_fields(
         ]),
         Some("StreamGroup") => Some(&["streams", "action"]),
         Some("BlockSimultaneousSyncsAction") => Some(&[]),
-        Some("ConcurrencyLevel") => {
-            Some(&["default_concurrency", "max_concurrency", "$parameters"])
-        }
-        Some("DeclarativeStream") => Some(&[
+        Some("ConcurrencyLevel") => Some(&["default_concurrency", "max_concurrency", "$params"]),
+        Some("ManifestStream") => Some(&[
             "name",
             "namespace",
-            "retriever",
+            "reader",
             "schema_loader",
             "incremental_sync",
             "primary_key",
@@ -201,22 +196,22 @@ pub(crate) fn component_fields(
         // Validated by `files::FileUploader`; `file_extractor` is listed so that it gets its own
         // diagnostic instead of a generic unknown-field one.
         Some("FileUploader") => Some(&[
-            "requester",
+            "request",
             "download_target_extractor",
             "list_extractor",
             "inherit_authenticator",
             "file_extractor",
             "filename_extractor",
-            "$parameters",
+            "$params",
         ]),
-        Some("DynamicDeclarativeStream") => Some(&[
+        Some("DynamicManifestStream") => Some(&[
             "name",
             "stream_template",
             "components_resolver",
             "use_parent_parameters",
         ]),
         Some("ConditionalStreams") => Some(&["condition", "streams"]),
-        Some("HttpComponentsResolver") => Some(&["retriever", "components_mapping"]),
+        Some("HttpComponentsResolver") => Some(&["reader", "components_mapping"]),
         Some("ConfigComponentsResolver") => Some(&["stream_config", "components_mapping"]),
         Some("ParametrizedComponentsResolver") => {
             Some(&["stream_parameters", "components_mapping"])
@@ -230,8 +225,8 @@ pub(crate) fn component_fields(
             "create_or_update",
             "condition",
         ]),
-        Some("DynamicSchemaLoader") => Some(&[
-            "retriever",
+        Some("DynamicSchema") => Some(&[
+            "reader",
             "schema_type_identifier",
             "schema_transformations",
             "schema_filter",
@@ -242,8 +237,8 @@ pub(crate) fn component_fields(
             "type_pointer",
             "types_mapping",
         ]),
-        Some("SimpleRetriever") => Some(&[
-            "requester",
+        Some("PageReader") => Some(&[
+            "request",
             "record_selector",
             "paginator",
             "partition_router",
@@ -254,7 +249,7 @@ pub(crate) fn component_fields(
             "conditional_get",
             "partition_concurrency",
         ]),
-        Some("HttpRequester") => Some(&[
+        Some("Request") => Some(&[
             "url",
             "url_base",
             "path",
@@ -272,33 +267,33 @@ pub(crate) fn component_fields(
             "use_tcp_keepalive",
             "total_timeout_in_seconds",
         ]),
-        Some("ApiKeyAuthenticator") => Some(&["api_token", "header", "inject_into"]),
-        Some("BasicHttpAuthenticator") => Some(&["username", "password"]),
-        Some("BearerAuthenticator") => Some(&["api_token"]),
-        Some("OAuthAuthenticator") => Some(crate::execution::OAUTH_FIELDS),
-        Some("JwtAuthenticator") => Some(crate::execution::JWT_FIELDS),
-        Some("SessionTokenAuthenticator") => Some(crate::execution::SESSION_FIELDS),
-        Some("LegacySessionTokenAuthenticator") => Some(crate::execution::LEGACY_FIELDS),
-        Some("SelectiveAuthenticator") => Some(crate::execution::SELECTIVE_FIELDS),
+        Some("ApiKeyAuth") => Some(&["api_token", "header", "inject_into"]),
+        Some("BasicAuth") => Some(&["username", "password"]),
+        Some("BearerAuth") => Some(&["api_token"]),
+        Some("OAuth2Auth") => Some(crate::execution::OAUTH_FIELDS),
+        Some("JwtAuth") => Some(crate::execution::JWT_FIELDS),
+        Some("SessionTokenAuth") => Some(crate::execution::SESSION_FIELDS),
+        Some("LegacySessionTokenAuth") => Some(crate::execution::LEGACY_FIELDS),
+        Some("SelectiveAuth") => Some(crate::execution::SELECTIVE_FIELDS),
         Some("ApiKey") => Some(&["inject_into", "api_token"]),
         Some("Bearer") => Some(&[]),
-        Some("NoAuth" | "NoPagination") => Some(&[]),
+        Some("NoAuth" | "NoPaging") => Some(&[]),
         // The schema's `JsonDecoder` has no field; a copied `encoding` (amazon-ads) is dropped.
         Some("JsonDecoder") => Some(&["encoding"]),
-        Some("RecordSelector") => Some(&[
+        Some("RecordSelect") => Some(&[
             "extractor",
             "record_filter",
             "transform_before_filtering",
             "schema_normalization",
         ]),
-        Some("RecordFilter") => Some(&["condition", "$parameters"]),
-        Some("DpathExtractor") => Some(&["field_path", "record_expander"]),
+        Some("RecordFilter") => Some(&["condition", "$params"]),
+        Some("PathExtractor") => Some(&["field_path", "record_expander"]),
         // Runnel's `runnel.ext.*` extension nodes; `inspect_components` refuses any other class.
-        Some("CustomRecordExtractor") => Some(&["class_name", "field_path", "inject_key_as_field"]),
-        // The token pool, the SigV4 signer and the HMAC signer are the `CustomAuthenticator`s a
+        Some("CustomRecords") => Some(&["class_name", "field_path", "inject_key_as_field"]),
+        // The token pool, the SigV4 signer and the HMAC signer are the `CustomAuth`s a
         // manifest carries; `inspect_components` refuses any other class, and each class's own
         // check refuses the fields it does not take.
-        Some("CustomAuthenticator") => Some(&[
+        Some("CustomAuth") => Some(&[
             "class_name",
             "credentials",
             "header",
@@ -324,42 +319,38 @@ pub(crate) fn component_fields(
             "on_no_records",
             "parent_fields",
         ]),
-        Some("ParentFieldPath") => Some(&["parent_path", "record_path", "$parameters"]),
-        Some("InlineSchemaLoader") => Some(&["schema"]),
-        Some("DefaultPaginator") => Some(&[
+        Some("ParentFieldPath") => Some(&["parent_path", "record_path", "$params"]),
+        Some("InlineSchema") => Some(&["schema"]),
+        Some("Paginator") => Some(&[
             "pagination_strategy",
             "page_token_option",
             "page_size_option",
         ]),
-        Some("PageIncrement") => Some(&[
+        Some("PageNumberPaging") => Some(&[
             "page_size",
             "start_from_page",
             "inject_on_first_request",
             "stop_condition",
         ]),
-        Some("OffsetIncrement") => {
-            Some(&["page_size", "inject_on_first_request", "stop_condition"])
-        }
-        Some("CursorPagination") => {
-            Some(&["cursor_value", "stop_condition", "page_size", "$parameters"])
-        }
+        Some("OffsetPaging") => Some(&["page_size", "inject_on_first_request", "stop_condition"]),
+        Some("CursorPaging") => Some(&["cursor_value", "stop_condition", "page_size", "$params"]),
         // `RequestPath` has no fields and ignores any it is given: short-io writes the
         // `inject_into` and `field_name` of a `RequestOption` on one. The next link is the whole
         // request path, so nothing reads them here either.
         Some("RequestPath") => Some(&["inject_into", "field_name"]),
         Some("RequestOption") => Some(&["field_name", "field_path", "inject_into"]),
         Some("RequestBodyJsonObject") => Some(&["value"]),
-        Some("CheckStream") => Some(&[
+        Some("StreamCheck") => Some(&[
             "stream_names",
             "dynamic_streams_check_configs",
             "config_overrides",
         ]),
-        Some("CheckDynamicStream") => {
+        Some("DynamicStreamCheck") => {
             Some(&["stream_count", "use_check_availability", "config_overrides"])
         }
         Some("DynamicStreamCheckConfig") => Some(&["dynamic_stream_name", "stream_count"]),
-        Some("ListPartitionRouter") => Some(&["values", "cursor_field", "request_option"]),
-        Some("SubstreamPartitionRouter") => Some(&["parent_stream_configs"]),
+        Some("ListPartitions") => Some(&["values", "cursor_field", "request_option"]),
+        Some("ParentPartitions") => Some(&["parent_stream_configs"]),
         Some("ParentStreamConfig") => Some(&[
             "stream",
             "parent_key",
@@ -368,7 +359,7 @@ pub(crate) fn component_fields(
             "incremental_dependency",
             "extra_fields",
         ]),
-        Some("DatetimeBasedCursor") => Some(&[
+        Some("DatetimeCursor") => Some(&[
             "cursor_field",
             "incremental_cursor",
             "path",
@@ -398,14 +389,14 @@ pub(crate) fn component_fields(
             "min_datetime_format",
             "max_datetime_format",
         ]),
-        Some("DefaultErrorHandler") => Some(&[
+        Some("ErrorRules") => Some(&[
             "response_filters",
             "backoff_strategies",
             "max_retries",
             "max_total_wait_seconds",
         ]),
-        Some("CompositeErrorHandler") => Some(&["error_handlers"]),
-        Some("HttpResponseFilter") => Some(&[
+        Some("ErrorRuleChain") => Some(&["error_handlers"]),
+        Some("ResponseRule") => Some(&[
             "action",
             "http_codes",
             "error_message",
@@ -413,19 +404,17 @@ pub(crate) fn component_fields(
             "predicate",
             "error_message_contains",
         ]),
-        Some("ConstantBackoffStrategy") => {
-            Some(&["backoff_time_in_seconds", "jitter_range_in_seconds"])
-        }
+        Some("ConstantBackoff") => Some(&["backoff_time_in_seconds", "jitter_range_in_seconds"]),
         // The shared backoff and budget checkers name what these
         // components may not use; the audit accepts every schema field.
-        Some("ExponentialBackoffStrategy") => Some(&["factor", "jitter_range_in_seconds"]),
-        Some("WaitTimeFromHeader") => Some(&["header", "regex", "max_waiting_time_in_seconds"]),
-        Some("WaitTimeFromResponse") => Some(&[
+        Some("ExponentialBackoff") => Some(&["factor", "jitter_range_in_seconds"]),
+        Some("WaitFromHeader") => Some(&["header", "regex", "max_waiting_time_in_seconds"]),
+        Some("WaitFromResponse") => Some(&[
             "wait_time_in_seconds",
             "max_waiting_time_in_seconds",
-            "$parameters",
+            "$params",
         ]),
-        Some("WaitUntilTimeFromHeader") => {
+        Some("WaitUntilFromHeader") => {
             Some(&["header", "min_wait", "regex", "max_waiting_time_in_seconds"])
         }
         Some("HTTPAPIBudget") => Some(&[
@@ -451,7 +440,7 @@ pub(crate) fn component_fields(
             "property_chunking",
             "property_selector",
         ]),
-        Some("PropertiesFromEndpoint") => Some(&["property_field_path", "retriever"]),
+        Some("PropertiesFromEndpoint") => Some(&["property_field_path", "reader"]),
         Some("PropertyChunking") => Some(&[
             "property_limit_type",
             "property_limit",
@@ -468,31 +457,31 @@ pub(crate) fn component_fields(
         Some("ProtobufDecoder") => Some(&["descriptor_file", "descriptor", "message", "carry"]),
         Some("CsvDecoder") => Some(&["encoding", "delimiter", "set_values_to_none"]),
         Some("GzipDecoder" | "ZipfileDecoder") => Some(&["decoder"]),
-        Some("CombinedExtractor") => Some(&["extractors", "mode", "skip_empty_records"]),
-        Some("ResponseToFileExtractor") => Some(&["preserve_na_values"]),
+        Some("CombinedRecords") => Some(&["extractors", "mode", "skip_empty_records"]),
+        Some("FileRecords") => Some(&["preserve_na_values"]),
         Some("AsyncJobStatusMap") => {
             Some(&["running", "completed", "failed", "timeout", "skipped"])
         }
-        Some("AsyncRetriever") => Some(&[
+        Some("JobReader") => Some(&[
             "record_selector",
             "status_mapping",
             "status_extractor",
             "download_target_extractor",
             "download_extractor",
-            "creation_requester",
-            "polling_requester",
+            "creation_request",
+            "polling_request",
             "polling_job_timeout",
             "failed_retry_wait_time_in_seconds",
-            "download_target_requester",
-            "download_requester",
+            "download_target_request",
+            "download_request",
             "download_paginator",
-            "abort_requester",
-            "delete_requester",
+            "abort_request",
+            "delete_request",
             "partition_router",
             "decoder",
             "download_decoder",
         ]),
-        Some("GroupingPartitionRouter") => {
+        Some("GroupedPartitions") => {
             Some(&["group_size", "underlying_partition_router", "deduplicate"])
         }
         Some("IncrementingCountCursor") => Some(&[
@@ -508,7 +497,7 @@ pub(crate) fn component_fields(
             "completion_condition",
             "initial_token",
             "cursor_field",
-            "$parameters",
+            "$params",
         ]),
         Some("PageSizeReduction") => Some(&[
             "reduction_factor",
@@ -534,8 +523,8 @@ pub(crate) fn component_fields(
         Some("TypesMap") => Some(&["current_type", "target_type", "condition"]),
         Some("KeysToLower" | "KeysToSnakeCase") => Some(&[]),
         Some("KeysReplace") => Some(&["old", "new"]),
-        Some("RemoveFields") => Some(&["field_pointers"]),
-        Some("AddFields") => Some(&["fields", "condition"]),
+        Some("FieldRemove") => Some(&["field_pointers"]),
+        Some("FieldAdd") => Some(&["fields", "condition"]),
         Some("FlattenFields") => Some(&["flatten_lists"]),
         Some("DpathFlattenFields") => Some(&[
             "field_path",
@@ -550,8 +539,8 @@ pub(crate) fn component_fields(
             Some(&["config_migrations", "transformations", "validations"])
         }
         Some("ConfigMigration") => Some(&["description", "transformations"]),
-        Some("ConfigAddFields") => Some(&["fields", "condition"]),
-        Some("ConfigRemoveFields") => Some(&["field_pointers", "condition"]),
+        Some("ConfigFieldAdd") => Some(&["fields", "condition"]),
+        Some("ConfigFieldRemove") => Some(&["field_pointers", "condition"]),
         Some("ConfigRemapField") => Some(&["map", "field_path"]),
         Some("AddedFieldDefinition") => Some(&["path", "value", "value_type"]),
         Some("DpathValidator") => Some(&["field_path", "validation_strategy"]),

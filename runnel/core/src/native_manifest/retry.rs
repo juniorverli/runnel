@@ -21,11 +21,11 @@ pub(super) fn lower_retry(retry: &Value, path: &str) -> Result<Value, Diagnostic
         .enumerate()
         .map(|(index, handler)| lower_retry_handler(handler, &format!("{path}/handlers/{index}")))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(json!({"type": "CompositeErrorHandler", "error_handlers": lowered}))
+    Ok(json!({"type": "ErrorRuleChain", "error_handlers": lowered}))
 }
 
 pub(super) fn lower_retry_handler(handler: &Value, path: &str) -> Result<Value, Diagnostic> {
-    let mut lowered = json!({"type": "DefaultErrorHandler"});
+    let mut lowered = json!({"type": "ErrorRules"});
     if let Some(attempts) = handler["max_attempts"].as_u64() {
         lowered["max_retries"] = json!(attempts - 1);
     }
@@ -56,7 +56,7 @@ pub(super) fn lower_rule(rule: &Value, path: &str) -> Result<Value, Diagnostic> 
     let action = rule["action"]
         .as_str()
         .ok_or_else(|| invalid(path, "A rule needs an action."))?;
-    let mut filter = json!({"type": "HttpResponseFilter", "action": action.to_ascii_uppercase()});
+    let mut filter = json!({"type": "ResponseRule", "action": action.to_ascii_uppercase()});
     copy_fields(
         rule,
         &mut filter,
@@ -76,21 +76,21 @@ pub(super) fn lower_backoff(strategy: &Value) -> Result<Value, Diagnostic> {
     let (name, fields) = strategy.as_object().unwrap().iter().next().unwrap();
     let (kind, renames): (&str, &[(&str, &str)]) = match name.as_str() {
         "constant" => (
-            "ConstantBackoffStrategy",
+            "ConstantBackoff",
             &[
                 ("delay_seconds", "backoff_time_in_seconds"),
                 ("jitter_seconds", "jitter_range_in_seconds"),
             ],
         ),
         "exponential" => (
-            "ExponentialBackoffStrategy",
+            "ExponentialBackoff",
             &[
                 ("factor", "factor"),
                 ("jitter_seconds", "jitter_range_in_seconds"),
             ],
         ),
         "from_header" => (
-            "WaitTimeFromHeader",
+            "WaitFromHeader",
             &[
                 ("header", "header"),
                 ("regex", "regex"),
@@ -98,7 +98,7 @@ pub(super) fn lower_backoff(strategy: &Value) -> Result<Value, Diagnostic> {
             ],
         ),
         "until_header" => (
-            "WaitUntilTimeFromHeader",
+            "WaitUntilFromHeader",
             &[
                 ("header", "header"),
                 ("regex", "regex"),
@@ -107,7 +107,7 @@ pub(super) fn lower_backoff(strategy: &Value) -> Result<Value, Diagnostic> {
             ],
         ),
         _ => (
-            "WaitTimeFromResponse",
+            "WaitFromResponse",
             &[
                 ("wait_seconds", "wait_time_in_seconds"),
                 ("max_wait_seconds", "max_waiting_time_in_seconds"),

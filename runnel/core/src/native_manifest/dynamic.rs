@@ -1,5 +1,5 @@
 //! Dynamic streams: the `dynamic_streams` of a native manifest, lowered to the engine's
-//! `DynamicDeclarativeStream` entries and back.
+//! `DynamicManifestStream` entries and back.
 //!
 //! A group is a stream template and a list of instances. The list is written in the manifest
 //! (`values`), read from the Pipeline's config (`config_path`) or read from a request
@@ -216,7 +216,7 @@ pub(super) fn lower(
         }
         let resolver = lower_instances(&group["instances"], &path, mapped, &mut lower_stream)?;
         lowered.push(json!({
-            "type": "DynamicDeclarativeStream",
+            "type": "DynamicManifestStream",
             "name": name,
             "stream_template": stream,
             "components_resolver": resolver
@@ -255,7 +255,7 @@ fn lower_instances(
     let mut pseudo = request.clone();
     pseudo["name"] = json!("dynamic-stream-instances");
     let lowered = lower_stream(&pseudo, &request_path)?;
-    let mut retriever = lowered["retriever"].clone();
+    let mut retriever = lowered["reader"].clone();
     // A request of instances has no partitions of its own.
     retriever
         .as_object_mut()
@@ -263,7 +263,7 @@ fn lower_instances(
         .remove("partition_router");
     Ok(json!({
         "type": "HttpComponentsResolver",
-        "retriever": retriever,
+        "reader": retriever,
         "components_mapping": mapping
     }))
 }

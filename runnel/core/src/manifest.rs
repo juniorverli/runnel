@@ -46,8 +46,8 @@ pub(crate) fn resolve(source: &Value) -> Result<Value, Diagnostic> {
         .find(|(key, (_, beneath))| !applied.contains(*key) && *beneath)
     {
         return Err(parameter_failure(
-            format!("{location}/$parameters/{key}"),
-            "This `$parameters` key reaches no field Runnel applies parameters to (name, namespace, url, path, http_method and a few other scalar fields).",
+            format!("{location}/$params/{key}"),
+            "This `$params` key reaches no field Runnel applies parameters to (name, namespace, url, path, http_method and a few other scalar fields).",
         ));
     }
     Ok(resolved)
@@ -111,7 +111,7 @@ fn audit_value(
     .any(|part| path.contains(part))
         || path.ends_with("/authenticator/password")
         // The request layer renders unset keys in paths as empty text.
-        || path.ends_with("/requester/path")
+        || path.ends_with("/request/path")
         // A page-size parameter named by an absent config key (for example `{{ config['absent_key'] }}`).
         || path.ends_with("/page_size_option/field_name");
     let missing = |template: &crate::expression::Template| {
@@ -150,7 +150,7 @@ fn audit_value(
             if kind == Some("object") && path.starts_with("/definitions/") {
                 return Ok(());
             }
-            if kind == Some("DeclarativeSource")
+            if kind == Some("ManifestSource")
                 && let Some(groups) = o.get("stream_groups").and_then(Value::as_object)
             {
                 for (index, group) in groups.values().enumerate() {
@@ -181,7 +181,7 @@ fn audit_value(
             }) {
                 return Err(reject());
             }
-            if kind == Some("WaitTimeFromResponse") {
+            if kind == Some("WaitFromResponse") {
                 let references = crate::execution::SecretRefs::from_reference_set(context.secrets);
                 crate::execution::check_backoff(value, context.config, &|key| {
                     references.contains_key(key)
@@ -190,7 +190,7 @@ fn audit_value(
             }
             for (key, child) in o {
                 if kind == Some("SyncTokenCursor") {
-                    if key == "$parameters" {
+                    if key == "$params" {
                         // The propagated bag is bounded and retained for the same parser used by
                         // the execution compiler. It is data, not another component graph.
                         continue;
@@ -228,10 +228,10 @@ fn audit_value(
                         continue;
                     }
                 }
-                if kind == Some("WaitTimeFromResponse")
+                if kind == Some("WaitFromResponse")
                     && matches!(
                         key.as_str(),
-                        "wait_time_in_seconds" | "max_waiting_time_in_seconds" | "$parameters"
+                        "wait_time_in_seconds" | "max_waiting_time_in_seconds" | "$params"
                     )
                 {
                     // The shared compiler validates this component's response context.
@@ -245,20 +245,20 @@ fn audit_value(
                 if metadata_field(kind, key) || inert_metadata(key) {
                     continue;
                 }
-                if kind == Some("RecordFilter") && key == "$parameters" {
+                if kind == Some("RecordFilter") && key == "$params" {
                     continue;
                 }
                 if matches!(
                     kind,
-                    Some("CursorPagination" | "PageIncrement" | "OffsetIncrement")
+                    Some("CursorPaging" | "PageNumberPaging" | "OffsetPaging")
                 ) {
-                    if key == "$parameters" && kind == Some("CursorPagination") {
+                    if key == "$params" && kind == Some("CursorPaging") {
                         // Propagation already validated these scalar values.
                         continue;
                     }
                     // A count strategy takes the cursor's `stop_condition` and nothing else of it.
                     if PAGE_TEMPLATE_FIELDS.contains(&key.as_str())
-                        && (kind == Some("CursorPagination") || key == "stop_condition")
+                        && (kind == Some("CursorPaging") || key == "stop_condition")
                     {
                         let parse = if key == "cursor_value" {
                             crate::expression::Template::parse_page_value
@@ -331,7 +331,7 @@ fn audit_value(
                 }
                 // The requester of a file reads the record: its URL, parameters and headers are
                 // record templates, which `files::FileUploader` checks for the rest.
-                if kind == Some("HttpRequester") && path.ends_with("/file_uploader/requester") {
+                if kind == Some("Request") && path.ends_with("/file_uploader/request") {
                     let record_text = |text: &str| -> Result<(), Diagnostic> {
                         let template = crate::expression::Template::parse_record_value(text)
                             .map_err(|error| reject_for(&error))?;
@@ -366,11 +366,11 @@ fn audit_value(
                 }
                 // The text an HMAC signer signs names request placeholders, not config: its own
                 // check reads it.
-                if kind == Some("CustomAuthenticator") && key == "string_to_sign" {
+                if kind == Some("CustomAuth") && key == "string_to_sign" {
                     child.as_str().ok_or_else(reject)?;
                     continue;
                 }
-                if matches!(kind, Some("CheckStream" | "CheckDynamicStream"))
+                if matches!(kind, Some("StreamCheck" | "DynamicStreamCheck"))
                     && key == "config_overrides"
                 {
                     // Check overrides are literal values; they
@@ -387,20 +387,20 @@ fn audit_value(
                 }
                 // A JSON body is data: an object in it may carry a `type` field that is a value
                 // (`{"type": "CLOSE_MATCH"}`), never a component.
-                if (kind == Some("HttpRequester") && key == "request_body_json")
+                if (kind == Some("Request") && key == "request_body_json")
                     || (kind == Some("RequestBodyJsonObject") && key == "value")
                 {
                     audit_data::audit_data(child, &format!("{path}/{key}"), context, keys)?;
                     continue;
                 }
-                if (kind == Some("HttpRequester")
+                if (kind == Some("Request")
                     && matches!(key.as_str(), "request_parameters" | "request_headers"))
-                    || (kind == Some("OAuthAuthenticator")
+                    || (kind == Some("OAuth2Auth")
                         && matches!(
                             key.as_str(),
                             "refresh_request_body" | "refresh_request_headers"
                         ))
-                    || (kind == Some("JwtAuthenticator")
+                    || (kind == Some("JwtAuth")
                         && matches!(
                             key.as_str(),
                             "additional_jwt_headers" | "additional_jwt_payload"
@@ -458,7 +458,7 @@ type TemplateParser =
 fn record_template_parser(kind: Option<&str>, key: &str) -> Option<TemplateParser> {
     use crate::expression::Template;
     match (kind, key) {
-        (Some("AddFields"), "condition") => Some(Template::parse_page),
+        (Some("FieldAdd"), "condition") => Some(Template::parse_page),
         // A type mapping's condition reads the raw schema definition and the config only.
         (Some("TypesMap"), "condition") => Some(Template::parse_type_condition),
         (Some("AddedFieldDefinition"), "value") => Some(Template::parse_record_value),
@@ -473,10 +473,10 @@ fn record_template_parser(kind: Option<&str>, key: &str) -> Option<TemplateParse
                 .ok_or(crate::execution::ExecutionError::Unsupported)
         }),
         // A response filter's predicate reads only the response and its headers.
-        (Some("HttpResponseFilter"), "predicate") => Some(crate::execution::response_predicate),
+        (Some("ResponseRule"), "predicate") => Some(crate::execution::response_predicate),
         // A config normalization condition reads configuration only, as the compiler checks.
-        // `ConfigAddFields` also reads the `value` a field is about to take.
-        (Some("ConfigAddFields" | "ConfigRemoveFields"), "condition") => {
+        // `ConfigFieldAdd` also reads the `value` a field is about to take.
+        (Some("ConfigFieldAdd" | "ConfigFieldRemove"), "condition") => {
             Some(Template::parse_config_condition)
         }
         (Some("RecordFilter"), "condition") => Some(|text| {
@@ -606,13 +606,13 @@ fn expand(
                     || mode == Expansion::SchemaRoot
                     || metadata_field(kind.as_deref(), key)
                     || (kind.as_deref() == Some("Spec") && key == "config_normalization_rules")
-                    || (kind.as_deref() == Some("HttpRequester")
+                    || (kind.as_deref() == Some("Request")
                         && matches!(key.as_str(), "request_parameters" | "request_headers"))
                     || (key == "connection_specification"
                         && o.contains_key("connection_specification"))
                     || inert_metadata(key)
                 {
-                    if kind.as_deref() == Some("InlineSchemaLoader") && key == "schema" {
+                    if kind.as_deref() == Some("InlineSchema") && key == "schema" {
                         Expansion::SchemaRoot
                     } else {
                         Expansion::Inert
@@ -634,14 +634,14 @@ fn expand(
 pub(crate) fn metadata_field(parent: Option<&str>, key: &str) -> bool {
     matches!(
         (parent, key),
-        (Some("InlineSchemaLoader"), "schema")
-            | (Some("OAuthAuthenticator"), "refresh_token_error_messages")
+        (Some("InlineSchema"), "schema")
+            | (Some("OAuth2Auth"), "refresh_token_error_messages")
             | (Some("Spec"), "connection_specification")
             | (Some("Spec"), "advanced_auth")
             | (Some("ValidateAdheresToSchema"), "base_schema")
-            | (Some("DeclarativeSource"), "schemas" | "metadata")
+            | (Some("ManifestSource"), "schemas" | "metadata")
             | (
-                Some("HttpResponseFilter"),
+                Some("ResponseRule"),
                 "error_message" | "error_message_contains"
             )
     )
@@ -649,41 +649,36 @@ pub(crate) fn metadata_field(parent: Option<&str>, key: &str) -> bool {
 
 pub(crate) fn default_type(parent: &str, field: &str) -> Option<&'static str> {
     Some(match (parent, field) {
-        ("DeclarativeSource", "check") => "CheckStream",
-        ("DeclarativeSource", "spec") => "Spec",
+        ("ManifestSource", "check") => "StreamCheck",
+        ("ManifestSource", "spec") => "Spec",
         ("StreamGroup", "action") => "BlockSimultaneousSyncsAction",
-        ("StreamGroup", "streams") => "DeclarativeStream",
-        ("DeclarativeSource", "streams") | ("ParentStreamConfig", "stream") => "DeclarativeStream",
-        ("DeclarativeStream", "retriever") => "SimpleRetriever",
-        ("DeclarativeStream", "schema_loader") => "JsonFileSchemaLoader",
-        ("SimpleRetriever", "requester") => "HttpRequester",
-        ("SimpleRetriever", "record_selector") => "RecordSelector",
-        ("SimpleRetriever", "paginator") => "NoPagination",
-        ("RecordSelector", "extractor") => "DpathExtractor",
-        ("DpathExtractor", "record_expander") => "RecordExpander",
-        ("RecordSelector", "record_filter") => "RecordFilter",
-        ("HttpRequester", "error_handler") | ("CompositeErrorHandler", "error_handlers") => {
-            "DefaultErrorHandler"
-        }
-        ("DefaultErrorHandler", "response_filters") => "HttpResponseFilter",
-        (
-            "SimpleRetriever" | "DefaultPaginator" | "CursorPagination" | "DpathExtractor",
-            "decoder",
-        ) => "JsonDecoder",
+        ("StreamGroup", "streams") => "ManifestStream",
+        ("ManifestSource", "streams") | ("ParentStreamConfig", "stream") => "ManifestStream",
+        ("ManifestStream", "reader") => "PageReader",
+        ("ManifestStream", "schema_loader") => "FileSchema",
+        ("PageReader", "request") => "Request",
+        ("PageReader", "record_selector") => "RecordSelect",
+        ("PageReader", "paginator") => "NoPaging",
+        ("RecordSelect", "extractor") => "PathExtractor",
+        ("PathExtractor", "record_expander") => "RecordExpander",
+        ("RecordSelect", "record_filter") => "RecordFilter",
+        ("Request", "error_handler") | ("ErrorRuleChain", "error_handlers") => "ErrorRules",
+        ("ErrorRules", "response_filters") => "ResponseRule",
+        ("PageReader" | "Paginator" | "CursorPaging" | "PathExtractor", "decoder") => "JsonDecoder",
         // The component type a field takes when none is written.
-        ("AddFields", "fields") => "AddedFieldDefinition",
-        ("DynamicDeclarativeStream", "stream_template") => "DeclarativeStream",
-        ("DynamicDeclarativeStream", "components_resolver") => "ConfigComponentsResolver",
-        ("HttpComponentsResolver" | "DynamicSchemaLoader", "retriever") => "SimpleRetriever",
+        ("FieldAdd", "fields") => "AddedFieldDefinition",
+        ("DynamicManifestStream", "stream_template") => "ManifestStream",
+        ("DynamicManifestStream", "components_resolver") => "ConfigComponentsResolver",
+        ("HttpComponentsResolver" | "DynamicSchema", "reader") => "PageReader",
         ("HttpComponentsResolver" | "ConfigComponentsResolver", "components_mapping") => {
             "ComponentMappingDefinition"
         }
         ("ConfigComponentsResolver", "stream_config") => "StreamConfig",
-        ("DatetimeBasedCursor", "start_datetime" | "end_datetime") => "MinMaxDatetime",
-        ("DatetimeBasedCursor", "start_time_option" | "end_time_option")
-        | ("DefaultPaginator", "page_size_option")
-        | ("ListPartitionRouter" | "ParentStreamConfig", "request_option") => "RequestOption",
-        ("SubstreamPartitionRouter", "parent_stream_configs") => "ParentStreamConfig",
+        ("DatetimeCursor", "start_datetime" | "end_datetime") => "MinMaxDatetime",
+        ("DatetimeCursor", "start_time_option" | "end_time_option")
+        | ("Paginator", "page_size_option")
+        | ("ListPartitions" | "ParentStreamConfig", "request_option") => "RequestOption",
+        ("ParentPartitions", "parent_stream_configs") => "ParentStreamConfig",
         _ => return None,
     })
 }
@@ -703,7 +698,7 @@ fn defaults(value: &mut Value, parent: &str, field: &str) {
                 .to_owned();
             for (key, child) in o {
                 if !metadata_field(Some(&kind), key) && !inert_metadata(key) {
-                    if kind == "DeclarativeSource" && key == "stream_groups" {
+                    if kind == "ManifestSource" && key == "stream_groups" {
                         if let Value::Object(groups) = child {
                             for group in groups.values_mut() {
                                 if let Value::Object(fields) = group {

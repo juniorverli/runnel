@@ -1,4 +1,4 @@
-//! Runnel's own extension classes: `CustomRecordExtractor` nodes, and the `CustomAuthenticator`
+//! Runnel's own extension classes: `CustomRecords` nodes, and the `CustomAuth`
 //! `runnel.ext.sigv4`, `runnel.ext.hmac` and `runnel.ext.token_pool`, whose `class_name` names a class Runnel implements (`runnel.ext.<name>`). They run only when an explicit, SHA-bound overlay puts
 //! them into a manifest. A published manifest may not name one: `forbid_forged` refuses it before
 //! the overlay step, so after the overlay every such node came from an explicit overlay.
@@ -50,16 +50,16 @@ pub(crate) enum Extension {
     ObjectValues,
     JsonApiFlatten,
     DotnetDates,
-    /// The SigV4 request signer, a `CustomAuthenticator`.
+    /// The SigV4 request signer, a `CustomAuth`.
     Sigv4,
-    /// The generic HMAC request signer, a `CustomAuthenticator`.
+    /// The generic HMAC request signer, a `CustomAuth`.
     Hmac,
-    /// Several secret credentials for one API, rotated per request, a `CustomAuthenticator`.
+    /// Several secret credentials for one API, rotated per request, a `CustomAuth`.
     TokenPool,
 }
 
 impl Extension {
-    /// The extension a node is: a `CustomRecordExtractor` or a `CustomAuthenticator` naming a
+    /// The extension a node is: a `CustomRecords` or a `CustomAuth` naming a
     /// registered class.
     pub(crate) fn of(node: &Map<String, Value>) -> Option<Self> {
         let name = node
@@ -67,12 +67,12 @@ impl Extension {
             .and_then(Value::as_str)?
             .strip_prefix(CLASS_PREFIX)?;
         match (node.get("type").and_then(Value::as_str)?, name) {
-            ("CustomRecordExtractor", "object_values") => Some(Self::ObjectValues),
-            ("CustomRecordExtractor", "jsonapi_flatten") => Some(Self::JsonApiFlatten),
-            ("CustomRecordExtractor", "dotnet_dates") => Some(Self::DotnetDates),
-            ("CustomAuthenticator", "sigv4") => Some(Self::Sigv4),
-            ("CustomAuthenticator", "hmac") => Some(Self::Hmac),
-            ("CustomAuthenticator", "token_pool") => Some(Self::TokenPool),
+            ("CustomRecords", "object_values") => Some(Self::ObjectValues),
+            ("CustomRecords", "jsonapi_flatten") => Some(Self::JsonApiFlatten),
+            ("CustomRecords", "dotnet_dates") => Some(Self::DotnetDates),
+            ("CustomAuth", "sigv4") => Some(Self::Sigv4),
+            ("CustomAuth", "hmac") => Some(Self::Hmac),
+            ("CustomAuth", "token_pool") => Some(Self::TokenPool),
             _ => None,
         }
     }

@@ -397,7 +397,7 @@ fn append_http_template_probes(
         .unwrap_or_default();
     // `DISCOVER` has no configured catalog yet. Use the manifest's check names
     // to name the bounded dynamic-template probes so offline compilation can
-    // validate a CheckStream that targets dynamically resolved streams. The
+    // validate a StreamCheck that targets dynamically resolved streams. The
     // fully resolved manifest is compiled again after resolution and remains
     // authoritative for the actual names.
     if selected.is_empty() {
@@ -611,12 +611,12 @@ fn resolver_router_inputs(retriever: &Value) -> (Vec<Value>, Vec<Value>) {
     };
     for router in routers {
         match router.get("type").and_then(Value::as_str) {
-            Some("ListPartitionRouter") => {
+            Some("ListPartitions") => {
                 if let Some(field) = router.get("cursor_field").and_then(Value::as_str) {
                     copy(vec![field], format!("stream_slice.{field}"));
                 }
             }
-            Some("SubstreamPartitionRouter") => {
+            Some("ParentPartitions") => {
                 for config in router
                     .get("parent_stream_configs")
                     .and_then(Value::as_array)
@@ -654,7 +654,7 @@ fn resolver_router_inputs(retriever: &Value) -> (Vec<Value>, Vec<Value>) {
     let transformations = if fields.is_empty() {
         Vec::new()
     } else {
-        vec![serde_json::json!({"type":"AddFields","fields":fields})]
+        vec![serde_json::json!({"type":"FieldAdd","fields":fields})]
     };
     (parents, transformations)
 }
@@ -676,13 +676,11 @@ fn compile_http_resolver_plan(
         });
         let Some(resolver) = resolver else { continue };
         let retriever = resolver
-            .get("retriever")
-            .filter(|retriever| {
-                retriever.get("type").and_then(Value::as_str) == Some("SimpleRetriever")
-            })
+            .get("reader")
+            .filter(|retriever| retriever.get("type").and_then(Value::as_str) == Some("PageReader"))
             .ok_or_else(|| {
                 unsupported_dynamic(&format!(
-                    "/dynamic_streams/{dynamic_index}/components_resolver/retriever"
+                    "/dynamic_streams/{dynamic_index}/components_resolver/reader"
                 ))
             })?;
         let mappings = resolver
@@ -719,11 +717,11 @@ fn compile_http_resolver_plan(
         }
         let index = resolver_streams.len();
         resolver_streams.push(serde_json::json!({
-            "type":"DeclarativeStream",
+            "type":"ManifestStream",
             "name":format!("__runnel_dynamic_resolver_{dynamic_index}"),
-            "retriever":retriever,
+            "reader":retriever,
             "transformations":slice_fields,
-            "schema_loader":{"type":"InlineSchemaLoader","schema":{"type":"object","additionalProperties":true}}
+            "schema_loader":{"type":"InlineSchema","schema":{"type":"object","additionalProperties":true}}
         }));
         selected.push((dynamic_index, index));
     }
@@ -731,9 +729,9 @@ fn compile_http_resolver_plan(
         return Err(unsupported_dynamic("/dynamic_streams"));
     }
     let mut resolver_source = serde_json::json!({
-        "type":"DeclarativeSource",
+        "type":"ManifestSource",
         "version":source.get("version").cloned().unwrap_or_else(|| Value::String(RESOLVER_VERSION.into())),
-        "check":{"type":"CheckStream","stream_names":selected.iter().map(|(dynamic_index, _)| format!("__runnel_dynamic_resolver_{dynamic_index}")).collect::<Vec<_>>()},
+        "check":{"type":"StreamCheck","stream_names":selected.iter().map(|(dynamic_index, _)| format!("__runnel_dynamic_resolver_{dynamic_index}")).collect::<Vec<_>>()},
         "streams":resolver_streams
     });
     if let Some(budget) = source.get("api_budget") {

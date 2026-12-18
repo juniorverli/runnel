@@ -32,8 +32,8 @@ pub(super) fn lower_auth(
             )?;
             require_fields(auth, path, &["login", "session_token_path", "inject"])?;
             let mut lowered = json!({
-                "type": "SessionTokenAuthenticator",
-                "login_requester": lower_login(&auth["login"], &format!("{path}/login"))?,
+                "type": "SessionTokenAuth",
+                "login_request": lower_login(&auth["login"], &format!("{path}/login"))?,
                 "session_token_path": auth["session_token_path"],
                 "request_authentication": lower_session_injection(
                     &auth["inject"],
@@ -75,7 +75,7 @@ pub(super) fn lower_auth(
             body["username"] = auth["username"].clone();
             body["password"] = auth["password"].clone();
             let mut lowered = json!({
-                "type": "OAuthAuthenticator",
+                "type": "OAuth2Auth",
                 "grant_type": "password",
                 "token_refresh_endpoint": auth["token_url"],
                 "refresh_request_body": body,
@@ -112,7 +112,7 @@ pub(super) fn lower_auth(
             )?;
             require_fields(auth, path, &["secret_key", "algorithm"])?;
             let mut lowered = json!({
-                "type": "JwtAuthenticator",
+                "type": "JwtAuth",
                 "secret_key": auth["secret_key"],
                 "algorithm": auth["algorithm"],
             });
@@ -137,7 +137,7 @@ pub(super) fn lower_auth(
             )?;
             require_fields(auth, path, &["credentials"])?;
             let mut lowered = json!({
-                "type": "CustomAuthenticator",
+                "type": "CustomAuth",
                 "class_name": "runnel.ext.token_pool",
                 "credentials": auth["credentials"],
             });
@@ -171,7 +171,7 @@ pub(super) fn lower_auth(
                 &["access_key_id", "secret_access_key", "region", "service"],
             )?;
             let mut lowered = json!({
-                "type": "CustomAuthenticator",
+                "type": "CustomAuth",
                 "class_name": "runnel.ext.sigv4",
             });
             copy_fields(
@@ -207,7 +207,7 @@ pub(super) fn lower_auth(
                 &["secret", "signature_header", "string_to_sign"],
             )?;
             let mut lowered = json!({
-                "type": "CustomAuthenticator",
+                "type": "CustomAuth",
                 "class_name": "runnel.ext.hmac",
             });
             copy_fields(
@@ -241,7 +241,7 @@ pub(super) fn lower_auth(
                 );
             }
             return Ok(json!({
-                "type": "SelectiveAuthenticator",
+                "type": "SelectiveAuth",
                 "authenticator_selection_path": auth["selection_path"],
                 "authenticators": Value::Object(lowered_map),
             }));
@@ -264,7 +264,7 @@ pub(super) fn lower_auth(
                 && auth.get("param").is_none()
                 && auth.get("prefix").is_none()
             {
-                return Ok(json!({"type": "BearerAuthenticator", "api_token": auth["token"]}));
+                return Ok(json!({"type": "BearerAuth", "api_token": auth["token"]}));
             }
             let mut destinations = [
                 ("header", "header"),
@@ -287,7 +287,7 @@ pub(super) fn lower_auth(
             let api_token = format!("{prefix}{token}");
             if header_shorthand {
                 return Ok(json!({
-                    "type": "ApiKeyAuthenticator", "api_token": api_token, "header": auth["header"]
+                    "type": "ApiKeyAuth", "api_token": api_token, "header": auth["header"]
                 }));
             }
             let injection = if let Some((field, destination)) = destination {
@@ -300,12 +300,12 @@ pub(super) fn lower_auth(
                     "API key auth requires an injection destination.",
                 ));
             };
-            json!({"type": "ApiKeyAuthenticator", "api_token": api_token, "inject_into": injection})
+            json!({"type": "ApiKeyAuth", "api_token": api_token, "inject_into": injection})
         }
         "basic" => {
             allow_fields(auth, path, &["username", "password"])?;
             require_fields(auth, path, &["username"])?;
-            let mut basic = json!({"type": "BasicHttpAuthenticator", "username": auth["username"]});
+            let mut basic = json!({"type": "BasicAuth", "username": auth["username"]});
             copy_fields(auth, &mut basic, &[("password", "password")]);
             basic
         }
@@ -336,7 +336,7 @@ pub(super) fn lower_auth(
             )?;
             require_fields(auth, path, &fields[..3])?;
             let mut oauth = json!({
-                "type": "OAuthAuthenticator",
+                "type": "OAuth2Auth",
                 "grant_type": if refresh { "refresh_token" } else { "client_credentials" },
                 "token_refresh_endpoint": auth["token_url"],
                 "client_id": auth["client_id"],
@@ -359,7 +359,7 @@ pub(super) fn lower_auth(
             );
             lower_token_headers(auth, path, &mut oauth)?;
             if let Some(updater) = lower_rotation(auth, path)? {
-                oauth["refresh_token_updater"] = updater;
+                oauth["token_rotation"] = updater;
             }
             oauth
         }
@@ -463,7 +463,7 @@ pub(super) fn lower_login(login: &Value, path: &str) -> Result<Value, Diagnostic
             "url", "base_url", "path", "method", "params", "headers", "body", "auth",
         ],
     )?;
-    let mut requester = json!({"type": "HttpRequester"});
+    let mut requester = json!({"type": "Request"});
     match (login.get("url"), login.get("base_url")) {
         (Some(url), None) if login.get("path").is_none() => requester["url"] = url.clone(),
         (None, Some(base)) => requester["url_base"] = base.clone(),

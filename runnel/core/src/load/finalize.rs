@@ -67,12 +67,12 @@ pub fn load_manifest_config_schema(path: &Path) -> Result<Value, ValidationFailu
         source = crate::native_manifest::lower(&source)?;
     }
     manifest::infer_root_type(&mut source);
-    if source.get("type").and_then(Value::as_str) != Some("DeclarativeSource") {
+    if source.get("type").and_then(Value::as_str) != Some("ManifestSource") {
         return Err(ValidationFailure(vec![diagnostic(
             "RNL-MANIFEST-CONFIG-SCHEMA-INVALID",
             "source",
             "/type",
-            "A config schema requires a DeclarativeSource manifest.",
+            "A config schema requires a ManifestSource manifest.",
         )]));
     }
     let Some(spec) = source.get("spec") else {

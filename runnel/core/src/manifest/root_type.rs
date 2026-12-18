@@ -1,11 +1,11 @@
 //! The root type of a manifest.
 use serde_json::Value;
 
-/// A manifest without a root `type` is a `DeclarativeSource`.
+/// A manifest without a root `type` is a `ManifestSource`.
 pub(crate) fn infer_root_type(source: &mut Value) {
     if let Some(root) = source.as_object_mut()
         && !root.contains_key("type")
     {
-        root.insert("type".into(), Value::String("DeclarativeSource".into()));
+        root.insert("type".into(), Value::String("ManifestSource".into()));
     }
 }

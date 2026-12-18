@@ -116,7 +116,7 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
             "start_offset",
         ],
     )?;
-    let mut cursor = json!({"type": "DatetimeBasedCursor"});
+    let mut cursor = json!({"type": "DatetimeCursor"});
     copy_fields(
         incremental,
         &mut cursor,

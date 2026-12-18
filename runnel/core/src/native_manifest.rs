@@ -125,11 +125,11 @@ fn lower_validated(document: &Value) -> Result<Value, Diagnostic> {
     }
     let mut descriptors = BTreeSet::new();
     let mut source = json!({
-        "type": "DeclarativeSource",
+        "type": "ManifestSource",
         "version": document["version"],
         "metadata": {"runnel_manifest_id": document["id"]},
         "check": {
-            "type": "CheckStream",
+            "type": "StreamCheck",
             "stream_names": document.pointer("/check/stream_names")
                 .cloned().unwrap_or_else(|| {
                     streams.first().map_or_else(|| json!([]), |stream| json!([stream["name"]]))
@@ -354,7 +354,7 @@ fn copy_fields(from: &Value, to: &mut Value, fields: &[(&str, &str)]) {
 }
 
 fn lower_requester(document: &Value, stream: &Value, path: &str) -> Result<Value, Diagnostic> {
-    let mut requester = json!({"type": "HttpRequester"});
+    let mut requester = json!({"type": "Request"});
     if let Some(url) = stream.get("url") {
         if stream.get("base_url").is_some() || stream.get("path").is_some() {
             return Err(invalid(
@@ -438,10 +438,10 @@ fn lower_requester(document: &Value, stream: &Value, path: &str) -> Result<Value
             node["property_list"] = json!({
                 "type": "PropertiesFromEndpoint",
                 "property_field_path": ep["property_field_path"],
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": ep_req,
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
+                "reader": {
+                    "type": "PageReader",
+                    "request": ep_req,
+                    "record_selector": {"type": "RecordSelect", "extractor": {"type": "PathExtractor", "field_path": []}}
                 }
             });
         }
@@ -518,8 +518,8 @@ fn lower_stream(
         job::lower_job(document, stream, job, path)?
     } else {
         let mut retriever = json!({
-            "type": "SimpleRetriever",
-            "requester": lower_requester(document, stream, path)?,
+            "type": "PageReader",
+            "request": lower_requester(document, stream, path)?,
         });
         if let Some(decoder) = lower_decoder(stream.get("decoder"), &format!("{path}/decoder"))? {
             retriever["decoder"] = decoder;
@@ -527,9 +527,9 @@ fn lower_stream(
         retriever
     };
     retriever["record_selector"] = json!({
-        "type": "RecordSelector",
+        "type": "RecordSelect",
         "extractor": {
-            "type": "DpathExtractor",
+            "type": "PathExtractor",
             "field_path": if streaming.is_some() {
                 json!([streaming::RECORDS_FIELD])
             } else {
@@ -616,7 +616,7 @@ fn lower_stream(
             &[("concurrency", "partition_concurrency")],
         );
     }
-    let mut lowered = json!({"type": "DeclarativeStream", "retriever": retriever});
+    let mut lowered = json!({"type": "ManifestStream", "reader": retriever});
     copy_fields(
         stream,
         &mut lowered,
@@ -648,18 +648,18 @@ fn lower_stream(
                 );
             }
             json!({
-                "type": "DynamicSchemaLoader",
-                "retriever": {
-                    "type": "SimpleRetriever",
-                    "requester": ep_req,
-                    "record_selector": {"type": "RecordSelector", "extractor": {"type": "DpathExtractor", "field_path": []}}
+                "type": "DynamicSchema",
+                "reader": {
+                    "type": "PageReader",
+                    "request": ep_req,
+                    "record_selector": {"type": "RecordSelect", "extractor": {"type": "PathExtractor", "field_path": []}}
                 },
                 "schema_type_identifier": identifier
             })
         } else if schema.is_object() {
-            json!({"type": "InlineSchemaLoader", "schema": schema})
+            json!({"type": "InlineSchema", "schema": schema})
         } else {
-            json!({"type": "JsonFileSchemaLoader", "file_path": schema})
+            json!({"type": "FileSchema", "file_path": schema})
         };
     }
     if let Some(streaming) = streaming {
@@ -687,14 +687,14 @@ fn lower_stream(
                     ("failure_message", "failure_message"),
                 ],
             );
-            lowered["retriever"]["request_window_splitting"] = node;
+            lowered["reader"]["request_window_splitting"] = node;
         }
     }
     if let Some(partitions) = stream.get("partitions")
         && shares_one_cursor(partitions, &format!("{path}/partitions"))?
     {
         match lowered.get_mut("incremental_sync") {
-            Some(cursor) if cursor["type"] == "DatetimeBasedCursor" => {
+            Some(cursor) if cursor["type"] == "DatetimeCursor" => {
                 cursor["global_substream_cursor"] = json!(true);
             }
             _ => {
@@ -713,9 +713,7 @@ fn lower_stream(
     }
     if let Some(files) = stream.get("files") {
         // `auth: "inherit"` names the stream's own lowered authenticator, the one its requester sends.
-        let inherited = lowered["retriever"]["requester"]
-            .get("authenticator")
-            .cloned();
+        let inherited = lowered["reader"]["request"].get("authenticator").cloned();
         lowered["file_uploader"] =
             files::lower_files(files, &format!("{path}/files"), inherited.as_ref())?;
     }
@@ -752,7 +750,7 @@ fn endpoint_requester(
         ));
     };
     let mut side = json!({
-        "type": "HttpRequester",
+        "type": "Request",
         "url_base": base,
         "path": endpoint["path"],
         "http_method": endpoint.get("method").and_then(Value::as_str).unwrap_or("GET"),
@@ -879,11 +877,11 @@ fn lower_pagination(
             "limit_inject_into says where the page size goes: set limit_param and page_size.",
         ));
     }
-    let mut paginator = json!({"type": "DefaultPaginator"});
+    let mut paginator = json!({"type": "Paginator"});
     let mut strategy = match kind {
         "none" => {
             allow_fields(pagination, path, &["explicit"])?;
-            return Ok((pagination["explicit"] == true).then(|| json!({"type": "NoPagination"})));
+            return Ok((pagination["explicit"] == true).then(|| json!({"type": "NoPaging"})));
         }
         "offset" | "page_number" => {
             let offset = kind == "offset";
@@ -919,7 +917,7 @@ fn lower_pagination(
             paginator["page_token_option"] =
                 pagination_option(pagination, param, location, body, path)?;
             let mut count = json!({
-                "type": if offset { "OffsetIncrement" } else { "PageIncrement" }
+                "type": if offset { "OffsetPaging" } else { "PageNumberPaging" }
             });
             match pagination.get("inject_on_first_request") {
                 None => count["inject_on_first_request"] = json!(true),
@@ -973,7 +971,7 @@ fn lower_pagination(
                 }
                 paginator["page_token_option"] = json!({"type": "RequestPath"});
             }
-            let mut cursor = json!({"type": "CursorPagination", "cursor_value": expression});
+            let mut cursor = json!({"type": "CursorPaging", "cursor_value": expression});
             if pagination["stop_on_empty"] == true {
                 if pagination.get("stop_condition").is_some() {
                     return Err(invalid(
@@ -1204,18 +1202,18 @@ mod tests {
         let lowered = lower(&native).unwrap();
         let uploader = &lowered["streams"][0]["file_uploader"];
         assert_eq!(
-            uploader["requester"]["url_base"],
+            uploader["request"]["url_base"],
             "https://media.example.com/files/{{ record.id }}.opus"
         );
-        assert_eq!(uploader["requester"]["request_parameters"]["fmt"], "opus");
+        assert_eq!(uploader["request"]["request_parameters"]["fmt"], "opus");
         assert_eq!(
-            uploader["requester"]["request_headers"]["X-Tenant"],
+            uploader["request"]["request_headers"]["X-Tenant"],
             "{{ config.tenant }}"
         );
         // The file names the stream's authenticator by reference, never a copy of its declaration.
         assert_eq!(uploader["inherit_authenticator"], json!(true));
-        assert!(uploader["requester"].get("authenticator").is_none());
-        assert!(lowered["streams"][0]["retriever"]["requester"]["authenticator"].is_object());
+        assert!(uploader["request"].get("authenticator").is_none());
+        assert!(lowered["streams"][0]["reader"]["request"]["authenticator"].is_object());
     }
 
     #[test]
@@ -1227,7 +1225,7 @@ mod tests {
             "auth": {"type": "api_key", "header": "X-Key", "token": "{{ config.api_token }}"}
         });
         let lowered = lower(&native).unwrap();
-        let authenticator = &lowered["streams"][0]["file_uploader"]["requester"]["authenticator"];
+        let authenticator = &lowered["streams"][0]["file_uploader"]["request"]["authenticator"];
         assert_eq!(authenticator["inject_into"]["inject_into"], "header");
         assert_eq!(authenticator["inject_into"]["field_name"], "X-Key");
 
@@ -1241,7 +1239,7 @@ mod tests {
         native["streams"][0]["files"]["method"] = json!("GET");
         let lowered = lower(&native).unwrap();
         assert_eq!(
-            lowered["streams"][0]["file_uploader"]["requester"]["http_method"],
+            lowered["streams"][0]["file_uploader"]["request"]["http_method"],
             "GET"
         );
         native["streams"][0]["files"]["request"] = json!({"url": "https://media.example.com/a"});
@@ -1267,11 +1265,11 @@ mod tests {
         let uploader = &lowered["streams"][0]["file_uploader"];
         assert_eq!(
             uploader["list_extractor"],
-            json!({"type": "DpathExtractor", "field_path": ["attachments"]})
+            json!({"type": "PathExtractor", "field_path": ["attachments"]})
         );
         assert_eq!(
             uploader["download_target_extractor"],
-            json!({"type": "DpathExtractor", "field_path": ["url"]})
+            json!({"type": "PathExtractor", "field_path": ["url"]})
         );
 
         let mut native = golden(4);
@@ -1336,7 +1334,7 @@ mod tests {
     fn native_job_writes_its_status_map_without_a_type() {
         let lowered = lower(&golden(3)).unwrap();
         assert_eq!(
-            lowered["streams"][0]["retriever"]["status_mapping"],
+            lowered["streams"][0]["reader"]["status_mapping"],
             json!({
                 "running": ["QUEUED"], "completed": ["READY"],
                 "failed": ["ERROR"], "timeout": ["EXPIRED"]
@@ -1400,20 +1398,20 @@ mod tests {
     fn pokeapi_preserves_offset_pagination_and_schema() {
         let manifest = golden(0);
         let ir = lower(&manifest).unwrap();
-        assert_eq!(ir["type"], "DeclarativeSource");
+        assert_eq!(ir["type"], "ManifestSource");
         assert_eq!(ir["version"], manifest["version"]);
         assert_eq!(ir["metadata"]["runnel_manifest_id"], "pokeapi");
         assert_eq!(
             ir["spec"]["connection_specification"],
             manifest["config_schema"]
         );
-        let retriever = &ir["streams"][0]["retriever"];
+        let retriever = &ir["streams"][0]["reader"];
         assert_eq!(
-            retriever["requester"]["url_base"],
+            retriever["request"]["url_base"],
             "https://pokeapi.co/api/v2/"
         );
-        assert_eq!(retriever["requester"]["path"], "pokemon");
-        assert_eq!(retriever["requester"]["authenticator"]["type"], "NoAuth");
+        assert_eq!(retriever["request"]["path"], "pokemon");
+        assert_eq!(retriever["request"]["authenticator"]["type"], "NoAuth");
         assert_eq!(
             retriever["record_selector"]["extractor"]["field_path"],
             json!(["results"])
@@ -1421,9 +1419,9 @@ mod tests {
         assert_eq!(
             retriever["paginator"],
             json!({
-                "type": "DefaultPaginator",
+                "type": "Paginator",
                 "pagination_strategy": {
-                    "type": "OffsetIncrement",
+                    "type": "OffsetPaging",
                     "page_size": "{{ config.page_size }}",
                     "inject_on_first_request": true
                 },
@@ -1457,7 +1455,7 @@ mod tests {
         let manifest = golden(1);
         let ir = lower(&manifest).unwrap();
         let cursor = &ir["streams"][0]["incremental_sync"];
-        assert_eq!(cursor["type"], "DatetimeBasedCursor");
+        assert_eq!(cursor["type"], "DatetimeCursor");
         assert_eq!(cursor["datetime_format"], "%Y-%m-%d");
         assert_eq!(
             cursor["start_datetime"]["datetime"],
@@ -1496,25 +1494,25 @@ mod tests {
     #[test]
     fn oauth_client_credentials_and_resolved_partitions_compile_together() {
         let ir = lower(&golden(2)).unwrap();
-        let auth = &ir["streams"][0]["retriever"]["requester"]["authenticator"];
+        let auth = &ir["streams"][0]["reader"]["request"]["authenticator"];
         assert_eq!(
             *auth,
             json!({
-                "type": "OAuthAuthenticator", "grant_type": "client_credentials",
+                "type": "OAuth2Auth", "grant_type": "client_credentials",
                 "token_refresh_endpoint": "https://auth.example.com/oauth/token",
                 "client_id": "{{ config.client_id }}", "client_secret": "{{ config.client_secret }}"
             })
         );
-        let messages = &ir["streams"][1]["retriever"];
-        assert_eq!(messages["requester"]["authenticator"], *auth);
+        let messages = &ir["streams"][1]["reader"];
+        assert_eq!(messages["request"]["authenticator"], *auth);
         assert_eq!(
-            messages["requester"]["path"],
+            messages["request"]["path"],
             "surveys/{{ stream_partition.survey_id }}/messages"
         );
         assert_eq!(
             messages["partition_router"],
             json!({
-                "type": "SubstreamPartitionRouter",
+                "type": "ParentPartitions",
                 "parent_stream_configs": [{
                     "type": "ParentStreamConfig", "stream": {"$ref": "#/streams/0"},
                     "parent_key": "id", "partition_field": "survey_id"
@@ -1549,7 +1547,7 @@ mod tests {
             lower(&manifest)
         };
         let lowered = basic(json!({"token_headers": {"X-Tenant": "{{ config.tenant }}"}})).unwrap();
-        let auth = &lowered["streams"][0]["retriever"]["requester"]["authenticator"];
+        let auth = &lowered["streams"][0]["reader"]["request"]["authenticator"];
         assert_eq!(
             auth["refresh_request_headers"],
             json!({
@@ -1563,7 +1561,7 @@ mod tests {
         body["auth"]["client_auth"] = json!("body");
         let lowered = lower(&body).unwrap();
         assert!(
-            lowered["streams"][0]["retriever"]["requester"]["authenticator"]
+            lowered["streams"][0]["reader"]["request"]["authenticator"]
                 .get("refresh_request_headers")
                 .is_none()
         );
@@ -1624,8 +1622,8 @@ mod tests {
         manifest["streams"][1]["headers"] = json!({"x-override": "{{ config.override }}"});
         manifest["streams"][1]["auth"] = json!({"type": "none"});
         let ir = lower(&manifest).unwrap();
-        let parent = &ir["streams"][0]["retriever"]["requester"];
-        let child = &ir["streams"][1]["retriever"]["requester"];
+        let parent = &ir["streams"][0]["reader"]["request"];
+        let child = &ir["streams"][1]["reader"]["request"];
         assert_eq!(parent["request_headers"], manifest["headers"]);
         assert_eq!(
             child["request_headers"],
@@ -1641,23 +1639,23 @@ mod tests {
         let mut manifest = golden(5);
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["decoder"],
+            ir["streams"][0]["reader"]["decoder"],
             json!({"type": "CsvDecoder", "delimiter": ";", "encoding": "utf-8"})
         );
         assert_eq!(
-            ir["streams"][1]["retriever"]["decoder"],
+            ir["streams"][1]["reader"]["decoder"],
             json!({"type": "JsonItemsDecoder", "items_path": "data.items"})
         );
         assert_eq!(
-            ir["streams"][1]["retriever"]["requester"]["request_body"],
+            ir["streams"][1]["reader"]["request"]["request_body"],
             json!({"type": "RequestBodyGraphQL", "value": {"query": "{ items { id name } }"}})
         );
         assert_eq!(
-            ir["streams"][2]["retriever"]["decoder"],
+            ir["streams"][2]["reader"]["decoder"],
             json!({"type": "IterableDecoder"})
         );
         assert_eq!(
-            ir["streams"][2]["retriever"]["requester"]["request_body"],
+            ir["streams"][2]["reader"]["request"]["request_body"],
             json!({"type": "RequestBodyUrlEncodedForm", "value": {"format": "json"}})
         );
         manifest["streams"][0]["decoder"] = json!({"type": "json_items"});
@@ -1674,15 +1672,15 @@ mod tests {
         let ir = lower(&manifest).unwrap();
         assert_eq!(ir["schemas"]["Item"], json!({"type": "object"}));
         assert_eq!(
-            ir["streams"][0]["retriever"]["requester"]["use_cache"],
+            ir["streams"][0]["reader"]["request"]["use_cache"],
             json!(true)
         );
         assert_eq!(
-            ir["streams"][0]["retriever"]["record_selector"]["transform_before_filtering"],
+            ir["streams"][0]["reader"]["record_selector"]["transform_before_filtering"],
             json!(true)
         );
         assert_eq!(
-            ir["streams"][0]["retriever"]["record_selector"]["schema_normalization"],
+            ir["streams"][0]["reader"]["record_selector"]["schema_normalization"],
             json!("Default")
         );
     }
@@ -1706,19 +1704,12 @@ mod tests {
     #[test]
     fn lower_conditional_get_to_the_retriever_key() {
         let ir = lower(&conditional_manifest(|_| {})).unwrap();
-        assert_eq!(
-            ir["streams"][0]["retriever"]["conditional_get"],
-            json!(true)
-        );
+        assert_eq!(ir["streams"][0]["reader"]["conditional_get"], json!(true));
         let ir = lower(&conditional_manifest(|stream| {
             stream.as_object_mut().unwrap().remove("conditional_get");
         }))
         .unwrap();
-        assert!(
-            ir["streams"][0]["retriever"]
-                .get("conditional_get")
-                .is_none()
-        );
+        assert!(ir["streams"][0]["reader"].get("conditional_get").is_none());
     }
 
     #[test]
@@ -1782,18 +1773,18 @@ mod tests {
         assert_eq!(cursor["is_data_feed"], json!(true));
         assert_eq!(cursor["is_client_side_incremental"], json!(true));
         assert_eq!(
-            ir["streams"][0]["retriever"]["partition_router"]["request_option"]["inject_into"],
+            ir["streams"][0]["reader"]["partition_router"]["request_option"]["inject_into"],
             json!("header")
         );
         let transforms = ir["streams"][0]["transformations"].as_array().unwrap();
-        assert_eq!(transforms[0]["type"], "AddFields");
+        assert_eq!(transforms[0]["type"], "FieldAdd");
         assert_eq!(transforms[0]["condition"], "{{ record.active }}");
         assert_eq!(
             transforms[0]["fields"][0]["path"],
             json!(["meta", "source"])
         );
         assert_eq!(transforms[0]["fields"][0]["value_type"], json!("string"));
-        assert_eq!(transforms[1]["type"], "RemoveFields");
+        assert_eq!(transforms[1]["type"], "FieldRemove");
         assert_eq!(
             transforms[1]["field_pointers"],
             json!([["secret", "token"]])
@@ -1825,22 +1816,22 @@ mod tests {
         });
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["requester"]["error_handler"],
+            ir["streams"][0]["reader"]["request"]["error_handler"],
             json!({
-                "type": "DefaultErrorHandler",
+                "type": "ErrorRules",
                 "max_retries": 3,
                 "max_total_wait_seconds": 180,
                 "backoff_strategies": [
-                    {"type": "ConstantBackoffStrategy", "backoff_time_in_seconds": 2, "jitter_range_in_seconds": 0.5},
-                    {"type": "ExponentialBackoffStrategy", "factor": 5},
-                    {"type": "WaitTimeFromHeader", "header": "Retry-After", "regex": "(\\d+)", "max_waiting_time_in_seconds": 60},
-                    {"type": "WaitUntilTimeFromHeader", "header": "X-RateLimit-Reset", "min_wait": 1},
-                    {"type": "WaitTimeFromResponse", "wait_time_in_seconds": "{{ response.retry_in }}", "max_waiting_time_in_seconds": 30}
+                    {"type": "ConstantBackoff", "backoff_time_in_seconds": 2, "jitter_range_in_seconds": 0.5},
+                    {"type": "ExponentialBackoff", "factor": 5},
+                    {"type": "WaitFromHeader", "header": "Retry-After", "regex": "(\\d+)", "max_waiting_time_in_seconds": 60},
+                    {"type": "WaitUntilFromHeader", "header": "X-RateLimit-Reset", "min_wait": 1},
+                    {"type": "WaitFromResponse", "wait_time_in_seconds": "{{ response.retry_in }}", "max_waiting_time_in_seconds": 30}
                 ],
                 "response_filters": [
-                    {"type": "HttpResponseFilter", "action": "RETRY", "http_codes": [429, 503]},
-                    {"type": "HttpResponseFilter", "action": "IGNORE", "http_codes": [404], "error_message_contains": "not found"},
-                    {"type": "HttpResponseFilter", "action": "REDUCE_PAGE_SIZE", "http_codes": [413], "failure_type": "transient_error"}
+                    {"type": "ResponseRule", "action": "RETRY", "http_codes": [429, 503]},
+                    {"type": "ResponseRule", "action": "IGNORE", "http_codes": [404], "error_message_contains": "not found"},
+                    {"type": "ResponseRule", "action": "REDUCE_PAGE_SIZE", "http_codes": [413], "failure_type": "transient_error"}
                 ]
             })
         );
@@ -1862,13 +1853,13 @@ mod tests {
         ]});
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["requester"]["error_handler"],
-            json!({"type": "CompositeErrorHandler", "error_handlers": [
-                {"type": "DefaultErrorHandler", "max_retries": 1, "response_filters": [
-                    {"type": "HttpResponseFilter", "action": "SUCCESS", "http_codes": [404]}
+            ir["streams"][0]["reader"]["request"]["error_handler"],
+            json!({"type": "ErrorRuleChain", "error_handlers": [
+                {"type": "ErrorRules", "max_retries": 1, "response_filters": [
+                    {"type": "ResponseRule", "action": "SUCCESS", "http_codes": [404]}
                 ]},
-                {"type": "DefaultErrorHandler", "backoff_strategies": [
-                    {"type": "ConstantBackoffStrategy", "backoff_time_in_seconds": 1}
+                {"type": "ErrorRules", "backoff_strategies": [
+                    {"type": "ConstantBackoff", "backoff_time_in_seconds": 1}
                 ]}
             ]})
         );
@@ -1879,7 +1870,7 @@ mod tests {
         );
         manifest["retry"] = json!({"handlers": [{"max_total_wait_seconds": 90}]});
         assert_eq!(
-            lower(&manifest).unwrap()["streams"][0]["retriever"]["requester"]["error_handler"]["error_handlers"]
+            lower(&manifest).unwrap()["streams"][0]["reader"]["request"]["error_handler"]["error_handlers"]
                 [0]["max_total_wait_seconds"],
             json!(90)
         );
@@ -1911,13 +1902,10 @@ mod tests {
             }
         });
         let ir = lower(&manifest).unwrap();
-        let auth = &ir["streams"][0]["retriever"]["requester"]["authenticator"];
-        assert_eq!(auth["type"], "SelectiveAuthenticator");
-        assert_eq!(auth["authenticators"]["jwt"]["type"], "JwtAuthenticator");
-        assert_eq!(
-            auth["authenticators"]["password"]["type"],
-            "OAuthAuthenticator"
-        );
+        let auth = &ir["streams"][0]["reader"]["request"]["authenticator"];
+        assert_eq!(auth["type"], "SelectiveAuth");
+        assert_eq!(auth["authenticators"]["jwt"]["type"], "JwtAuth");
+        assert_eq!(auth["authenticators"]["password"]["type"], "OAuth2Auth");
         assert_eq!(auth["authenticators"]["password"]["grant_type"], "password");
         assert_eq!(
             auth["authenticators"]["password"]["refresh_request_body"],
@@ -1985,14 +1973,13 @@ mod tests {
             "inject": {"header": "X-Session", "token": "{{ session_token }}"}
         });
         let auth =
-            lower(&manifest).unwrap()["streams"][0]["retriever"]["requester"]["authenticator"]
-                .clone();
+            lower(&manifest).unwrap()["streams"][0]["reader"]["request"]["authenticator"].clone();
         assert_eq!(
             auth,
             json!({
-                "type": "SessionTokenAuthenticator",
-                "login_requester": {
-                    "type": "HttpRequester", "url_base": "https://api.example.com",
+                "type": "SessionTokenAuth",
+                "login_request": {
+                    "type": "Request", "url_base": "https://api.example.com",
                     "path": "/login", "http_method": "POST",
                     "request_body_json": {"user": "{{ config.user }}"}
                 },
@@ -2014,8 +2001,8 @@ mod tests {
         manifest["streams"][0]["partitions"] =
             json!({"values": "{{ config.queue_ids }}", "param": "ids", "group_size": 2});
         let ir = lower(&manifest).unwrap();
-        let router = &ir["streams"][0]["retriever"]["partition_router"];
-        assert_eq!(router["type"], "GroupingPartitionRouter");
+        let router = &ir["streams"][0]["reader"]["partition_router"];
+        assert_eq!(router["type"], "GroupedPartitions");
         assert_eq!(
             router["underlying_partition_router"]["values"],
             json!("{{ config.queue_ids }}")
@@ -2023,7 +2010,7 @@ mod tests {
         manifest["streams"][0]["partitions"] =
             json!({"values": "{{ config.queue_ids }}", "param": "ids"});
         assert_eq!(
-            lower(&manifest).unwrap()["streams"][0]["retriever"]["partition_router"]["values"],
+            lower(&manifest).unwrap()["streams"][0]["reader"]["partition_router"]["values"],
             json!("{{ config.queue_ids }}")
         );
         for values in [json!([]), json!("queue_ids"), json!({"a": 1}), json!(3)] {
@@ -2049,12 +2036,11 @@ mod tests {
             auth
         };
         let lowered = |manifest: &Value| {
-            lower(manifest).unwrap()["streams"][0]["retriever"]["requester"]["authenticator"]
-                .clone()
+            lower(manifest).unwrap()["streams"][0]["reader"]["request"]["authenticator"].clone()
         };
         manifest["auth"] = refresh(json!({"rotate": true}));
         assert_eq!(
-            lowered(&manifest)["refresh_token_updater"],
+            lowered(&manifest)["token_rotation"],
             json!({"refresh_token_name": "refresh_token", "refresh_token_config_path": ["refresh_token"]})
         );
         manifest["auth"] = refresh(json!({
@@ -2062,7 +2048,7 @@ mod tests {
             "refresh_token": "{{ config['credentials']['refresh_token'] }}"
         }));
         assert_eq!(
-            lowered(&manifest)["refresh_token_updater"],
+            lowered(&manifest)["token_rotation"],
             json!({
                 "refresh_token_name": "new_refresh_token",
                 "refresh_token_config_path": ["credentials", "refresh_token"]
@@ -2070,7 +2056,7 @@ mod tests {
         );
         for none in [json!({}), json!({"rotate": false})] {
             manifest["auth"] = refresh(none);
-            assert!(lowered(&manifest).get("refresh_token_updater").is_none());
+            assert!(lowered(&manifest).get("token_rotation").is_none());
         }
         // The rotated secret is the key the grant reads: it must be one config read.
         manifest["auth"] = refresh(json!({
@@ -2093,8 +2079,7 @@ mod tests {
     fn lower_sigv4_and_hmac_request_signing() {
         let mut manifest = golden(1);
         let lowered = |manifest: &Value| {
-            lower(manifest).unwrap()["streams"][0]["retriever"]["requester"]["authenticator"]
-                .clone()
+            lower(manifest).unwrap()["streams"][0]["reader"]["request"]["authenticator"].clone()
         };
         manifest["auth"] = json!({
             "type": "sigv4",
@@ -2108,7 +2093,7 @@ mod tests {
         assert_eq!(
             lowered(&manifest),
             json!({
-                "type": "CustomAuthenticator", "class_name": "runnel.ext.sigv4",
+                "type": "CustomAuth", "class_name": "runnel.ext.sigv4",
                 "access_key_id": "{{ config.access_key_id }}",
                 "secret_access_key": "{{ config.secret_access_key }}",
                 "session_token": "{{ config.session_token }}",
@@ -2134,7 +2119,7 @@ mod tests {
         assert_eq!(
             lowered(&manifest),
             json!({
-                "type": "CustomAuthenticator", "class_name": "runnel.ext.hmac",
+                "type": "CustomAuth", "class_name": "runnel.ext.hmac",
                 "secret": "{{ config.signing_secret }}",
                 "algorithm": "sha512", "encoding": "base64",
                 "signature_header": "X-Signature", "timestamp_header": "X-Timestamp",
@@ -2167,13 +2152,13 @@ mod tests {
             "deduplicate": true
         });
         let ir = lower(&manifest).unwrap();
-        let router = &ir["streams"][0]["retriever"]["partition_router"];
-        assert_eq!(router["type"], "GroupingPartitionRouter");
+        let router = &ir["streams"][0]["reader"]["partition_router"];
+        assert_eq!(router["type"], "GroupedPartitions");
         assert_eq!(router["group_size"], json!(2));
         assert_eq!(router["deduplicate"], json!(true));
         assert_eq!(
             router["underlying_partition_router"]["type"],
-            "ListPartitionRouter"
+            "ListPartitions"
         );
     }
 
@@ -2201,12 +2186,12 @@ mod tests {
             "group_size": 100,
             "deduplicate": true
         }));
-        let router = &lower(&manifest).unwrap()["streams"][1]["retriever"]["partition_router"];
-        assert_eq!(router["type"], "GroupingPartitionRouter");
+        let router = &lower(&manifest).unwrap()["streams"][1]["reader"]["partition_router"];
+        assert_eq!(router["type"], "GroupedPartitions");
         assert_eq!(router["group_size"], json!(100));
         assert_eq!(router["deduplicate"], json!(true));
         let underlying = &router["underlying_partition_router"];
-        assert_eq!(underlying["type"], "SubstreamPartitionRouter");
+        assert_eq!(underlying["type"], "ParentPartitions");
         assert_eq!(
             underlying["parent_stream_configs"][0]["extra_fields"],
             json!([["name"]])
@@ -2216,8 +2201,8 @@ mod tests {
             "resolve": {"parent_stream": parent, "parent_key": "id", "param": "ids"}
         }));
         assert_eq!(
-            lower(&manifest).unwrap()["streams"][1]["retriever"]["partition_router"]["type"],
-            "SubstreamPartitionRouter"
+            lower(&manifest).unwrap()["streams"][1]["reader"]["partition_router"]["type"],
+            "ParentPartitions"
         );
     }
 
@@ -2272,11 +2257,11 @@ mod tests {
         }));
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][1]["retriever"]["partition_concurrency"],
+            ir["streams"][1]["reader"]["partition_concurrency"],
             json!(4)
         );
         assert!(
-            ir["streams"][0]["retriever"]
+            ir["streams"][0]["reader"]
                 .get("partition_concurrency")
                 .is_none()
         );
@@ -2284,7 +2269,7 @@ mod tests {
             "values": ["a", "b"], "param": "kind", "concurrency": 2
         }));
         assert_eq!(
-            lower(&manifest).unwrap()["streams"][1]["retriever"]["partition_concurrency"],
+            lower(&manifest).unwrap()["streams"][1]["reader"]["partition_concurrency"],
             json!(2)
         );
         for level in [json!(0), json!(33), json!("4")] {
@@ -2300,7 +2285,7 @@ mod tests {
         let mut manifest = golden(1);
         manifest["streams"][0]["decoder"] = json!({"type": "gzip", "decoder": "jsonl"});
         assert_eq!(
-            lower(&manifest).unwrap()["streams"][0]["retriever"]["decoder"],
+            lower(&manifest).unwrap()["streams"][0]["reader"]["decoder"],
             json!({"type": "GzipDecoder", "decoder": {"type": "JsonlDecoder"}})
         );
         manifest["streams"][0]["decoder"] = json!({
@@ -2309,7 +2294,7 @@ mod tests {
         });
         let lowered = lower(&manifest).unwrap();
         assert_eq!(
-            lowered["streams"][0]["retriever"]["decoder"],
+            lowered["streams"][0]["reader"]["decoder"],
             json!({
                 "type": "ZipfileDecoder",
                 "decoder": {"type": "GzipDecoder",
@@ -2347,7 +2332,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            ir["streams"][0]["retriever"]["record_selector"]["extractor"]["record_expander"],
+            ir["streams"][0]["reader"]["record_selector"]["extractor"]["record_expander"],
             json!({
                 "type": "RecordExpander", "expand_records_from_field": ["items"],
                 "remain_original_record": true, "merge_parent": true, "on_no_records": "emit_parent",
@@ -2533,11 +2518,10 @@ mod tests {
         let lowered = lower(&manifest).unwrap();
         assert_eq!(lowered["streams"].as_array().unwrap().len(), 2);
         let config =
-            &lowered["streams"][1]["retriever"]["partition_router"]["parent_stream_configs"][0];
+            &lowered["streams"][1]["reader"]["partition_router"]["parent_stream_configs"][0];
         assert_eq!(config["stream"]["name"], "catalog");
         assert_eq!(
-            config["stream"]["retriever"]["partition_router"]["parent_stream_configs"][0]["stream"]
-                ["name"],
+            config["stream"]["reader"]["partition_router"]["parent_stream_configs"][0]["stream"]["name"],
             "regions"
         );
         crate::manifest::resolve(&lowered).unwrap();
@@ -2577,7 +2561,7 @@ mod tests {
         });
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["page_size_reduction"],
+            ir["streams"][0]["reader"]["page_size_reduction"],
             json!({
                 "type": "PageSizeReduction", "minimum_page_size": 10, "reduction_factor": 4,
                 "max_attempts": 3, "backoff_seconds": 1.5, "retries_at_minimum_page_size": 2,
@@ -2585,7 +2569,7 @@ mod tests {
             })
         );
         assert_eq!(
-            ir["streams"][0]["retriever"]["pagination_reset"],
+            ir["streams"][0]["reader"]["pagination_reset"],
             json!({"type": "PaginationReset", "action": "RESET", "limits": {"type": "PaginationResetLimits", "number_of_records": 3}})
         );
         manifest["streams"][0]["pagination"] = json!({
@@ -2620,7 +2604,7 @@ mod tests {
         manifest["streams"][0]["method"] = json!("POST");
         manifest["streams"][0]["pagination"] = body_paging();
         let ir = lower(&manifest).unwrap();
-        let paginator = &ir["streams"][0]["retriever"]["paginator"];
+        let paginator = &ir["streams"][0]["reader"]["paginator"];
         assert_eq!(
             paginator["page_token_option"],
             json!({
@@ -2652,7 +2636,7 @@ mod tests {
         });
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["paginator"]["page_token_option"]["field_path"],
+            ir["streams"][0]["reader"]["paginator"]["page_token_option"]["field_path"],
             json!(["window", "from"])
         );
         manifest["streams"][0]["pagination"] = json!({
@@ -2661,7 +2645,7 @@ mod tests {
         });
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["paginator"]["page_token_option"],
+            ir["streams"][0]["reader"]["paginator"]["page_token_option"],
             json!({
                 "type": "RequestOption", "field_path": ["window", "after"],
                 "inject_into": "body_json"
@@ -2697,11 +2681,11 @@ mod tests {
         // The body keeps the object it declares; the options are lowered apart from it, and the
         // engine sets each key inside the object, leaving `sortOrder` where it is.
         assert_eq!(
-            ir["streams"][0]["retriever"]["requester"]["request_body_json"],
+            ir["streams"][0]["reader"]["request"]["request_body_json"],
             json!({"paging": {"sortOrder": "asc"}, "filter": {"status": "open"}})
         );
         assert_eq!(
-            ir["streams"][0]["retriever"]["paginator"]["page_token_option"]["field_path"],
+            ir["streams"][0]["reader"]["paginator"]["page_token_option"]["field_path"],
             json!(["paging", "pageNumber"])
         );
         compile(
@@ -2762,7 +2746,7 @@ mod tests {
             "type": "offset", "offset_param": "offset", "page_size": 25, "limit_param": "limit"
         });
         let option = |manifest: &Value| {
-            lower(manifest).unwrap()["streams"][0]["retriever"]["paginator"]["page_size_option"]
+            lower(manifest).unwrap()["streams"][0]["reader"]["paginator"]["page_size_option"]
                 .clone()
         };
         // The default is a request parameter.
@@ -2781,7 +2765,7 @@ mod tests {
         );
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["paginator"]["page_token_option"],
+            ir["streams"][0]["reader"]["paginator"]["page_token_option"],
             request_option(&json!("offset"), "request_parameter")
         );
         // The same field serves a cursor.
@@ -2822,7 +2806,7 @@ mod tests {
         });
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["request_window_splitting"],
+            ir["streams"][0]["reader"]["request_window_splitting"],
             json!({"type": "RequestWindowSplitting", "min_split_window": "P1D", "failure_message": "window too small"})
         );
         manifest["streams"][0]["incremental"]
@@ -2844,7 +2828,7 @@ mod tests {
         });
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["requester"]["request_parameters"]["properties"],
+            ir["streams"][0]["reader"]["request"]["request_parameters"]["properties"],
             json!({"type": "QueryProperties", "property_list": ["id", "name"], "always_include_properties": ["id"]})
         );
     }
@@ -2858,7 +2842,7 @@ mod tests {
         });
         let ir = lower(&manifest).unwrap();
         assert_eq!(
-            ir["streams"][0]["retriever"]["requester"]["request_parameters"]["properties"]["property_chunking"],
+            ir["streams"][0]["reader"]["request"]["request_parameters"]["properties"]["property_chunking"],
             json!({
                 "type": "PropertyChunking",
                 "property_limit_type": "property_count",
@@ -2875,7 +2859,7 @@ mod tests {
             "from_endpoint": {"path": "schema/fields", "method": "GET", "property_field_path": ["fields"]}
         });
         let ir = lower(&manifest).unwrap();
-        let prop_list = &ir["streams"][0]["retriever"]["requester"]["request_parameters"]["properties"]
+        let prop_list = &ir["streams"][0]["reader"]["request"]["request_parameters"]["properties"]
             ["property_list"];
         assert_eq!(prop_list["type"], "PropertiesFromEndpoint");
         assert_eq!(prop_list["property_field_path"], json!(["fields"]));
@@ -2894,10 +2878,7 @@ mod tests {
             }
         });
         let ir = lower(&manifest).unwrap();
-        assert_eq!(
-            ir["streams"][0]["schema_loader"]["type"],
-            "DynamicSchemaLoader"
-        );
+        assert_eq!(ir["streams"][0]["schema_loader"]["type"], "DynamicSchema");
         assert_eq!(
             ir["streams"][0]["schema_loader"]["schema_type_identifier"]["types_mapping"],
             json!([{"type": "TypesMap", "current_type": "varchar", "target_type": "string"}])
@@ -3061,7 +3042,7 @@ mod tests {
     #[test]
     fn request_time_limits_lower_to_the_requester_transport_fields() {
         let requester = |manifest: &Value, index: usize| {
-            lower(manifest).unwrap()["streams"][index]["retriever"]["requester"].clone()
+            lower(manifest).unwrap()["streams"][index]["reader"]["request"].clone()
         };
         let mut manifest = golden(1);
         // Short form at the top: the total of one attempt, inherited by the stream.

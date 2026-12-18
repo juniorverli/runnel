@@ -102,10 +102,10 @@ pub(super) fn lower_partitions(
                 ("extra_fields", "extra_fields"),
             ],
         );
-        let router = json!({"type": "SubstreamPartitionRouter", "parent_stream_configs": [config]});
+        let router = json!({"type": "ParentPartitions", "parent_stream_configs": [config]});
         if let Some(group_size) = partitions.get("group_size") {
             let mut grouped = json!({
-                "type": "GroupingPartitionRouter",
+                "type": "GroupedPartitions",
                 "group_size": group_size,
                 "underlying_partition_router": router,
             });
@@ -137,7 +137,7 @@ pub(super) fn lower_partitions(
             ));
         }
         let mut router = json!({
-            "type": "ListPartitionRouter", "values": partitions["values"],
+            "type": "ListPartitions", "values": partitions["values"],
             "cursor_field": partitions.get("partition_field").unwrap_or(&partitions["param"]),
         });
         if location != "path" {
@@ -145,7 +145,7 @@ pub(super) fn lower_partitions(
         }
         if let Some(group_size) = partitions.get("group_size") {
             let mut grouped = json!({
-                "type": "GroupingPartitionRouter",
+                "type": "GroupedPartitions",
                 "group_size": group_size,
                 "underlying_partition_router": router,
             });

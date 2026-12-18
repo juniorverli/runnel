@@ -1,5 +1,5 @@
 //! Reading the records a static path selects out of one ordinary JSON document, as the
-//! `DpathExtractor` does, without holding the document.
+//! `PathExtractor` does, without holding the document.
 //!
 //! The walk follows `path` (object keys, and array indexes written as digits) and hands what
 //! the path addresses on, one record at a time:

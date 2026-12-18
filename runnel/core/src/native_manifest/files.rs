@@ -25,7 +25,7 @@ pub(super) fn lower_files(
             "A list of files takes url_path, the URL of each file in its element: it takes no request.",
         ));
     }
-    let mut requester = json!({"type": "HttpRequester"});
+    let mut requester = json!({"type": "Request"});
     let mut inherit = false;
     if files.get("method").is_some() && url_path.is_none() {
         return Err(invalid(
@@ -79,15 +79,15 @@ pub(super) fn lower_files(
     }
     let mut uploader = json!({
         "type": "FileUploader",
-        "requester": requester,
+        "request": requester,
         "filename_extractor": files["filename"]
     });
     if let Some(url_path) = url_path {
         uploader["download_target_extractor"] =
-            json!({"type": "DpathExtractor", "field_path": url_path});
+            json!({"type": "PathExtractor", "field_path": url_path});
     }
     if let Some(list_path) = list_path {
-        uploader["list_extractor"] = json!({"type": "DpathExtractor", "field_path": list_path});
+        uploader["list_extractor"] = json!({"type": "PathExtractor", "field_path": list_path});
     }
     if inherit {
         uploader["inherit_authenticator"] = json!(true);
@@ -108,7 +108,7 @@ pub(super) fn lower_files(
                 format!("{path}/auth"),
                 "Use an API key in a header, basic or bearer for a file, or inherit the stream's own.",
             )
-        } else if diagnostic.path.contains("/requester/url_base") {
+        } else if diagnostic.path.contains("/request/url_base") {
             invalid(
                 format!("{path}/request/url"),
                 "Use a URL template that reads record, with a literal scheme and host.",
