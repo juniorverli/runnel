@@ -116,7 +116,7 @@ mod view_segments;
 
 pub(crate) use cursor_state::MAX_SYNC_TOKEN_BYTES;
 pub(crate) use cursor_state::http_validators_are_valid;
-pub use cursor_state::sync_token_state_is_valid;
+pub use cursor_state::{carry_previous_cursor, sync_token_state_is_valid};
 
 #[cfg(test)]
 #[path = "../tests/unit/commit/historical_inventory.rs"]
@@ -177,8 +177,9 @@ pub use history_audit::{HistoryAuditReport, audit_history};
 pub use history_read::compatibility_error as history_compatibility_error;
 pub use history_read::{HistoryReadContext, HistoryReadDiagnostic, HistoryReadFailure};
 pub use inspection::{
-    ActiveRunSummary, CursorSummary, LastCommit, MAX_RECENT_RUNS, OutputSummary, RunList,
-    RunSummary, StateView, StreamState, inspect_pipeline_state, list_recent_runs,
+    ActiveRunSummary, CursorSummary, LastCommit, MAX_RECENT_RUNS, OutputSummary,
+    PreviousCursorSummary, RunList, RunSummary, StateView, StreamState, inspect_pipeline_state,
+    list_recent_runs,
 };
 pub(crate) use lease::claim_run_from_observed_with_history;
 #[cfg(test)]
@@ -194,9 +195,9 @@ pub use pointer::{
     LEGACY_CURSOR_STATE_SCHEMA_VERSION, MANIFEST_INPUTS_SCHEMA_VERSION, MAX_CONTROL_SEGMENT_BYTES,
     MAX_CURSOR_STATE_BYTES, MAX_POINTER_BYTES, MAX_SELECTED_STREAMS, ManifestInputs, ObjectRef,
     PARTITIONED_CURSOR_STATE_SCHEMA_VERSION, POINTER_SCHEMA_VERSION, PreparedCommitRecord,
-    PreparedStream, SourceSyncMode, StateResetAudit, StreamView, TerminalOutcome, TerminalStatus,
-    WriteMode, check_pointer_object, is_pointer_path, parse_pointer_object, pointer_bytes_ok,
-    pointer_path, terminal_finished_at,
+    PreparedStream, PreviousCursor, SourceSyncMode, StateResetAudit, StreamView, TerminalOutcome,
+    TerminalStatus, WriteMode, check_pointer_object, is_pointer_path, parse_pointer_object,
+    pointer_bytes_ok, pointer_path, terminal_finished_at,
 };
 pub use port::{
     CasResult, CommitControlPort, CommitError, ListedObject, ListingFailure, MAX_OBJECT_BYTES,

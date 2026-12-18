@@ -46,6 +46,7 @@ fn fixture(
         },
         sync_mode: SyncMode::Incremental,
         value,
+        previous: None,
     };
     (plan, BTreeMap::from([(0, checkpoint)]), observer)
 }

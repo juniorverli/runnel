@@ -551,6 +551,7 @@ fn seed_cursor(store: &mut impl CommitControlPort) {
             value: serde_json::json!("2026-09-27T12:30:00Z"),
             boundary_records: Default::default(),
             http_validators: None,
+            previous: None,
         },
     );
     let bytes = serde_json::to_vec(&pointer).expect("encode the pointer");

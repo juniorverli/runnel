@@ -8551,6 +8551,7 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
         identity: cursor_identity,
         sync_mode: SourceSyncMode::Incremental,
         value: json!("2026-09-24"),
+        previous: None,
     };
     let initial = CommitPointer {
         schema_version: POINTER_SCHEMA_VERSION,

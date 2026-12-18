@@ -528,6 +528,7 @@ fn manifest_keeps_cursor_boundary_as_digest_and_never_serializes_checkpoint_valu
         },
         sync_mode: SourceSyncMode::Incremental,
         value: serde_json::json!("lower-boundary-canary"),
+        previous: None,
     };
     pointer
         .cursor_states
@@ -557,6 +558,7 @@ fn manifest_keeps_cursor_boundary_as_digest_and_never_serializes_checkpoint_valu
             },
             sync_mode: SourceSyncMode::Incremental,
             value: serde_json::json!("private-cursor-canary"),
+            previous: None,
         }),
         Some(1),
         0,

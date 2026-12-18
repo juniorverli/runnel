@@ -453,6 +453,7 @@ pub(super) fn checkpoint(version: &str) -> CursorCheckpoint {
         },
         sync_mode: SourceSyncMode::Incremental,
         value: serde_json::json!("2026-09-27"),
+        previous: None,
     }
 }
 

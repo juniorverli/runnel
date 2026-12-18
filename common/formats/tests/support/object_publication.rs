@@ -341,6 +341,7 @@ impl Case<'_> {
                     },
                     sync_mode: self.source_mode,
                     value: json!(id),
+                    previous: None,
                 },
             ),
             expected_pointer_generation: Some(generation),

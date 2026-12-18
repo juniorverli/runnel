@@ -85,6 +85,7 @@ fn checkpoint() -> CursorCheckpoint {
         sync_mode: SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,
         value: serde_json::json!("2026-09-29"),
+        previous: None,
     }
 }
 

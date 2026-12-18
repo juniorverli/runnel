@@ -51,7 +51,11 @@
   `cursor value format`, `cursor scope`, `start_offset`, `partitions`), joined with `, `, and is
   empty otherwise. Authentication, requests, pagination, retries, the manifest version and the
   cursor itself never stop a run; this event is how the change shows. It never holds a definition
-  or a cursor value. See [cursor identity](../reference/schema-drift.md#cursor-identity).
+  or a cursor value. The counter `runnel.stream.definition_changes{cursor}` counts each of these
+  streams under the same `cursor` word, and counts the refusal of a stored cursor of another
+  `source_identity` under `cursor=refused` (it emits no event); the span
+  `runnel.stream.definition_change` marks each. See
+  [cursor identity](../reference/schema-drift.md#cursor-identity).
 - A stream whose state was written by 0.1.5 or earlier and accepted once by 0.1.6 emits an INFO
   `runnel_state_identity_migrated` event, with `run_id`, `pipeline_id` and `stream`. The run's
   commit writes the state in the current form; the acceptance is removed in the release after 0.1.6.
@@ -399,6 +403,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.repair.window` | `runnel.repair.run` | read a repair window and commit its progress when due | none |
 | `runnel.quality.check` | `runnel.run` | collect the quality decisions for a commit unit | none |
 | `runnel.schema.drift` | `runnel.run` | record the drift policy decision, or the report of undeclared fields (`schema_drift.undeclared`) | none |
+| `runnel.stream.definition_change` | `runnel.run` | record one stream that went on from state written under another definition of it, or whose stored cursor the run did not use (Status is Error for `refused`) | none |
 | `runnel.schema.validate` | `runnel.run` | count what the run validated of its streams' records so far, at each commit unit and at the end of the run | none |
 | `runnel.cdc.read` | `runnel.run` | read a change position range or initial snapshot | none |
 
@@ -496,6 +501,7 @@ Meter `runnel`.
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
 | `runnel.quality.checks` | counter | `{check}` | `pipeline_id`, `check` (`min_records`, `not_null`, `freshness`, `valid_records`), `result` (`passed`, `warned`, `failed`) |
 | `runnel.schema.drift` | counter | `{change}` | `pipeline_id`, `classification` (`additive`, `removal`, `widening`, `breaking`, `undeclared`), `decision` (`applied`, `refused`, `reported`) |
+| `runnel.stream.definition_changes` | counter | `{stream}` | `pipeline_id`, `cursor` (`unchanged`, `compatible`, `changed_continued`, `changed_restarted`, `refused`): the streams that went on from state written under another definition of them, by what the run did about the stored cursor; `refused` is a stored cursor of another `source_identity`, which the run does not use. No stream name, field name or value is a label. |
 | `runnel.schema.records` | counter | `{record}` | `pipeline_id`, `outcome` (`valid`, `mismatch`): the records judged against the stream's declared schema. No stream or field name is a label. |
 | `runnel.schema.field_changes` | counter | `{field}` | `pipeline_id`, `change_type` (`nulled`, `coerced`), `reason_type` (`type_mismatch`): the values the mapper wrote as null because their JSON type is not the column's (`nulled`), and the values `schema_normalization: default` converted to the column's type (`coerced`). |
 | `runnel.cdc.records` | counter | `{record}` | `pipeline_id`, `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |

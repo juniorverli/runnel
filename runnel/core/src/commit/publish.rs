@@ -909,8 +909,13 @@ impl CommitPointer {
             },
         );
         if let Some(checkpoint) = &prepared.cursor_checkpoint {
-            next.cursor_states
-                .insert(prepared.stream.clone(), checkpoint.clone());
+            // A change of the cursor keeps the checkpoint it replaces in the new one's `previous`
+            // slot; an ordinary run keeps the slot as it is.
+            let replaced = super::carry_previous_cursor(
+                self.cursor_states.get(&prepared.stream),
+                checkpoint.clone(),
+            );
+            next.cursor_states.insert(prepared.stream.clone(), replaced);
         }
         next.history.push(CommittedRun {
             repair_id: self

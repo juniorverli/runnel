@@ -139,6 +139,7 @@ fn bigquery_record_collector_uses_validated_stream_selection_and_bounds_pages() 
         sync_mode: SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,
         value: serde_json::json!({"updated_at":"2026-09-29T11:00:00Z"}),
+        previous: None,
     };
     let staged = collector
         .into_staged_run(&std::collections::BTreeMap::from([(4, checkpoint.clone())]))

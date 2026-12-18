@@ -1088,6 +1088,7 @@ impl ExecutionPlan {
                     identity: identity.clone(),
                     sync_mode: crate::commit::SourceSyncMode::Incremental,
                     value: value.clone(),
+                    previous: None,
                 },
             );
         }

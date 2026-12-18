@@ -107,6 +107,7 @@ fn pointer(plan: &ExecutionPlan, live: &str) -> CommitPointer {
             value: json!(live),
             boundary_records: Default::default(),
             http_validators: None,
+            previous: None,
         },
     );
     pointer.streams.insert(

@@ -226,6 +226,24 @@ pub struct CursorCheckpoint {
     /// and a checkpoint without validators is written as it always was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub http_validators: Option<HttpValidators>,
+    /// The checkpoint this one replaced when the meaning of the stream's cursor changed (its
+    /// field, kind, value format, scope, `start_offset` or partitions), so the earlier position
+    /// stays recoverable. One slot: the next change of the cursor replaces it, and an ordinary run
+    /// keeps it as it is (`carry_previous_cursor`). Absent in every checkpoint written before the
+    /// slot existed and in a stream whose cursor never changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<PreviousCursor>,
+}
+
+/// A checkpoint a change of the cursor replaced: its kind, the identity it was written under and
+/// its value. `value` is `null` when keeping it would have taken the checkpoint past
+/// [`MAX_CURSOR_STATE_BYTES`]; the identity then still says which cursor it belonged to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviousCursor {
+    #[serde(default)]
+    pub kind: CursorStateKind,
+    pub identity: CursorIdentity,
+    pub value: serde_json::Value,
 }
 
 /// What a server said about the response a stream last committed: its `ETag` and its

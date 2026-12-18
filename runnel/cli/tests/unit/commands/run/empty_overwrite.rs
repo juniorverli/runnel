@@ -122,6 +122,7 @@ fn gcs_empty_overwrite_policy_preserves_all_views_and_cursors_for_an_empty_selec
                             ),
                             sync_mode: runnel_core::commit::SourceSyncMode::Incremental,
                             value: json!("2023-01-01"),
+                            previous: None,
                         },
                     );
                     assert!(matches!(

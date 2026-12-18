@@ -174,3 +174,91 @@ fn validators_are_bounded_and_belong_to_a_scalar_incrementing_checkpoint() {
     });
     assert!(validate_checkpoint(&checkpoint).is_ok());
 }
+
+fn datetime_under(digest: &str, value: &str) -> CursorCheckpoint {
+    let mut checkpoint: CursorCheckpoint = serde_json::from_value(json!({
+        "schema_version": CURSOR_STATE_SCHEMA_VERSION,
+        "kind": "datetime",
+        "identity": {
+            "manifest_version": "test",
+            "manifest_sha256": "a".repeat(64),
+            "cursor_definition_sha256": digest
+        },
+        "sync_mode": "incremental",
+        "value": value
+    }))
+    .unwrap();
+    checkpoint.previous = None;
+    checkpoint
+}
+
+/// A record written before the `previous` slot existed reads with an empty slot, and written
+/// again it is the same bytes, so no digest of an old record moves.
+#[test]
+fn a_checkpoint_written_before_the_previous_slot_existed_reads_with_an_empty_one() {
+    let checkpoint = datetime_under(&"b".repeat(64), "2026-09-01");
+    let bytes = serde_json::to_value(&checkpoint).unwrap();
+    assert!(bytes.get("previous").is_none(), "{bytes}");
+    let restored: CursorCheckpoint = serde_json::from_value(bytes).unwrap();
+    assert_eq!(restored.previous, None);
+}
+
+#[test]
+fn a_changed_cursor_keeps_the_one_it_replaced_and_an_ordinary_run_keeps_the_slot() {
+    let first = datetime_under(&"1".repeat(64), "2026-01-01");
+    // No stored cursor: nothing to keep.
+    let fresh = carry_previous_cursor(None, first.clone());
+    assert_eq!(fresh.previous, None);
+    // The same cursor definition: nothing changed, the slot stays as it was.
+    let ordinary =
+        carry_previous_cursor(Some(&first), datetime_under(&"1".repeat(64), "2026-02-01"));
+    assert_eq!(ordinary.previous, None);
+
+    // Another cursor definition: the replaced checkpoint, identity and value, goes in the slot.
+    let second = carry_previous_cursor(Some(&first), datetime_under(&"2".repeat(64), "2026-03-01"));
+    let kept = second.previous.clone().unwrap();
+    assert_eq!(kept.identity, first.identity);
+    assert_eq!(kept.value, json!("2026-01-01"));
+    assert_eq!(kept.kind, CursorStateKind::Datetime);
+    assert!(validate_checkpoint(&second).is_ok());
+
+    // A run under the new definition keeps the slot unchanged.
+    let third = carry_previous_cursor(Some(&second), datetime_under(&"2".repeat(64), "2026-04-01"));
+    assert_eq!(third.previous, second.previous);
+
+    // The next change replaces the slot.
+    let fourth = carry_previous_cursor(Some(&third), datetime_under(&"3".repeat(64), "2026-05-01"));
+    let kept = fourth.previous.unwrap();
+    assert_eq!(kept.identity, third.identity);
+    assert_eq!(kept.value, json!("2026-04-01"));
+}
+
+#[test]
+fn a_definition_the_new_one_accepts_is_not_a_change_and_a_kind_change_is() {
+    let first = datetime_under(&"1".repeat(64), "2026-01-01");
+    let mut accepting = datetime_under(&"2".repeat(64), "2026-02-01");
+    accepting.identity.accepts = Some("1".repeat(64));
+    assert_eq!(
+        carry_previous_cursor(Some(&first), accepting).previous,
+        None
+    );
+
+    let mut other_kind = datetime_under(&"1".repeat(64), "2026-02-01");
+    other_kind.kind = CursorStateKind::SyncToken;
+    other_kind.value = json!({"state_type": "sync_token", "token": "t"});
+    let kept = carry_previous_cursor(Some(&first), other_kind)
+        .previous
+        .unwrap();
+    assert_eq!(kept.kind, CursorStateKind::Datetime);
+}
+
+#[test]
+fn a_value_too_large_to_keep_leaves_only_the_identity_in_the_slot() {
+    let mut first = datetime_under(&"1".repeat(64), "2026-01-01");
+    first.value = json!("x".repeat(MAX_CURSOR_STATE_BYTES - 100));
+    let second = carry_previous_cursor(Some(&first), datetime_under(&"2".repeat(64), "2026-03-01"));
+    let kept = second.previous.clone().unwrap();
+    assert_eq!(kept.value, Value::Null);
+    assert_eq!(kept.identity, first.identity);
+    assert!(validate_checkpoint(&second).is_ok());
+}

@@ -61,21 +61,69 @@ pub struct CursorSummary {
     pub value: Option<serde_json::Value>,
     /// The value was removed by [`StateView::redact_cursor_values`].
     pub redacted: bool,
+    /// The first characters of the digest of the cursor definition the cursor was saved under.
+    pub definition: String,
+    /// The cursor this one replaced when a change to the cursor made the stream continue or
+    /// restart; absent when no such change has happened.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previous: Option<PreviousCursorSummary>,
+}
+
+/// The cursor a changed cursor replaced, kept in the stream's state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PreviousCursorSummary {
+    /// `datetime`, `incrementing` or `sync_token`.
+    pub kind: &'static str,
+    /// The version of the manifest the earlier cursor was saved under.
+    pub manifest_version: String,
+    /// The first characters of the digest of the cursor definition it was saved under.
+    pub definition: String,
+    /// The number of partition cursors, when the value holds one cursor per partition.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partitions: Option<usize>,
+    /// The earlier value; `None` after [`StateView::redact_cursor_values`], or when it was too
+    /// large to keep (see `value_kept`).
+    pub value: Option<serde_json::Value>,
+    /// The value was removed by [`StateView::redact_cursor_values`].
+    pub redacted: bool,
+    /// The state kept the value; `false` when it was too large and only the identity remains.
+    pub value_kept: bool,
+}
+
+fn kind_name(kind: CursorStateKind) -> &'static str {
+    match kind {
+        CursorStateKind::Datetime => "datetime",
+        CursorStateKind::Incrementing => "incrementing",
+        CursorStateKind::SyncToken => "sync_token",
+    }
+}
+
+fn short_digest(digest: &str) -> String {
+    digest.chars().take(12).collect()
 }
 
 impl CursorSummary {
     fn of(checkpoint: &CursorCheckpoint) -> Self {
         Self {
-            kind: match checkpoint.kind {
-                CursorStateKind::Datetime => "datetime",
-                CursorStateKind::Incrementing => "incrementing",
-                CursorStateKind::SyncToken => "sync_token",
-            },
+            kind: kind_name(checkpoint.kind),
             sync_mode: checkpoint.sync_mode.as_str(),
             manifest_version: checkpoint.identity.manifest_version.clone(),
             partitions: checkpoint.value.as_object().map(serde_json::Map::len),
             value: Some(checkpoint.value.clone()),
             redacted: false,
+            definition: short_digest(&checkpoint.identity.cursor_definition_sha256),
+            previous: checkpoint
+                .previous
+                .as_ref()
+                .map(|previous| PreviousCursorSummary {
+                    kind: kind_name(previous.kind),
+                    manifest_version: previous.identity.manifest_version.clone(),
+                    definition: short_digest(&previous.identity.cursor_definition_sha256),
+                    partitions: previous.value.as_object().map(serde_json::Map::len),
+                    value: (!previous.value.is_null()).then(|| previous.value.clone()),
+                    redacted: false,
+                    value_kept: !previous.value.is_null(),
+                }),
         }
     }
 }
@@ -139,6 +187,10 @@ impl StateView {
         {
             cursor.value = None;
             cursor.redacted = true;
+            if let Some(previous) = cursor.previous.as_mut() {
+                previous.value = None;
+                previous.redacted = true;
+            }
         }
     }
 }

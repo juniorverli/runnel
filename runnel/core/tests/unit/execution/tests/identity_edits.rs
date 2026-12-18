@@ -340,6 +340,16 @@ fn a_new_value_format_that_cannot_read_the_stored_value_starts_the_stream_again(
                 && change.changed_parts == ["cursor value format"])
     );
     assert_eq!(cursor_of(&store, STREAM_A), json!("20260912"));
+    // The commit kept the checkpoint it replaced, value and identity, in the `previous` slot.
+    let kept = store.pointer().cursor_states[STREAM_A]
+        .previous
+        .clone()
+        .expect("the replaced checkpoint stays in the state");
+    assert_eq!(kept.value, json!("2026-09-05"));
+    assert_eq!(
+        kept.identity.cursor_meaning.as_ref().unwrap()["cursor"]["format"],
+        "%Y-%m-%d"
+    );
     assert_nothing_removed(&store, &written);
 }
 
@@ -388,6 +398,26 @@ fn a_changed_cursor_field_that_still_reads_the_stored_value_continues_and_says_s
         stored.cursor_meaning.as_ref().unwrap()["cursor"]["field"],
         "created"
     );
+    // The checkpoint it replaced stays in the `previous` slot, under the earlier field.
+    let kept = store.pointer().cursor_states[STREAM_A]
+        .previous
+        .clone()
+        .expect("the replaced checkpoint stays in the state");
+    assert_eq!(kept.value, json!("2026-09-05"));
+    assert_eq!(
+        kept.identity.cursor_meaning.as_ref().unwrap()["cursor"]["field"],
+        "date"
+    );
+    // A stream whose cursor did not change has no such slot.
+    assert!(store.pointer().cursor_states[STREAM_B].previous.is_none());
+    // An ordinary run under the new cursor leaves the slot as it is.
+    forget_notes();
+    let slot = store.pointer().cursor_states[STREAM_A].previous.clone();
+    run_on_fields(&second, &mut store, "run-3", "2026-09-19")
+        .0
+        .expect("an ordinary run after the change is not refused");
+    assert_eq!(cursor_of(&store, STREAM_A), json!("2026-09-19"));
+    assert_eq!(store.pointer().cursor_states[STREAM_A].previous, slot);
     assert_nothing_removed(&store, &written);
 }
 

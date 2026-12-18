@@ -3921,6 +3921,7 @@ fn fresh_run_recovers_expired_owner_then_resumes_committed_incremental_cursor() 
         sync_mode: runnel_core::commit::SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,
         value: serde_json::json!("2026-09-24"),
+        previous: None,
     };
     let mut pointer = runnel_core::commit::CommitPointer {
         schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,

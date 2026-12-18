@@ -20,6 +20,7 @@ fn checkpoint(value_bytes: usize) -> CursorCheckpoint {
         value: serde_json::Value::String("x".repeat(value_bytes)),
         boundary_records: Default::default(),
         http_validators: None,
+        previous: None,
     }
 }
 

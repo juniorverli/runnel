@@ -349,6 +349,7 @@ fn run_preflight_refuses_stored_cursor_when_source_identity_changes() {
                 sync_mode: SourceSyncMode::Incremental,
                 kind: CursorStateKind::Datetime,
                 value: json!("2026-10-01T00:00:00Z"),
+                previous: None,
             },
         )]),
         fencing_epoch: 2,

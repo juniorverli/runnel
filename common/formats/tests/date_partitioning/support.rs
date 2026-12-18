@@ -455,6 +455,7 @@ pub fn prepared(
             },
             sync_mode: SourceSyncMode::Incremental,
             value: json!(value),
+            previous: None,
         }),
         expected_pointer_generation: Some(generation),
         objects,

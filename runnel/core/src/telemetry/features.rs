@@ -16,6 +16,7 @@ pub struct FeatureMetrics {
     repair_rows: Counter<u64>,
     quality: Counter<u64>,
     drift: Counter<u64>,
+    definition_changes: Counter<u64>,
     schema_records: Counter<u64>,
     schema_field_changes: Counter<u64>,
     cdc_records: Counter<u64>,
@@ -47,6 +48,13 @@ impl FeatureMetrics {
             repair_rows: counter("runnel.repair.rows", "{row}"),
             quality: counter("runnel.quality.checks", "{check}"),
             drift: counter("runnel.schema.drift", "{change}"),
+            definition_changes: meter
+                .u64_counter("runnel.stream.definition_changes")
+                .with_unit("{stream}")
+                .with_description(
+                    "Streams that went on from state written under another definition of them, by what the run did about the stored cursor",
+                )
+                .build(),
             schema_records: meter
                 .u64_counter("runnel.schema.records")
                 .with_unit("{record}")
@@ -218,6 +226,28 @@ pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
         }
     });
     phase.finish(!decision.refused.is_empty());
+}
+
+/// Counts one stream that went on from state written under another definition of it, by what the
+/// run did about its stored cursor: `unchanged`, `compatible`, `changed_continued`,
+/// `changed_restarted`, or `refused` (the stored cursor belongs to another `source_identity`, and
+/// the run does not use it). Any other word counts nothing. No stream name, field name or value is
+/// a label (cardinality); the run's pipeline is.
+pub(crate) fn definition_change(cursor: &str) {
+    let cursor = match cursor {
+        "unchanged" => "unchanged",
+        "compatible" => "compatible",
+        "changed_continued" => "changed_continued",
+        "changed_restarted" => "changed_restarted",
+        "refused" => "refused",
+        _ => return,
+    };
+    let phase = Phase::start("runnel.stream.definition_change");
+    observe(|m, run| {
+        m.definition_changes
+            .add(1, &labelled(run, [KeyValue::new("cursor", cursor)]));
+    });
+    phase.finish(cursor == "refused");
 }
 
 /// Counts what a run's validation added since its last snapshot: the records that matched their

@@ -236,6 +236,9 @@ impl ClickHouseRuntime {
             // control table before the source is read.
             let mut committed_cursor_states = BTreeMap::new();
             let mut boundaries = BTreeMap::new();
+            // The cursors the markers hold now, so the marker of a changed cursor keeps the one it
+            // replaces in its `previous` slot.
+            let mut stored_cursors = BTreeMap::new();
             for stream in selected
                 .iter()
                 .filter(|stream| stream.source_mode == SourceSyncMode::Incremental)
@@ -252,6 +255,7 @@ impl ClickHouseRuntime {
                 else {
                     continue;
                 };
+                stored_cursors.insert(stream.source_index, record.checkpoint.clone());
                 // A cursor whose meaning changed is continued from when its value still reads,
                 // and otherwise the stream starts again from its configured start. The control
                 // table only gains markers, so the earlier cursor stays recorded there.
@@ -349,7 +353,10 @@ impl ClickHouseRuntime {
                         .zip(buffer.generations.get(&stream.source_index))
                         .map(|(checkpoint, generation)| CursorRecord {
                             generation: *generation,
-                            checkpoint: checkpoint.clone(),
+                            checkpoint: runnel_core::commit::carry_previous_cursor(
+                                stored_cursors.get(&stream.source_index),
+                                checkpoint.clone(),
+                            ),
                         }),
                 })
                 .collect();

@@ -1,7 +1,8 @@
 //! Shared cursor checkpoint validation at publication and resume boundaries.
 use super::{
     CURSOR_STATE_SCHEMA_VERSION, CommitError, CursorCheckpoint, CursorStateKind, HttpValidators,
-    MAX_CURSOR_STATE_BYTES, PARTITIONED_CURSOR_STATE_SCHEMA_VERSION, SourceSyncMode,
+    MAX_CURSOR_STATE_BYTES, PARTITIONED_CURSOR_STATE_SCHEMA_VERSION, PreviousCursor,
+    SourceSyncMode,
 };
 use serde_json::Value;
 
@@ -65,6 +66,49 @@ pub fn sync_token_state_is_valid(value: &Value) -> bool {
         return false;
     }
     serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() <= MAX_CURSOR_STATE_BYTES)
+}
+
+/// The checkpoint `next` becomes when it replaces `stored`: the same, with its `previous` slot
+/// set. When the cursor changed (another kind, or another cursor definition that is not the
+/// accepted earlier form of this one) the slot holds `stored`, kind, identity and value, and
+/// replaces whatever the slot held; otherwise it keeps what `stored` held. A value that would
+/// take the checkpoint past [`MAX_CURSOR_STATE_BYTES`] is left out of the slot (`null`), and the
+/// identity still says which cursor it was.
+pub fn carry_previous_cursor(
+    stored: Option<&CursorCheckpoint>,
+    mut next: CursorCheckpoint,
+) -> CursorCheckpoint {
+    let Some(stored) = stored else {
+        return next;
+    };
+    let stored_digest = stored.identity.cursor_definition_sha256.as_str();
+    let changed = stored.kind != next.kind
+        || (stored_digest != next.identity.cursor_definition_sha256
+            && next.identity.accepts.as_deref() != Some(stored_digest));
+    next.previous = if changed {
+        let size =
+            |value: &Value| serde_json::to_vec(value).map_or(usize::MAX, |bytes| bytes.len());
+        let own = size(&next.value)
+            .saturating_add(
+                serde_json::to_vec(&next.boundary_records).map_or(usize::MAX, |bytes| bytes.len()),
+            )
+            .saturating_add(
+                serde_json::to_vec(&next.http_validators).map_or(usize::MAX, |bytes| bytes.len()),
+            );
+        let fits = own.saturating_add(size(&stored.value)) <= MAX_CURSOR_STATE_BYTES;
+        Some(PreviousCursor {
+            kind: stored.kind,
+            identity: stored.identity.clone(),
+            value: if fits {
+                stored.value.clone()
+            } else {
+                Value::Null
+            },
+        })
+    } else {
+        stored.previous.clone()
+    };
+    next
 }
 
 pub(super) fn validate_checkpoint(checkpoint: &CursorCheckpoint) -> Result<(), CommitError> {
@@ -149,9 +193,17 @@ pub(super) fn validate_checkpoint(checkpoint: &CursorCheckpoint) -> Result<(), C
             .map_err(|_| CommitError::CursorIdentityMismatch)?
             .len(),
     };
+    // The slot of the cursor a change replaced counts too, unless its value was left out.
+    let previous_bytes = match &checkpoint.previous {
+        Some(previous) if !previous.value.is_null() => serde_json::to_vec(&previous.value)
+            .map_err(|_| CommitError::CursorIdentityMismatch)?
+            .len(),
+        _ => 0,
+    };
     if value_bytes
         .saturating_add(boundary_bytes)
         .saturating_add(validator_bytes)
+        .saturating_add(previous_bytes)
         > MAX_CURSOR_STATE_BYTES
     {
         return Err(CommitError::CursorStateTooLarge);

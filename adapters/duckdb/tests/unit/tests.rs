@@ -1258,6 +1258,7 @@ fn all_supported_mode_pairs_publish_rows_cursors_and_terminal_receipts() {
                     },
                     sync_mode: SourceSyncMode::Incremental,
                     value: serde_json::json!("2024-01-02T00:00:00Z"),
+                    previous: None,
                 },
             )])
         } else {
@@ -1424,6 +1425,7 @@ fn invalid_cursor_rolls_back_output_checkpoint_and_terminal_receipt() {
             },
             sync_mode: SourceSyncMode::Incremental,
             value: serde_json::json!("2024-01-02T00:00:00Z"),
+            previous: None,
         },
     )]);
     let active = active_run("run-invalid-cursor", "attempt-1");
@@ -1577,6 +1579,7 @@ fn checkpoint_schema_snapshots_survive_failure_and_expiry_without_double_countin
                 },
                 sync_mode: SourceSyncMode::Incremental,
                 value: serde_json::json!(format!("2026-01-0{position}")),
+                previous: None,
             };
             if expire && position == 1 {
                 let calls = std::cell::Cell::new(0);

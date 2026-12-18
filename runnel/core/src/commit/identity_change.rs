@@ -151,10 +151,10 @@ fn action(outcome: CursorOutcome) -> String {
         "runnel state reset --pipeline <pipeline.yaml> --stream-key <stream> --confirm <stream>";
     match outcome {
         CursorOutcome::Continued => format!(
-            "Records that lie before the stored position under the old setting and after it under the new one were not read under either. To cover that window, run runnel repair plan --pipeline <pipeline.yaml> --stream <stream> --from <instant> --to <instant> for the range just before the stored cursor, or set a lookback that covers it. To read the whole stream again, run {reset}. To go back, restore the earlier setting."
+            "Records that lie before the stored position under the old setting and after it under the new one were not read under either. To cover that window, run runnel repair plan --pipeline <pipeline.yaml> --stream <stream> --from <instant> --to <instant> for the range just before the stored cursor, or set a lookback that covers it. To read the whole stream again, run {reset}. The cursor this one replaced stays in the stream's state until the next change of the cursor: runnel state show prints it as the previous cursor, and runnel state reset discards it. To go back, restore the earlier setting."
         ),
         CursorOutcome::Restarted => format!(
-            "Nothing written was removed. To go back to the earlier setting, restore it. To clear the stream's state by hand, run {reset}. To read from another date, set start."
+            "Nothing written was removed. To go back to the earlier setting, restore it. The cursor this one replaced stays in the stream's state until the next change of the cursor: runnel state show prints it as the previous cursor, and runnel state reset discards it. To clear the stream's state by hand, run {reset}. To read from another date, set start."
         ),
         CursorOutcome::Refused => format!(
             "Restore the earlier source_identity, or run {reset} to start the stream again."
@@ -236,7 +236,11 @@ pub fn note_cursor_change(
     let cursor = match outcome {
         CursorOutcome::Continued => "changed_continued",
         CursorOutcome::Restarted => "changed_restarted",
-        CursorOutcome::Refused => return,
+        CursorOutcome::Refused => {
+            #[cfg(feature = "otel")]
+            crate::telemetry::definition_change("refused");
+            return;
+        }
     };
     push_changed(stream, stored, current, cursor, part_names(&parts));
 }
@@ -291,6 +295,8 @@ fn push_changed(
     cursor: &'static str,
     changed_parts: Vec<&'static str>,
 ) {
+    #[cfg(feature = "otel")]
+    crate::telemetry::definition_change(cursor);
     NOTED.with(|noted| {
         noted.borrow_mut().changed.push(DefinitionChange {
             stream: stream.to_owned(),

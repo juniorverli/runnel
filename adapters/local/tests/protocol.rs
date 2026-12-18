@@ -284,6 +284,7 @@ fn checkpoint() -> CursorCheckpoint {
         },
         sync_mode: SourceSyncMode::Incremental,
         value: serde_json::json!("2026-11-19"),
+        previous: None,
     }
 }
 

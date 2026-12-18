@@ -113,6 +113,11 @@ fn a_continued_cursor_names_what_changed_and_the_ways_to_cover_the_window() {
     );
     assert!(warned[0].action.contains("lookback"));
     assert!(warned[0].action.contains("runnel state reset"));
+    assert!(
+        warned[0]
+            .action
+            .contains("runnel state show prints it as the previous cursor")
+    );
     let changed = take_changed();
     assert_eq!(changed.len(), 1);
     assert_eq!(changed[0].cursor, "changed_continued");

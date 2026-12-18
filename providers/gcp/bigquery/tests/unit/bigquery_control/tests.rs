@@ -237,6 +237,7 @@ fn checkpoint(version: &str) -> CursorCheckpoint {
         sync_mode: SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,
         value: serde_json::json!("2026-09-27"),
+        previous: None,
     }
 }
 
@@ -1126,6 +1127,7 @@ mod execution_boundary {
                     sync_mode: SourceSyncMode::Incremental,
                     kind: runnel_core::commit::CursorStateKind::Datetime,
                     value: json!("2026-09-20"),
+                    previous: None,
                 },
             );
             let timeout = std::time::Duration::from_secs(1);

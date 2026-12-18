@@ -237,7 +237,8 @@ pub fn advance_external_checkpoint(
         return Err(CommitError::AppendIdentityMismatch);
     }
     // A checkpoint of another cursor identity or kind replaces the stored one (see
-    // `prepare_incremental_inner`): the run holds the lease, and the rows stay.
+    // `prepare_incremental_inner`): the run holds the lease, and the rows stay. The checkpoint it
+    // replaces is kept in the new one's `previous` slot when the cursor changed.
     let run_id = pointer
         .active_run
         .as_ref()
@@ -255,9 +256,9 @@ pub fn advance_external_checkpoint(
         },
     );
     pointer.streams.remove(stream);
-    pointer
-        .cursor_states
-        .insert(stream.clone(), checkpoint.clone());
+    let replaced =
+        super::carry_previous_cursor(pointer.cursor_states.get(stream), checkpoint.clone());
+    pointer.cursor_states.insert(stream.clone(), replaced);
     Ok(())
 }
 
@@ -386,9 +387,9 @@ pub fn compare_and_swap_external_publication_with_history<S: CommitControlPort +
             if output.source_mode != SourceSyncMode::Incremental {
                 return Err(CommitError::InvalidPreparedOutput);
             }
-            pointer
-                .cursor_states
-                .insert(stream.clone(), checkpoint.clone());
+            let replaced =
+                super::carry_previous_cursor(pointer.cursor_states.get(stream), checkpoint.clone());
+            pointer.cursor_states.insert(stream.clone(), replaced);
         } else if output.source_mode == SourceSyncMode::FullRefresh
             && matches!(
                 output.mode,

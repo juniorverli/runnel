@@ -76,6 +76,7 @@ fn fixed_record() -> DuckDbCommitRecord {
         },
         sync_mode: SourceSyncMode::Incremental,
         value: serde_json::json!("2026-11-01T10:00:00Z"),
+        previous: None,
     };
     DuckDbCommitRecord {
         memory_estimate: Some(MemoryMetrics {

@@ -250,8 +250,11 @@ neither reads the pipeline's data.
 - `runnel state show --pipeline <file> [--redact-cursors] [--json]` prints the committed state of
   each stream: the last committed run (`run_id`, `attempt_id`, write and source mode), the output
   schema and format digests (the schema version of what the stream wrote), and the cursor (kind,
-  sync mode, the manifest version it was saved under, and its value). `--redact-cursors` removes
-  the cursor values, which can be business data; the MCP tool `state_show` always does.
+  sync mode, the manifest version it was saved under, its definition digest prefix, and its value),
+  and, after a change of the cursor made the stream continue or restart, the previous cursor the
+  change replaced (kind, manifest version, definition, value). `--redact-cursors` removes the
+  cursor values, the previous one included, which can be business data; the MCP tool
+  `state_show` always does.
 
 Both exit 0 on success, 2 when the pipeline has no commit pointer under its destination
 (`pipeline_not_found`) or the control store cannot be read (`RNL-STATUS-UNAVAILABLE`), and 64 for

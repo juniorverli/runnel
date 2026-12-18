@@ -120,6 +120,7 @@ fn execute_staged_query_retries_cas_conflict_then_recovers_lost_response_and_cle
             sync_mode: SourceSyncMode::Incremental,
             kind: runnel_core::commit::CursorStateKind::Datetime,
             value: serde_json::json!({"updated_at":"2026-09-28T12:00:00Z"}),
+            previous: None,
         },
     )]);
     let staging_tables = vec!["stage_attempt_1".to_owned()];
@@ -608,6 +609,7 @@ fn configured_bigquery_adapter_publishes_all_five_mode_pairs_offline() {
                         sync_mode: SourceSyncMode::Incremental,
                         kind: runnel_core::commit::CursorStateKind::Datetime,
                         value: serde_json::json!({"updated_at":"2026-09-29T12:00:00Z"}),
+                        previous: None,
                     }),
                     windows_remaining: false,
                     partition_states_evicted: 0,
@@ -880,6 +882,7 @@ fn configured_bigquery_target_creation_failure_keeps_cursor_and_table_pointer_un
                     sync_mode: SourceSyncMode::Incremental,
                     kind: runnel_core::commit::CursorStateKind::Datetime,
                     value: serde_json::json!({"updated_at":"2026-09-29T12:00:00Z"}),
+                    previous: None,
                 }),
                 windows_remaining: false,
                 partition_states_evicted: 0,
@@ -1075,6 +1078,7 @@ fn configured_bigquery_query_submission_and_completion_failures_keep_authority_u
                     sync_mode: SourceSyncMode::Incremental,
                     kind: runnel_core::commit::CursorStateKind::Datetime,
                     value: serde_json::json!({"updated_at":"2026-09-29T12:00:00Z"}),
+                    previous: None,
                 }),
                 windows_remaining: false,
                 partition_states_evicted: 0,
@@ -1216,6 +1220,7 @@ fn configured_bigquery_query_submission_and_completion_failures_keep_authority_u
                             sync_mode: SourceSyncMode::Incremental,
                             kind: runnel_core::commit::CursorStateKind::Datetime,
                             value: serde_json::json!({"updated_at":"2026-09-29T12:00:00Z"}),
+                            previous: None,
                         }),
                         windows_remaining: false,
                         partition_states_evicted: 0,
@@ -1393,6 +1398,7 @@ fn configured_bigquery_stage_failure_never_publishes_cursor_or_table_reference()
                     sync_mode: SourceSyncMode::Incremental,
                     kind: runnel_core::commit::CursorStateKind::Datetime,
                     value: serde_json::json!({"updated_at":"2026-09-29T11:00:00Z"}),
+                    previous: None,
                 }),
                 windows_remaining: false,
                 partition_states_evicted: 0,
@@ -1472,6 +1478,7 @@ fn ownership_test_stream(stream_key: &str) -> BigQueryStreamInput {
             sync_mode: SourceSyncMode::Incremental,
             kind: runnel_core::commit::CursorStateKind::Datetime,
             value: serde_json::json!({"updated_at":"2026-09-29T12:00:00Z"}),
+            previous: None,
         }),
         windows_remaining: false,
         partition_states_evicted: 0,
@@ -1952,6 +1959,7 @@ fn bigquery_submission_persists_intent_first_and_retries_same_intent() {
             sync_mode: SourceSyncMode::Incremental,
             kind: runnel_core::commit::CursorStateKind::Datetime,
             value: serde_json::json!({"updated_at":"2026-09-28T12:00:00Z"}),
+            previous: None,
         },
     )]);
     let first = client

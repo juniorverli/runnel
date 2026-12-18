@@ -109,6 +109,32 @@ fn flag(object: &serde_json::Map<String, serde_json::Value>, key: &str) -> bool 
     object.get(key).and_then(serde_json::Value::as_bool) == Some(true)
 }
 
+/// The line for the cursor a changed cursor replaced: its kind, manifest and definition, and its
+/// value unless it was hidden, partitioned, or too large to keep.
+fn previous_cursor_line(previous: &serde_json::Map<String, serde_json::Value>) -> String {
+    let what = if flag(previous, "redacted") {
+        "value hidden by --redact-cursors".to_owned()
+    } else if !flag(previous, "value_kept") {
+        "value not kept: it was too large".to_owned()
+    } else if let Some(partitions) = previous
+        .get("partitions")
+        .and_then(serde_json::Value::as_u64)
+    {
+        format!("{partitions} partition cursor(s); --json shows the values")
+    } else {
+        format!(
+            "value {}",
+            previous.get("value").unwrap_or(&serde_json::Value::Null)
+        )
+    };
+    format!(
+        "  Previous cursor (kept when the cursor changed): {}, manifest {}, definition {}; {what}",
+        text(previous, "kind"),
+        text(previous, "manifest_version"),
+        text(previous, "definition"),
+    )
+}
+
 /// The text of a state view: a header, the run that holds the lease, then each stream.
 fn state_lines(value: &serde_json::Value) -> Vec<String> {
     let streams = value["streams"].as_array().map_or(&[][..], Vec::as_slice);
@@ -192,6 +218,12 @@ fn state_lines(value: &serde_json::Value) -> Vec<String> {
                     text(cursor, "sync_mode"),
                     text(cursor, "manifest_version"),
                 ));
+                if let Some(previous) = cursor
+                    .get("previous")
+                    .and_then(serde_json::Value::as_object)
+                {
+                    lines.push(previous_cursor_line(previous));
+                }
             }
             None => lines.push("  Cursor: none".to_owned()),
         }

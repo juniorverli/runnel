@@ -45,6 +45,12 @@ fn feature_metrics_export_bounded_values() {
     schema_validation(0, 0, 0);
     cdc_record("d", || Some(Duration::from_secs(3)));
     cdc_record("r", || None);
+    // Three streams went on from another definition of them: two by their cursor's outcome, one
+    // refused. A word outside the closed set counts nothing.
+    definition_change("changed_continued");
+    definition_change("changed_continued");
+    definition_change("refused");
+    definition_change("a stream name");
     provider.force_flush().unwrap();
     let batches = exporter.get_finished_metrics().unwrap();
     let metrics = batches[0]
@@ -62,6 +68,7 @@ fn feature_metrics_export_bounded_values() {
         ("runnel.schema.records", 9, 2),
         ("runnel.schema.field_changes", 3, 1),
         ("runnel.cdc.records", 2, 2),
+        ("runnel.stream.definition_changes", 3, 2),
     ] {
         let AggregatedMetrics::U64(MetricData::Sum(data)) = metrics[name] else {
             panic!("{name}")

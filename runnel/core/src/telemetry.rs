@@ -10,9 +10,9 @@ pub use features::{
     secret_fetch, soft_stop, with_feature_metrics, with_feature_pipeline,
 };
 pub(crate) use features::{
-    cdc_record, commit_conflict, destination_retry, destination_swallowed, quality_check,
-    repair_commit, schema_coerced, schema_drift, schema_undeclared, schema_validation,
-    streaming_commit, streaming_reconnect,
+    cdc_record, commit_conflict, definition_change, destination_retry, destination_swallowed,
+    quality_check, repair_commit, schema_coerced, schema_drift, schema_undeclared,
+    schema_validation, streaming_commit, streaming_reconnect,
 };
 
 #[derive(Clone)]

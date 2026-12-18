@@ -16,6 +16,7 @@ fn golden_checkpoint(value: serde_json::Value) -> CursorCheckpoint {
         },
         sync_mode: SourceSyncMode::Incremental,
         value,
+        previous: None,
     }
 }
 
