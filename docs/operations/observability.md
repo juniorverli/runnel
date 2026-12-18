@@ -38,6 +38,17 @@
   `runnel.schema.field_changes` counts them with `change_type=coerced` (the values the mapper
   could not convert and wrote as null count under `change_type=nulled`). The raw payload column
   keeps the record as the source sent it, so a converted value is recoverable there.
+- A stream that goes on from state written under another definition of it emits an INFO
+  `runnel_stream_definition_changed` event, with `run_id`, `pipeline_id`, `stream`,
+  `previous_manifest_version` and `current_manifest_version`, `previous_manifest_sha256` and
+  `current_manifest_sha256` (the first twelve hex digits of each digest) and `cursor`: `unchanged`
+  when the stored cursor means what it did, `compatible` when only its value format changed and the
+  new format still reads the stored value. Authentication, requests, pagination, retries and the
+  manifest version never stop a run; this event is how the change shows. It never holds a
+  definition. See [cursor identity](../reference/schema-drift.md#cursor-identity).
+- A stream whose state was written by 0.1.5 or earlier and accepted once by 0.1.6 emits an INFO
+  `runnel_state_identity_migrated` event, with `run_id`, `pipeline_id` and `stream`. The run's
+  commit writes the state in the current form; the acceptance is removed in the release after 0.1.6.
 
 ## Configuration
 
@@ -227,6 +238,7 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_run_terminal`, `runnel_serve_backoff_skipped`, `runnel_insecure_transport`,
 `runnel_run_progress`, `runnel_partition_retries`, `runnel_quality_checks`,
 `runnel_schema_validation`, `runnel_schema_undeclared`, `runnel_schema_coerced`,
+`runnel_stream_definition_changed`, `runnel_state_identity_migrated`,
 `runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_run_soft_stop`,
 `runnel_iceberg_full_listing`,
 `runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,

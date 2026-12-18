@@ -85,7 +85,9 @@ excluded. That sentence is updated with this change.
   source, the stream descriptor, the pipeline and the manifest version. This
   change adds no input to it. A plain stream checkpoints a datetime cursor. A
   child checkpoints its existing partition-state map with the parent's datetime
-  cursor and any owed partitions.
+  cursor and any owed partitions. (Since 0.1.6 the digest is built
+  from the meaning of the stored cursor, which includes the partition scheme; see
+  `docs/reference/schema-drift.md#cursor-identity`.)
 - **Raw folders and record metadata.** `claim_raw_folders` runs before any effect,
   and the record-metadata allocation (`extracted_at`) is reserved before source
   I/O. Both are unchanged. A replay reuses the durable ingestion clock, as today.

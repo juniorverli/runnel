@@ -197,7 +197,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-COMMIT-APPEND-IDENTITY-MISMATCH` | An append would write under an output-schema or format identity other than the committed one, so nothing is committed. | Reset the stream with runnel state reset --pipeline <file> --stream-key <key> --confirm <key>. For a separate publication, use a new output location. |
+| `RNL-COMMIT-APPEND-IDENTITY-MISMATCH` | An append would write under an output-schema or format identity other than the committed one; the stream's schema_drift policy decides which changes continue. | Set schema_drift to apply additive changes, or run runnel state reset --pipeline <file> --stream-key <key> --confirm <key>, or use a new location. |
 | `RNL-COMMIT-ARCHIVE-ENTRY-TOO-LARGE` | One history, outcome or audit entry is too large for any archive segment, so the commit pointer cannot shed it. |  |
 | `RNL-COMMIT-CANCELLED` | The commit was cancelled before its conditional write, so nothing was published. |  |
 | `RNL-COMMIT-CONCURRENT-MODIFICATION` | The commit pointer changed between this run's read and its conditional write, so the write was refused. | Run again; the next run starts from the committed state. |
@@ -1258,7 +1258,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-STATE-IDENTITY-MISMATCH` | The committed state was written under another cursor identity, so the run does not resume from it. | Reset the state of the pipeline with runnel state reset, then run again. |
+| `RNL-STATE-IDENTITY-MISMATCH` | The meaning of the committed cursor changed (its field, kind, format, partitions or start_offset), so the run does not resume from it. | The message names the change. Restore it, or set start, or run runnel state reset --pipeline <file> --stream-key <key> --confirm <key>. |
 | `RNL-STATE-RESET-CONFIRMATION-REQUIRED` | state reset was not confirmed: --confirm-stream is missing or does not equal --stream-key, so nothing was reset. | Repeat the stream key in --confirm-stream, exactly as --stream-key has it. |
 | `RNL-STATE-RESET-SCOPE-INVALID` | state reset was given an empty --pipeline or --stream-key, so it has no stream to reset. | Name the Pipeline document and the one stream to reset. |
 

@@ -205,8 +205,8 @@ record instead; [example 14](#14-file-url-built-from-the-record) shows it with `
 
 A file is always fetched with GET. `files.method: GET` is allowed with `url_path` only, and writes
 the method into the file's request. Set it when the manifest you replace names GET there: the method
-is part of the stream's checkpoint identity, so leaving it out would make the stored checkpoints
-unusable. With `request`, `request.method` says the same.
+is part of the request, so set it when the request must not change. With `request`, `request.method`
+says the same.
 
 `files.list_path` lists several files in one record. Each element of the list at that path is one
 file: `url_path` reads its URL from the element, and `filename` reads the element. It takes
@@ -716,9 +716,11 @@ what the API does with it. `0` (the default) sends the value as committed, for a
 includes it (`id >= N`); the rows at that value that an earlier run published come back and are
 skipped, by the digest of the record, so an `append` stream does not write them again. `1` sends
 the committed value plus one, for a filter that excludes the value sent (`id > N`). The configured
-`start` is sent as written either way. Changing `start_offset` changes the definition of the
-cursor: the run is refused with `RNL-STATE-IDENTITY-MISMATCH` until the stream's state is reset
-(`runnel state reset`; see [schema drift](schema-drift.md)).
+`start` is sent as written either way. Changing `start_offset` changes what the stored value means:
+the run is refused with `RNL-STATE-IDENTITY-MISMATCH` until the stream's state is reset
+(`runnel state reset`) or `start` says where to read from; see
+[cursor identity](schema-drift.md#cursor-identity), which also lists what an edit of a manifest
+never needs a reset for.
 
 ```yaml
 incremental:
@@ -734,7 +736,7 @@ default) keeps one for each partition. `stream` keeps one for all of them: each 
 from that value and it moves to the newest record of any partition. The state stays one value
 however many parent records there are, where one value for each partition is bounded by the size of
 the cursor state (older partitions are dropped and read again). `scope: stream` needs a datetime
-`incremental`. Changing `scope` changes the definition of the cursor, which is refused as a change of
+`incremental`. Changing `scope` changes what the stored cursor means, which is refused as a change of
 `start_offset` is.
 
 ```yaml

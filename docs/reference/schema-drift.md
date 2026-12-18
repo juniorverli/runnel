@@ -39,12 +39,37 @@ A change of the cursor (its field or its type) is breaking, and for a streaming 
 
 An append stream can start with a full-refresh baseline and switch to incremental when it has no committed cursor. After the first incremental checkpoint, an incremental run with another cursor than the recorded one is breaking. A full-refresh run on the same output, such as a re-baseline, has no cursor: it is not a cursor change, it commits as it does without drift checking, and it leaves the recorded cursor in place, so the next incremental run is held to it. Adding the first declared primary key is independent of the hand-off. A plain object-store append can adopt the key, while a table or deduplicating mode treats a change from a recorded empty key as breaking.
 
-The definition of the cursor that the commit pointer holds as a digest includes `incremental.start_offset` and `partitions.resolve.scope`: changing either is a change of cursor identity, refused with `RNL-STATE-IDENTITY-MISMATCH` until the stream's state is reset.
+## Cursor identity
+
+What a stream's stored cursor value means is the only thing that blocks a resume. The commit pointer holds, per stream, a digest of a canonical description of that meaning and the description itself (`cursor_meaning`). It is built in one place (`execution::cursor_meaning`) from the compiled settings of the native manifest, never from the internal component graph:
+
+- the stream key;
+- the cursor's `kind` (`datetime`, `incrementing`, `sync_token`) and `field`;
+- for a datetime cursor, the `format` the value is written in; for an incrementing cursor, `start_offset`;
+- for a partitioned stream, the partition scheme that keys the per-partition states: each router's kind, `field` and `key`, the parent streams, `group_size`, `deduplicate`, `incremental_dependency`, and the cursor `scope` (`partitions.resolve.scope`).
+
+Nothing else is in it. Authentication, headers, query and body, pagination, retries and rate limits, the schema, `start`, `end`, `step`, `lookback`, `granularity`, `start_param`, `end_param`, `inject_into`, `read_formats`, the values of a partition list and the manifest version can all be edited between runs: the stream resumes from its stored cursor. Streams are independent, so adding, removing, renaming or reordering a stream never touches another stream's state.
+
+The digest of the stream's whole resolved definition (`manifest_sha256`) and `manifest_version` are recorded with the checkpoint and shown by `runnel state show`, and a run that goes on from a stream whose definition differs writes an INFO [`runnel_stream_definition_changed`](../operations/observability.md) event (the two versions, the first twelve digits of the two digests, and `cursor`). They never refuse a run.
+
+A change that does alter the meaning is one of:
+
+| Changed | Result |
+| --- | --- |
+| The value `format`, and the new format (or `read_formats`) reads the stored value | The run goes on; the event says `cursor: compatible`. |
+| The value `format`, and the stored value does not read under the new one | Refused with `RNL-STATE-IDENTITY-MISMATCH`, naming the format. |
+| The cursor `field`, `kind`, `start_offset`, the partition scheme or the `scope` | Refused with `RNL-STATE-IDENTITY-MISMATCH`, naming what changed. |
+
+A refusal names the part that changed and what the old and new settings were, and says what to do: restore the earlier setting, set `start` to the value to read from, or run `runnel state reset --pipeline <pipeline.yaml> --stream-key <stream> --confirm <stream>`. A value is never printed.
+
+The schema and format of the append output are a different identity. They are governed by the `schema_drift` policy of the stream (the rest of this page), and a refusal there is `RNL-COMMIT-APPEND-IDENTITY-MISMATCH`, which says so.
+
+State written by 0.1.5 and earlier holds a digest of the former internal form. The first run of each stream on 0.1.6 accepts it when it equals the digest of the current definition in that form, emits `runnel_state_identity_migrated` once for the stream, and writes the new form with its normal commit. The release after 0.1.6 no longer accepts the old form, so every pipeline must run once on 0.1.6. State whose definition was also edited before that run is refused; reset it.
 
 Runnel records each stream's definition (key, cursor field and cursor type) beside its committed state, at `pipelines/<pipeline_id>/definitions/<hash>.json`, and compares against it before any source request. Limits:
 
 - A stream committed by a build that did not record its definition has no key comparison. Its cursor is still compared by the digest the commit pointer holds, and the diagnostic then names the cursor kind it has but not the old field. The record is written by the first run that passes the check, so the next change is compared in full.
-- In a plain `append` or `overwrite` on an object store the key decides nothing that is stored, so a key change there is not drift. A changed source still ends in `RNL-STATE-IDENTITY-MISMATCH`.
+- In a plain `append` or `overwrite` on an object store the key decides nothing that is stored, so a key change there is not drift. A change of what the stored cursor means still ends in `RNL-STATE-IDENTITY-MISMATCH`; any other edit of the source does not.
 - MySQL and SQL Server also refuse a key change of an existing table with their own diagnostics.
 
 ## Policy

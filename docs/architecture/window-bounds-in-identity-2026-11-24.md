@@ -50,6 +50,10 @@ checkpoint would pass the cursor preflight of the live pipeline. The refusal is 
 This is consistent with `docs/operations/source-identity.md`, which says a config change alone reuses the
 previous cursor.
 
+Since 0.1.6 the section above is out of date in one respect: `cursor_definition_sha256` is the digest of the
+cursor's meaning (see `docs/reference/schema-drift.md#cursor-identity`), and `manifest_sha256` no longer blocks
+a resume. The conclusion for the window pair is the same.
+
 ## Options
 
 **A. Keep the composition; release the identity on reset (shipped in this change).** A reset releases the view

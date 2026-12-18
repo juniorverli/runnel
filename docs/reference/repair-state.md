@@ -74,7 +74,7 @@ every binary that runs, inspects or collects that pipeline must know version 11.
 | `from` | string | The first instant of the range, RFC 3339 in UTC with `Z`. Included. |
 | `to` | string | The instant the range ends before, RFC 3339 in UTC with `Z`. Excluded. |
 | `dedup` | string | `none`, `skip_existing` or `when_changed`. |
-| `cursor_identity` | object | The stream's cursor identity when the repair was created: `manifest_version`, `manifest_sha256`, `cursor_definition_sha256`, the same object as a cursor checkpoint's `identity`. |
+| `cursor_identity` | object | The stream's cursor identity when the repair was created: `manifest_version`, `manifest_sha256`, `cursor_definition_sha256`, the same object as a cursor checkpoint's `identity`, with the optional `cursor_meaning` the digest was computed from. |
 | `output_identity` | object | The output identity the repair appends under: `schema` and `format`, the same object as a stream view's `identity`. |
 | `live_cursor_at_creation` | string | The value of `cursor_states[<stream>].value` that the first claim read, as stored. It bounds `to` and is kept for audit. |
 | `status` | string | `open` while windows remain, `complete` once every window of the range is committed. |
@@ -113,8 +113,10 @@ The key is the SHA-256 of the canonical JSON (RFC 8785, as `canonical_sha256_hex
 
 - The key holds the explicit range, never a default. `runnel repair run` takes `--from` and `--to` explicitly,
   so the same command names the same repair, whenever it runs.
-- The key holds the stream's definition. A manifest change that changes the cursor identity or the output
-  identity gives a new key, so a repair never mixes windows extracted under two definitions.
+- The key holds the meaning of the stream's cursor (`cursor_definition_sha256`, not the manifest digest or
+  version) and the output identity. A change of what the cursor means or of the output identity gives a new
+  key, so a repair never mixes windows read under two meanings; an edit of authentication, requests,
+  pagination or retries gives the same key, and an open repair goes on.
 - `--step`, the limits and the resources are not in the key. They change how a run cuts and bounds its work,
   not what the repair is.
 
@@ -205,7 +207,8 @@ defines:
       "properties": {
         "manifest_version": { "type": "string" },
         "manifest_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-        "cursor_definition_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        "cursor_definition_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "cursor_meaning": { "type": "object", "description": "What the stored cursor value means; absent on state written before 0.1.6." }
       }
     },
     "output_identity": {
