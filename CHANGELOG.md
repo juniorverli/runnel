@@ -7,6 +7,19 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Official source manifests are published in immutable versions, and `runnel source pull` downloads one.** Each version of a manifest is a file that never changes at `sources/<id>/<x.y.z>/manifest.yaml` (`api` and `pokeapi` move to `0.1.0/`; the folder keeps its `README.md` with the versions and what changed). `sources/index.json` lists, for each id, every version with its `sha256`, `min_runnel` (the oldest Runnel that supports it), `date` and `path`. The version of a manifest moves independently of the version of Runnel. The Gate fails when the index and the files disagree, when a version is listed twice or is not `x.y.z`, when a version folder holds anything but `manifest.yaml`, when the image ships a version that is not the newest listed, and when an entry of the index of the base branch was changed or removed.
+  - *The command:* `runnel source pull <id>[@<version>] [--dir DIR] [--replace]` fetches `index.json` and the file over HTTPS from the public repository at the tag of the running binary (`RUNNEL_SOURCES_URL` points it at a mirror; plain `http://` only for a mirror on this machine), checks the SHA-256 against the index and writes `manifests/<id>/manifest.yaml` of the bundle by rename. A file that does not verify is never written. Without a version it takes the newest one whose `min_runnel` the binary meets; a version the binary does not support is refused. A manifest already in the bundle is replaced only with `--replace` (the refusal names both versions); the same bytes are left alone. Stored cursors are kept. Failures have their own codes with hints: `RNL-SOURCE-PULL-ARGUMENT-INVALID`, `-OFFLINE`, `-HTTP-STATUS`, `-RESPONSE-TOO-LARGE`, `-INDEX-INVALID`, `-ID-UNKNOWN`, `-VERSION-UNKNOWN`, `-VERSION-UNSUPPORTED`, `-HASH-MISMATCH`, `-REPLACE-REQUIRED` and `-WRITE-FAILED`, each with one `runnel_source_pull_failed` event. It is part of the `http` feature.
+  - *`runnel source list`* gains a column `available` and, with `--json`, a `versions` list (`version`, `min_runnel`, `date`, `supported`) for each id of the embedded index, with no request. The binary embeds `sources/index.json` and ships the newest version of each shipped id.
+  - *MCP:* the tool `source_pull` (`id`, `dir`, `replace`), with the same validation of the id.
+  - *Not versioned:* the folders of the other source types are references with no version of their own, and `gtfs-realtime` stays one folder because its manifest needs its descriptor file beside it.
+  Written without a build or a test run.
+
+### Changed
+
+- **The manifests of `api` and `pokeapi` moved.** `sources/api/manifest.yaml` is now `sources/api/0.1.0/manifest.yaml` and `sources/pokeapi/manifest.yaml` is `sources/pokeapi/0.1.0/manifest.yaml`, byte for byte for `pokeapi`; the `api` reference only has one comment line reworded, so its digest is new. The image build copies the manifest of the allowlist by the id of its grandparent folder. A bundle, a Pipeline or a state is unaffected: they name a manifest by id.
+
 ## [0.1.7] - 2026-12-18
 
 ### Added

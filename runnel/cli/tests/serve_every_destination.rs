@@ -84,7 +84,7 @@ impl RunningServe {
     ) -> Self {
         workspace.write(
             "manifests/pokeapi/manifest.yaml",
-            include_str!("../../../sources/pokeapi/manifest.yaml"),
+            include_str!("../../../sources/pokeapi/0.1.0/manifest.yaml"),
         );
         let pipeline = workspace.write(
             "pipelines/pipeline.yaml",

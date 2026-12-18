@@ -3,7 +3,7 @@
 //!
 //! The quickstart is the first `sh` block under `## Quickstart into a DuckDB file`. The test copies it to a script
 //! and runs it with `sh -e` in a scratch directory laid out like the repository root:
-//! `sources/pokeapi/manifest.yaml` is the repository's file and `./target/release/runnel` is the
+//! `sources/pokeapi/0.1.0/manifest.yaml` is the repository's file and `./target/release/runnel` is the
 //! binary this test was built with. `cargo` and `brew` are stubs on `PATH`, so the build line is
 //! not executed; the test checks its arguments against the features of the `runnel` package
 //! instead.
@@ -59,10 +59,10 @@ impl Scratch {
     fn new() -> Self {
         let root =
             std::env::temp_dir().join(format!("runnel-readme-quickstart-{}", uuid::Uuid::new_v4()));
-        fs::create_dir_all(root.join("sources/pokeapi")).unwrap();
+        fs::create_dir_all(root.join("sources/pokeapi/0.1.0")).unwrap();
         fs::copy(
-            repository_root().join("sources/pokeapi/manifest.yaml"),
-            root.join("sources/pokeapi/manifest.yaml"),
+            repository_root().join("sources/pokeapi/0.1.0/manifest.yaml"),
+            root.join("sources/pokeapi/0.1.0/manifest.yaml"),
         )
         .unwrap();
         fs::create_dir_all(root.join("target/release")).unwrap();
@@ -221,7 +221,7 @@ fn the_manifest_the_readme_shows_is_the_one_the_quickstart_runs() {
     )
     .to_owned();
     let manifest =
-        fs::read_to_string(repository_root().join("sources/pokeapi/manifest.yaml")).unwrap();
+        fs::read_to_string(repository_root().join("sources/pokeapi/0.1.0/manifest.yaml")).unwrap();
     let without_comment: String = manifest
         .lines()
         .skip_while(|line| line.starts_with('#'))

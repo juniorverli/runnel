@@ -23,7 +23,7 @@ export GOOGLE_CLOUD_PROJECT="$CLOUD_PROOF_PROJECT"
 
 CLOUD_PROOF_SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 CLOUD_PROOF_REPOSITORY_ROOT="$(cd -- "$CLOUD_PROOF_SCRIPT_DIR/../../.." && pwd)"
-CLOUD_PROOF_SOURCE_MANIFEST="$CLOUD_PROOF_REPOSITORY_ROOT/sources/pokeapi/manifest.yaml"
+CLOUD_PROOF_SOURCE_MANIFEST="$CLOUD_PROOF_REPOSITORY_ROOT/sources/pokeapi/0.1.0/manifest.yaml"
 
 # The binary is a copy the operator made after the build. Set it explicitly; there is no default.
 CLOUD_PROOF_BIN="${CLOUD_PROOF_BIN:-}"

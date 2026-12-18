@@ -39,7 +39,7 @@ impl FixtureDir {
         fs::create_dir_all(manifest.parent().unwrap()).unwrap();
         fs::write(
             manifest,
-            include_str!("../../../sources/pokeapi/manifest.yaml"),
+            include_str!("../../../sources/pokeapi/0.1.0/manifest.yaml"),
         )
         .unwrap();
         fs::write(

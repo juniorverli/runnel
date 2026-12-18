@@ -21,7 +21,7 @@ root = pathlib.Path.cwd()
 print("label,manifest,bytes,wall_median_ms,rss_median_mib,rss_max_mib,load_median_ms", flush=True)
 with tempfile.TemporaryDirectory(prefix="runnel-load-") as directory:
     directory = pathlib.Path(directory)
-    manifest = root / "sources" / "pokeapi" / "manifest.yaml"
+    manifest = root / "sources" / "pokeapi" / "0.1.0" / "manifest.yaml"
     shutil.copyfile(manifest, directory / "manifest.yaml")
     source = directory / "source.yaml"
     source.write_text(json.dumps({

@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-874 codes in 105 families.
+885 codes in 105 families.
 
 ## adapter
 
@@ -1222,6 +1222,17 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-SOURCE-DEDUPLICATION-REQUIRED` | A source that can deliver a record again needs each selected stream written with a deduplicating mode keyed only on its record column. | Set write_mode to append_deduped for the stream, with the record column as its only primary key. |
 | `RNL-SOURCE-HTTP` | A source HTTP request failed; the message gives its status, failure category, retry action and attempts. |  |
 | `RNL-SOURCE-IDENTITY-INVALID` | source_identity must be 1 to 128 ASCII letters, digits, dots, hyphens, underscores, or single slashes, and never a reference to a secret. | Set source_identity to a non-secret operator label of 1 to 128 allowed characters, or omit it. |
+| `RNL-SOURCE-PULL-ARGUMENT-INVALID` | source pull was given an argument that is not <id> or <id>@<version> with the version as x.y.z, so nothing was fetched. | Write the id from runnel source list, optionally followed by @ and a version such as 0.1.0. |
+| `RNL-SOURCE-PULL-HASH-MISMATCH` | The manifest downloaded by source pull does not match the SHA-256 of the index, so it was not written. | Retry, or use another mirror; a file that does not verify is never installed. |
+| `RNL-SOURCE-PULL-HTTP-STATUS` | The server answered source pull with a status other than 200 for the index or the manifest, so nothing was written. | Check the address in RUNNEL_SOURCES_URL, or that the tag of this release is published, and retry. |
+| `RNL-SOURCE-PULL-ID-UNKNOWN` | The index read by source pull has no manifest with the id asked for. | Run runnel source list to see the ids this release publishes. |
+| `RNL-SOURCE-PULL-INDEX-INVALID` | The index downloaded by source pull is not usable: not JSON, a bad version, digest, date or path, or a version listed twice. | Use a mirror that serves the sources folder of a Runnel release, or leave RUNNEL_SOURCES_URL unset. |
+| `RNL-SOURCE-PULL-OFFLINE` | source pull could not reach the server, or was pointed at plain HTTP for a host that is not this machine, so nothing was written. | Check the network and retry, or set RUNNEL_SOURCES_URL to a mirror reachable over HTTPS. |
+| `RNL-SOURCE-PULL-REPLACE-REQUIRED` | source pull would replace a manifest of the bundle that differs from the one pulled, and --replace was not given. | Run it again with --replace; stored cursors are kept. The message names both versions. |
+| `RNL-SOURCE-PULL-RESPONSE-TOO-LARGE` | The index or the manifest answered to source pull is larger than the command reads (1 MiB and 4 MiB). | Use a mirror that serves the files of a Runnel release. |
+| `RNL-SOURCE-PULL-VERSION-UNKNOWN` | The index lists no such version of the manifest asked for, or no version at all. | Pick one of the versions the message lists, or run runnel source list. |
+| `RNL-SOURCE-PULL-VERSION-UNSUPPORTED` | The version asked for needs a newer Runnel than this binary, or every version of the id does. | Upgrade Runnel, or pull a version whose min_runnel this binary meets. |
+| `RNL-SOURCE-PULL-WRITE-FAILED` | source pull could not write the manifest: a link or a file is in the way, the folder is not writable or the disk is full. | Remove what is in the way, or choose another --dir, and run it again. |
 | `RNL-SOURCE-TYPE-UNSUPPORTED` | Selected source type is not registered in this build. |  |
 | `RNL-SOURCE-VERSION-INVALID` | The version of the manifest must be a string. |  |
 

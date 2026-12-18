@@ -83,6 +83,7 @@ The table lists the leaf commands from the published help trees. Tools for Runne
 | `runnel destination check` | `destination_check` |
 | `runnel source list` | `source_list` |
 | `runnel source describe` | `source_describe` |
+| `runnel source pull` | `source_pull` |
 | `runnel pipeline list` | `pipeline_list` |
 | `runnel pipeline create` | `pipeline_create` |
 | `runnel pipeline add` | `pipeline_add` |
@@ -145,6 +146,8 @@ The table lists the leaf commands from the published help trees. Tools for Runne
 `repair_plan` and `repair_run` take `client_side_range` (a boolean, `--client-side-range`) for a stream whose API sends no window start or end; the plan's `run_arguments` carry it when the repair needs it. A stream with partitions or an asynchronous job is repaired with the same two tools and no other argument: the plan's `partitions` object says what it knows of the partitions and the requests.
 
 The tools accept named arguments in closed JSON schemas. Each tool's schema describes the arguments exposed through MCP. The tool uses the command's defaults for flags the schema leaves out. Manifest helpers return the manifest as text, and ops_export returns JSON Lines in its output. `manifest_create` and `manifest_import` write no file: the agent saves the returned `manifest` text in the working directory. `manifest_create` takes the flags of `runnel manifest create` as arguments (`stream`, `records_path` and `primary_key` are lists of `NAME=VALUE` entries of up to 256, as the command takes; `documentation` is a list of up to 16), is offline, accepts no credential value, and records `documentation` without opening it. `manifest_import` with `from: openapi` derives a draft from an OpenAPI 3 document saved in the working directory, in every build.
+
+`source_pull` takes `id` (a manifest id, optionally followed by `@` and a version as `x.y.z`), `dir` and `replace`. It writes only `manifests/<id>/manifest.yaml` of the bundle inside the working directory, and a link in that path is refused. It sends requests to the public repository of Runnel, at the tag of the executable. The closed environment passes no `RUNNEL_SOURCES_URL`, so the tool always reads the public repository, unless that variable is named with `--pass-env`.
 
 `pipeline_create` accepts lists such as `source_value` and `destination_value` for `NAME=VALUE` entries, and `source_secret` and `destination_secret` for `NAME=REFERENCE` entries. References use `env:VARIABLE` or `projects/PROJECT/secrets/NAME/versions/VERSION`. Creation runs without a prompt, writes only inside the working directory, and requires `force` to replace generated files or update an existing `product.lock`. A Pipeline allow-list applies to the new Pipeline path, and a destination allow-list requires the creation values to specify an allowed location.
 

@@ -172,6 +172,14 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
             unavailable_feature: None,
         },
         Ann {
+            path: &["source", "pull"],
+            takes_documents: &["source_manifest:writes"],
+            effect: Effect::WritesFiles,
+            effect_flags: &[],
+            reaches: &[],
+            unavailable_feature: None,
+        },
+        Ann {
             path: &["destination", "list"],
             takes_documents: &["destination_manifest:reads"],
             effect: Effect::None,

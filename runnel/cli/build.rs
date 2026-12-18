@@ -4,6 +4,7 @@ fn main() {
     let root = Path::new("../..");
     let allowlist = root.join("sources/image-manifest-allowlist.sha256");
     println!("cargo:rerun-if-changed={}", allowlist.display());
+    let mut seen = std::collections::BTreeSet::new();
     let mut catalog = String::from("pub(super) const CATALOG: &[(&str, &str, &[u8])] = &[\n");
     for line in fs::read_to_string(&allowlist)
         .expect("manifest allowlist")
@@ -16,18 +17,23 @@ fn main() {
         let fields: Vec<_> = line.split_whitespace().collect();
         assert_eq!(fields.len(), 2, "invalid manifest allowlist entry");
         let path = Path::new(fields[1]);
-        assert!(path.starts_with("sources") && path.file_name().unwrap() == "manifest.yaml");
+        // `sources/<id>/<x.y.z>/manifest.yaml`: one version of each id is shipped, the newest.
+        let parts: Vec<&str> = path
+            .components()
+            .map(|part| match part {
+                std::path::Component::Normal(name) => name.to_str().expect("manifest path"),
+                _ => panic!("invalid manifest allowlist entry"),
+            })
+            .collect();
         assert!(
-            path.components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)))
+            parts.len() == 4 && parts[0] == "sources" && parts[3] == "manifest.yaml",
+            "invalid manifest allowlist entry"
         );
-        let id = path
-            .parent()
-            .unwrap()
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap();
+        let id = parts[1];
+        assert!(
+            seen.insert(id.to_owned()),
+            "the allowlist ships one version of each id"
+        );
         let file = root
             .join(path)
             .canonicalize()
@@ -39,6 +45,13 @@ fn main() {
         ));
     }
     catalog.push_str("];\n");
+    // The index of every published version of the official manifests (`runnel source list`).
+    let index = root.join("sources/index.json");
+    println!("cargo:rerun-if-changed={}", index.display());
+    catalog.push_str(&format!(
+        "pub(super) const INDEX: &[u8] = include_bytes!({:?});\n",
+        index.canonicalize().expect("sources/index.json")
+    ));
     let schema_dir = root.join("schemas");
     println!("cargo:rerun-if-changed={}", schema_dir.display());
     let mut schemas: Vec<_> = fs::read_dir(schema_dir)

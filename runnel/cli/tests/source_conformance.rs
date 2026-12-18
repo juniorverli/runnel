@@ -66,8 +66,32 @@ fn name_of(path: &Path) -> String {
     path.file_name().unwrap().to_string_lossy().into_owned()
 }
 
+/// The manifest of a source folder: its `manifest.yaml`, or, for a versioned source, the one of the
+/// newest `x.y.z` folder (the one `runnel source pull` takes without a version).
+fn manifest_of(source: &Path) -> PathBuf {
+    let flat = source.join("manifest.yaml");
+    if flat.is_file() {
+        return flat;
+    }
+    let mut versions: Vec<((u64, u64, u64), PathBuf)> = Vec::new();
+    for entry in fs::read_dir(source).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let parts: Vec<u64> = name
+            .split('.')
+            .filter_map(|part| part.parse().ok())
+            .collect();
+        if entry.path().is_dir() && parts.len() == 3 && name.split('.').count() == 3 {
+            versions.push(((parts[0], parts[1], parts[2]), entry.path()));
+        }
+    }
+    versions.sort();
+    versions
+        .pop()
+        .map_or(flat, |(_, folder)| folder.join("manifest.yaml"))
+}
+
 fn transport_of(source: &Path) -> Transport {
-    let manifest = fs::read_to_string(source.join("manifest.yaml")).unwrap_or_default();
+    let manifest = fs::read_to_string(manifest_of(source)).unwrap_or_default();
     if manifest
         .lines()
         .any(|line| line.trim_end() == "kind: manifest")
@@ -150,7 +174,7 @@ fn survey() -> Vec<Source> {
                         hand_written: index.get("note").is_some_and(|note| !note.is_null()),
                         replay: replay(
                             &id,
-                            &source.join("manifest.yaml"),
+                            &manifest_of(&source),
                             &folder.join("pipeline.yaml"),
                             &folder,
                         ),
@@ -244,7 +268,7 @@ fn a_recording_replayed_to_another_source_fails_on_the_request_it_does_not_hold(
     let root = repository_root().join("sources");
     let outcome = replay(
         "pokeapi",
-        &root.join("pokeapi/manifest.yaml"),
+        &manifest_of(&root.join("pokeapi")),
         &root.join("pokeapi/recordings/first-page/pipeline.yaml"),
         &root.join("api/recordings/first-page"),
     );

@@ -1291,6 +1291,12 @@ jq -R -c 'fromjson? | select(.event == "runnel_step_failed") | {component, step,
 jq -R -c 'fromjson? | select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
 ```
 
+### Source pull events
+
+`runnel source pull` writes one `runnel_source_pull_failed` event (severity `ERROR`) when it fails, to the log and to the log export when one is set. Its fields are `code` (one of the `RNL-SOURCE-PULL-*` codes of the [diagnostics](../reference/diagnostics.md#source)), `source_id` and `source_version` (what was asked for; `null` when the argument did not parse). It carries no address, path or text of the server. A pull that works writes no event.
+
+**Known gap.** The command has the event and its diagnostic code, but no counter and no span: the OpenTelemetry providers are started by `run`, `check`, `read` and `serve`, and `source pull` is a one-shot command outside them.
+
 ## Companion signals
 
 | Binary | Span | Attributes |

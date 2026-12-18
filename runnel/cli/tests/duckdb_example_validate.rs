@@ -10,7 +10,7 @@ fn the_pokeapi_duckdb_pipeline_validates() {
     fs::create_dir_all(dir.join("pipelines")).unwrap();
     fs::write(
         dir.join("manifests/pokeapi/manifest.yaml"),
-        include_str!("../../../sources/pokeapi/manifest.yaml"),
+        include_str!("../../../sources/pokeapi/0.1.0/manifest.yaml"),
     )
     .unwrap();
     let pipeline = dir.join("pipelines/pipeline.yaml");

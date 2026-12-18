@@ -180,7 +180,7 @@ fn write_duckdb_pipeline(database: &Path, pipeline_id: &str) -> (PathBuf, PathBu
     std::fs::create_dir(dir.join("pipelines")).unwrap();
     std::fs::write(
         dir.join("manifests/pokeapi/manifest.yaml"),
-        include_str!("../../../sources/pokeapi/manifest.yaml"),
+        include_str!("../../../sources/pokeapi/0.1.0/manifest.yaml"),
     )
     .unwrap();
     let db_path = serde_json::to_string(&database.to_string_lossy()).unwrap();

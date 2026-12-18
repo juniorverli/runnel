@@ -408,7 +408,7 @@ fn stage(tag: &str, source: &str, destination: &str, extra: &str) -> PathBuf {
     std::fs::create_dir_all(dir.join("manifests/pokeapi")).unwrap();
     std::fs::create_dir_all(dir.join("pipelines")).unwrap();
     std::fs::copy(
-        repo_root().join("sources/pokeapi/manifest.yaml"),
+        repo_root().join("sources/pokeapi/0.1.0/manifest.yaml"),
         dir.join("manifests/pokeapi/manifest.yaml"),
     )
     .unwrap();

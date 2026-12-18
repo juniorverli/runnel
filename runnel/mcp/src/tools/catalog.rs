@@ -484,6 +484,29 @@ pub(crate) const TOOLS: &[Tool] = &[
         ["--json"]
     ),
     command_tool!(
+        "source_pull",
+        "Download one published version of an official source manifest into the bundle's manifests folder, checked against the SHA-256 of the published index. A manifest already there is replaced only with `replace`; stored cursors are kept. It sends requests to the public repository of Runnel.",
+        Class::Writes("writes_files"),
+        true,
+        None,
+        ["source", "pull"],
+        [
+            required(
+                "id",
+                Kind::Text,
+                "Manifest id, optionally followed by @ and a version as x.y.z, for example `pokeapi@0.1.0`. Without a version: the newest one this runnel supports."
+            ),
+            DIR,
+            optional(
+                "replace",
+                Kind::Boolean,
+                "Replace the manifest of the bundle when it differs from the one pulled."
+            )
+        ],
+        ["id"],
+        ["--json"]
+    ),
+    command_tool!(
         "destination_list",
         "List destinations and their availability.",
         Class::Read,

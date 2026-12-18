@@ -317,7 +317,7 @@ mod tests {
             ),
             (
                 "_runnel/config/manifests/pokeapi/manifest.yaml".into(),
-                std::fs::read(root.join("sources/pokeapi/manifest.yaml")).unwrap(),
+                std::fs::read(root.join("sources/pokeapi/0.1.0/manifest.yaml")).unwrap(),
             ),
         ])
     }
@@ -397,7 +397,7 @@ mod tests {
         let from_local =
             runnel_core::load_pipeline(&local.pipeline, runnel_core::LoadScope::All, None).unwrap();
         let image_source =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/pokeapi/manifest.yaml");
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/pokeapi/0.1.0/manifest.yaml");
         assert_eq!(
             from_bucket.source_bytes,
             std::fs::read(image_source).unwrap()

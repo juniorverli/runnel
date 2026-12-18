@@ -83,7 +83,7 @@ fn the_fixture_bundle_holds_the_shipped_manifest() {
         .join("tests/fixtures/pokeapi/manifests/pokeapi/manifest.yaml");
     assert_eq!(
         sha256_of(&bundled),
-        sha256_of(&repo_root().join("sources/pokeapi/manifest.yaml"))
+        sha256_of(&repo_root().join("sources/pokeapi/0.1.0/manifest.yaml"))
     );
 }
 
@@ -100,7 +100,7 @@ impl Staged {
         std::fs::create_dir_all(path.join("manifests/pokeapi")).unwrap();
         std::fs::create_dir_all(path.join("pipelines")).unwrap();
         std::fs::copy(
-            repo_root().join("sources/pokeapi/manifest.yaml"),
+            repo_root().join("sources/pokeapi/0.1.0/manifest.yaml"),
             path.join("manifests/pokeapi/manifest.yaml"),
         )
         .unwrap();

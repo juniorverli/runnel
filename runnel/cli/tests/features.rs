@@ -87,7 +87,7 @@ fn project(dir: &FixtureDir, kind: &str, destination: &str) -> PathBuf {
         "runnel.yaml",
         &format!(
             "api_version: runnel/v1\nsource:\n  id: pokeapi\n  manifest: {}\npipeline: pipeline.yaml\ndestination:\n  type: {kind}\n  config: destination.yaml\n",
-            repo().join("sources/pokeapi/manifest.yaml").display(),
+            repo().join("sources/pokeapi/0.1.0/manifest.yaml").display(),
         ),
     )
 }

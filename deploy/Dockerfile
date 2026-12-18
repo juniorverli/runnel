@@ -13,7 +13,7 @@ RUN mkdir -p /out/docs /out/manifests \
     && python3 deploy/third-party-notices.py > /out/docs/THIRD_PARTY_NOTICES \
     && while read -r digest path; do \
         case "$digest" in ''|'#'*) continue ;; esac; \
-        name="$(basename "$(dirname "$path")")"; \
+        name="$(basename "$(dirname "$(dirname "$path")")")"; \
         cp "$path" "/out/manifests/$name.yaml" || exit 1; \
     done < sources/image-manifest-allowlist.sha256
 
