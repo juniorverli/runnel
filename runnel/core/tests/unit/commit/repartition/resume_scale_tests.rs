@@ -8,10 +8,10 @@ use crate::commit::*;
 use crate::execution::NeverCancelled;
 use serde_json::json;
 
-const TIMEOUT: Duration = Duration::from_secs(240);
+pub(super) const TIMEOUT: Duration = Duration::from_secs(240);
 const COUNT: usize = 4097;
 const INPUT_BYTES: u64 = 1024 * 1024;
-const POINTER: &str = "pipelines/conn/commit-pointer.json";
+pub(super) const POINTER: &str = "pipelines/conn/commit-pointer.json";
 
 struct SegmentReadMeter<'a> {
     inner: &'a mut MemoryStore,
@@ -174,6 +174,21 @@ impl CommitControlPort for SegmentReadMeter<'_> {
 }
 
 fn fixture(count: usize) -> (MemoryStore, RepartitionPlan, CommitPointer) {
+    fixture_with(count, "", false)
+}
+
+/// `prefix` nests the destination (producer objects live under it); `with_other` adds a second,
+/// unselected stream whose view and metadata a maintenance run must leave alone.
+pub(super) fn fixture_with(
+    count: usize,
+    prefix: &str,
+    with_other: bool,
+) -> (MemoryStore, RepartitionPlan, CommitPointer) {
+    let prefix_path = if prefix.is_empty() {
+        String::new()
+    } else {
+        format!("{prefix}/")
+    };
     let mut store = MemoryStore::default();
     let source_doc = json!({"type":"record", "name":"source"});
     let target_doc = json!({"type":"record", "name":"target"});
@@ -189,15 +204,16 @@ fn fixture(count: usize) -> (MemoryStore, RepartitionPlan, CommitPointer) {
     let mut segments = Vec::new();
     for (batch, start) in (0..count).step_by(128).enumerate() {
         let run = format!("source-{batch:03}");
-        let first_path =
-            format!("_runnel/staging/conn/{run}/attempt/stream=items/part-{start:05}.avro");
+        let first_path = format!(
+            "{prefix_path}_runnel/staging/conn/{run}/attempt/stream=items/part-{start:05}.avro"
+        );
         let mut produced = prepared(&run, "items", WriteMode::Append, &first_path);
         produced.identity = source.clone();
         produced.objects = (start..(start + 128).min(count))
             .map(|index| {
                 let mut item = object(
                     &format!(
-                        "_runnel/staging/conn/{run}/attempt/stream=items/part-{index:05}.avro"
+                        "{prefix_path}_runnel/staging/conn/{run}/attempt/stream=items/part-{index:05}.avro"
                     ),
                     index as u64 + 1,
                 );
@@ -256,6 +272,15 @@ fn fixture(count: usize) -> (MemoryStore, RepartitionPlan, CommitPointer) {
             published_loaded_at: None,
         },
     );
+    if with_other {
+        pointer
+            .streams
+            .insert("other".into(), pointer.streams["items"].clone());
+        pointer.metadata_generations.insert(
+            "other".into(),
+            pointer.metadata_generations["items"].clone(),
+        );
+    }
     pointer.schema_version = pointer
         .schema_version
         .max(POINTER_SCHEMA_VERSION_RECORD_METADATA);
@@ -279,7 +304,7 @@ fn fixture(count: usize) -> (MemoryStore, RepartitionPlan, CommitPointer) {
         &"f".repeat(64),
         "gcs",
         "test-bucket",
-        "",
+        prefix,
         WriteMode::Append,
         target,
         TIMEOUT,
@@ -288,7 +313,7 @@ fn fixture(count: usize) -> (MemoryStore, RepartitionPlan, CommitPointer) {
     (store, plan, pointer)
 }
 
-fn output_for(run: &str, attempt: &str, index: u64) -> ObjectRef {
+pub(super) fn output_for(run: &str, attempt: &str, index: u64) -> ObjectRef {
     object(
         &format!(
             "_runnel/staging/conn/{run}/{attempt}/stream=items/partition_date=2026-01-01/part-{index:05}.avro"
@@ -297,7 +322,7 @@ fn output_for(run: &str, attempt: &str, index: u64) -> ObjectRef {
     )
 }
 
-fn output(attempt: &str, index: u64) -> ObjectRef {
+pub(super) fn output(attempt: &str, index: u64) -> ObjectRef {
     output_for("maintenance", attempt, index)
 }
 
@@ -1020,7 +1045,7 @@ fn deterministic_rewrite_failure_closes_generation_and_allows_new_plan() {
     assert_eq!(new_plan.metadata_sha256, plan.metadata_sha256);
 }
 
-fn rewrite_one<S: CommitControlPort>(
+pub(super) fn rewrite_one<S: CommitControlPort>(
     control: &mut crate::execution::DestinationRunControl<'_, S>,
     plan: &RepartitionPlan,
     handle: &mut ContinuationHandle,
@@ -1591,4 +1616,8 @@ fn a_resumable_repartition_whose_clock_stepped_back_stays_readable() {
     assert_eq!(manifest.status, TerminalStatus::Succeeded);
     assert_eq!(manifest.created_at, now());
     assert_eq!(manifest.finished_at, manifest.created_at);
+    assert!(
+        repartition_completed_resumable(&mut store, &plan, "maintenance", &binding, TIMEOUT)
+            .unwrap()
+    );
 }
