@@ -502,7 +502,7 @@ What a window does to the table, in the transaction that also records the window
 | --- | --- | --- |
 | `replace` | The rows of the table whose cursor lies in `[begin, end)` are deleted, then the window's rows are inserted: the window replaces what the table held for that period. The whole window is read and staged before the transaction that deletes. | A cursor column of a date or a timestamp type (`RNL-REPAIR-CURSOR-COLUMN-TYPE` otherwise), and a column that holds every bound of the range (`RNL-REPAIR-BOUND-UNREPRESENTABLE` otherwise). |
 | `skip_existing` | A row of the window whose primary key the table does not hold is inserted. Nothing is deleted or changed. A key the window holds twice is written once, from the row read last. | Every key path a top-level column of the destination's schema (`RNL-REPAIR-KEY-COLUMN` otherwise). |
-| `when_changed` | A row of the table whose key the window repeats with another payload (`_runnel_data_json`) is deleted, then a row of the window whose key the table no longer holds is inserted. | The same as `skip_existing`. |
+| `when_changed` | A row of the table whose key the window repeats with another payload (`_runnel_record_json`) is deleted, then a row of the window whose key the table no longer holds is inserted. | The same as `skip_existing`. |
 | none (an `append_deduped` stream takes no `--dedup`) | The rows of the window are merged into the table by key, as a normal run of the stream merges them. Nothing is deleted by period. | The same as `skip_existing`. |
 
 - A column compares with the window's bounds as the column stores them. A `DATE` column holds midnights only, and a

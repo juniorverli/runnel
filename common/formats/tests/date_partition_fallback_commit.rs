@@ -56,7 +56,7 @@ fn date_partition_fallback_preserves_payload_in_committed_avro_and_parquet() {
         for object in objects {
             for row in decode(format, &store.output_bytes(&object)) {
                 let payload: Value =
-                    serde_json::from_str(row["_runnel_data_json"].as_str().unwrap()).unwrap();
+                    serde_json::from_str(row["_runnel_record_json"].as_str().unwrap()).unwrap();
                 let id = payload["id"].as_u64().unwrap();
                 let day = if id == 5 { "2026-10-31" } else { "2026-11-02" };
                 let mut expected = inputs

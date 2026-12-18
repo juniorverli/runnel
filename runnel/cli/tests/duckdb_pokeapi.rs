@@ -158,7 +158,7 @@ fn publish_catalog(http: &mut impl HttpPort, page_size: usize) -> (Catalog, u64)
     );
     assert_eq!(manifest.external_outputs.len(), 1);
     let pipeline = runnel_duckdb::open(&database).unwrap();
-    let mut statement = pipeline.prepare("SELECT json_extract_string(_runnel_data_json, '$.name'), json_extract_string(_runnel_data_json, '$.url') FROM runnel_pokemon").unwrap();
+    let mut statement = pipeline.prepare("SELECT json_extract_string(_runnel_record_json, '$.name'), json_extract_string(_runnel_record_json, '$.url') FROM runnel_pokemon").unwrap();
     let rows: Vec<(String, String)> = statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
         .unwrap()

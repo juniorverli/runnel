@@ -2210,7 +2210,7 @@ fn extract_stages_bounded_avro_while_dry_run_and_check_never_write() {
         assert!(matches!(
             &values[0],
             apache_avro::types::Value::Record(fields)
-                if fields.iter().any(|(name, value)| name == "_runnel_data_json" && value == &apache_avro::types::Value::String(r#"{"id":1}"#.into()))
+                if fields.iter().any(|(name, value)| name == "_runnel_record_json" && value == &apache_avro::types::Value::String(r#"{"id":1}"#.into()))
         ));
     }
     let control_objects = store.control.lock().unwrap();
@@ -2869,7 +2869,7 @@ fn gcs_mode_matrix_publishes_the_control_columns_for_non_dedup_modes() {
             assert_eq!(rows.len(), 1);
             assert!(rows[0].get("_runnel_raw_id").is_some());
             assert_eq!(
-                rows[0]["_runnel_data_json"],
+                rows[0]["_runnel_record_json"],
                 r#"{"date":"2026-09-27","id":1}"#
             );
             let metadata: serde_json::Value =

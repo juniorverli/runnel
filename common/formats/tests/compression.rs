@@ -67,22 +67,22 @@ fn write_pages(sink: &mut impl RecordSink) {
     sink.page(
         0,
         &[
-            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_data_json": "{\"extra\":1}"}),
-            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_data_json": "{}"}),
-            json!({"id": 3, "name": "Linus", "active": true, "stamp": "2024-02-03T04:05:06Z", "_runnel_data_json": "{\"n\":3}"}),
+            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_record_json": "{\"extra\":1}"}),
+            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_record_json": "{}"}),
+            json!({"id": 3, "name": "Linus", "active": true, "stamp": "2024-02-03T04:05:06Z", "_runnel_record_json": "{\"n\":3}"}),
         ],
     )
     .unwrap();
     sink.page(
         2,
         &[
-            json!({"id": 10, "name": "Edsger", "active": false, "stamp": "2024-03-04T05:06:07Z", "_runnel_data_json": "{\"x\":true}"}),
+            json!({"id": 10, "name": "Edsger", "active": false, "stamp": "2024-03-04T05:06:07Z", "_runnel_record_json": "{\"x\":true}"}),
         ],
     )
     .unwrap();
     sink.page(
         0,
-        &[json!({"id": 4, "name": "Ken", "active": true, "stamp": null, "_runnel_data_json": "{}"})],
+        &[json!({"id": 4, "name": "Ken", "active": true, "stamp": null, "_runnel_record_json": "{}"})],
     )
     .unwrap();
 }
@@ -345,7 +345,7 @@ fn row(id: i64, name: &str) -> Value {
         } else {
             json!(format!("2024-01-02T03:04:{:02}Z", id % 60))
         },
-        "_runnel_data_json": "{}"
+        "_runnel_record_json": "{}"
     })
 }
 
@@ -376,7 +376,7 @@ fn fill(config: &DestinationConfig, mut record: Value) -> Value {
 
 /// The row's own columns: the metadata columns of the profile are not part of the test rows.
 fn own_columns(mut record: Value) -> Value {
-    let own = ["id", "name", "active", "stamp", "_runnel_data_json"];
+    let own = ["id", "name", "active", "stamp", "_runnel_record_json"];
     record
         .as_object_mut()
         .unwrap()
@@ -666,7 +666,7 @@ fn parquet_writer_properties_are_pinned() {
     use parquet::basic::{Compression as ParquetCodec, Encoding, Type as PhysicalType};
 
     // The columns that take no dictionary, and the ones that must.
-    let raw_columns = ["_runnel_raw_id", "_runnel_data_json"];
+    let raw_columns = ["_runnel_raw_id", "_runnel_record_json"];
     let dict_columns = [
         "_runnel_extracted_at",
         "_runnel_generation_id",
@@ -765,7 +765,7 @@ fn previous_snappy_default_parquet_files_still_decode() {
             DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
             true,
         ),
-        Field::new("_runnel_data_json", DataType::Utf8, false),
+        Field::new("_runnel_record_json", DataType::Utf8, false),
     ]));
     let batch = RecordBatch::try_new(
         Arc::clone(&arrow_schema),
@@ -811,8 +811,8 @@ fn previous_snappy_default_parquet_files_still_decode() {
     assert_eq!(
         decode_parquet_records(&snappy_bytes, snappy_bytes.len(), 10).unwrap(),
         vec![
-            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_data_json": "{\"extra\":1}"}),
-            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_data_json": "{}"}),
+            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_record_json": "{\"extra\":1}"}),
+            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_record_json": "{}"}),
         ]
     );
 

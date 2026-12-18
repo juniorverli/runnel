@@ -15,6 +15,7 @@ use commands::export::ExportArgs;
 use commands::flat_parts::FlatPartsArgs;
 use commands::gc::GcArgs;
 use commands::history::HistoryArgs;
+use commands::migrate::MigrateArgs;
 use commands::repartition::RepartitionArgs;
 use runnel_runtime::exit::EXIT_NOT_STARTED;
 use runnel_runtime::{log, panic_hook};
@@ -25,7 +26,7 @@ use runnel_runtime::{log, panic_hook};
     version,
     disable_help_subcommand = true,
     arg_required_else_help = true,
-    about = "Operator commands for Runnel: staged-object collection, flat parts publication, archive chain audit and run index repair"
+    about = "Operator commands for Runnel: staged-object collection, flat parts publication, archive chain audit, run index repair and output contract migration"
 )]
 struct Cli {
     /// Level of the structured events on stderr: `error`, `warn`, `info` (the default) or
@@ -54,6 +55,8 @@ enum Command {
     Gc(GcArgs),
     /// Verify a pipeline's pointer and archive chain, or repair its run index.
     History(HistoryArgs),
+    /// Move a destination's data to the current output contract version, in place; --dry-run writes nothing.
+    Migrate(MigrateArgs),
     /// Plan or apply a source-independent rewrite of a committed object stream.
     Repartition(RepartitionArgs),
     /// Generate shell completions (`bash`, `zsh`, `fish`).
@@ -136,6 +139,14 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
                 ("--remove", Effect::ChangesState),
                 ("--apply", Effect::ChangesState),
             ],
+            reaches: &[Reach::Destination],
+            unavailable_feature: None,
+        },
+        Ann {
+            path: &["migrate"],
+            takes_documents: &["pipeline:reads"],
+            effect: Effect::ChangesState,
+            effect_flags: &[],
             reaches: &[Reach::Destination],
             unavailable_feature: None,
         },
@@ -313,6 +324,9 @@ fn main() -> ExitCode {
         }
         Command::History(args) => runnel_runtime::telemetry::command("runnel-ops.history", || {
             commands::history::history(args)
+        }),
+        Command::Migrate(args) => runnel_runtime::telemetry::command("runnel-ops.migrate", || {
+            commands::migrate::migrate(args)
         }),
         Command::Repartition(args) => {
             runnel_runtime::telemetry::command("runnel-ops.repartition", || {

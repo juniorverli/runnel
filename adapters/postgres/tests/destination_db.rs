@@ -1492,7 +1492,7 @@ fn every_type_round_trips_with_nulls_and_undeclared_fields() {
     let sparse = json!({"id": 2, "name": "sparse"});
     run(&loaded, "run-1", &records(vec![full, sparse])).unwrap();
     let rows = world.rows(&format!(
-        "SELECT id::text, name, price::text, exact::text, active::text, born::text, (seen_at AT TIME ZONE 'UTC')::text AS seen_utc, local_at::text, tags::text, meta::text, note, _runnel_data_json::text FROM {} ORDER BY id",
+        "SELECT id::text, name, price::text, exact::text, active::text, born::text, (seen_at AT TIME ZONE 'UTC')::text AS seen_utc, local_at::text, tags::text, meta::text, note, _runnel_record_json::text FROM {} ORDER BY id",
         world.table("runnel_items")
     ));
     let expected_sparse: Vec<Option<String>> = vec![
@@ -1548,7 +1548,7 @@ fn every_type_round_trips_with_nulls_and_undeclared_fields() {
     assert_eq!(types["seen_at"], "timestamp with time zone");
     assert_eq!(types["local_at"], "timestamp without time zone");
     assert_eq!(types["meta"], "jsonb");
-    assert_eq!(types["_runnel_data_json"], "jsonb");
+    assert_eq!(types["_runnel_record_json"], "jsonb");
 }
 
 // ---- identifiers -----------------------------------------------------------------------------
@@ -2129,7 +2129,7 @@ fn a_table_without_the_contract_columns_is_refused() {
         .unwrap();
     client
         .batch_execute(&format!(
-            "CREATE TABLE {t} (id bigint, name text, _runnel_data_json jsonb); COMMENT ON TABLE {t} IS '{marker}'; INSERT INTO {t} VALUES (1, 'old', NULL)",
+            "CREATE TABLE {t} (id bigint, name text, _runnel_record_json jsonb); COMMENT ON TABLE {t} IS '{marker}'; INSERT INTO {t} VALUES (1, 'old', NULL)",
             t = world.table("runnel_items")
         ))
         .unwrap();
@@ -2208,4 +2208,84 @@ fn a_run_recovered_after_a_lost_commit_answer_has_the_raw_ids_of_a_clean_run() {
     };
     conformance::verify(&facts, &contract_rows(&cut, "runnel_items"))
         .unwrap_or_else(|violation| panic!("{violation}"));
+}
+
+// ---- the migration to the current output contract version -------------------------------------
+
+#[test]
+#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+fn the_migration_renames_the_payload_column_in_one_transaction_and_is_idempotent() {
+    use runnel_core::output_contract::{PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
+    let renames: &[(&str, &str)] = &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)];
+    let world = World::new("migrate");
+    let config = world.destination_config("append", &json!({"type": "object"}));
+    let store = PgControlStore::connect(&config, &password()).unwrap();
+    let mut admin = admin();
+    admin
+        .batch_execute(&format!(
+            "CREATE TABLE {} (id bigint, \"{RETIRED_PAYLOAD_COLUMN}\" jsonb); INSERT INTO {} VALUES (1, '{{\"a\":1}}');",
+            world.table("runnel_items"),
+            world.table("runnel_items"),
+        ))
+        .unwrap();
+    let streams = vec!["items".to_owned(), "absent".to_owned()];
+
+    // A dry run says what would change and changes nothing.
+    let planned = store
+        .rename_contract_columns(&config, &streams, renames, true)
+        .unwrap();
+    assert_eq!(planned[0].renamed.len(), 1);
+    assert!(planned[1].missing);
+    let before = world.rows(&format!(
+        "SELECT column_name::text FROM information_schema.columns WHERE table_schema = '{}' AND table_name = 'runnel_items' ORDER BY ordinal_position",
+        world.schema
+    ));
+    assert_eq!(before[1][0].as_deref(), Some(RETIRED_PAYLOAD_COLUMN));
+
+    let applied = store
+        .rename_contract_columns(&config, &streams, renames, false)
+        .unwrap();
+    assert_eq!(applied[0].renamed.len(), 1);
+    let after = world.rows(&format!(
+        "SELECT \"{PAYLOAD_COLUMN}\"::text FROM {}",
+        world.table("runnel_items")
+    ));
+    assert_eq!(after[0][0].as_deref(), Some("{\"a\": 1}"));
+
+    // The same call again finds the new names and changes nothing.
+    let again = store
+        .rename_contract_columns(&config, &streams, renames, false)
+        .unwrap();
+    assert!(again[0].renamed.is_empty());
+}
+
+#[test]
+#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+fn a_table_with_both_column_names_is_refused_and_no_table_changes() {
+    use runnel_core::output_contract::{PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
+    let renames: &[(&str, &str)] = &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)];
+    let world = World::new("migrate_both");
+    let config = world.destination_config("append", &json!({"type": "object"}));
+    let store = PgControlStore::connect(&config, &password()).unwrap();
+    let mut admin = admin();
+    admin
+        .batch_execute(&format!(
+            "CREATE TABLE {} (id bigint, \"{RETIRED_PAYLOAD_COLUMN}\" jsonb);
+             CREATE TABLE {} (id bigint, \"{RETIRED_PAYLOAD_COLUMN}\" jsonb, \"{PAYLOAD_COLUMN}\" jsonb);",
+            world.table("runnel_first"),
+            world.table("runnel_second"),
+        ))
+        .unwrap();
+    let refused = store.rename_contract_columns(
+        &config,
+        &["first".to_owned(), "second".to_owned()],
+        renames,
+        false,
+    );
+    assert_eq!(refused.unwrap_err(), "migrate_columns_conflict");
+    let columns = world.rows(&format!(
+        "SELECT column_name::text FROM information_schema.columns WHERE table_schema = '{}' AND table_name = 'runnel_first' ORDER BY ordinal_position",
+        world.schema
+    ));
+    assert_eq!(columns[1][0].as_deref(), Some(RETIRED_PAYLOAD_COLUMN));
 }

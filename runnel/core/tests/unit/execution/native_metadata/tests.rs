@@ -85,7 +85,7 @@ fn native_rows_receive_durable_metadata_and_preserve_payload_without_an_invented
     assert_eq!(meta["origin_type"], "run");
     assert_eq!(meta["field_changes"][0]["field_name"], "amount");
     let payload: Value =
-        serde_json::from_str(rows.0[0]["_runnel_data_json"].as_str().unwrap()).unwrap();
+        serde_json::from_str(rows.0[0]["_runnel_record_json"].as_str().unwrap()).unwrap();
     assert_eq!(payload["extra"], json!({"source":"kept"}));
     assert!(rows.0[0]["amount"].is_null());
     let mapper = plan.mapper_of(0).unwrap();
@@ -144,7 +144,7 @@ fn native_rows_without_metadata_receive_the_physical_payload_projection_once() {
     assert_eq!(rows.0[0]["id"], 1);
     assert_eq!(rows.0[0]["amount"], json!(1.25));
     assert_eq!(
-        rows.0[0]["_runnel_data_json"],
+        rows.0[0]["_runnel_record_json"],
         r#"{"extra":{"huge":18446744073709551617,"precise":1.10}}"#
     );
     assert!(rows.0[0].get("extra").is_none());

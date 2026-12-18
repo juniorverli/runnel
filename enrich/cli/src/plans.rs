@@ -1156,7 +1156,7 @@ mod tests {
                 "surveyId": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
                 "startTime": "2026-11-20T10:00:00Z",
                 "endTime": "2026-11-20T10:05:00Z",
-                "_runnel_data_json": "{}",
+                "_runnel_record_json": "{}",
                 "_runnel_file_path": "gs://example-bucket/raw/herbarium/_files/survey_memos/a.webm",
                 "_runnel_file_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
                 "_runnel_file_content_type": "audio/webm",

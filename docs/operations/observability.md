@@ -1297,7 +1297,7 @@ jq -R -c 'fromjson? | select(.event == "runnel_destination_cleanup_failed") | {c
 | --- | --- | --- |
 | `runnel-transform` | `transform.run`, `transform.serve` | `outcome` |
 | `runnel-enrich` | `enrich.run`, `enrich.plan` | `outcome` |
-| `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history` | `outcome` |
+| `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history`, `runnel-ops.migrate` | `outcome` |
 | `runnel-mcp` | `runnel-mcp.tool.call` | `tool.name` (registered name or `unknown`), `tool.effect` (registered effect or `unknown`), `outcome`, `refusal.code` (see below) |
 
 | Meter | Name | Type | Unit | Attributes |
@@ -1316,6 +1316,9 @@ jq -R -c 'fromjson? | select(.event == "runnel_destination_cleanup_failed") | {c
 | `runnel-enrich` | `enrich.model.retries` | counter | `{retry}` | `mode`, `pipeline_id`, `reason` |
 | `runnel-enrich` | `enrich.run.stops` | counter | `{stop}` | `mode`, `pipeline_id`, `stop_reason` |
 | `runnel-ops` | `runnel-ops.commands` | counter | `{command}` | `operation`, `outcome` |
+| `runnel-ops` | `runnel.migrate.parts_rewritten` | counter | `{part}` | `mode` (`objects`) |
+| `runnel-ops` | `runnel.migrate.tables_renamed` | counter | `{table}` | `mode` (`tables`) |
+| `runnel-ops` | `runnel.migrate.failures` | counter | `{failure}` | `stage` (`open`, `recover`, `version`, `identity`, `rewrite`, `objects`, `tables`, `external`, `record`) |
 | `runnel-mcp` | `runnel-mcp.commands` | counter | `{command}` | `operation`, `outcome`, `tool.name`, `refusal.code` |
 
 `operation` is the span name in the corresponding row. `outcome` is `succeeded`, `failed` or `cancelled`.
@@ -1323,6 +1326,16 @@ Each run admitted by `runnel-transform serve` creates a `transform.run` child of
 Runnel Enrich plans contribute estimates, and runs contribute their
 reported usage. Prompt, model output and row content stay out of telemetry. MCP spans and counters use
 the compiled tool catalog and carry neither tool arguments nor tool results.
+
+**Migration.** `runnel-ops migrate` records the span `runnel-ops.migrate` with a child span `runnel.migrate`
+that ends with `outcome` and `mode` (`objects`, `tables`, `version_only` or `none`). Each refusal or failure is an
+event `runnel_migrate_failed` at ERROR level with `stage` and `code`, and a count of `runnel.migrate.failures`
+with the same `stage`. A dry run counts nothing but its failures.
+
+```sh
+# Where migrations stopped, and why
+jq -R -c 'fromjson? | select(.event == "runnel_migrate_failed") | {stage, code}' run.log
+```
 
 **MCP tool calls.** The `runnel-mcp.tool.call` span starts before the audit log is written, so a call that
 the audit log refuses (`RNL-MCP-AUDIT-LOG-FAILED`) is a span, a count and an event as well. Every call ends

@@ -200,7 +200,7 @@ fn metadata_contract_upgrade_refuses_append_and_keeps_opt_out_identity() {
         plain_document["mapping_policy"]
             .as_str()
             .unwrap()
-            .starts_with("runnel-output-mapping-v9:")
+            .starts_with("runnel-output-mapping-v10:")
     );
     assert_eq!(
         crate::mapping::schema_document_identity(&plain_document),
@@ -277,7 +277,7 @@ fn native_source_metadata_uses_the_same_fenced_publication() {
     assert_eq!(row["_runnel_generation_id"], 1);
     assert_eq!(row["_runnel_extracted_at"], start.to_rfc3339());
     assert_eq!(
-        serde_json::from_str::<Value>(row["_runnel_data_json"].as_str().unwrap()).unwrap()["undeclared"],
+        serde_json::from_str::<Value>(row["_runnel_record_json"].as_str().unwrap()).unwrap()["undeclared"],
         json!({"retained":true})
     );
     let pointer =

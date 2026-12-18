@@ -143,7 +143,7 @@ impl Store {
             }
             .unwrap();
             records.extend(decoded.into_iter().map(|r| {
-                crate::json::parse_record(r["_runnel_data_json"].as_str().unwrap()).unwrap()
+                crate::json::parse_record(r["_runnel_record_json"].as_str().unwrap()).unwrap()
             }));
         }
         records
@@ -305,7 +305,7 @@ fn decoded_json_values_roundtrip_payload_and_declared_columns_in_real_formats() 
             );
             for (record, original) in recovered.iter().zip(&source) {
                 let mut roundtrip =
-                    crate::json::parse_record(record["_runnel_data_json"].as_str().unwrap())
+                    crate::json::parse_record(record["_runnel_record_json"].as_str().unwrap())
                         .unwrap();
                 if declared {
                     roundtrip["id"] = record["id"].clone();

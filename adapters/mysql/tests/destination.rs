@@ -1482,7 +1482,7 @@ fn every_type_round_trips_with_nulls_and_undeclared_fields() {
     let sparse = json!({"id": 2, "name": "sparse"});
     run(&loaded, "run-1", &records(vec![full, sparse])).unwrap();
     let rows = world.rows(&format!(
-        "SELECT CAST(id AS CHAR), name, CAST(price AS CHAR), CAST(exact AS CHAR), CAST(active AS CHAR), CAST(born AS CHAR), CAST(seen_at AS CHAR), CAST(local_at AS CHAR), CAST(tags AS CHAR), CAST(meta AS CHAR), note, CAST(_runnel_data_json AS CHAR) FROM {} ORDER BY id",
+        "SELECT CAST(id AS CHAR), name, CAST(price AS CHAR), CAST(exact AS CHAR), CAST(active AS CHAR), CAST(born AS CHAR), CAST(seen_at AS CHAR), CAST(local_at AS CHAR), CAST(tags AS CHAR), CAST(meta AS CHAR), note, CAST(_runnel_record_json AS CHAR) FROM {} ORDER BY id",
         world.table("runnel_items")
     ));
     // The sparse row comes first: id 2 sorts before the large id.
@@ -1546,7 +1546,7 @@ fn every_type_round_trips_with_nulls_and_undeclared_fields() {
     assert_eq!(types["local_at"], "datetime(6)");
     assert_eq!(types["meta"], "json");
     // The payload is the record's JSON text: MySQL's `json` would keep a number as a double.
-    assert_eq!(types["_runnel_data_json"], "longtext");
+    assert_eq!(types["_runnel_record_json"], "longtext");
     assert_eq!(types["_runnel_raw_id"], "longtext");
     assert_eq!(types["_runnel_extracted_at"], "datetime(6)");
     assert_eq!(types["_runnel_loaded_at"], "datetime(6)");
@@ -2226,7 +2226,7 @@ fn contract_rows(
         .map(|row| row[0].clone().unwrap())
         .collect::<Vec<_>>();
     let rows = world.rows(&format!(
-        "SELECT CAST(id AS CHAR), name, CAST(_runnel_data_json AS CHAR), _runnel_raw_id, CAST(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', _runnel_extracted_at) AS CHAR), CAST(_runnel_generation_id AS CHAR), CAST(_runnel_metadata_json AS CHAR), CAST(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', _runnel_loaded_at) AS CHAR) FROM {}",
+        "SELECT CAST(id AS CHAR), name, CAST(_runnel_record_json AS CHAR), _runnel_raw_id, CAST(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', _runnel_extracted_at) AS CHAR), CAST(_runnel_generation_id AS CHAR), CAST(_runnel_metadata_json AS CHAR), CAST(TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', _runnel_loaded_at) AS CHAR) FROM {}",
         world.table(table)
     ));
     let text = |cell: &Option<String>| cell.clone().map_or(Value::Null, Value::String);
@@ -2243,7 +2243,7 @@ fn contract_rows(
             let mut columns = BTreeMap::new();
             columns.insert("id".to_owned(), number(&row[0]));
             columns.insert("name".to_owned(), text(&row[1]));
-            columns.insert("_runnel_data_json".to_owned(), parsed(&row[2]));
+            columns.insert("_runnel_record_json".to_owned(), parsed(&row[2]));
             columns.insert("_runnel_raw_id".to_owned(), text(&row[3]));
             columns.insert("_runnel_extracted_at".to_owned(), number(&row[4]));
             columns.insert("_runnel_generation_id".to_owned(), number(&row[5]));
@@ -2303,4 +2303,77 @@ fn a_table_without_the_contract_columns_is_refused() {
         admin.run(&format!("ALTER TABLE {table} DROP COLUMN `{column}`"));
     }
     assert!(run(&loaded, "earlier-run-2", &records(vec![record(2, "new")])).is_err());
+}
+
+// ---- the migration to the current output contract version -------------------------------------
+
+#[test]
+#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+fn the_migration_renames_the_payload_column_and_is_idempotent() {
+    use runnel_core::destinations::ContractRenameRequest;
+    use runnel_core::output_contract::{PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
+    let renames: &[(&str, &str)] = &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)];
+    let world = World::new("migrate");
+    let loaded = world.load("append", &plain_properties(), &["id", "name"], false);
+    run(&loaded, "run-1", &records(vec![record(1, "one")])).unwrap();
+    // The table a run of the earlier contract version left: the payload column under its old name.
+    let table = world.table("runnel_items");
+    admin().run(&format!(
+        "ALTER TABLE {table} RENAME COLUMN `{PAYLOAD_COLUMN}` TO `{RETIRED_PAYLOAD_COLUMN}`"
+    ));
+    let tables = vec![
+        (
+            "items".to_owned(),
+            runnel_core::commit::ExternalTableRef {
+                project: String::new(),
+                dataset: String::new(),
+                table: "runnel_items".to_owned(),
+            },
+        ),
+        (
+            "absent".to_owned(),
+            runnel_core::commit::ExternalTableRef {
+                project: String::new(),
+                dataset: String::new(),
+                table: "runnel_absent".to_owned(),
+            },
+        ),
+    ];
+    let mut migrate = |dry_run: bool| {
+        runnel_mysql::MysqlRuntime
+            .rename_contract_columns(ContractRenameRequest {
+                loaded: &loaded,
+                secrets: &mut Password,
+                control_database: None,
+                tables: &tables,
+                renames,
+                dry_run,
+            })
+            .unwrap()
+    };
+    let columns = || {
+        world
+            .rows(&format!(
+                "SELECT CAST(COLUMN_NAME AS CHAR) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'runnel_items'",
+                world.database
+            ))
+            .into_iter()
+            .map(|row| row[0].clone().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    let planned = migrate(true);
+    assert_eq!(planned[0].renamed.len(), 1);
+    assert!(planned[1].missing);
+    assert!(columns().iter().any(|name| name == RETIRED_PAYLOAD_COLUMN));
+
+    let applied = migrate(false);
+    assert_eq!(applied[0].renamed.len(), 1);
+    let names = columns();
+    assert!(names.iter().any(|name| name == PAYLOAD_COLUMN));
+    assert!(!names.iter().any(|name| name == RETIRED_PAYLOAD_COLUMN));
+    let kept = world.rows(&format!("SELECT COUNT(*) FROM {table}"));
+    assert_eq!(kept[0][0].as_deref(), Some("1"));
+
+    assert!(migrate(false)[0].renamed.is_empty());
 }

@@ -1,6 +1,6 @@
 //! Google Sheets destination adapter (`type: sheets`).
 //!
-//! Writes extracted records and output contract v2 columns to Google Sheets tabs
+//! Writes extracted records and output contract columns to Google Sheets tabs
 //! via the Google Sheets API v4 (one atomic `spreadsheets.batchUpdate` for overwrite,
 //! `values:append` after a header check for append) using Runnel's `HttpPort` and Google ADC or
 //! an explicit bearer token secret.
@@ -324,7 +324,7 @@ impl DestinationContract for SheetsDestinationContract {
 }
 
 /// Build the ordered header names for a Google Sheets tab: declared schema properties
-/// followed by the Runnel output contract v2 payload and control columns.
+/// followed by the Runnel output contract payload and control columns.
 pub fn sheet_headers(schema: Option<&Value>) -> Vec<String> {
     let mut headers: Vec<String> = schema
         .and_then(|s| s.get("properties"))
@@ -338,7 +338,7 @@ pub fn sheet_headers(schema: Option<&Value>) -> Vec<String> {
     headers
 }
 
-/// Encode one record into a Google Sheets cell row aligned to `headers` + output contract v2.
+/// Encode one record into a Google Sheets cell row aligned to `headers` + the output contract.
 /// The control values come from `context` (see [`runnel_core::output_contract::RunLoad`]);
 /// `record_index` is the row's position in the stream's extraction.
 pub fn encode_sheet_row(
@@ -910,6 +910,12 @@ impl RecordSink for BufferSink {
 pub struct SheetsDestinationRuntime;
 
 impl DestinationRuntime for SheetsDestinationRuntime {
+    /// A sheet is not rewritten: only the version is recorded, and an existing tab keeps its header
+    /// until the cell of the retired record column is renamed by hand (the append check refuses the tab otherwise).
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::VersionOnly
+    }
+
     fn run(&self, invocation: RunInvocation<'_>, _: Option<&Prepared>) -> RunResult {
         let cfg = destination_config(invocation.loaded)
             .cloned()

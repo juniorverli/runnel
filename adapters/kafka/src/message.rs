@@ -75,7 +75,7 @@ pub fn message_key(record: &Value, primary_key: &[Vec<String>]) -> Option<Vec<u8
 }
 
 /// The JSON text of the row of one record: the control columns of the output contract, each by the
-/// name and the value the contract derives, and the whole record in `_runnel_data_json`. The
+/// name and the value the contract derives, and the whole record in `_runnel_record_json`. The
 /// payload and the metadata are written into the row as the JSON text they already are, so a
 /// number keeps the token the source sent.
 fn row_text(control: &ControlValues) -> Result<String, ExecutionError> {

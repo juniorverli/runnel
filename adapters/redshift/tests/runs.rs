@@ -290,7 +290,7 @@ fn digest_of(table: &Table, joined: bool) -> (usize, u128) {
             .position(|column| column == name)
             .unwrap()
     };
-    let (payload, raw_id) = (position("_runnel_data_json"), position("_runnel_raw_id"));
+    let (payload, raw_id) = (position("_runnel_record_json"), position("_runnel_raw_id"));
     let sum = table
         .rows
         .iter()
@@ -542,7 +542,7 @@ impl Warehouse {
                 .remove(&table_after(sql, "DROP TABLE IF EXISTS "));
             Value::Null
         } else if sql.starts_with("SELECT COUNT(*), COALESCE(SUM(STRTOL(") {
-            let joined = sql.contains("\"_runnel_data_json\" || \"_runnel_raw_id\"");
+            let joined = sql.contains("\"_runnel_record_json\" || \"_runnel_raw_id\"");
             let (rows, sum) = digest_of(&self.tables[&table_after(sql, " FROM ")], joined);
             records(vec![vec![
                 json!({"longValue": rows}),
@@ -706,13 +706,13 @@ impl RedshiftHttpPort for Service {
                 // the payload and the raw id before it hashes them builds a longer text, and
                 // fails.
                 let overflows = sql.starts_with("SELECT COUNT(*), COALESCE(SUM(STRTOL(")
-                    && sql.contains("\"_runnel_data_json\" || \"_runnel_raw_id\"")
+                    && sql.contains("\"_runnel_record_json\" || \"_runnel_raw_id\"")
                     && {
                         let table = &state.warehouse.tables[&table_after(&sql, " FROM ")];
                         let payload = table
                             .columns
                             .iter()
-                            .position(|c| c == "_runnel_data_json")
+                            .position(|c| c == "_runnel_record_json")
                             .unwrap();
                         let raw_id = table
                             .columns

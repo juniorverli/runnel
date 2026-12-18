@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-874 codes in 105 families.
+880 codes in 107 families.
 
 ## adapter
 
@@ -243,6 +243,14 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-CONFIGURATION-INVALID` | The Pipeline or its configuration failed validation. | Run runnel validate against the same pipeline and fix the diagnostics. |
 | `configuration_invalid` | The selected configuration failed validation. | Run runnel validate against the same pipeline and fix the diagnostics. |
 
+## contract
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `RNL-CONTRACT-MIGRATION-IDENTITY-UNAVAILABLE` | A stream of the destination holds data but its output identity or schema document is missing, so its parts cannot be migrated. | Restore the identity records of the stream or reset the stream, then run runnel-ops migrate --pipeline <file> again. |
+| `RNL-CONTRACT-MIGRATION-REQUIRED` | The destination holds data written under an older output contract version, so this run, repair or companion refuses before it writes. | Run runnel-ops migrate --pipeline <file>, which moves the destination to the current output contract version in place. |
+| `RNL-CONTRACT-MIGRATION-UNSUPPORTED` | This destination type or publication cannot be moved to the current output contract version in place. | Rewrite the data into a new destination, or keep running an earlier release; Iceberg tables and some warehouses are not migrated in place. |
+
 ## control
 
 | Code | Meaning | Action |
@@ -349,7 +357,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DESTINATION-PATH-INVALID` | A local destination path has a parent, empty or dot segment, a trailing slash, a backslash or a control character; a leading ./ is allowed. | Use a clean absolute path or a path relative to the destination YAML, such as data/raw. |
 | `RNL-DESTINATION-PATH-RELATIVE` | A local destination received a relative path without its document directory. | Load the destination through its YAML document so relative paths resolve from that file. |
 | `RNL-DESTINATION-PATH-REQUIRED` | A local destination has no path, so it names no directory to keep its data and control state in. | Set path to the store directory, absolute or relative to the destination YAML. |
-| `RNL-DESTINATION-PAYLOAD-RESERVED` | The destination schema declares _runnel_data_json, a property Runnel reserves for unmapped source fields. | Rename or remove the _runnel_data_json property from the destination schema. |
+| `RNL-DESTINATION-PAYLOAD-RESERVED` | The destination schema declares _runnel_record_json, a property Runnel reserves for unmapped source fields. | Rename or remove the _runnel_record_json property from the destination schema. |
 | `RNL-DESTINATION-PREFIX-INVALID` | Object prefix must be relative and cannot contain dot-segments or backslashes. |  |
 | `RNL-DESTINATION-PREFIX-RESERVED` | The destination prefix starts with _runnel or a control directory, where Runnel keeps its own records. | Choose a prefix whose first segment is not _runnel, pipelines, runs, commits, outcomes or maintenance. |
 | `RNL-DESTINATION-RAW-PATH-INVALID` | The output raw_path is not one path segment of letters, digits, dots, underscores or hyphens starting with a letter or a digit. | Set output.raw_path to a name such as orders, or remove it to use the pipeline ID. |
@@ -776,7 +784,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-MAPPING-INCOMPATIBLE` | A mapped value does not fit its destination column's type or constraints, so the record fails. |  |
 | `RNL-MAPPING-METADATA-COLLISION` | A source record already has a field named like one of Runnel's metadata columns. |  |
 | `RNL-MAPPING-METADATA-INVALID` | The record's run context or source metadata is invalid, so its metadata cannot be written. |  |
-| `RNL-MAPPING-PAYLOAD-COLLISION` | A source record already has a _runnel_data_json field, which Runnel reserves for unmapped fields. |  |
+| `RNL-MAPPING-PAYLOAD-COLLISION` | A source record already has a _runnel_record_json field, which Runnel reserves for unmapped fields. |  |
 | `RNL-MAPPING-PAYLOAD-INVALID` | Unmapped fields or a JSON-encoded field of a record cannot be serialized as lossless JSON. |  |
 | `RNL-MAPPING-RECORD-INVALID` | A source record is not a JSON object, so it cannot be mapped. |  |
 | `RNL-MAPPING-REQUIRED` | A source record lacks a field that the mapping marks as required. |  |
@@ -806,6 +814,14 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-MCP-SECRET-UNMASKABLE` | A variable named with --secret-env holds a value shorter than 6 bytes or one that is not UTF-8, which cannot be masked. | Use a longer secret, or name the variable with --pass-env to hand it to runnel unmasked. |
 | `RNL-MCP-SOURCE-TYPE-REFUSED` | A runnel-mcp tool was given a source type it does not read: tools that read a source take only api; transform_run and enrich_run take view, files and derived. | Give a pipeline whose source has a type the tool takes; run the runnel, runnel-transform or runnel-enrich command yourself for another type. |
 | `RNL-MCP-WORKDIR-INVALID` | The path given to --workdir of runnel-mcp is not an existing directory. | Create the directory, or give --workdir the directory that holds the documents. |
+
+## migrate
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `migrate_failed` | The migration stopped part-way: a part could not be rewritten, a table could not be renamed, or the version could not be recorded. | Read the cause in the output, fix it, and run runnel-ops migrate again; it resumes and repeats nothing. |
+| `migrate_scope_invalid` | The pipeline ID or the --timeout-seconds value of the migration is invalid. | Pass a valid pipeline file and a --timeout-seconds value from 1 to 604800. |
+| `migrate_unavailable` | The migration could not open the control state or the data of the destination. | Check the destination location, credentials and access, then retry. |
 
 ## model
 

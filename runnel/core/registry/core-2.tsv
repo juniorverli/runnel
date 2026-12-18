@@ -109,7 +109,7 @@ RNL-MANIFEST-UNSUPPORTED	manifest	runnel-core	The manifest requests behavior the
 RNL-MAPPING-INCOMPATIBLE	mapping	runnel-core	A mapped value does not fit its destination column's type or constraints, so the record fails.	
 RNL-MAPPING-METADATA-COLLISION	mapping	runnel-core	A source record already has a field named like one of Runnel's metadata columns.	
 RNL-MAPPING-METADATA-INVALID	mapping	runnel-core	The record's run context or source metadata is invalid, so its metadata cannot be written.	
-RNL-MAPPING-PAYLOAD-COLLISION	mapping	runnel-core	A source record already has a _runnel_data_json field, which Runnel reserves for unmapped fields.	
+RNL-MAPPING-PAYLOAD-COLLISION	mapping	runnel-core	A source record already has a _runnel_record_json field, which Runnel reserves for unmapped fields.	
 RNL-MAPPING-PAYLOAD-INVALID	mapping	runnel-core	Unmapped fields or a JSON-encoded field of a record cannot be serialized as lossless JSON.	
 RNL-MAPPING-RECORD-INVALID	mapping	runnel-core	A source record is not a JSON object, so it cannot be mapped.	
 RNL-MAPPING-REQUIRED	mapping	runnel-core	A source record lacks a field that the mapping marks as required.	

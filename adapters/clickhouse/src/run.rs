@@ -469,6 +469,11 @@ impl ClickHouseRuntime {
 }
 
 impl DestinationRuntime for ClickHouseRuntime {
+    /// Its tables are not renamed in place yet, so a destination recorded as an older version is refused.
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Unsupported
+    }
+
     fn run(&self, invocation: RunInvocation<'_>, _: Option<&Prepared>) -> RunResult {
         let result = Self::run_unnoted(invocation);
         if let Err(failure) = &result {

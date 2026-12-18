@@ -93,9 +93,9 @@ mysql = ["dep:runnel-mysql", "runnel-destinations/mysql"]
 # Local embedded DuckDB destination.
 duckdb = ["dep:runnel-duckdb", "runnel-destinations/duckdb"]
 mssql = ["dep:runnel-mssql", "runnel-destinations/mssql"]
-# Snowflake destination: SQL API v2 client, planner, and output contract v2 writer.
+# Snowflake destination: SQL API v2 client, planner, and output contract writer.
 snowflake = ["dep:runnel-snowflake", "runnel-destinations/snowflake"]
-# ClickHouse destination: HTTP JSONEachRow client, planner, and output contract v2 writer.
+# ClickHouse destination: HTTP JSONEachRow client, planner, and output contract writer.
 clickhouse = ["dep:runnel-clickhouse", "dep:runnel-http", "runnel-destinations/clickhouse"]
 # OpenTelemetry metrics and traces for a run (instrumentation only; no exporter in this feature).
 otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "runnel-runtime/otel"]

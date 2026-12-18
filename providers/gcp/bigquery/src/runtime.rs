@@ -76,6 +76,23 @@ impl DestinationRuntime for BigQueryRuntime {
             .map_err(|_| "RNL-DESTINATION-CHECK-FAILED")
     }
 
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        let mut client = crate::BigQueryRestClient::default();
+        crate::contract_migration::rename_columns(
+            &mut client,
+            request.tables,
+            request.renames,
+            request.dry_run,
+        )
+    }
+
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs {
         // The same gates as the CLI: lines print for a succeeded run, the JSON key always.
         let lines = if manifest.status == TerminalStatus::Succeeded {

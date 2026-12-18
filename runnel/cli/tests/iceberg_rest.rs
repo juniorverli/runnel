@@ -1269,7 +1269,7 @@ fn iceberg_publishes_each_stream_to_its_own_table() {
             "_runnel_raw_id",
             "email",
             "id",
-            "_runnel_data_json"
+            "_runnel_record_json"
         ]
         .map(str::to_owned)
         .into()
@@ -1283,7 +1283,7 @@ fn iceberg_publishes_each_stream_to_its_own_table() {
             "_runnel_metadata_json",
             "_runnel_raw_id",
             "order_id",
-            "_runnel_data_json",
+            "_runnel_record_json",
             "status"
         ]
         .map(str::to_owned)

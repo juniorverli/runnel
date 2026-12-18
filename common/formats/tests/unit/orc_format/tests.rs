@@ -120,17 +120,17 @@ fn every_type_with_nulls_reads_back_as_the_parquet_decode_gives_it() {
         json!({
             "id": 1, "flag": true, "ratio": 0.30000000000000004, "amount": number("12.30"),
             "name": "", "day": "2026-09-29", "clock": "12:30:00.5",
-            "created": "2026-09-29T10:00:00.123456789+02:00", "_runnel_data_json": "{}"
+            "created": "2026-09-29T10:00:00.123456789+02:00", "_runnel_record_json": "{}"
         }),
         json!({
             "id": 2, "flag": false, "ratio": 1e21, "amount": number("-0.01"),
             "name": "quote \" comma , newline \n cr \r nul \u{0} ü",
             "day": "1970-01-01", "clock": "00:00:00", "created": "1969-12-31T23:59:58.500000Z",
-            "_runnel_data_json": "{\"a\":[1,2]}"
+            "_runnel_record_json": "{\"a\":[1,2]}"
         }),
         json!({
             "id": 3, "flag": null, "ratio": null, "amount": null, "name": null,
-            "day": null, "clock": null, "created": null, "_runnel_data_json": "{}"
+            "day": null, "clock": null, "created": null, "_runnel_record_json": "{}"
         }),
     ];
     let orc = orc_round_trip(&schema, &rows);
@@ -140,7 +140,7 @@ fn every_type_with_nulls_reads_back_as_the_parquet_decode_gives_it() {
     assert_eq!(orc[0]["amount"], number("12.30"));
     assert_eq!(orc[0]["created"], "2026-09-29T08:00:00.123456Z");
     assert_eq!(orc[2]["amount"], Value::Null);
-    assert_eq!(orc[2]["_runnel_data_json"], "{}");
+    assert_eq!(orc[2]["_runnel_record_json"], "{}");
 }
 
 #[test]
@@ -148,7 +148,7 @@ fn the_library_reads_the_object_with_the_types_the_mapping_names() {
     let rows = vec![json!({
         "id": 7, "flag": true, "ratio": 2.5, "amount": number("3.14"), "name": null,
         "day": "2026-09-29", "clock": "12:30:00", "created": "2026-09-29T10:00:00Z",
-        "_runnel_data_json": "{\"k\":true}"
+        "_runnel_record_json": "{\"k\":true}"
     })];
     let objects = orc_objects(&every_type_schema(), &[rows], 10);
     let object = &objects[0];
@@ -181,7 +181,7 @@ fn the_library_reads_the_object_with_the_types_the_mapping_names() {
             ("id", DataType::Int64),
             ("name", DataType::Utf8),
             ("ratio", DataType::Float64),
-            ("_runnel_data_json", DataType::Utf8),
+            ("_runnel_record_json", DataType::Utf8),
         ]
     );
     let batch = &batches[0];
@@ -215,7 +215,7 @@ fn an_instant_the_library_cannot_encode_fails_the_part_and_is_never_altered() {
     // ORC-763: the library refuses an instant from 1969-12-31T23:59:59.001000Z up to the epoch, so
     // the part fails rather than store another instant. The instant before that window reads back.
     let schema = every_type_schema();
-    let row = |created: &str| json!({"id": 1, "created": created, "_runnel_data_json": "{}"});
+    let row = |created: &str| json!({"id": 1, "created": created, "_runnel_record_json": "{}"});
     let accepted = vec![row("1969-12-31T23:59:59.000999Z")];
     assert_eq!(
         orc_round_trip(&schema, &accepted),
@@ -267,7 +267,7 @@ fn hostile_strings_and_json_text_read_back_unchanged() {
             json!({
                 "id": id,
                 "name": name,
-                "_runnel_data_json": format!("{{\"text\":{}}}", serde_json::to_string(name).unwrap())
+                "_runnel_record_json": format!("{{\"text\":{}}}", serde_json::to_string(name).unwrap())
             })
         })
         .collect();
@@ -276,7 +276,7 @@ fn hostile_strings_and_json_text_read_back_unchanged() {
     assert_eq!(orc.len(), names.len());
     for (read, expected) in orc.iter().zip(&rows) {
         assert_eq!(read["name"], expected["name"]);
-        assert_eq!(read["_runnel_data_json"], expected["_runnel_data_json"]);
+        assert_eq!(read["_runnel_record_json"], expected["_runnel_record_json"]);
     }
 }
 
@@ -285,7 +285,7 @@ fn a_file_of_several_stripes_reads_back_every_row_in_order() {
     // About 6 MiB of text: more than one stripe of 4 MiB of Arrow input.
     let text = "v".repeat(1_000);
     let rows: Vec<Value> = (0..6_000)
-        .map(|id| json!({"id": id, "name": text, "_runnel_data_json": "{}"}))
+        .map(|id| json!({"id": id, "name": text, "_runnel_record_json": "{}"}))
         .collect();
     let schema = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}});
     let objects = orc_objects(
@@ -314,7 +314,7 @@ fn a_file_of_several_stripes_reads_back_every_row_in_order() {
 
 #[test]
 fn a_file_with_other_columns_is_refused_not_misread() {
-    let rows = vec![json!({"id": 1, "name": "a", "_runnel_data_json": "{}"})];
+    let rows = vec![json!({"id": 1, "name": "a", "_runnel_record_json": "{}"})];
     let schema = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}});
     let objects = orc_objects(&schema, &[rows], 10);
     let other = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}, "label": {"type": "string"}}});
@@ -326,7 +326,7 @@ fn a_file_with_other_columns_is_refused_not_misread() {
 
 #[test]
 fn a_damaged_object_fails_closed() {
-    let rows = vec![json!({"id": 1, "_runnel_data_json": "{}"})];
+    let rows = vec![json!({"id": 1, "_runnel_record_json": "{}"})];
     let schema =
         json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}});
     let objects = orc_objects(&schema, &[rows], 10);
@@ -339,7 +339,7 @@ fn a_damaged_object_fails_closed() {
 #[test]
 fn the_row_budget_fails_closed_before_more_rows_are_decoded() {
     let rows: Vec<Value> = (0..5)
-        .map(|id| json!({"id": id, "_runnel_data_json": "{}"}))
+        .map(|id| json!({"id": id, "_runnel_record_json": "{}"}))
         .collect();
     let schema =
         json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}});

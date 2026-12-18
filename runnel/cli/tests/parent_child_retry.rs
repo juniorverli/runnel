@@ -516,7 +516,7 @@ fn rows(store: &mut Store) -> BTreeMap<i64, Value> {
                 object.path
             );
             let payload: Value =
-                serde_json::from_str(row["_runnel_data_json"].as_str().unwrap()).unwrap();
+                serde_json::from_str(row["_runnel_record_json"].as_str().unwrap()).unwrap();
             assert_eq!(
                 payload["attributes"]["preserved"],
                 json!([true, null, "example"])

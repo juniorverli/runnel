@@ -27,7 +27,7 @@ fn numeric_json_is_lossless_in_complex_and_payload_columns() {
         );
         // The payload keeps the whole record, declared fields included, number tokens exact.
         assert_eq!(
-            mapped["_runnel_data_json"],
+            mapped["_runnel_record_json"],
             r#"{"extra":{"a":9007199254740992,"b":9007199254740993},"nested":{"z":[9007199254740993,-9007199254740993,18446744073709551615,18446744073709551616,-9223372036854775809,1.234567890123456789]}}"#
         );
         let mut adjacent = record.clone();
@@ -109,7 +109,7 @@ fn maps_declared_fields_and_preserves_unmapped_fields_as_canonical_payload() {
     assert_eq!(mapped["id"], 42);
     assert_eq!(mapped["active"], true);
     assert_eq!(
-        mapped["_runnel_data_json"],
+        mapped["_runnel_record_json"],
         r#"{"extra":{"a":"kept","z":1}}"#
     );
 }
@@ -118,7 +118,7 @@ fn maps_declared_fields_and_preserves_unmapped_fields_as_canonical_payload() {
 fn omitted_properties_maps_the_entire_source_record_to_payload() {
     let mapper = Mapper::compile(&json!({"type":"object"}), "avro").unwrap();
     let mapped = mapper.map_record(0, 0, &json!({"id":1})).unwrap();
-    assert_eq!(mapped, json!({"_runnel_data_json":"{\"id\":1}"}));
+    assert_eq!(mapped, json!({"_runnel_record_json":"{\"id\":1}"}));
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn a_record_that_fails_the_schema_names_the_column_and_never_the_value() {
 fn typing_a_nullable_scalar_union_is_a_new_mapping_policy() {
     // History written when `[null, T]` was JSON text must not be appended to: the policy
     // is part of every output schema identity.
-    assert!(MAPPING_POLICY.starts_with("runnel-output-mapping-v9:"));
+    assert!(MAPPING_POLICY.starts_with("runnel-output-mapping-v10:"));
     assert!(MAPPING_POLICY.contains(";nullable-scalar-unions-typed;"));
 }
 
@@ -433,9 +433,9 @@ fn mapping_failures_are_safe_and_located() {
             "/id",
         ),
         (
-            json!({"id": 1, "_runnel_data_json": "secret-canary"}),
+            json!({"id": 1, "_runnel_record_json": "secret-canary"}),
             "RNL-MAPPING-PAYLOAD-COLLISION",
-            "/_runnel_data_json",
+            "/_runnel_record_json",
         ),
     ] {
         let error = mapper.map_record(2, 4, &record).unwrap_err();

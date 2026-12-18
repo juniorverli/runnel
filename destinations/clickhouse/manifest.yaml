@@ -1,5 +1,5 @@
 # ClickHouse destination: writes extracted records as JSONEachRow over HTTPS (or explicit
-# loopback HTTP) with output contract v2 columns. Full refresh selections take any write mode.
+# loopback HTTP) with output contract columns. Full refresh selections take any write mode.
 # Incremental selections take append and keep their committed cursor in the publication markers
 # of the control table. Both overwrite modes stage a complete replacement per attempt and publish
 # it with EXCHANGE TABLES; an append checks the columns of an existing table first. Compiled in

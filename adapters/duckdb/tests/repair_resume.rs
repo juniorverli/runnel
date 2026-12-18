@@ -291,7 +291,7 @@ fn ids(control: &runnel_duckdb::DuckDbControlStore) -> Vec<i64> {
     let connection = control.connection();
     let connection = connection.lock().unwrap();
     let mut statement = connection
-        .prepare("SELECT CAST(json_extract_string(_runnel_data_json, '$.id') AS BIGINT) FROM runnel_events ORDER BY 1")
+        .prepare("SELECT CAST(json_extract_string(_runnel_record_json, '$.id') AS BIGINT) FROM runnel_events ORDER BY 1")
         .unwrap();
     statement
         .query_map([], |row| row.get(0))

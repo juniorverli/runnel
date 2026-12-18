@@ -373,7 +373,7 @@ mod tests {
 
     #[test]
     fn a_csv_column_is_read_as_text_and_only_an_unquoted_empty_field_is_null() {
-        let file = b"id,_runnel_file_path,_runnel_data_json\r\n\
+        let file = b"id,_runnel_file_path,_runnel_record_json\r\n\
             1,gs://b/a,{}\r\n\
             2,,{}\r\n\
             3,\"\",{}\r\n\
@@ -411,7 +411,7 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(id, path)| {
-                let mut row = json!({"id": id, "_runnel_data_json": "{}"});
+                let mut row = json!({"id": id, "_runnel_record_json": "{}"});
                 if with_column {
                     row[COLUMN] = json!(path);
                 }

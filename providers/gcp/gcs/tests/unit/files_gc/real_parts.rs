@@ -171,7 +171,7 @@ impl World {
             "_runnel_extracted_at": self.start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             "_runnel_loaded_at": self.start.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
             "_runnel_metadata_json": "{}",
-            "_runnel_data_json": "{}",
+            "_runnel_record_json": "{}",
             "_runnel_generation_id": null,
             FILE_PATH: self.uri(file),
             "_runnel_file_generation": null,

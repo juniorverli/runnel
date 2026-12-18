@@ -333,7 +333,7 @@ pub(crate) fn copy_into(stage: &str, folder: &str, files: &[&str]) -> Result<Str
 }
 
 /// The record schema of the staged Parquet files: every column of the table as a string, the
-/// ordinal as an integer. The common writer adds `_runnel_data_json` itself, from the record's
+/// ordinal as an integer. The common writer adds `_runnel_record_json` itself, from the record's
 /// own value of it, so the schema does not list it.
 pub(crate) fn stage_schema(columns: &[Column]) -> Value {
     let mut properties = serde_json::Map::new();

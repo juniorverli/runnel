@@ -473,7 +473,7 @@ fn rows(store: &mut Store) -> Vec<(i64, String)> {
                     .contains(&format!("/partition_date={}/", &updated[..10]))
             );
             let payload: Value =
-                serde_json::from_str(row["_runnel_data_json"].as_str().unwrap()).unwrap();
+                serde_json::from_str(row["_runnel_record_json"].as_str().unwrap()).unwrap();
             rows.push((
                 row["id"].as_i64().unwrap(),
                 payload["name"].as_str().unwrap().to_owned(),

@@ -18,7 +18,7 @@ use crate::Config;
 use crate::planner::{Column, ORDINAL, stage_schema, table_columns};
 
 /// Writes each record as one row of text columns, with its stream ordinal, into Parquet files.
-/// The common writer adds the `_runnel_data_json` column itself.
+/// The common writer adds the `_runnel_record_json` column itself.
 pub(crate) struct Sink<O: ObjectPort> {
     inner: ParquetRecordSink<O>,
     columns: Vec<Column>,

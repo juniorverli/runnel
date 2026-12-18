@@ -176,6 +176,89 @@ impl DestinationRuntime for MysqlRuntime {
         Ok(Some(counts))
     }
 
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    /// `ALTER TABLE ... RENAME COLUMN` commits on its own in MySQL, so the tables are checked
+    /// first (a conflict stops before any change) and each rename is idempotent: a stopped
+    /// migration is finished by running it again.
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        let config = Config::from_loaded(request.loaded).ok_or("destination_invalid")?;
+        let credential = resolve_destination_secret(
+            &mut DynSecrets(&mut *request.secrets),
+            &config.password_secret,
+            None,
+            IO,
+        )
+        .map_err(|_| "secret_unavailable")?;
+        let Some(control) = Control::open_existing(config.options(credential.value))
+            .map_err(|_| "destination_control_unavailable")?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut db = control.db.lock().map_err(|_| "storage_failed")?;
+        let mut report = Vec::with_capacity(request.tables.len());
+        for (stream, _) in request.tables {
+            let table = crate::sink::table_name(config, stream).ok_or("destination_invalid")?;
+            if db.table(&table).map_err(|_| "storage_failed")?.is_none() {
+                report.push(runnel_core::destinations::TableRename {
+                    stream: stream.clone(),
+                    table,
+                    renamed: Vec::new(),
+                    missing: true,
+                });
+                continue;
+            }
+            let columns: Vec<String> = db
+                .query(
+                    "SELECT CAST(COLUMN_NAME AS CHAR) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+                    (table.as_str(),),
+                    IO,
+                )
+                .map_err(|_| "storage_failed")?;
+            let mut renamed = Vec::new();
+            for (from, to) in request.renames {
+                let has_old = columns.iter().any(|column| column == from);
+                let has_new = columns.iter().any(|column| column == to);
+                if has_old && has_new {
+                    return Err("migrate_columns_conflict");
+                }
+                if has_old {
+                    renamed.push(((*from).to_owned(), (*to).to_owned()));
+                }
+            }
+            report.push(runnel_core::destinations::TableRename {
+                stream: stream.clone(),
+                table,
+                renamed,
+                missing: false,
+            });
+        }
+        if request.dry_run {
+            return Ok(report);
+        }
+        for table in &report {
+            for (from, to) in &table.renamed {
+                db.exec(
+                    &format!(
+                        "ALTER TABLE {} RENAME COLUMN {} TO {}",
+                        sql::quote(&table.table),
+                        sql::quote(from),
+                        sql::quote(to)
+                    ),
+                    (),
+                    IO,
+                )
+                .map_err(|_| "storage_failed")?;
+            }
+        }
+        Ok(report)
+    }
+
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs {
         let lines = if manifest.status == TerminalStatus::Succeeded {
             manifest

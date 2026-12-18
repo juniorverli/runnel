@@ -315,8 +315,8 @@ fn publishes_snapshots_to_a_rest_catalog_on_s3() {
         "required": ["id"],
     });
     let records = vec![
-        json!({"id": 1, "name": "a", "_runnel_data_json": "{\"id\":1}"}),
-        json!({"id": 2, "name": null, "_runnel_data_json": "{\"id\":2}"}),
+        json!({"id": 1, "name": "a", "_runnel_record_json": "{\"id\":1}"}),
+        json!({"id": 2, "name": null, "_runnel_record_json": "{\"id\":2}"}),
     ];
     let bytes = encode_iceberg_parquet(&schema, &records).expect("parquet");
 

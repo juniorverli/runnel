@@ -57,6 +57,9 @@ lease_lost	control	runnel-ops	The operation lost its control-store lease.	Check 
 lease_policy_invalid	control	runnel-ops	The configured lease policy is invalid.	Check the lease duration and renewal settings.
 max_day_bytes_invalid	flat-parts	runnel-ops	The compaction byte limit is invalid.	Pass a positive --max-day-bytes value.
 merge_failed	flat-parts	runnel-ops	Compaction could not produce the merged Parquet file.	Check the input parts and available temporary storage before retrying.
+migrate_failed	migrate	runnel-ops	The migration stopped part-way: a part could not be rewritten, a table could not be renamed, or the version could not be recorded.	Read the cause in the output, fix it, and run runnel-ops migrate again; it resumes and repeats nothing.
+migrate_scope_invalid	migrate	runnel-ops	The pipeline ID or the --timeout-seconds value of the migration is invalid.	Pass a valid pipeline file and a --timeout-seconds value from 1 to 604800.
+migrate_unavailable	migrate	runnel-ops	The migration could not open the control state or the data of the destination.	Check the destination location, credentials and access, then retry.
 name_taken	flat-parts	runnel-ops	An existing object occupies the compaction output name.	Inspect the existing object and resolve the name conflict before retrying.
 output_not_stored	flat-parts	runnel-ops	The merged Parquet output could not be verified in storage.	Check output storage permissions and availability before retrying.
 publication_changed	flat-parts	runnel-ops	The publication changed during compaction.	Retry against the current publication.

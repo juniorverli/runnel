@@ -370,6 +370,83 @@ impl PgControlStore {
         Ok(counts)
     }
 
+    /// Renames the columns of one migration step in the table of each of `streams`, in one
+    /// transaction (a failure leaves every table as it was). A table that has the new names is
+    /// left as it is; one that has both the old and the new name is refused. A table that does not
+    /// exist is reported and left. With `dry_run` nothing is changed.
+    pub fn rename_contract_columns(
+        &self,
+        config: &DestinationConfig,
+        streams: &[String],
+        renames: &[(&str, &str)],
+        dry_run: bool,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        let mut guard = lock(&self.session).map_err(|_| "storage_failed")?;
+        let client = guard.client().map_err(|_| "storage_failed")?;
+        let mut transaction = client.transaction().map_err(|_| "storage_failed")?;
+        let mut report = Vec::with_capacity(streams.len());
+        for stream in streams {
+            let table = config
+                .table_name(stream)
+                .map_err(|_| "destination_invalid")?;
+            let target = qualified(&config.target_schema, &table);
+            let exists: bool = transaction
+                .query_one("SELECT to_regclass($1::text) IS NOT NULL", &[&target])
+                .map_err(|_| "storage_failed")?
+                .get(0);
+            if !exists {
+                report.push(runnel_core::destinations::TableRename {
+                    stream: stream.clone(),
+                    table: target,
+                    renamed: Vec::new(),
+                    missing: true,
+                });
+                continue;
+            }
+            let columns: Vec<String> = transaction
+                .query(
+                    "SELECT column_name::text FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2",
+                    &[&config.target_schema, &table],
+                )
+                .map_err(|_| "storage_failed")?
+                .iter()
+                .map(|row| row.get(0))
+                .collect();
+            let mut renamed = Vec::new();
+            for (from, to) in renames {
+                let has_old = columns.iter().any(|column| column == from);
+                let has_new = columns.iter().any(|column| column == to);
+                if has_old && has_new {
+                    return Err("migrate_columns_conflict");
+                }
+                if has_old {
+                    if !dry_run {
+                        transaction
+                            .batch_execute(&format!(
+                                "ALTER TABLE {target} RENAME COLUMN {} TO {}",
+                                quote_ident(from),
+                                quote_ident(to)
+                            ))
+                            .map_err(|_| "storage_failed")?;
+                    }
+                    renamed.push(((*from).to_owned(), (*to).to_owned()));
+                }
+            }
+            report.push(runnel_core::destinations::TableRename {
+                stream: stream.clone(),
+                table: target,
+                renamed,
+                missing: false,
+            });
+        }
+        if dry_run {
+            transaction.rollback().map_err(|_| "storage_failed")?;
+        } else {
+            transaction.commit().map_err(|_| "storage_failed")?;
+        }
+        Ok(report)
+    }
+
     pub(crate) fn session(&self) -> SharedSession {
         Arc::clone(&self.session)
     }

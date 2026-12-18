@@ -1,19 +1,19 @@
 # Output contract
 
-Contract version: 2
+Contract version: 3
 
 This page is the contract of what every Runnel destination delivers next to the typed columns of a
 stream's schema. The definition lives in one module, `runnel_core::output_contract`. Every
 destination type and every file encoder takes the column names, their order, their logical types
 and the derivation of their values from it. This page, the golden file of the version
-(`runnel/core/tests/golden/output_contract/v2.json`) and the changelog change in the same commit as
+(`runnel/core/tests/golden/output_contract/v3.json`) and the changelog change in the same commit as
 the definition, and a test fails when one of them does not.
 
 ## Principles
 
 Every destination delivers one set of control columns next to the typed columns of the stream's schema.
 The names carry the `_runnel_` prefix. The raw id is not random: a retry writes the same one (see
-[Derivation](#derivation)). `_runnel_data_json` keeps the whole record, because a final table that drops a
+[Derivation](#derivation)). `_runnel_record_json` keeps the whole record, because a final table that drops a
 field its schema does not declare loses that field for good. The metadata object is small, closed and
 named by rule (see [The metadata object](#the-metadata-object)). The column order is fixed.
 
@@ -28,7 +28,7 @@ a reader takes both from the stream's schema.
 
 | Column | Present | Logical type | Meaning |
 | --- | --- | --- | --- |
-| `_runnel_data_json` | always | JSON | The whole record, as the source sent it, lossless: with `schema_normalization: default` too, the payload keeps the record from before the values were converted to the declared types. A native JSON type in a database where that type keeps the value, text where it does not and in files. |
+| `_runnel_record_json` | always | JSON | The whole record, as the source sent it, lossless: with `schema_normalization: default` too, the payload keeps the record from before the values were converted to the declared types. A native JSON type in a database where that type keeps the value, text where it does not and in files. |
 | `_runnel_raw_id` | always | text | The identity of the row: a UUID, derived, the same on a retry. |
 | `_runnel_extracted_at` | always | timestamp | The instant the run reserved for the stream's rows, the same for every row of the stream in the run. |
 | `_runnel_loaded_at` | always | timestamp | The load timestamp of the run in a database, the instant the commit unit began in an object store. See [`_runnel_loaded_at`](#_runnel_loaded_at). |
@@ -40,7 +40,7 @@ a reader takes both from the stream's schema.
 | `_runnel_cdc_` prefix | reserved | | Reserved for Runnel: do not declare a schema column with this prefix. |
 
 Every contract column has the prefix `_runnel_`, with no exception. What a stream's own schema may
-declare is narrower than the prefix: the validation refuses a schema column named like `_runnel_data_json`
+declare is narrower than the prefix: the validation refuses a schema column named like `_runnel_record_json`
 (`RNL-DESTINATION-PAYLOAD-RESERVED`) or like one of the five control columns `_runnel_raw_id`,
 `_runnel_extracted_at`, `_runnel_loaded_at`, `_runnel_generation_id` and `_runnel_metadata_json`
 (`RNL-DESTINATION-METADATA-COLLISION`). Any other name that starts with `_runnel_` is an ordinary
@@ -49,13 +49,13 @@ column of the schema, so a stream can declare the window labels `_runnel_scope_i
 [Runnel Enrich](../operations/enrich.md), named `_runnel_enrich_*`, which the output table of an
 enrich stage declares itself. The prefix stays Runnel's: a name a later contract version adds under it
 is reserved then. A source record
-that carries a field named like a contract column (`_runnel_data_json` and the others above) is
+that carries a field named like a contract column (`_runnel_record_json` and the others above) is
 refused with `RNL-MAPPING-PAYLOAD-COLLISION` or `RNL-MAPPING-METADATA-COLLISION`, so that a reader
 cannot take source data for destination data.
 
 ### Native types
 
-| Destination | `_runnel_raw_id` | `_runnel_extracted_at` and `_runnel_loaded_at` | `_runnel_generation_id` | `_runnel_metadata_json` | `_runnel_data_json` |
+| Destination | `_runnel_raw_id` | `_runnel_extracted_at` and `_runnel_loaded_at` | `_runnel_generation_id` | `_runnel_metadata_json` | `_runnel_record_json` |
 | --- | --- | --- | --- | --- | --- |
 | PostgreSQL | `text` | `timestamp with time zone` | `bigint` | `jsonb` | `jsonb` |
 | MySQL | `longtext` | `datetime(6)`, UTC | `bigint` | `json` | `longtext`, the record's JSON text |
@@ -72,12 +72,12 @@ cannot take source data for destination data.
 | Redshift | `VARCHAR(65535)` | `TIMESTAMPTZ` | `BIGINT` | `VARCHAR(65535)`, JSON text | `VARCHAR(65535)`, JSON text |
 | ClickHouse | `String` | `DateTime64(6, 'UTC')` | `Int64` | `String`, or `JSON` with `use_json_type` | `String`, or `JSON` with `use_json_type` |
 
-Google Sheets writes the declared properties, then `_runnel_data_json` and the control columns, as the cells of each tab. Pub/Sub sends the record's JSON text as the message data, and its attributes carry the output contract version 2 columns. Kafka sends one JSON object as the message value, with every control column under its own name and the record in `_runnel_data_json`. devnull writes no record.
+Google Sheets writes the declared properties, then `_runnel_record_json` and the control columns, as the cells of each tab. Pub/Sub sends the record's JSON text as the message data, and its attributes carry the output contract columns. Kafka sends one JSON object as the message value, with every control column under its own name and the record in `_runnel_record_json`. devnull writes no record.
 
 The values of the generation, the load timestamp and the attempt are not the same kind of value in every destination. Snowflake and Redshift take them from the commit pointer in their control table, as PostgreSQL, MySQL, SQL Server, DuckDB, BigQuery and Databricks do. ClickHouse takes the generation from its control table and the load timestamp from the run. Google Sheets, Pub/Sub, Kafka and devnull hold no state of a stream, and the rule for them is in [Destinations without a commit pointer](#destinations-without-a-commit-pointer).
 
 MySQL's `json` and BigQuery's `JSON` keep a number as a double, which would change the record, so
-`_runnel_data_json` is text there. PostgreSQL's `jsonb` keeps numbers exactly but not the key
+`_runnel_record_json` is text there. PostgreSQL's `jsonb` keeps numbers exactly but not the key
 order, whitespace or the spelling of an exponent: it is the same JSON value, not the same text.
 Where the byte-exact text matters, take it from a file destination or from MySQL, SQL Server or
 BigQuery. In files the text is the lossless form: keys in UTF-16 code unit order, number tokens as
@@ -85,11 +85,11 @@ the source wrote them.
 
 ### Column order
 
-Database tables hold the typed columns, `_runnel_data_json`, and then the control columns in the
+Database tables hold the typed columns, `_runnel_record_json`, and then the control columns in the
 order of the table above. A reader matches columns by name and must not depend on the order.
 Avro, Parquet, CSV and ORC files write one order: the control columns in byte order of their names, then the
 declared columns in byte order of theirs (not the order the schema lists them), then
-`_runnel_data_json`. The order of Avro and Parquet is pinned by
+`_runnel_record_json`. The order of Avro and Parquet is pinned by
 `plain_and_metadata_mappers_write_their_documented_column_order` in
 `common/formats/tests/column_order.rs`; the CSV header row is read back in that order by
 `json_text_timestamps_and_embedded_line_breaks_read_back_with_a_standard_reader`.
@@ -105,7 +105,7 @@ The header names the columns in the order of [Column order](#column-order).
   PostgreSQL's `COPY ... (FORMAT csv)` does.
 - **Text** is quoted when it is empty or holds a comma, a double quote, a carriage return, a line feed or a NUL.
   Each double quote inside the quotes is doubled. Every other byte is written as it is.
-- **JSON columns**, `_runnel_data_json` and `_runnel_metadata_json`, and any object or array value, are JSON text.
+- **JSON columns**, `_runnel_record_json` and `_runnel_metadata_json`, and any object or array value, are JSON text.
   The text holds quotes and commas, so the field is quoted: the payload `{"a":1}` is the field `"{""a"":1}"`.
 - **Timestamps** are RFC 3339 in UTC with a `Z` suffix and 0, 3 or 6 fraction digits, the microseconds Parquet
   stores: `2026-01-02T03:04:05.123Z`.
@@ -171,7 +171,7 @@ reaches every destination without a change to it.
   checkpoint of the run already published. A destination that publishes a run as one unit reports
   0, and the position of a row in the stream's extraction is then the `record_index` that seeds its
   id.
-* `_runnel_data_json` is the whole record, including the fields the schema declares and the ones it
+* `_runnel_record_json` is the whole record, including the fields the schema declares and the ones it
   does not, and a value a column could not hold.
 
 ### `_runnel_loaded_at`
@@ -298,7 +298,7 @@ A change in the stream's schema between runs is classified and decided by policy
 
 ## Change capture fields
 
-A stream of a `replication_method: cdc` source (PostgreSQL, MySQL, SQL Server and BigQuery) carries three fields in each record. They are fields of the record, not contract columns, and the prefix `_runnel_cdc_` is reserved for them. A destination that stores the whole record writes them in `_runnel_data_json`.
+A stream of a `replication_method: cdc` source (PostgreSQL, MySQL, SQL Server and BigQuery) carries three fields in each record. They are fields of the record, not contract columns, and the prefix `_runnel_cdc_` is reserved for them. A destination that stores the whole record writes them in `_runnel_record_json`.
 
 - `_runnel_cdc_op` is `r` for a row of the first snapshot, `c` for an insert, `u` for an update, `d` for a delete and `t` for a truncate. A truncate is a marker row: PostgreSQL emits one for each captured table a `TRUNCATE` statement names, and the row carries only the three change fields, so every other column is null. It sits in commit order among the other rows of its transaction. A destination in append mode appends the marker like any other row and deletes nothing; a reader that wants the table as it stood treats the rows before the marker, up to the same position, as emptied. The other change sources do not emit `t`.
 - `_runnel_cdc_cursor` is the position of the change in the source: a log sequence number on PostgreSQL, the binlog file and position on MySQL (`file:position`), a Change Tracking version on SQL Server, and a change timestamp on BigQuery. A snapshot row carries the position at which the snapshot was taken.
@@ -308,32 +308,72 @@ These streams deliver at least once. See [delivery guarantees](delivery-guarante
 
 ## Existing data
 
-The contract is version 2. Runnel does not read, continue or migrate data written under an earlier
-version: it does not recognise one. A folder or table that holds such data is not rewritten, and the
-destination refuses to append to it.
+The contract is version 3. Version 3 renamed one column: `_runnel_data_json`, the whole record as
+lossless JSON, is now `_runnel_record_json`. Nothing else changed, so a version 2 destination holds
+the same values under one old name.
 
-A database table whose columns Runnel's destination cannot fill is refused rather than changed. The format identity of a MySQL, PostgreSQL or Databricks target includes the contract
-version, so an append onto a table written under another version is refused with the same code
-before any statement changes the table. A file destination does not continue a view written under
-another version: the commit protocol compares the identity of the output (the schema document and
-the format) with the view's, the identity includes the control column names, and the check is not
-weakened. A stream that wrote under another version needs a new generation: reset the stream's state
-(`runnel state reset`), or use a new pipeline or destination location. `runnel state reset` works on
-every destination type that has a commit control store, and the other types refuse it. For those
-types, and for the DuckDB table above, use a new pipeline id, a new destination location or a new
-table prefix. Old files stay in place and readable by tools that read the files themselves.
+A destination that holds data of version 2 is refused, not continued. A run, a repair, a
+`runnel-enrich` run and a `runnel-transform` run against it stop before they write anything, with
+`RNL-CONTRACT-MIGRATION-REQUIRED`. Runnel never writes version 3 rows into a version 2 folder or
+table. A destination that holds nothing and records no version is new, and is created as version 3.
+
+### Migrating a destination
+
+`runnel-ops migrate --pipeline <file>` moves a destination to the current version in place. One
+command does it for every destination type that can be migrated. `--dry-run` reports what it would
+do and writes nothing, and `--json` prints the same report as one JSON object.
+
+* **Object stores** (local, GCS, S3, Azure Blob, in Parquet, Avro, CSV or ORC). Each committed part
+  is read, written again with the column renamed (same rows, same order, same compression, the
+  version in the file's metadata where the format has one) under a new name, and the commit pointer
+  is published once, atomically, with the new parts. The new version is recorded after that, and the
+  old parts are deleted last. A crash at any point is safe: the next run of the command finds the
+  parts it already wrote, finishes the pointer, the record and the deletion, and repeats nothing. A
+  destination that is already migrated is reported as current and left alone. A part that cannot be
+  read, or whose row count differs after the rewrite, stops the command before it publishes
+  anything.
+* **Tables** (DuckDB, PostgreSQL, MySQL, SQL Server, BigQuery, Snowflake, Redshift). The column is
+  renamed in place with `ALTER TABLE … RENAME COLUMN` (`sp_rename` on SQL Server), in one
+  transaction where the destination has transactional DDL (DuckDB, PostgreSQL, SQL Server and
+  Redshift). A table that already has the new name is left as it is, and a table that has both
+  names is refused without a change. The version is recorded after the renames. BigQuery, Snowflake
+  and Redshift are experimental here: no emulator or live suite covers their rename yet.
+* **Not migrated in place.** An Iceberg-published destination (its table metadata names the data
+  files), ClickHouse and Databricks are refused with `RNL-CONTRACT-MIGRATION-UNSUPPORTED`: write the
+  stream to a new destination. Kafka, Pub/Sub, Google Sheets and devnull only record the version:
+  messages already sent keep the old field name, and a Google Sheets tab keeps its old header until
+  the cell `_runnel_data_json` is renamed by hand.
+
+The command takes the pipeline's lease, so it refuses while a run is active
+(`pipeline_active`). It is stepwise: a destination more than one version behind moves one version at
+a time, and a dry run reports the first step and how many remain. The command writes a span
+`runnel.migrate`, counters for parts rewritten and tables renamed, and an event for each failure; see
+[observability](../operations/observability.md).
+
+**Downstream SQL must change.** A view, a query, a dbt model or a dashboard that selects
+`_runnel_data_json` stops working after the migration. Replace the name with `_runnel_record_json`
+in the same release that you migrate the destination. Parts written by version 2 keep the old name
+until the command rewrites them.
+
+A file destination does not continue a view written under another version: the commit protocol
+compares the identity of the output (the schema document and the format) with the view's, and the
+identity includes the control column names. The migration rewrites the identity records of every
+stream with the parts, so the check is not weakened. A database table whose columns Runnel's
+destination cannot fill is refused rather than changed. The format identity of a MySQL, PostgreSQL or
+Databricks target includes the contract version, so a table written under another version is refused
+before any statement changes it, until it is migrated.
 
 From version 2 on, a change of the contract stays compatible or ships a supported migration; see
-[Promises across releases](#promises-across-releases).
+[Promises across releases](#promises-across-releases). The migration of version 3 is the first.
 
 ### Iceberg
 
 An Iceberg table keeps a column's field id for its life, and the catalog path of this release
 evolves a schema only by appending columns. The contract gives `_runnel_metadata_json` the id
-`1000000004`, `_runnel_data_json` the id `1000000005` and `_runnel_loaded_at` the id `1000000006`, and
+`1000000004`, `_runnel_record_json` the id `1000000005` and `_runnel_loaded_at` the id `1000000006`, and
 leaves `1000000003` unused for good, because an id that was given up is never handed out again. A
 table made under another contract version is refused with `RNL-ICEBERG-PUBLICATION-SCHEMA-CHANGE`
-rather than evolved. Publish the stream to a new table.
+rather than evolved, and `runnel-ops migrate` does not move an Iceberg-published destination. Publish the stream to a new table.
 
 ## Destinations that do not conform
 

@@ -448,7 +448,7 @@ mod tests {
         assert!(delete.starts_with(&format!("DELETE FROM {TARGET} WHERE EXISTS (")));
         assert!(delete.contains("\"orders\".\"id\" IS NOT DISTINCT FROM runnel_winner.\"id\""));
         assert!(delete.contains(
-            "\"orders\".\"_runnel_data_json\" IS DISTINCT FROM runnel_winner.\"_runnel_data_json\""
+            "\"orders\".\"_runnel_record_json\" IS DISTINCT FROM runnel_winner.\"_runnel_record_json\""
         ));
         assert!(delete.ends_with("AND FENCE"));
     }
@@ -459,9 +459,9 @@ mod tests {
         let skip = count_inserted_sql(TARGET, STAGE, &columns(), &keys, RepairDedup::SkipExisting);
         let changed =
             count_inserted_sql(TARGET, STAGE, &columns(), &keys, RepairDedup::WhenChanged);
-        assert!(!skip.contains("runnel_existing.\"_runnel_data_json\""));
+        assert!(!skip.contains("runnel_existing.\"_runnel_record_json\""));
         assert!(changed.contains(
-            "runnel_existing.\"_runnel_data_json\" IS NOT DISTINCT FROM runnel_winner.\"_runnel_data_json\""
+            "runnel_existing.\"_runnel_record_json\" IS NOT DISTINCT FROM runnel_winner.\"_runnel_record_json\""
         ));
     }
 

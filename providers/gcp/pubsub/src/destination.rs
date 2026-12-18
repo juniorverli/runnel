@@ -1,7 +1,7 @@
 //! Google Cloud Pub/Sub record destination (`type: pubsub`).
 //!
 //! Publishes extracted records as base64-encoded JSON payloads with Runnel
-//! output contract v2 attributes in bounded batches via `topics:publish`
+//! output contract attributes in bounded batches via `topics:publish`
 //! using `HttpPort` and Google ADC (or an explicit bearer token secret).
 
 use std::any::Any;
@@ -341,7 +341,7 @@ impl DestinationContract for PubSubDestinationContract {
 }
 
 /// Encode one record into a Pub/Sub REST message carrying the lossless JSON payload
-/// and Runnel output contract v2 attributes. The control values come from `context` (see
+/// and Runnel output contract attributes. The control values come from `context` (see
 /// [`runnel_core::output_contract::RunLoad`]); `record_index` is the record's position in the
 /// stream's extraction.
 pub fn encode_pubsub_message(
@@ -682,6 +682,11 @@ fn run_controlled(
 pub struct PubSubDestinationRuntime;
 
 impl DestinationRuntime for PubSubDestinationRuntime {
+    /// Messages already published keep their field names; only the version is recorded.
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::VersionOnly
+    }
+
     fn run(&self, invocation: RunInvocation<'_>, _: Option<&Prepared>) -> RunResult {
         let cfg = destination_config(invocation.loaded)
             .cloned()

@@ -9125,7 +9125,10 @@ fn source_schema_observations_precede_destination_field_layout() {
             .iter()
             .all(|record| record.get("id").is_none())
     );
-    assert_eq!(sink.pages[0].1[0]["_runnel_data_json"], json!("{\"id\":7}"));
+    assert_eq!(
+        sink.pages[0].1[0]["_runnel_record_json"],
+        json!("{\"id\":7}")
+    );
 }
 
 #[test]

@@ -186,7 +186,7 @@ fn maps_the_contract_columns_with_their_bigquery_types() {
         .unwrap();
     // The payload is text, so a number past a double survives.
     assert_eq!(
-        serde_json::from_str::<Value>(direct["_runnel_data_json"].as_str().unwrap()).unwrap(),
+        serde_json::from_str::<Value>(direct["_runnel_record_json"].as_str().unwrap()).unwrap(),
         json!({"id":1})
     );
 }
@@ -212,7 +212,7 @@ fn an_output_record_preserves_undeclared_fields_and_nulls_values_its_columns_can
     assert!(row.get("amount").is_none());
     assert!(row.get("added_later").is_none());
     assert_eq!(
-        serde_json::from_str::<Value>(row["_runnel_data_json"].as_str().unwrap()).unwrap(),
+        serde_json::from_str::<Value>(row["_runnel_record_json"].as_str().unwrap()).unwrap(),
         json!({"id":1,"amount":"n/a","added_later":true})
     );
     assert_eq!(
@@ -282,20 +282,20 @@ fn the_metadata_object_has_the_contract_keys_and_records_a_nulled_value() {
         json!([{"change_type":"nulled","field_name":"amount","reason_type":"type_mismatch"}])
     );
     assert_eq!(
-        serde_json::from_str::<Value>(row["_runnel_data_json"].as_str().unwrap()).unwrap(),
+        serde_json::from_str::<Value>(row["_runnel_record_json"].as_str().unwrap()).unwrap(),
         json!({"amount":"bad","undeclared":{"n":1}})
     );
     // A source field named like a contract column is refused, not left out.
     assert_eq!(
         map_output_record(
             &json!({"type":"object","properties":{"id":{"type":"integer"}}}),
-            &json!({"id":1,"_runnel_data_json":{}}),
+            &json!({"id":1,"_runnel_record_json":{}}),
             &metadata,
             &[]
         )
         .unwrap_err()
         .path,
-        "/_runnel_data_json"
+        "/_runnel_record_json"
     );
 }
 
@@ -349,7 +349,7 @@ fn complete_payload_keeps_numbers_outside_the_native_bigquery_json_domain() {
         crate::tests::output_metadata("run", ITEMS, 0, instant("2026-10-01T00:00:00Z")).unwrap();
     let row = map_output_record(&schema, &source, &metadata, &[]).unwrap();
     assert_eq!(row["amount"], "99999999999999999999999999999.123456789");
-    let payload = row["_runnel_data_json"].as_str().unwrap();
+    let payload = row["_runnel_record_json"].as_str().unwrap();
     assert!(payload.contains("99999999999999999999999999999.123456789"));
     assert!(payload.contains("922337203685477580701"));
     assert_eq!(serde_json::from_str::<Value>(payload).unwrap(), source);

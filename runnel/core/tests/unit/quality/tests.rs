@@ -137,7 +137,7 @@ fn field_paths_read_columns_pointers_and_the_payload() {
         "id": 1,
         "customer": {"id": null, "name": "a"},
         "blob": "{\"inner\": {\"x\": 5}}",
-        "_runnel_data_json": "{\"extra\": \"yes\", \"gone\": null}",
+        "_runnel_record_json": "{\"extra\": \"yes\", \"gone\": null}",
     });
     let find = |text: &str| FieldPath::parse(text).unwrap().find(&record);
     assert_eq!(find("id").value(), Some(&json!(1)));

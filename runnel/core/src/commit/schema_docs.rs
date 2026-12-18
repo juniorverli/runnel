@@ -105,6 +105,25 @@ pub fn read_schema_document<S: CommitControlPort + ?Sized>(
     Ok(Some(document))
 }
 
+/// The recorded document of `schema_identity` as it is stored, without the check that it hashes to
+/// its name. The migration to a new output contract version reads the documents of the version it
+/// leaves, which hash by that version's rules.
+pub fn read_schema_document_unverified<S: CommitControlPort + ?Sized>(
+    store: &mut S,
+    pipeline_id: &str,
+    schema_identity: &str,
+    timeout: std::time::Duration,
+) -> Result<Option<Value>, CommitError> {
+    let path = schema_document_path(pipeline_id, schema_identity)?;
+    let Some(object) = store.read(&path, timeout)? else {
+        return Ok(None);
+    };
+    if object.bytes.len() > MAX_SCHEMA_DOCUMENT_BYTES {
+        return Ok(None);
+    }
+    Ok(serde_json::from_slice::<Value>(&object.bytes).ok())
+}
+
 /// Whether a GCS view written under `previous` may be continued under `current`: the same
 /// output format, both schema documents recorded, and either `current` only adds optional columns
 /// ([`crate::mapping::additive_schema_change`]) or the drift policy approved the change. A missing

@@ -1650,7 +1650,7 @@ fn postman_light_hardening_https_cli() {
             r#"{"values":[9007199254740993,18446744073709551616,-9223372036854775809,1.234567890123456789]}"#
         );
         assert_eq!(
-            mapped["_runnel_data_json"],
+            mapped["_runnel_record_json"],
             r#"{"extra":{"large":9007199254740993}}"#
         );
         evidence.push(

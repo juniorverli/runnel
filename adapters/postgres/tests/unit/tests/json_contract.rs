@@ -31,7 +31,7 @@ fn local_postgres_json_values_and_rejections() {
         let mapper = Mapper::compile(&json!({"type":"object"}), "avro").unwrap();
         let mapped = mapper.map_record(0, 0, record).unwrap();
         let recovered =
-            crate::json::parse_record(mapped["_runnel_data_json"].as_str().unwrap()).unwrap();
+            crate::json::parse_record(mapped["_runnel_record_json"].as_str().unwrap()).unwrap();
         assert_eq!(&recovered, record);
     }
     assert!(

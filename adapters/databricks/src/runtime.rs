@@ -18,6 +18,11 @@ use serde_json::{Value, json};
 pub struct DatabricksRuntime;
 
 impl DestinationRuntime for DatabricksRuntime {
+    /// Its tables are not renamed in place yet, so a destination recorded as an older version is refused.
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Unsupported
+    }
+
     /// Run state needs a control bucket: the commit pointer, intents, and receipts live there.
     fn control_bucket(&self, configured: Option<String>) -> Result<Option<String>, &'static str> {
         match configured {
