@@ -83,7 +83,8 @@ YAML
 }
 
 write_fixture() {
-    cat >"$out/manifest.yaml" <<YAML
+    mkdir -p -- "$out/manifests/proof-fixture"
+    cat >"$out/manifests/proof-fixture/manifest.yaml" <<YAML
 api_version: runnel/v1
 kind: manifest
 id: proof-fixture
@@ -121,27 +122,23 @@ YAML
 }
 
 write_pipeline() {
-    local id=$1 type=$2 format=$3 sync=$4 mode=$5 profile=$6 layout=$7
+    local id=$1 type=$2 format=$3 sync=$4 mode=$5
+    mkdir -p -- "$out/pipelines/$id"
     {
         cat <<YAML
 api_version: runnel/v1
 kind: pipeline
 id: $id
 source:
-  api_version: runnel/v1
-  kind: source
-  id: proof-fixture
-  manifest: manifest.yaml
+  manifest: proof-fixture
 destination:
-  api_version: runnel/v1
-  kind: destination
-  id: $type-proof
-  type: $type
+  manifest: $type
+  config:
 YAML
         if [[ "$type" == gcs ]]; then
-            printf '  bucket: %s\n  format: %s\n  prefix: %s\n' "$bucket" "$format" "$id"
+            printf '    bucket: %s\n    format: %s\n' "$bucket" "$format"
         else
-            printf '  project_id: %s\n  dataset_id: %s\n  location: %s\n  table_prefix: proof\n' \
+            printf '    project_id: %s\n    dataset_id: %s\n    location: %s\n' \
                 "$GCP_PROJECT" "$dataset" "$GCP_LOCATION"
         fi
         cat <<YAML
@@ -150,8 +147,13 @@ commit_granularity: run
 limits: {max_requests: 5, max_pages: 5, max_records: 100, deadline_seconds: 120}
 output:
   write_mode: $mode
-  column_profile: $profile
-  record_layout: $layout
+YAML
+        if [[ "$type" == gcs ]]; then
+            printf '  prefix: %s\n' "$id"
+        else
+            printf '  table_prefix: proof\n'
+        fi
+        cat <<YAML
   schema:
     type: object
     properties:
@@ -164,12 +166,12 @@ output:
         required: [label]
     required: [id, day, payload]
 YAML
-    } >"$out/$id.yaml"
+    } >"$out/pipelines/$id/pipeline.yaml"
 }
 
 run_fixture() {
     local id=$1 key=$2
-    "$RUNNEL_BIN" run --pipeline "$out/$id.yaml" --idempotency-key "$key" --json \
+    "$RUNNEL_BIN" run --pipeline "$out/pipelines/$id/pipeline.yaml" --idempotency-key "$key" --json \
         >"$out/$id-$key.json" 2>"$out/$id-$key.log"
     jq -e '.status == "succeeded"' "$out/$id-$key.json" >/dev/null
 }
@@ -210,11 +212,11 @@ check_gcs() {
 
 bq_proof() { bq --project_id="$GCP_PROJECT" --location="$GCP_LOCATION" "$@"; }
 check_bq() {
-    local id=$1 expected=$2 profile=$3 layout=$4 target table raw_id valid_row
+    local id=$1 expected=$2 target table raw_id valid_row
     run_fixture "$id" first
     run_fixture "$id" second
     # Reissue the exact invocation after a completed operation, preserving the original evidence.
-    "$RUNNEL_BIN" run --pipeline "$out/$id.yaml" --idempotency-key first --json >"$out/$id-replay.json"
+    "$RUNNEL_BIN" run --pipeline "$out/pipelines/$id/pipeline.yaml" --idempotency-key first --json >"$out/$id-replay.json"
     jq -e --arg run "$(jq -er '.run_id' "$out/$id-first.json")" \
         '.status == "succeeded" and .reused == true and .run_id == $run' "$out/$id-replay.json" >/dev/null
     gcp storage cat "$(pointer_uri '' "$id")" >"$out/$id-pointer.json"
@@ -224,7 +226,7 @@ check_bq() {
     table=${target##*.}
     [[ "$table" =~ ^[A-Za-z0-9_]+$ ]]
     bq_proof show --format=prettyjson "$GCP_PROJECT:$dataset.$table" >"$out/$id-table.json"
-    raw_id="_${profile}_raw_id"
+    raw_id="_runnel_raw_id"
     valid_row="$raw_id IS NOT NULL AND id IS NOT NULL AND day = DATE '2025-01-01' AND JSON_VALUE(payload, '$.label') != ''"
     jq -e '(.schema.fields | map({key: .name, value: .type}) | from_entries) |
         (.id == "INTEGER" or .id == "INT64") and .day == "DATE" and .payload == "JSON"' \
@@ -263,22 +265,18 @@ main() {
     dataset_created=1
     export RUNNEL_CONTROL_BUCKET="$bucket"
 
-    local sync mode format profile layout expected id
+    local sync mode format expected id
     while read -r sync mode; do
         expected=$PROOF_ROWS
         if [[ "$sync/$mode" == full_refresh/append ]]; then expected=$((PROOF_ROWS * 2)); fi
         for format in avro parquet; do
             id="gcs-$format-${sync//_/-}-${mode//_/-}"
-            write_pipeline "$id" gcs "$format" "$sync" "$mode" runnel direct
+            write_pipeline "$id" gcs "$format" "$sync" "$mode"
             check_gcs "$id" "$expected"
         done
-        for profile in runnel; do
-            for layout in direct; do
-                id="bq-$profile-${layout//_/-}-${sync//_/-}-${mode//_/-}"
-                write_pipeline "$id" bigquery '' "$sync" "$mode" "$profile" "$layout"
-                check_bq "$id" "$expected" "$profile" "$layout"
-            done
-        done
+        id="bq-${sync//_/-}-${mode//_/-}"
+        write_pipeline "$id" bigquery '' "$sync" "$mode"
+        check_bq "$id" "$expected"
     done <<'MODES'
 full_refresh append
 full_refresh overwrite

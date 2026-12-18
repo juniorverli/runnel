@@ -242,22 +242,6 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         if has_locator && preflight == AsyncJobPreflight::Absent {
             return Err(ExecutionError::SourceJobControl);
         }
-        if !has_locator
-            && preflight != AsyncJobPreflight::Absent
-            && let Some(key) = &locator_key
-        {
-            let timeout = self.remaining()?;
-            super::super::source_job::record_async_job_locator(
-                self.lease_supervisor
-                    .as_deref_mut()
-                    .ok_or(ExecutionError::SourceJobControl)?,
-                self.clock,
-                self.cancellation,
-                key,
-                &identity,
-                timeout,
-            )?;
-        }
         match preflight {
             AsyncJobPreflight::Skipped => return Ok(None),
             AsyncJobPreflight::Creating => return Err(ExecutionError::SourceJobControl),

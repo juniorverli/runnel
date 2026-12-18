@@ -302,7 +302,7 @@ fn tampered_plan_config_and_bounds_are_rejected_offline() {
         .unwrap()
         .clone();
     let mut file = PlanFile {
-        version: 1,
+        version: 2,
         run_id: uuid::Uuid::new_v4().to_string(),
         limits: Limits {
             max_objects: 1,
@@ -314,7 +314,7 @@ fn tampered_plan_config_and_bounds_are_rejected_offline() {
             timeout_seconds: 20,
         },
         evidence: RepartitionPlan {
-            version: 1,
+            version: 2,
             pipeline_id: loaded.pipeline_id.clone(),
             stream: selected[0].stream_key.clone(),
             source_semantic_sha256: loaded.report.source_semantic_sha256.clone(),
@@ -325,15 +325,28 @@ fn tampered_plan_config_and_bounds_are_rejected_offline() {
             target_prefix: destination.prefix.clone(),
             expected_mode: loaded.plan.selected_destination_write_modes()[0],
             source_identity: identity.clone(),
-            target_identity: identity,
-            source_objects: vec![runnel_core::commit::ObjectRef {
-                path: "fixture/staging/conn/original/attempt/stream=items/part-00000.avro".into(),
-                generation: 1,
-                sha256: "e".repeat(64),
+            target_identity: identity.clone(),
+            source_objects: Vec::new(),
+            snapshot: Some(runnel_core::commit::RepartitionSnapshot {
+                view: runnel_core::commit::StreamView {
+                    identity: identity.clone(),
+                    objects: vec![runnel_core::commit::ObjectRef {
+                        path: "fixture/staging/conn/original/attempt/stream=items/part-00000.avro"
+                            .into(),
+                        generation: 1,
+                        sha256: "e".repeat(64),
+                        bytes: 128,
+                        records: 1,
+                    }],
+                    segments: Vec::new(),
+                    previous_identities: Vec::new(),
+                    identity_reset: false,
+                },
+                objects: 1,
                 bytes: 128,
                 records: 1,
-            }],
-            snapshot: None,
+                max_object_bytes: 128,
+            }),
             view_sha256: "a".repeat(64),
             checkpoint_sha256: "b".repeat(64),
             metadata_sha256: "c".repeat(64),
@@ -346,11 +359,12 @@ fn tampered_plan_config_and_bounds_are_rejected_offline() {
     file.evidence.target_prefix = destination.prefix.clone();
     file.evidence.target_identity.schema = "d".repeat(64);
     assert!(!matches_target(&loaded, &file.evidence));
-    file.version = 2;
-    assert!(file.validate().is_err());
     file.version = 1;
-    file.limits.max_output_objects = 4097;
     assert!(file.validate().is_err());
+    file.version = 2;
+    file.limits.max_output_objects = 0;
+    assert!(file.validate().is_err());
+    file.limits.max_output_objects = 1;
 
     // The reference reservation covers a complete segment even when a retry would
     // receive only its last object; confirmation reads that segment in full again.

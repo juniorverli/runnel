@@ -583,7 +583,7 @@ Either every output passes or none does, so a failure leaves nothing for a commi
 What `runnel-transform run` accepts:
 
 - **Source.** A `files` source (Parquet under a GCS prefix) or a `view` source (the committed view of
-  another pipeline, in GCS or a local directory). Any other source refuses the stage with `RNL-TRANSFORM-SOURCE-UNSUPPORTED`.
+  another pipeline, in GCS or a local directory).
 - **Destination.** An object store (GCS, Amazon S3, Azure Blob Storage or a local directory, see [Run locally](run-locally.md)) or a database (DuckDB, PostgreSQL or MySQL), in a build that compiles it in. On a database each output is a table of its own, written by the destination as it writes any run, and the stream the stage reads gets no table. SQL Server, BigQuery and Databricks refuse the stage with `RNL-DESTINATION-OPERATION-UNSUPPORTED` until they have a writer for stage outputs. The origin a stage reads is always in an object store.
   An Iceberg table (`--features iceberg`) writes each output to its own Iceberg table named for the output;
   domain events (`--features events`) publish after commit and snapshot publication.

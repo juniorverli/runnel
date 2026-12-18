@@ -13,7 +13,7 @@ cloud_proof_require_binary
 cloud_proof_require_cloud
 
 PIPELINE=runnel-e2e-cas
-CONFIG="$CLOUD_PROOF_WORK/configs/cas/pipeline.yaml"
+CONFIG="$(cloud_proof_pipeline_file cas)"
 OUT="$CLOUD_PROOF_WORK/item2"
 mkdir -p -- "$OUT"
 

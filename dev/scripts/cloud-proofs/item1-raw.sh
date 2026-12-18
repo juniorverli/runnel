@@ -27,7 +27,7 @@ else
     cloud_proof_require_fresh "$PIPELINE"
     echo "proof: item 1 run of $PIPELINE" >&2
     set +e
-    "$CLOUD_PROOF_BIN" run --pipeline "$CLOUD_PROOF_WORK/configs/origin/pipeline.yaml" --json \
+    "$CLOUD_PROOF_BIN" run --pipeline "$(cloud_proof_pipeline_file origin)" --json \
         >"$OUT/run.stdout" 2>"$OUT/run.stderr"
     run_status=$?
     set -e
