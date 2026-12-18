@@ -86,11 +86,16 @@ mod recovery;
 pub(crate) use recovery::finish_schema_drift_refusal;
 mod repair;
 mod repair_commit;
+mod repair_replace;
 mod repair_yield;
 pub use repair_commit::{
     RepairClaim, RepairClaimRequest, RepairClaimTarget, RepairProgress, abandon_repair,
     advance_external_repair_window, claim_repair_run, commit_repair_window,
     external_repair_window_pointer, read_pointer_snapshot,
+};
+pub use repair_replace::{
+    MAX_SUPERSEDED_OBJECTS, REPAIR_SUPERSEDED_SCHEMA_VERSION, SettledSuperseded, SupersededRecord,
+    commit_repair_replacement, repair_superseded_path, settle_superseded, write_superseded,
 };
 pub use repair_yield::{
     REPAIR_YIELD_SCHEMA_VERSION, YieldRequest, read_yield_request, repair_yield_path,

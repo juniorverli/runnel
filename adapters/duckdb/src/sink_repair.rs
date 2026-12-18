@@ -107,7 +107,7 @@ impl DuckDbRecordSink {
             counts.rows_written = applied.inserted;
             let kept_out = staged.saturating_sub(applied.inserted);
             match window.dedup {
-                RepairDedup::None => {}
+                RepairDedup::Replace | RepairDedup::Merge => {}
                 RepairDedup::SkipExisting => counts.rows_skipped_existing += kept_out,
                 RepairDedup::WhenChanged => counts.rows_skipped_unchanged += kept_out,
             }

@@ -200,7 +200,7 @@ impl RepairDedupState {
         key_paths: Vec<Vec<String>>,
         shape: StoredShape,
     ) -> Option<Self> {
-        (mode != RepairDedup::None).then(|| Self {
+        mode.compares_keys().then(|| Self {
             mode,
             key_paths,
             shape,
@@ -348,7 +348,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .get_mut(&folder_key)
                 .ok_or(ExecutionError::Configuration)?;
             match state.mode {
-                RepairDedup::None => {
+                RepairDedup::Replace | RepairDedup::Merge => {
                     kept.push(record);
                     verdicts.push(true);
                 }

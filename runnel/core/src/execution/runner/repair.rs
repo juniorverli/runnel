@@ -17,6 +17,8 @@ use execution::{
 };
 use serde_json::{Map, Value};
 
+mod replace;
+
 /// What the records of one window of a repair are judged against.
 #[derive(Clone, Copy)]
 pub(super) struct RepairFilter<'w> {
@@ -94,6 +96,10 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .map(|hold| hold.done_through)
             .ok_or(ExecutionError::Configuration)?;
         self.report.repair.get_or_insert_with(Default::default);
+        // What a window of an earlier run superseded and did not get to delete is deleted first.
+        if self.replaces_period(index) {
+            self.settle_repair_superseded(false);
+        }
         let mut carried = Carried::default();
         let mut stopped = None;
         let mut windows_read = 0u32;
@@ -206,8 +212,23 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     .ok_or(ExecutionError::Configuration)?
             };
             if !objects.is_empty() {
-                self.commit_repair_progress(index, objects, position, &mut carried)?;
+                if self.replaces_period(index) {
+                    // The window's parts replace the period's rows: written, committed with the
+                    // removal of the superseded objects, and only then are those deleted.
+                    self.replace_repair_window(
+                        index,
+                        objects,
+                        (window.begin, window.end),
+                        position,
+                        &mut carried,
+                    )?;
+                } else {
+                    self.commit_repair_progress(index, objects, position, &mut carried)?;
+                }
                 committed_through = Some(position);
+            } else if self.replaces_period(index) {
+                // The read succeeded and returned no rows: the period is kept, never emptied.
+                self.keep_empty_period();
             }
             // What the window committed is in the view now: the next window reads its folders again.
             if let Some(state) = self.repair_dedup.as_mut() {
@@ -460,10 +481,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         else {
             return Err(ExecutionError::Configuration);
         };
-        let dedup = self
-            .repair_of(index)
-            .map(|repair| repair.dedup)
-            .ok_or(ExecutionError::Configuration)?;
+        // A table sink knows no merge value: an `append_deduped` window is merged by its own
+        // statement, and the rule it takes for its rows is the replacing one.
+        let dedup = match self.repair_of(index).map(|repair| repair.dedup) {
+            Some(crate::commit::RepairDedup::Merge) => crate::commit::RepairDedup::Replace,
+            Some(dedup) => dedup,
+            None => return Err(ExecutionError::Configuration),
+        };
         self.settle_undeclared(index)?;
         self.publish_schema_observations();
         let expected = self
@@ -504,6 +528,19 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         &mut self,
         index: usize,
         objects: Vec<crate::commit::ObjectRef>,
+        done_through: DateTime<Utc>,
+        carried: &mut Carried,
+    ) -> Result<()> {
+        self.commit_repair_objects(index, objects, None, done_through, carried)
+    }
+
+    /// [`commit_repair_progress`](Self::commit_repair_progress), or with `kept` the commit of a
+    /// replacement: the stream's view becomes `kept` followed by `objects`.
+    fn commit_repair_objects(
+        &mut self,
+        index: usize,
+        objects: Vec<crate::commit::ObjectRef>,
+        kept: Option<&[crate::commit::ObjectRef]>,
         done_through: DateTime<Utc>,
         carried: &mut Carried,
     ) -> Result<()> {
@@ -548,15 +585,28 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .checked_sub(clock.elapsed().saturating_sub(start))
                 .filter(|left| !left.is_zero())
         };
-        let committed = supervisor.commit_repair_window(
-            key,
-            &identity,
-            objects,
-            &progress,
-            self.report.source_schema_observations.get(&index).copied(),
-            &|| clock.now(),
-            &work_left,
-        );
+        let observation = self.report.source_schema_observations.get(&index).copied();
+        let committed = match kept {
+            Some(kept) => supervisor.commit_repair_replacement(
+                key,
+                &identity,
+                objects,
+                kept,
+                &progress,
+                observation,
+                &|| clock.now(),
+                &work_left,
+            ),
+            None => supervisor.commit_repair_window(
+                key,
+                &identity,
+                objects,
+                &progress,
+                observation,
+                &|| clock.now(),
+                &work_left,
+            ),
+        };
         let generation = match committed {
             Err(ExecutionError::Cancelled)
                 if !cancellation.is_some_and(CancellationPort::is_cancelled) =>

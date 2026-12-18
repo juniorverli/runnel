@@ -16,7 +16,7 @@ stability: experimental
 dual_source: false
 cdc_supported: false
 repair:
-  dedup: ["none", "skip_existing", "when_changed"]
+  dedup: ["replace", "skip_existing", "when_changed"]
   commit: transaction
 write_modes: ["append", "overwrite"]
 formats: []

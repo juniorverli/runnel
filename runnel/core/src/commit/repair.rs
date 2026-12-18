@@ -33,21 +33,32 @@ pub const MAX_REPAIR_WINDOWS: u64 = 100_000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RepairDedup {
-    /// Write every row the source returns for the range.
-    None,
+    /// The rows the source returns for a window replace what the destination held for the
+    /// window's period: written first, and what they superseded removed after.
+    Replace,
     /// Skip a row whose key the folder already holds.
     SkipExisting,
     /// Skip a row whose key and content digest the folder already holds.
     WhenChanged,
+    /// An `append_deduped` stream: each window is merged by the stream's own rule. There is no
+    /// row filter to choose, and the command line takes no value for it.
+    Merge,
 }
 
 impl RepairDedup {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::None => "none",
+            Self::Replace => "replace",
             Self::SkipExisting => "skip_existing",
             Self::WhenChanged => "when_changed",
+            Self::Merge => "merge",
         }
+    }
+
+    /// Whether the repair compares the window's keys with the rows the destination holds
+    /// (`skip_existing` and `when_changed`).
+    pub fn compares_keys(self) -> bool {
+        matches!(self, Self::SkipExisting | Self::WhenChanged)
     }
 }
 

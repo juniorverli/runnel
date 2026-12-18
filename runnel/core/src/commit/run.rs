@@ -156,6 +156,8 @@ pub fn safe_execution_error(error: &crate::execution::CommittedExecutionError) -
                 ExecutionError::RepairCursorMissing => "RNL-REPAIR-CURSOR-MISSING",
                 ExecutionError::RepairDedupMemory(_) => "RNL-REPAIR-DEDUP-MEMORY",
                 ExecutionError::RepairDedupRead => "RNL-REPAIR-DEDUP-READ",
+                ExecutionError::RepairReplaceMemory(_) => "RNL-REPAIR-REPLACE-MEMORY",
+                ExecutionError::RepairReplaceRead => "RNL-REPAIR-REPLACE-READ",
                 ExecutionError::Mapping(mapping)
                     if mapping.code() == crate::dedup::PRIMARY_KEY_MISSING_CODE =>
                 {
@@ -521,6 +523,8 @@ pub fn run_object_with_destination_pins<S: crate::execution::CompletingRecordSin
                 | ExecutionError::RepairCursorMissing
                 | ExecutionError::RepairDedupMemory(_)
                 | ExecutionError::RepairDedupRead
+                | ExecutionError::RepairReplaceMemory(_)
+                | ExecutionError::RepairReplaceRead
                 | ExecutionError::QualityCheckFailed,
             ),
         ) => {

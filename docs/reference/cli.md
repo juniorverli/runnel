@@ -281,7 +281,7 @@ command, and a missing subcommand is an error (exit 64):
 `plan` and `run` take the limit and resource flags of `runnel run`. A refusal exits 2 and names a
 `RNL-REPAIR-*` code; `run` exits 3 when its run failed and 4 when it was cancelled.
 
-On a stream with `write_mode: append_deduped`, `--dedup` takes `none` only (the stream's own rule decides which rows win) and `plan` fills it in; `skip_existing` and `when_changed` are refused with `RNL-REPAIR-DEDUP-NOT-APPLICABLE`.
+`--dedup` takes `replace`, `skip_existing` or `when_changed` on a stream with `write_mode: append`, and defaults to `skip_existing` with a primary key and `replace` without. On a stream with `write_mode: append_deduped` it takes no value: the stream's own rule decides which rows win, `plan` reports `merge` and leaves `--dedup` out of `run_arguments`, and any value is refused with `RNL-REPAIR-DEDUP-NOT-APPLICABLE`. See [Replacing the period](repair.md#replacing-the-period).
 
 ## Record and replay a source's HTTP exchanges
 

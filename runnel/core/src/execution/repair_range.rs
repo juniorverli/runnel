@@ -40,6 +40,8 @@ pub enum RepairRefusalCode {
     DedupRequiresKey,
     DedupFormatUnsupported,
     DedupNotApplicable,
+    /// A stream with an `append` write mode was asked to repair without a `--dedup` value.
+    DedupRequired,
     NoLiveCursor,
     ToAheadOfCursor,
     BeforeStartDate,
@@ -67,6 +69,7 @@ impl RepairRefusalCode {
             Self::DedupRequiresKey => "RNL-REPAIR-DEDUP-REQUIRES-KEY",
             Self::DedupFormatUnsupported => "RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED",
             Self::DedupNotApplicable => "RNL-REPAIR-DEDUP-NOT-APPLICABLE",
+            Self::DedupRequired => "RNL-REPAIR-DEDUP-REQUIRED",
             Self::NoLiveCursor => "RNL-REPAIR-NO-LIVE-CURSOR",
             Self::ToAheadOfCursor => "RNL-REPAIR-TO-AHEAD-OF-CURSOR",
             Self::BeforeStartDate => "RNL-REPAIR-BEFORE-START-DATE",
@@ -174,7 +177,7 @@ pub struct RepairResolution {
     pub live_cursor_text: String,
     pub dedup: RepairDedup,
     /// The stream's write mode: `append`, or `append_deduped`, where each window is merged into the
-    /// view under the stream's own dedup rule and `dedup` is `none`.
+    /// view under the stream's own dedup rule and `dedup` is `merge`.
     pub write_mode: WriteMode,
     /// The `--step` of this invocation.
     pub step: String,
@@ -840,8 +843,15 @@ impl ExecutionPlan {
                 "the destination cannot take part in a repair in this release",
             );
         }
-        let write_mode = match self.destination_write_modes.get(position) {
-            Some(WriteMode::Append) => WriteMode::Append,
+        match self.destination_write_modes.get(position) {
+            Some(WriteMode::Append) => {
+                if request.dedup == RepairDedup::Merge {
+                    return refuse(
+                        Code::DedupRequired,
+                        "write_mode append needs --dedup replace, skip_existing or when_changed",
+                    );
+                }
+            }
             Some(WriteMode::AppendDeduped) => {
                 if compiled.primary_key.is_empty() {
                     return refuse(
@@ -849,13 +859,12 @@ impl ExecutionPlan {
                         "the stream declares no primary key, which write_mode append_deduped needs",
                     );
                 }
-                if request.dedup != RepairDedup::None {
+                if request.dedup != RepairDedup::Merge {
                     return refuse(
                         Code::DedupNotApplicable,
-                        "write_mode append_deduped merges each window by the stream's own rule, so --dedup skip_existing and --dedup when_changed do not apply; use --dedup none",
+                        "write_mode append_deduped merges each window by the stream's own rule, so it takes no --dedup value; leave --dedup out",
                     );
                 }
-                WriteMode::AppendDeduped
             }
             _ => {
                 return refuse(
@@ -863,12 +872,12 @@ impl ExecutionPlan {
                     "the folder of an overwrite stream holds one complete view, which the next run replaces; run the pipeline",
                 );
             }
-        };
-        if request.dedup != RepairDedup::None {
+        }
+        if request.dedup.compares_keys() {
             if compiled.primary_key.is_empty() {
                 return refuse(
                     Code::DedupRequiresKey,
-                    "the stream declares no primary key; use --dedup none or declare the key in the manifest",
+                    "the stream declares no primary key; use --dedup replace or declare the key in the manifest",
                 );
             }
             if let Some(destination) = &self.destination
@@ -876,7 +885,7 @@ impl ExecutionPlan {
             {
                 return refuse(
                     Code::DedupFormatUnsupported,
-                    "the deduplication read needs Parquet output; use --dedup none",
+                    "the deduplication read needs Parquet output; use --dedup replace",
                 );
             }
         }
@@ -950,7 +959,7 @@ impl ExecutionPlan {
             let (live_cursor, live_cursor_text) = live
                 .map(|(at, checkpoint)| (at, live_text(checkpoint)))
                 .unwrap_or_else(|| (entry.to, entry.live_cursor_at_creation.clone()));
-            let mut resolution = self.resolution(
+            let resolution = self.resolution(
                 request,
                 index,
                 stream,

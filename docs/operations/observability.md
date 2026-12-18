@@ -400,6 +400,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.repair.plan`, `runnel.repair.run` | none | one repair command | `outcome` |
 | `runnel.repair.window` | `runnel.repair.run` | read a repair window and commit its progress when due | none |
 | `runnel.repair.merge` | `runnel.repair.run` | merge one window of an `append_deduped` repair into the committed view on an object store (Status is Error when the read or the merge fails) | none |
+| `runnel.repair.replace` | `runnel.repair.run` | replace the period of one window of a `--dedup replace` repair on an object store: read the objects that hold its rows, rewrite the mixed ones, record, commit, and delete what the commit superseded (Status is Error when a step before the delete fails; a failed delete is deferred and does not fail the span) | none |
 | `runnel.quality.check` | `runnel.run` | collect the quality decisions for a commit unit | none |
 | `runnel.schema.drift` | `runnel.run` | record the drift policy decision, or the report of undeclared fields (`schema_drift.undeclared`) | none |
 | `runnel.stream.definition_change` | `runnel.run` | record one stream that went on from state written under another definition of it, or whose stored cursor the run did not use (Status is Error for `refused`) | none |
@@ -498,6 +499,10 @@ Meter `runnel`.
 | `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`), `outcome` |
 | `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
+| `runnel.repair.rows_removed` | counter | `{row}` | `pipeline_id` (the rows of the period that a `--dedup replace` commit removed from the view) |
+| `runnel.repair.objects_deleted` | counter | `{object}` | `pipeline_id` (the objects deleted after the commit that removed them from the view) |
+| `runnel.repair.replace.failures` | counter | `{failure}` | `pipeline_id`, `step` (`read`, `rewrite`, `record`, `commit`, `delete`) |
+| `runnel.repair.replace.kept` | counter | `{window}` | `pipeline_id` (the windows of a `--dedup replace` repair whose source read returned no rows, so their period was kept) |
 | `runnel.quality.checks` | counter | `{check}` | `pipeline_id`, `check` (`min_records`, `not_null`, `freshness`, `valid_records`), `result` (`passed`, `warned`, `failed`) |
 | `runnel.schema.drift` | counter | `{change}` | `pipeline_id`, `classification` (`additive`, `removal`, `widening`, `breaking`, `undeclared`), `decision` (`applied`, `refused`, `reported`) |
 | `runnel.stream.definition_changes` | counter | `{stream}` | `pipeline_id`, `cursor` (`unchanged`, `compatible`, `changed_continued`, `changed_restarted`, `refused`): the streams that went on from state written under another definition of them, by what the run did about the stored cursor; `refused` is a stored cursor of another `source_identity`, which the run does not use. No stream name, field name or value is a label. |
@@ -721,6 +726,31 @@ the ceiling existed. Only a datetime cursor has a ceiling.
 **What to do.** If the dates are real, set `incremental.end` to the real end of the data or choose
 `clamp`. If the source puts sentinel or wrong dates in the cursor field, `drop` discards them, and
 `fail` stops the run so the source is fixed first.
+
+### Repair replace
+
+A repair with `--dedup replace` on an object store writes the window, commits one swap of the view
+and only then deletes the objects the swap removed from it (see
+[Repair](../reference/repair.md#replacing-the-period)). Its four events are written to the process
+log, and carry no row, no key and no object name.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_repair_replace_failed` | ERROR | `pipeline_id`, `repair_id`, `step` (`read`, `rewrite`, `record`, `commit`), `code` |
+| `runnel_repair_replace_deferred` | WARNING | `pipeline_id`, `repair_id`, `reason` (`storage_failed`, `no_time`), `operator_action` |
+| `runnel_repair_replace_kept` | WARNING | `pipeline_id`, `repair_id`, `reason` (`source_returned_no_rows`) |
+| `runnel_repair_replace_settled` | INFO | `pipeline_id`, `repair_id`, `deleted`, `already_gone`, `still_in_view` |
+
+- A failed event means the window committed nothing and deleted nothing. The counter
+  `runnel.repair.replace.failures` adds one under the same `step`, and the span
+  `runnel.repair.replace` ends with Status Error.
+- A deferred event means the swap landed and the delete did not: the superseded objects stay in the
+  repair's record (`pipelines/<id>/repair-superseded.json`) until the next `repair run` of the
+  pipeline or `repair abandon` deletes them. The counter adds one under `step` `delete`.
+- A kept event means the source read of the window succeeded and returned no rows: the period was kept as it is, nothing was deleted, and the counter `runnel.repair.replace.kept` adds one. The span `runnel.repair.replace` ends with Status Ok. A repair never empties a period because the source answered with nothing.
+- A settled event is the completion of that delete, after the commit or at the start of a later run.
+  `runnel.repair.objects_deleted` adds `deleted`, and `runnel.repair.rows_removed` adds the rows of the
+  period that each commit removed.
 
 ### Soft stop
 

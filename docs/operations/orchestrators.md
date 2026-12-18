@@ -108,7 +108,7 @@ An orchestrator's backfill, `catchup` or partition range does not select data (s
 2. `runnel repair run` with those arguments commits the range one window at a time and never moves the live cursor.
 3. The same command, run again, continues the repair and reports `complete` when nothing is left. A different range or `--dedup` is a different repair. A repair has no idempotency key, so a task retry is safe.
 
-Expect these refusals before anything runs: `RNL-REPAIR-TO-AHEAD-OF-CURSOR` (`to` is later than the live cursor), `RNL-REPAIR-BEFORE-START-DATE` (`from` is before the stream's start date), and `RNL-REPAIR-DESTINATION-UNSUPPORTED`. The repair refuses full-refresh streams, id and sync-token cursors, child streams and the overwrite write modes. An `append_deduped` stream is repaired with `--dedup none` only.
+Expect these refusals before anything runs: `RNL-REPAIR-TO-AHEAD-OF-CURSOR` (`to` is later than the live cursor), `RNL-REPAIR-BEFORE-START-DATE` (`from` is before the stream's start date), and `RNL-REPAIR-DESTINATION-UNSUPPORTED`. The repair refuses full-refresh streams, id and sync-token cursors, child streams and the overwrite write modes. An `append_deduped` stream is repaired without `--dedup`; any value is refused.
 
 Examples that run it from an orchestrator: [`deploy/orchestrators/airflow/runnel_repair_dag.py`](../../deploy/orchestrators/airflow/runnel_repair_dag.py) (a DAG with parameters, no schedule) and [`deploy/orchestrators/dagster/runnel_repair_job.py`](../../deploy/orchestrators/dagster/runnel_repair_job.py) (a job with run config). Neither ran; they claim no partitions.
 

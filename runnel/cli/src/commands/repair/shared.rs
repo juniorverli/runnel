@@ -144,26 +144,35 @@ pub(super) struct RunArguments {
 impl RunArguments {
     /// The `run_arguments` object of the JSON output.
     pub(super) fn value(&self) -> Value {
-        json!({
+        let mut value = json!({
             "pipeline": self.pipeline,
             "stream": self.stream,
             "from": rfc(self.from),
             "to": rfc(self.to),
-            "dedup": self.dedup.as_str(),
             "step": self.step,
             "allow_before_start_date": self.allow_before_start_date,
-        })
+        });
+        // A stream that merges by its own rule takes no `--dedup`, and the arguments leave it out.
+        if self.dedup != RepairDedup::Merge {
+            value["dedup"] = json!(self.dedup.as_str());
+        }
+        value
     }
 
     /// The command that runs this repair, ready to copy.
     pub(super) fn command(&self) -> String {
+        let dedup = if self.dedup == RepairDedup::Merge {
+            String::new()
+        } else {
+            format!(" --dedup {}", self.dedup.as_str())
+        };
         let mut line = format!(
-            "runnel repair run --pipeline {} --stream {} \\\n    --from {} --to {} --dedup {} --step {}",
+            "runnel repair run --pipeline {} --stream {} \\\n    --from {} --to {}{} --step {}",
             quote(&self.pipeline),
             quote(&self.stream),
             rfc(self.from),
             rfc(self.to),
-            self.dedup.as_str(),
+            dedup,
             quote(&self.step),
         );
         if self.allow_before_start_date {
@@ -199,12 +208,16 @@ pub(super) fn dedup_supported(
     cursor_field: &str,
     primary_key: &[Vec<String>],
 ) -> Result<(), &'static str> {
-    manifest_allows_repair(&loaded.destination_type, Some(dedup))?;
+    // A stream that merges by its own rule has no row filter for the manifest to declare.
+    manifest_allows_repair(
+        &loaded.destination_type,
+        (dedup != RepairDedup::Merge).then_some(dedup),
+    )?;
     runtime.repair_dedup_support(loaded, dedup, cursor_field, primary_key)
 }
 
 /// Whether the table's cursor column holds every bound of the repair's windows, for the repairs that
-/// replace a period by those bounds (`--dedup none`): the refusal otherwise. `plan` and `run` call it
+/// replace a period by those bounds (`--dedup replace`): the refusal otherwise. `plan` and `run` call it
 /// before they claim, request or write anything, so both refuse the same range.
 ///
 /// A repair that is already complete answers without a run and is not checked; a repair that only
@@ -214,7 +227,7 @@ pub(super) fn bounds_supported(
     loaded: &ValidatedConfiguration,
     resolution: &runnel_core::execution::RepairResolution,
 ) -> Result<(), runnel_core::execution::RepairRefusal> {
-    if resolution.dedup != RepairDedup::None
+    if resolution.dedup != RepairDedup::Replace
         || matches!(
             resolution.disposition,
             runnel_core::execution::RepairDisposition::Complete { .. }
@@ -228,6 +241,22 @@ pub(super) fn bounds_supported(
     }
 }
 
+/// The `--dedup` a repair takes when the flag is left out, and why: an `append_deduped` stream
+/// merges by its own rule (`Merge`, which is no value of the flag), a stream with a primary key
+/// skips the rows its folder already holds, and a stream without one replaces its period.
+pub(super) fn default_dedup(
+    write_mode: runnel_core::commit::WriteMode,
+    no_primary_key: bool,
+) -> (RepairDedup, &'static str) {
+    if write_mode == runnel_core::commit::WriteMode::AppendDeduped {
+        (RepairDedup::Merge, "write_mode_append_deduped")
+    } else if no_primary_key {
+        (RepairDedup::Replace, "no_primary_key")
+    } else {
+        (RepairDedup::SkipExisting, "primary_key")
+    }
+}
+
 /// The sentence that goes with a refusal of `repair_dedup_support`.
 pub(super) fn dedup_refusal_detail(code: &str, dedup: RepairDedup) -> String {
     match code {
@@ -236,7 +265,7 @@ pub(super) fn dedup_refusal_detail(code: &str, dedup: RepairDedup) -> String {
             dedup.as_str()
         ),
         "RNL-REPAIR-KEY-COLUMN" => format!(
-            "--dedup {} compares the primary key in the table, and a key path is not a declared column of it; use --dedup none",
+            "--dedup {} compares the primary key in the table, and a key path is not a declared column of it; use --dedup replace",
             dedup.as_str()
         ),
         REPAIR_DESTINATION_UNSUPPORTED => format!(

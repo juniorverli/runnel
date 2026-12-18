@@ -27,8 +27,8 @@ pub(super) const REPAIR_PLAN: Tool = command_tool!(
         ),
         optional(
             "dedup",
-            Kind::Choice(&["none", "skip_existing", "when_changed"]),
-            "Which rows of a window are written. Default `skip_existing` with a primary key, else `none`. With write_mode append_deduped only `none`: the stream's own rule decides."
+            Kind::Choice(&["replace", "skip_existing", "when_changed"]),
+            "Which rows of a window are written. Default `skip_existing` with a primary key, else `replace`. Leave it out for an append_deduped stream: its own rule decides, and any value is refused."
         ),
         optional(
             "step",
@@ -62,11 +62,12 @@ pub(crate) const REPAIR_REPLACE: Class = Class::Deletes {
     scope: Some("stream"),
 };
 
-/// Whether the `dedup` argument of `repair_run` replaces rows (`none`, `when_changed`).
+/// Whether the `dedup` argument of `repair_run` replaces rows (`replace`, `when_changed`, or none
+/// at all, which an `append_deduped` stream takes and merges by its own rule).
 pub(crate) fn replaces_rows(arguments: &Map<String, Value>) -> bool {
     matches!(
         arguments.get("dedup").and_then(Value::as_str),
-        Some("none" | "when_changed")
+        None | Some("replace" | "when_changed")
     )
 }
 
@@ -86,10 +87,10 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
         ),
         required("from", Kind::Text, "First instant of the range, included."),
         required("to", Kind::Text, "Instant the range ends before, excluded."),
-        required(
+        optional(
             "dedup",
-            Kind::Choice(&["none", "skip_existing", "when_changed"]),
-            "Which rows of a window are written. With write_mode append_deduped only `none`: the stream's own rule decides."
+            Kind::Choice(&["replace", "skip_existing", "when_changed"]),
+            "Which rows of a window are written. Leave it out for an append_deduped stream: its own rule decides, and any value is refused."
         ),
         required(
             "step",
@@ -109,7 +110,7 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
         optional(
             "confirm",
             Kind::Confirm,
-            "Required for none and when_changed: <pipeline id>:repair_replace:<stream>."
+            "Required for replace and when_changed, and when dedup is left out: <pipeline id>:repair_replace:<stream>."
         ),
     ],
     [],

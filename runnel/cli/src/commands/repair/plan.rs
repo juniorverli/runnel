@@ -1,9 +1,10 @@
-//! `runnel repair plan`: resolve a repair's arguments and print them. The only command that fills in
-//! a default; it reads the documents and the commit pointer, writes nothing and claims no lease.
+//! `runnel repair plan`: resolve a repair's arguments and print them. The one command that fills in
+//! the range and the step by default (`run` fills in only a left-out `--dedup`, by the same rule);
+//! it reads the documents and the commit pointer, writes nothing and claims no lease.
 use std::process::ExitCode;
 
 use runnel_core::commit::{
-    RepairDedup, RepairEntry, ViewCounts, WriteMode, analyze_days, count_view_by_day, range_days,
+    RepairDedup, RepairEntry, ViewCounts, analyze_days, count_view_by_day, range_days,
     read_pointer_snapshot, stream_label,
 };
 use runnel_core::execution::{
@@ -46,7 +47,7 @@ pub(crate) struct PlanArgs {
     /// Instant the range ends before, excluded [default the live cursor].
     #[arg(long)]
     to: Option<String>,
-    /// Which rows of a window are written [default `skip_existing` with a primary key, else `none`; with write_mode append_deduped only `none`, and the stream's own rule decides].
+    /// Which rows of a window are written [default `skip_existing` with a primary key, else `replace`; an append_deduped stream takes no value, and its own rule decides].
     #[arg(long, value_enum)]
     dedup: Option<DedupArg>,
     /// Length of one window, an ISO 8601 duration [default the manifest's step, else `P1D`].
@@ -197,7 +198,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
             cursor_field: &defaults.cursor_field,
             from: resolution.from,
             to: resolution.to,
-            key_only: resolution.dedup != RepairDedup::None,
+            key_only: resolution.dedup.compares_keys(),
         }) {
             Ok(Some(table)) => {
                 daily_unavailable = table.daily_unavailable;
@@ -300,12 +301,12 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
                 ("data", counts, None)
             }
             CountArg::Source => {
-                if table_counts && resolution.dedup != RepairDedup::None {
+                if table_counts && resolution.dedup.compares_keys() {
                     return refuse(
                         console,
                         json,
                         "RNL-REPAIR-COUNT-UNSUPPORTED",
-                        "--count source with skip_existing or when_changed would compare the source's keys with the committed view of an object destination; a table destination compares them in the table, inside the repair's transaction. Use --count metadata, or plan with --dedup none",
+                        "--count source with skip_existing or when_changed would compare the source's keys with the committed view of an object destination; a table destination compares them in the table, inside the repair's transaction. Use --count metadata, or plan with --dedup replace",
                     );
                 }
                 // First collect existing view metadata counts, then read the range from the source
@@ -524,11 +525,7 @@ fn resolve_arguments(
     };
     let (dedup, dedup_basis) = match args.dedup {
         Some(dedup) => (dedup.dedup(), "argument"),
-        None if defaults.primary_key.is_empty() => (RepairDedup::None, "no_primary_key"),
-        None if defaults.write_mode == WriteMode::AppendDeduped => {
-            (RepairDedup::None, "write_mode_append_deduped")
-        }
-        None => (RepairDedup::SkipExisting, "primary_key"),
+        None => super::shared::default_dedup(defaults.write_mode, defaults.primary_key.is_empty()),
     };
     let (step, step_basis) = match (&args.step, &defaults.manifest_step) {
         (Some(step), _) => (step.clone(), "argument"),

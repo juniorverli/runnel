@@ -2170,7 +2170,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
                 "stream": "items",
                 "from": "2026-01-01",
                 "to": "2026-02-01",
-                "dedup": "none",
+                "dedup": "replace",
                 "step": "P1D",
                 "allow_before_start_date": true,
                 "count": "metadata",
@@ -2184,7 +2184,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
                 "stream": "items",
                 "from": "2026-01-01",
                 "to": "2026-02-01",
-                "dedup": "none",
+                "dedup": "replace",
                 "step": "P1D",
                 "allow_before_start_date": true,
                 "max_runs": 1,
@@ -2463,7 +2463,7 @@ fn a_read_only_server_offers_and_runs_no_tool_with_an_effect() {
         ),
         (
             "repair_run",
-            json!({"pipeline": "pipelines/pipeline.yaml", "stream": "items", "from": "2026-01-01", "to": "2026-02-01", "dedup": "none", "step": "P1D"}),
+            json!({"pipeline": "pipelines/pipeline.yaml", "stream": "items", "from": "2026-01-01", "to": "2026-02-01", "dedup": "replace", "step": "P1D"}),
         ),
         (
             "repair_abandon",
@@ -2620,9 +2620,9 @@ fn repair_replacement_requires_confirmation_and_spends_the_destructive_budget() 
         "from": "2026-01-01",
         "to": "2026-01-02",
         "step": "P1D",
-        "dedup": "none"
+        "dedup": "replace"
     });
-    for mode in ["none", "when_changed"] {
+    for mode in ["replace", "when_changed"] {
         arguments["dedup"] = json!(mode);
         let refused = session.call("repair_run", arguments.clone());
         assert_eq!(

@@ -35,7 +35,7 @@ fn entry(sequence: u64, stream: &str, from: &str, to: &str) -> RepairEntry {
         stream,
         from,
         to,
-        dedup: RepairDedup::None,
+        dedup: RepairDedup::Replace,
         cursor_identity: &cursor_identity(),
         output_identity: &output_identity(),
     }
@@ -48,7 +48,7 @@ fn entry(sequence: u64, stream: &str, from: &str, to: &str) -> RepairEntry {
         stream: stream.into(),
         from,
         to,
-        dedup: RepairDedup::None,
+        dedup: RepairDedup::Replace,
         cursor_identity: cursor_identity(),
         output_identity: output_identity(),
         live_cursor_at_creation: "2026-11-27T05:58:41Z".into(),
@@ -331,7 +331,7 @@ fn every_part_of_the_key_changes_it() {
         stream: "items",
         from: at("2026-03-01T00:00:00Z"),
         to: at("2026-03-08T00:00:00Z"),
-        dedup: RepairDedup::None,
+        dedup: RepairDedup::Replace,
         cursor_identity: &cursor,
         output_identity: &output,
     };

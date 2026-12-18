@@ -233,7 +233,7 @@ impl Staging {
         if !self.contexts.contains_key(&stream_key) {
             return Err(CommitError::InvalidPreparedOutput);
         }
-        let keys = if window.dedup == RepairDedup::None {
+        let keys = if window.dedup == RepairDedup::Replace {
             Vec::new()
         } else {
             stage
@@ -280,7 +280,9 @@ impl Staging {
                     // merges its rows with: the row with the greatest cursor value stays, a tie
                     // goes to the row extracted last, and rows of keys the window does not hold
                     // stay as they are.
-                    RepairDedup::None if stage.mode == WriteMode::AppendDeduped => {
+                    RepairDedup::Replace | RepairDedup::Merge
+                        if stage.mode == WriteMode::AppendDeduped =>
+                    {
                         tx.session.batch(
                             &move_rows(
                                 &target,
@@ -299,7 +301,7 @@ impl Staging {
                         )?;
                         staged
                     }
-                    RepairDedup::None => {
+                    RepairDedup::Replace | RepairDedup::Merge => {
                         let cursor = stage
                             .layout
                             .cursor
@@ -354,7 +356,7 @@ impl Staging {
                 counts.rows_written = inserted;
                 let kept_out = staged.saturating_sub(inserted);
                 match window.dedup {
-                    RepairDedup::None => {}
+                    RepairDedup::Replace | RepairDedup::Merge => {}
                     RepairDedup::SkipExisting => counts.rows_skipped_existing += kept_out,
                     RepairDedup::WhenChanged => counts.rows_skipped_unchanged += kept_out,
                 }
