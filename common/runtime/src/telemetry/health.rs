@@ -154,8 +154,8 @@ pub(super) struct Health {
     allowance: u64,
     /// The same for the spans: spans that ended, spans handed to the exporter, the spans the queue
     /// is known to have dropped, and how many of them a line has reported.
-    offered_spans: AtomicU64,
-    delivered_spans: AtomicU64,
+    pub(super) offered_spans: AtomicU64,
+    pub(super) delivered_spans: AtomicU64,
     dropped_spans: AtomicU64,
     reported_dropped_spans: AtomicU64,
     span_allowance: u64,

@@ -3687,7 +3687,7 @@ fn verification_lease_run(
         Duration::from_secs(5),
     )
     .unwrap();
-    let result = run_staging_parts(
+    let result = runnel_runtime::object::run_staging_parts(
         &loaded,
         "big-run",
         "big-attempt",

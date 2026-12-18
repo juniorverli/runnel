@@ -98,7 +98,7 @@ fn exact_number(text: &str) -> Option<Value> {
     } else {
         parsed.is_normal()
     };
-    (significant <= EXACT_DECIMAL_DIGITS && read_back).then(|| Value::Number(number))
+    (significant <= EXACT_DECIMAL_DIGITS && read_back).then_some(Value::Number(number))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

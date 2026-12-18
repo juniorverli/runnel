@@ -318,6 +318,9 @@ fn a_new_value_format_that_cannot_read_the_stored_value_starts_the_stream_again(
             .all(|request| !request.url.contains("2026-09-05")),
         "{:?}",
         http.requests
+            .iter()
+            .map(|request| &request.url)
+            .collect::<Vec<_>>()
     );
     let warned = crate::schema_drift::take_refused();
     assert_eq!(warned.len(), 2, "{warned:?}");
@@ -373,6 +376,9 @@ fn a_changed_cursor_field_that_still_reads_the_stored_value_continues_and_says_s
             .all(|request| !request.url.contains("start=2026-09-01")),
         "{:?}",
         http.requests
+            .iter()
+            .map(|request| &request.url)
+            .collect::<Vec<_>>()
     );
     let warned = crate::schema_drift::take_refused();
     assert_eq!(warned.len(), 1, "{warned:?}");
