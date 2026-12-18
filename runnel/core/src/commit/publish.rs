@@ -144,6 +144,7 @@ pub fn commit_selected_streams_supervised_with_metrics(
         destination_buffer_peak_bytes,
         memory_estimate,
         continuation,
+        None,
         false,
     )
 }
@@ -179,7 +180,44 @@ pub fn commit_selected_streams_or_release_idle(
         destination_buffer_peak_bytes,
         memory_estimate,
         continuation,
+        None,
         true,
+    )
+}
+
+/// [`commit_selected_streams_or_release_idle`] (when `allow_idle`) or
+/// [`commit_selected_streams_supervised_with_metrics`] (when not) that also stores the run's
+/// progress assessment in the prepared record, and so in the run record: `run_progress` (see
+/// [`crate::run_progress`]). An idle run stores no record; the receipt's in-memory manifest
+/// carries it instead.
+#[allow(clippy::too_many_arguments)]
+pub fn commit_selected_streams_with_progress(
+    store: &mut impl CommitControlPort,
+    prepared: Vec<PreparedStream>,
+    owner: &str,
+    fence: u64,
+    clock: &dyn Fn() -> DateTime<Utc>,
+    timeout: std::time::Duration,
+    is_cancelled: impl FnMut() -> bool,
+    destination_buffer_peak_bytes: Option<u64>,
+    memory_estimate: Option<crate::execution::MemoryMetrics>,
+    continuation: BTreeMap<String, super::ContinuationSummary>,
+    run_progress: Option<crate::run_progress::RunProgress>,
+    allow_idle: bool,
+) -> Result<CommitReceipt, CommitError> {
+    commit_prepared(
+        store,
+        prepared,
+        owner,
+        fence,
+        clock,
+        timeout,
+        is_cancelled,
+        destination_buffer_peak_bytes,
+        memory_estimate,
+        continuation,
+        run_progress,
+        allow_idle,
     )
 }
 
@@ -207,6 +245,7 @@ pub fn commit_selected_streams_supervised_with_buffer_peak(
         destination_buffer_peak_bytes,
         None,
         BTreeMap::new(),
+        None,
         false,
     )
 }
@@ -247,6 +286,7 @@ fn commit_prepared(
     destination_buffer_peak_bytes: Option<u64>,
     memory_estimate: Option<crate::execution::MemoryMetrics>,
     continuation: BTreeMap<String, super::ContinuationSummary>,
+    run_progress: Option<crate::run_progress::RunProgress>,
     allow_idle: bool,
 ) -> Result<CommitReceipt, CommitError> {
     if !super::run_manifest::valid_buffer_peak(destination_buffer_peak_bytes) {
@@ -373,7 +413,8 @@ fn commit_prepared(
         && let Some(released) =
             idle_release(&observed, &candidate, &prepared, &carried, &continuation)
     {
-        let manifest = idle_manifest(&observed, &prepared, now)?;
+        let mut manifest = idle_manifest(&observed, &prepared, now)?;
+        manifest.run_progress = run_progress;
         return release_idle(
             store,
             &pointer_path,
@@ -422,6 +463,7 @@ fn commit_prepared(
         memory_estimate,
         carried,
         continuation,
+        run_progress,
     };
     candidate.active_run = None;
     for stream in &mut record.streams {

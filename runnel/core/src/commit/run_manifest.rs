@@ -81,6 +81,11 @@ pub struct RunManifest {
     /// holds repeated keys until a later run merges it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dedup_deltas: bool,
+    /// Whether the run moved anything: `progress: false` and, for each incremental stream that did
+    /// not, why. Absent for a record written before it existed, and for a destination whose record
+    /// does not carry it: that means unknown, never "no progress". An idle run stores no record.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_progress: Option<crate::run_progress::RunProgress>,
     /// Set when the run found nothing new and stored no record (see
     /// `docs/architecture/idle-run-note.md`). In memory only: never serialized or read, so no
     /// stored manifest carries it.
@@ -165,6 +170,8 @@ pub struct TerminalRunStatus {
     pub http_error: Option<crate::execution::SourceHttpDiagnostic>,
     /// The run's memory estimate when its record carries one (see [`RunManifest`]).
     pub memory_estimate: Option<crate::execution::MemoryMetrics>,
+    /// Whether the run moved anything, when its record carries it; `None` is unknown, not `false`.
+    pub run_progress: Option<crate::run_progress::RunProgress>,
 }
 
 /// Read the deterministic manifest projection for a pointer-reachable terminal run.
@@ -279,6 +286,7 @@ pub fn read_run_manifest_with_history(
             partition_states_evicted: 0,
             checkpoint_outputs: Vec::new(),
             dedup_deltas: false,
+            run_progress: None,
             idle: None,
             publication_warnings: Vec::new(),
             partition_retries: Default::default(),
@@ -435,6 +443,7 @@ pub fn read_run_manifest_with_history(
             partition_states_evicted,
             checkpoint_outputs: Vec::new(),
             dedup_deltas,
+            run_progress: record.run_progress,
             idle: None,
             publication_warnings: Vec::new(),
             partition_retries: Default::default(),
@@ -501,6 +510,7 @@ pub fn read_run_manifest_with_history(
             continuation: BTreeMap::new(),
             checkpoint_outputs: Vec::new(),
             dedup_deltas: false,
+            run_progress: None,
             idle: None,
             publication_warnings: Vec::new(),
             partition_retries: Default::default(),
@@ -850,6 +860,7 @@ pub(super) fn terminal_run_status(
             safe_error_code: None,
             http_error: None,
             memory_estimate: None,
+            run_progress: None,
         })
     } else if reference.path.starts_with("commits/") {
         let record: PreparedCommitRecord =
@@ -936,6 +947,7 @@ pub(super) fn terminal_run_status(
             safe_error_code: None,
             http_error: None,
             memory_estimate: record.memory_estimate,
+            run_progress: record.run_progress,
         })
     } else {
         let record: TerminalOutcome =
@@ -983,6 +995,7 @@ pub(super) fn terminal_run_status(
             safe_error_code: record.safe_error_code,
             http_error: record.http_error,
             memory_estimate: None,
+            run_progress: None,
         })
     }
 }
@@ -1045,6 +1058,7 @@ pub fn read_idle_manifest(
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: Some(IdleRun {
             newest_committed_run,
             ..IdleRun::default()

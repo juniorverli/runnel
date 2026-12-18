@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-885 codes in 105 families.
+886 codes in 105 families.
 
 ## adapter
 
@@ -1134,6 +1134,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-RUN-BUDGET` | A declared or measured count, size, or memory use exceeds a Runnel limit, so the run or compile stops. |  |
 | `RNL-RUN-IDEMPOTENCY-KEY-INVALID` | --idempotency-key is not 1 to 128 ASCII letters, digits, `.`, `_`, `:` or `-`, so the run did not start. | Pass a key in that form, or leave it out to have one generated. |
 | `RNL-RUN-MAX-RUNS-INVALID` | --max-runs is outside 1 to 1000, so the run did not start. | Pass a --max-runs from 1 to 1000. |
+| `RNL-RUN-NO-PROGRESS` | A run succeeded but advanced no cursor and wrote no record, though a stream could have moved: its stepped window or its parent's window did not finish. | Shorten the stream's incremental step or raise the run's deadline; for a child stream, do the same for its parent. A caught-up stream is not reported. |
 | `RNL-RUN-PIPELINE-CONFIG-MISMATCH` | The Pipeline document's SHA-256 differs from the pin in RUNNEL_PIPELINE_CONFIG_SHA256, so the run did not start. | Deploy the Pipeline document the pin names, or set the pin to the SHA-256 that validate prints for the document. |
 | `RNL-RUN-WEBHOOK-LISTENER-FAILED` | The webhook listener could not start: --webhook-bind is not an IP address, the port is in use, or two streams declare the same path. | Pass an IP address to --webhook-bind, free the port or choose another with --webhook-port, and give each webhook stream its own path. |
 | `RNL-RUN-WEBHOOK-NOT-CONFIGURED` | The pipeline declares a webhook stream and --webhook-port was not given, so the run did not start. | Pass --webhook-port, or remove the webhook stream; runnel serve project mode does not host webhook pipelines. |

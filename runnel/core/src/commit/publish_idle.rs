@@ -101,6 +101,7 @@ pub(super) fn idle_manifest(
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: Some(super::IdleRun {
             newest_committed_run: observed.history.last().map(|entry| entry.run_id.clone()),
             ..super::IdleRun::default()

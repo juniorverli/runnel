@@ -135,6 +135,7 @@ RNL-RETRY-BACKOFF-REGEX-INVALID	retry	runnel-core	A backoff regex fails to compi
 RNL-RETRY-BACKOFF-TEMPLATE-UNSUPPORTED	retry	runnel-core	A backoff template reads a clock, stream, secret or other disallowed value, or does not render to a usable value.	Limit the template to the inputs its backoff rule allows, and keep secret values out of it.
 RNL-RETRY-BACKOFF-UNSUPPORTED	retry	runnel-core	A backoff rule uses a strategy, field or value that Runnel does not run.	Use one to eight supported strategies, with supported fields and values.
 RNL-RUN-BUDGET	run	runnel-core	A declared or measured count, size, or memory use exceeds a Runnel limit, so the run or compile stops.	
+RNL-RUN-NO-PROGRESS	run	runnel-core	A run succeeded but advanced no cursor and wrote no record, though a stream could have moved: its stepped window or its parent's window did not finish.	Shorten the stream's incremental step or raise the run's deadline; for a child stream, do the same for its parent. A caught-up stream is not reported.
 RNL-SCHEDULE-INVALID	schedule	runnel-core	An optional schedule must be a five-field numeric Unix-cron expression (minute hour day-of-month month day-of-week).	
 RNL-SCHEMA-BUNDLE-READ	schema	runnel-core	The directory of the manifest's schema files could not be read.	
 RNL-SCHEMA-DRIFT-ADDITIVE	schema	runnel-core	A stream's schema has a new nullable field (experimental). The run adds the column, or refuses when schema_drift.additive is refuse.	Leave schema_drift.additive at apply, or set refuse and reset the stream with runnel state reset.

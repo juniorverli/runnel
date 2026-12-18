@@ -183,8 +183,8 @@ pub use history_read::compatibility_error as history_compatibility_error;
 pub use history_read::{HistoryReadContext, HistoryReadDiagnostic, HistoryReadFailure};
 pub use inspection::{
     ActiveRunSummary, CursorSummary, LastCommit, MAX_RECENT_RUNS, OutputSummary,
-    PreviousCursorSummary, RunList, RunSummary, StateView, StreamState, inspect_pipeline_state,
-    list_recent_runs,
+    PreviousCursorSummary, RunList, RunSummary, StateView, StreamProgressAt, StreamState,
+    inspect_pipeline_state, last_progress_by_stream, list_recent_runs,
 };
 pub(crate) use lease::claim_run_from_observed_with_history;
 #[cfg(test)]
@@ -212,7 +212,7 @@ pub use publish::{
     CommitReceipt, commit_full_refresh, commit_incremental, commit_selected_streams,
     commit_selected_streams_cancellable, commit_selected_streams_or_release_idle,
     commit_selected_streams_supervised, commit_selected_streams_supervised_with_buffer_peak,
-    commit_selected_streams_supervised_with_metrics,
+    commit_selected_streams_supervised_with_metrics, commit_selected_streams_with_progress,
 };
 pub use recovery::{
     MAX_EXPIRED_ATTEMPTS, finish_failed_run, finish_failed_run_with_diagnostic,

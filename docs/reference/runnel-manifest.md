@@ -342,11 +342,25 @@ streams:
     timeout_seconds: 30
 ```
 
-Four details of the retry block that a reader tends to get wrong:
+Five details of the retry block that a reader tends to get wrong:
 
 - `max_attempts` counts the first request, so it is `1` to `6`: the engine never retries one request more than five times (`runnel validate` refuses a larger number, which would promise retries that never happen).
 - `exponential.factor` is not the first wait. The wait before retry *n* is `factor × 2^n` seconds, so `factor: 2` waits 4, 8, 16, 32 seconds. The default backoff, used when no strategy is declared, waits 1, 2, 4, 8, 16 seconds. A declared `jitter_seconds` is added to the wait: a draw between `0` and `2 × jitter_seconds`; the default backoff adds up to 20 percent. There is no full or decorrelated jitter.
 - A `200` response whose body is an error envelope is a normal page. Only a `rules` entry with a `predicate` over the body or the headers turns it into a failure, for example `{action: fail, predicate: "{{ 'error' in response }}"}`. Without such a rule the records of that page are read as they are.
+- A 2xx status may be retried, e.g. `202` while a resource is being prepared. A rule that names the status wins over the default, which reads every `2xx` as a good page:
+
+  ```yaml
+  retry:
+    max_attempts: 5
+    backoff:
+      - constant:
+          delay_seconds: 10
+    rules:
+      - action: retry
+        http_codes: [202]
+  ```
+
+  The rule applies to every request that reads the retry block: a stream, a child stream's partition, a parent read for its children, and the `poll` and download requests of a job. A file a `files` block names has its own policy, which already waits and asks again on a `202`. The body of a retried `2xx` is never read as a page. When the attempts or the retry budget run out, the request fails as a transient error (`transient_error`, status `202`, `retry_exhausted`), the same as a `503` that never recovered, so the next attempt may continue the saved pages. Only `ignore` is not honoured on a `2xx`: an ignored `2xx` is still read as a page.
 - A status the default table does not map, such as `402`, `409`, `422` or `501`, is retried like a server error until the attempts or the retry budget run out. A validation error that cannot succeed on a second try wastes the wait and the provider's quota: declare `rules: [{action: fail, http_codes: [409, 422]}]` to fail it at once.
 
 ### 10. JWT and Selective Authenticators

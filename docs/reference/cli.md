@@ -260,6 +260,31 @@ answered `304 Not Modified` is named in the result: `--json` adds `not_modified`
 names, and the text output prints `Not modified at the source: <stream>` after the result. Only a
 succeeded run reports it, and a run that read nothing else is idle (`idle: true`).
 
+A run that succeeded but wrote no record and advanced the cursor of none of its incremental streams
+says so, and stays a success (exit code 0). `--json` adds `progress: false` and `progress_streams`, one
+line for each incremental stream with `stream`, `progress: false`, `cursor_advanced: false`, `reason` and
+a `hint`. The `reason` is `caught_up` (the source had nothing new: the ordinary idle run, which is not a
+warning), `stepped_window` (the stream's `incremental.step` leaves a window to read, yet the run read
+none to its end: shorten the `step` or raise `--deadline-seconds`) or `parent_window` (the stream reads a
+parent with a stepped cursor whose window did not close: do the same for the parent). For the last two the
+result also carries `warning` with the code `RNL-RUN-NO-PROGRESS`, its `hint` and the `streams`; the text
+output prints the warning on stderr; the run writes the WARNING event `runnel_run_no_progress` for each
+such stream, counts them in `runnel.run.no_progress` and marks its span `runnel.run.progress=false`
+(see [observability](../operations/observability.md#a-run-that-moved-nothing)). A run with progress adds
+nothing. A full-refresh stream that read no row is not a run without progress: when the run wrote no record
+at all, `--json` lists such streams in `empty_streams` and the text output prints
+`Empty at the source: <stream>`. A run that commits also stores the assessment in its run record as
+`run_progress` (`progress`, `streams` and `empty_streams`, the same fields). `runnel inspect --file <run
+record>` shows it, `runnel status --run` adds the same `progress` fields to its result, and a stored
+outcome returned for the same idempotency key reports it. A record without `run_progress` was written
+before the field existed, or by a destination whose record does not keep it, and its progress is
+unknown: nothing is reported, never `progress: false`. A run that stores no record (an idle run, by
+design: see [the idle run](../architecture/idle-run-note.md)) leaves nothing to read later, so the
+result, the event and the counter of the run itself are the only places its signal appears. Only the
+object-store destinations store it so far: a destination that keeps a record of its own (a table, a
+topic or a sheet) does not, and `runnel run` still reports it for the run itself. A merge or compaction rewrite
+of an `append_deduped` view reads no new row, so it is not progress either.
+
 A run that has used `limits.soft_stop` of its deadline (0.8 unless the Pipeline sets it, from 0.1 to 1;
 1 turns it off) opens no new request window of a stream that reads datetime windows. It keeps the
 windows it read in full, ends that stream at the end of the last of them and succeeds with
@@ -296,7 +321,11 @@ neither reads the pipeline's data.
   `attempt_id`, `state` (`succeeded`, `failed` or `cancelled`), `started_at`, `finished_at`, `rows`
   (the records the run committed), `error_code` for a run that did not succeed, and `exit_code`
   (the exit code `runnel run` returned for that outcome: 0, 3 or 4). `more` is true when older runs
-  exist, and `active_run` names a run that holds the lease now. A run that found nothing new
+  exist, and `active_run` names a run that holds the lease now. `streams` lists each stream with `last_progress_run_id` and `last_progress_at`: the newest run
+  whose commit wrote the stream (records, a cursor that moved, or its first view) and when it finished. A run that
+  found nothing new commits nothing, so it never moves this time; a time that stays old while runs succeed is a
+  stream that moves nothing. `last_progress_at` is null when that run's record is no longer readable, and both are
+  null for a stream no run has committed. The text output prints one `Last progress:` line for each stream. A run that found nothing new
   stores no record and is not listed. With `--run-id` the command is unchanged: one run.
 - `runnel state show --pipeline <file> [--redact-cursors] [--json]` prints the committed state of
   each stream: the last committed run (`run_id`, `attempt_id`, write and source mode), the output

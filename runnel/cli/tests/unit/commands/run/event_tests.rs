@@ -613,3 +613,46 @@ fn a_refused_record_names_its_stream_field_and_ordinal_and_no_value() {
         assert!(other.get(key).is_none(), "{key}: {other}");
     }
 }
+
+#[test]
+fn a_run_without_progress_writes_one_warning_event_for_each_stalled_stream() {
+    let progress = runnel_core::run_progress::assess(
+        0,
+        &[
+            runnel_core::run_progress::StreamFacts {
+                name: "items".into(),
+                incremental: true,
+                cursor_advanced: false,
+                reason: runnel_core::run_progress::Reason::SteppedWindow,
+            },
+            runnel_core::run_progress::StreamFacts {
+                name: "children".into(),
+                incremental: true,
+                cursor_advanced: false,
+                reason: runnel_core::run_progress::Reason::ParentWindow,
+            },
+            runnel_core::run_progress::StreamFacts {
+                name: "quiet".into(),
+                incremental: true,
+                cursor_advanced: false,
+                reason: runnel_core::run_progress::Reason::CaughtUp,
+            },
+        ],
+    );
+    let events = crate::commands::telemetry::no_progress_events("run-1", "conn", &progress);
+    assert_eq!(events.len(), 2);
+    for event in &events {
+        assert_eq!(event["severity"], "WARNING");
+        assert_eq!(event["message"], "runnel_run_no_progress");
+        assert_eq!(event["code"], "RNL-RUN-NO-PROGRESS");
+        assert_eq!(event["pipeline_id"], "conn");
+        assert_run_id(event, "runnel_run_no_progress");
+    }
+    assert_eq!(events[0]["stream"], "items");
+    assert_eq!(events[0]["reason"], "stepped_window");
+    assert_eq!(events[1]["stream"], "children");
+    assert_eq!(events[1]["reason"], "parent_window");
+    // A run that moved something writes none.
+    let moved = runnel_core::run_progress::assess(4, &[]);
+    assert!(crate::commands::telemetry::no_progress_events("run-1", "conn", &moved).is_empty());
+}

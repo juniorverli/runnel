@@ -30,6 +30,7 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_transform_serve_rejected",
         "runnel_transform_serve_receive_failed",
         "runnel_stream_definition_changed",
+        "runnel_run_no_progress",
     ] {
         assert_eq!(
             FORWARDED_EVENTS

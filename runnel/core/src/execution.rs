@@ -80,6 +80,7 @@ mod plan;
 mod ports;
 mod preparation;
 mod profile;
+mod progress_check;
 mod quality_plan;
 pub(crate) mod quality_sink;
 pub use quality_plan::quality_failure;

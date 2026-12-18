@@ -270,6 +270,7 @@ fn run_manifest_with_external_table_outputs_is_pinned() {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),

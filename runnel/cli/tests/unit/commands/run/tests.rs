@@ -87,6 +87,7 @@ fn a_run_chain_continues_only_while_each_run_succeeds_leaving_windows() {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -131,6 +132,7 @@ fn a_stored_failure_answers_with_its_registered_code() {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -179,6 +181,7 @@ fn an_idle_run_answers_succeeded_and_idle_with_no_manifest() {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: Some(Default::default()),
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -255,6 +258,7 @@ fn a_run_names_the_streams_that_answered_not_modified_and_an_idle_one_still_does
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: Some(Default::default()),
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -281,6 +285,153 @@ fn a_run_names_the_streams_that_answered_not_modified_and_an_idle_one_still_does
     let mut value = run_result_value(&failed, false, None);
     mark_not_modified(&mut value, &failed, &streams);
     assert!(value.get("not_modified").is_none());
+}
+
+/// A succeeded run that did the work, for the progress tests below.
+fn succeeded_idle_manifest() -> runnel_core::commit::RunManifest {
+    runnel_core::commit::RunManifest {
+        destination_buffer_peak_bytes: None,
+        memory_estimate: None,
+        continuation: Default::default(),
+        source_schema_observations: Default::default(),
+        schema_version: runnel_core::commit::POINTER_SCHEMA_VERSION,
+        pipeline_id: "pipeline-a".into(),
+        run_id: Uuid::new_v4().to_string(),
+        attempt_id: "attempt".into(),
+        status: runnel_core::commit::TerminalStatus::Succeeded,
+        created_at: chrono::DateTime::UNIX_EPOCH,
+        finished_at: chrono::DateTime::UNIX_EPOCH,
+        configuration: runnel_core::commit::ManifestInputs {
+            destination_type: "gcs".into(),
+            destination_bucket: "safe-bucket".into(),
+            ..Default::default()
+        },
+        counts: Default::default(),
+        outputs: Vec::new(),
+        external_outputs: Vec::new(),
+        cursor_boundaries: Default::default(),
+        safe_error_code: None,
+        http_error: None,
+        execution_failure: None,
+        ended_by_expiry: false,
+        windows_remaining: false,
+        partition_states_evicted: 0,
+        checkpoint_outputs: Vec::new(),
+        dedup_deltas: false,
+        run_progress: None,
+        idle: Some(Default::default()),
+        publication_warnings: Vec::new(),
+        partition_retries: Default::default(),
+        repair_stop: None,
+        step_failure: None,
+        transport_kind: None,
+    }
+}
+
+fn no_progress(
+    reason: runnel_core::run_progress::Reason,
+) -> runnel_core::run_progress::RunProgress {
+    runnel_core::run_progress::assess(
+        0,
+        &[runnel_core::run_progress::StreamFacts {
+            name: "items".into(),
+            incremental: true,
+            cursor_advanced: false,
+            reason,
+        }],
+    )
+}
+
+#[test]
+fn a_succeeded_run_without_progress_says_so_in_its_json_with_the_registered_code() {
+    let manifest = succeeded_idle_manifest();
+    let progress = no_progress(runnel_core::run_progress::Reason::SteppedWindow);
+    let mut value = run_result_value(&manifest, false, None);
+    assert!(value.get("progress").is_none());
+    mark_progress(&mut value, &manifest, Some(&progress));
+    // The run stays a success; the result says what it did not do.
+    assert_eq!(value["status"], "succeeded");
+    assert_eq!(value["progress"], serde_json::json!(false));
+    assert_eq!(value["progress_streams"][0]["stream"], "items");
+    assert_eq!(
+        value["progress_streams"][0]["progress"],
+        serde_json::json!(false)
+    );
+    assert_eq!(value["progress_streams"][0]["reason"], "stepped_window");
+    assert_eq!(value["warning"]["code"], "RNL-RUN-NO-PROGRESS");
+    assert!(value["warning"]["hint"].as_str().unwrap().contains("step"));
+    assert_eq!(value["warning"]["streams"], serde_json::json!(["items"]));
+}
+
+#[test]
+fn a_run_that_is_caught_up_reports_no_progress_without_a_warning() {
+    let manifest = succeeded_idle_manifest();
+    let progress = no_progress(runnel_core::run_progress::Reason::CaughtUp);
+    let mut value = run_result_value(&manifest, false, None);
+    mark_progress(&mut value, &manifest, Some(&progress));
+    assert_eq!(value["progress"], serde_json::json!(false));
+    assert_eq!(value["progress_streams"][0]["reason"], "caught_up");
+    assert!(value.get("warning").is_none());
+    assert!(crate::commands::telemetry::no_progress_events("run-1", "conn", &progress).is_empty());
+}
+
+#[test]
+fn progress_is_reported_only_for_a_run_that_succeeded() {
+    let progress = no_progress(runnel_core::run_progress::Reason::SteppedWindow);
+    let mut failed = succeeded_idle_manifest();
+    failed.status = runnel_core::commit::TerminalStatus::Failed;
+    let mut value = run_result_value(&failed, false, None);
+    mark_progress(&mut value, &failed, Some(&progress));
+    assert!(value.get("progress").is_none());
+    assert!(value.get("warning").is_none());
+    // No assessment (a stored outcome returned for the same key) adds nothing either.
+    let manifest = succeeded_idle_manifest();
+    let mut value = run_result_value(&manifest, true, None);
+    mark_progress(&mut value, &manifest, None);
+    assert!(value.get("progress").is_none());
+}
+
+#[test]
+fn a_stored_outcome_reports_what_its_record_kept_and_an_old_record_says_nothing() {
+    let progress = no_progress(runnel_core::run_progress::Reason::ParentWindow);
+    // The run that did the work stored its assessment; the same key returns that run's outcome.
+    let mut stored = succeeded_idle_manifest();
+    stored.run_progress = Some(progress.clone());
+    let mut value = run_result_value(&stored, true, None);
+    mark_progress(&mut value, &stored, None);
+    assert_eq!(value["progress"], serde_json::json!(false));
+    assert_eq!(value["progress_streams"][0]["reason"], "parent_window");
+    assert_eq!(value["warning"]["code"], "RNL-RUN-NO-PROGRESS");
+    // A record written before the field has no assessment: unknown, not `progress: false`.
+    let old = succeeded_idle_manifest();
+    assert_eq!(old.run_progress, None);
+    let mut value = run_result_value(&old, true, None);
+    mark_progress(&mut value, &old, None);
+    assert!(value.get("progress").is_none());
+    // The assessment of the run in hand wins over a stored one.
+    let mut value = run_result_value(&stored, false, None);
+    let current = no_progress(runnel_core::run_progress::Reason::SteppedWindow);
+    mark_progress(&mut value, &stored, Some(&current));
+    assert_eq!(value["progress_streams"][0]["reason"], "stepped_window");
+}
+
+#[test]
+fn an_empty_full_refresh_stream_is_named_apart_from_a_run_without_progress() {
+    let manifest = succeeded_idle_manifest();
+    let progress = runnel_core::run_progress::assess(
+        0,
+        &[runnel_core::run_progress::StreamFacts {
+            name: "snapshot".into(),
+            incremental: false,
+            cursor_advanced: false,
+            reason: runnel_core::run_progress::Reason::CaughtUp,
+        }],
+    );
+    let mut value = run_result_value(&manifest, false, None);
+    mark_progress(&mut value, &manifest, Some(&progress));
+    assert_eq!(value["empty_streams"], serde_json::json!(["snapshot"]));
+    assert!(value.get("progress").is_none());
+    assert!(value.get("warning").is_none());
 }
 
 #[test]
@@ -337,6 +488,7 @@ fn cli_failure_projection_never_advertises_partial_outputs() {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -5367,6 +5519,7 @@ fn succeeded_external_manifest(destination_type: &str) -> runnel_core::commit::R
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
         repair_stop: None,
@@ -5487,6 +5640,7 @@ fn succeeded_object_manifest(
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
