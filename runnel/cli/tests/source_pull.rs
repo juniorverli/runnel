@@ -68,10 +68,13 @@ fn index() -> String {
     .to_string()
 }
 
+/// The answers of the mirror by path: status and body.
+type Answers = Arc<Mutex<BTreeMap<String, (u16, Vec<u8>)>>>;
+
 /// A loopback server that answers from a table of paths and counts the requests it saw.
 struct Mirror {
     port: u16,
-    answers: Arc<Mutex<BTreeMap<String, (u16, Vec<u8>)>>>,
+    answers: Answers,
     seen: Arc<Mutex<Vec<String>>>,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -81,7 +84,7 @@ impl Mirror {
     fn start() -> Self {
         let server = tiny_http::Server::http("127.0.0.1:0").expect("bind a loopback port");
         let port = server.server_addr().to_ip().expect("an address").port();
-        let answers: Arc<Mutex<BTreeMap<String, (u16, Vec<u8>)>>> = Arc::default();
+        let answers: Answers = Arc::default();
         let seen: Arc<Mutex<Vec<String>>> = Arc::default();
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {

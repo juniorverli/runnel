@@ -227,8 +227,9 @@ fn rename_avro(
         let name = renamed(name, renames).to_owned();
         field["name"] = Value::String(name);
     }
-    let schema = Schema::parse(&document).map_err(|_| ExecutionError::Sink)?;
-    let mut writer = Writer::with_codec(&schema, Vec::new(), avro_codec(compression)?);
+    let schema = Schema::parse(document).map_err(|_| ExecutionError::Sink)?;
+    let mut writer = Writer::with_codec(&schema, Vec::new(), avro_codec(compression)?)
+        .map_err(|_| ExecutionError::Sink)?;
     let mut metadata = reader
         .user_metadata()
         .iter()
