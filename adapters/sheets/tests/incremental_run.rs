@@ -411,7 +411,7 @@ fn a_cancel_during_the_write_stops_before_the_rows_are_sent() {
         &loaded,
         "run-1",
         "attempt-1",
-        &mut buffered_run::SteppingClock::from_seconds(FIRST),
+        &mut buffered_run::SteppingClock::fine_from_seconds(FIRST),
         &incremental_run::Raised(raised),
         &mut http,
     );

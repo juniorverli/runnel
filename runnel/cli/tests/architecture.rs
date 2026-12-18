@@ -4284,7 +4284,6 @@ const CONTRACT_TO_INTERPRETER: &[(&str, &str, usize)] = &[
     ("execution::ports", "execution::plan", 2),
     ("execution::preparation", "execution::plan", 1),
     ("execution::quality_sink", "execution::plan", 1),
-    ("execution::stream_outputs", "execution::compile_common", 1),
     ("execution::stream_outputs", "execution::cursor", 1),
     ("execution::stream_outputs", "execution::hidden_parents", 1),
     ("execution::stream_outputs", "execution::plan", 7),

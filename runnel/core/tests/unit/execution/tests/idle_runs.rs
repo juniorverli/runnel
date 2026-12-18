@@ -583,10 +583,9 @@ fn a_run_with_data_writes_what_it_wrote_before_the_idle_path() {
             output_reads: 2
         }
     );
-    // re-record after the Gate: the commit, run and pointer records changed with 0.1.6 (the
-    // cursor identity of a checkpoint now holds the meaning of its cursor, `cursor_meaning`, and
-    // its digest and `manifest_sha256` follow the renamed components), so the digests below are
-    // stale until a build records them again.
+    // The commit, run and pointer records changed with 0.1.6 (the cursor identity of a checkpoint
+    // now holds the meaning of its cursor, `cursor_meaning`, and its digest and `manifest_sha256`
+    // follow the renamed components); the digests below are the ones the Gate recorded.
     assert_eq!(digests, golden_digests());
 }
 
@@ -607,17 +606,17 @@ fn golden_digests() -> BTreeMap<String, (String, u64)> {
     [
         (
             "commits/test/first/first-attempt.json",
-            "e8c03d34509dd10f80413471f46b0b0aa88a21f73917b1cba2cbd1c760d00f69",
+            "a1b9b2bdf3f55072399bb2f485df248b621a95e56adb3f20d3a06366407b0812",
             4,
         ),
         (
             "commits/test/second/second-attempt.json",
-            "82f51cc5ee68185a424b69b2928a39eb2d5b3a23463e0649e240f0dbc7148b30",
+            "fbbce878e85df32d8fca788205d9c0bed53f47103edb93f4bad14f1c575e6100",
             8,
         ),
         (
             POINTER,
-            "d39a4ee635570304735008629e9b50ab99878da49cff1aa366ae1125600b6ba4",
+            "8f91963d802071a04b69847cbc106853618c9ae21065e2345487b21dc9f2110f",
             9,
         ),
         (
@@ -632,12 +631,12 @@ fn golden_digests() -> BTreeMap<String, (String, u64)> {
         ),
         (
             "runs/test/first.json",
-            "3c7f672dcf32364b376850041618c734fd985829ec89765aa0c2ba4763dbb249",
+            "8ff5d6ab75e486913d6aeefa4257daaee9669b63c4a353e42ba4a1ac3838252a",
             6,
         ),
         (
             "runs/test/second.json",
-            "a28d3ece8d323249db80c45ba55afbedbe17d31b11625df0e4a8c4df7f7874a2",
+            "69b55de01a16b5e7db89625209a325e3782092bbe9cdf192249458d08e2c338e",
             10,
         ),
     ]

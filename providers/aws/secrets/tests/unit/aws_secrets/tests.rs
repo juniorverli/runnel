@@ -28,11 +28,11 @@ fn serve(script: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<Seen>>>) {
             let Ok(mut request) = server.recv() else {
                 return;
             };
-            let header = |name: &str| {
+            let header = |request: &tiny_http::Request, name: &str| {
                 request
                     .headers()
                     .iter()
-                    .find(|header| header.field.equiv(name))
+                    .find(|header| header.field.as_str().as_str().eq_ignore_ascii_case(name))
                     .map(|header| header.value.as_str().to_owned())
                     .unwrap_or_default()
             };
@@ -40,9 +40,9 @@ fn serve(script: Vec<(u16, String)>) -> (String, Arc<Mutex<Vec<Seen>>>) {
             let _ = request.as_reader().read_to_string(&mut text);
             record.lock().unwrap().push(Seen {
                 url: request.url().to_owned(),
-                target: header("x-amz-target"),
-                authorization: header("authorization"),
-                token: header("x-amz-security-token"),
+                target: header(&request, "x-amz-target"),
+                authorization: header(&request, "authorization"),
+                token: header(&request, "x-amz-security-token"),
                 body: serde_json::from_str(&text).unwrap_or(Value::Null),
             });
             let _ =
@@ -129,7 +129,8 @@ fn an_answer_for_another_version_than_the_pin_is_refused() {
     let mut secrets = secrets(&endpoint);
     let error = secrets
         .access(&format!("awssm:eu-west-1/key#{VERSION}"), TIMEOUT)
-        .unwrap_err();
+        .err()
+        .expect("the access is refused");
     assert_eq!(error, ExecutionError::Secret);
     assert_eq!(secrets.failure_class(&error), SecretClass::Invalid);
 }
@@ -163,7 +164,10 @@ fn a_failed_call_is_told_by_a_closed_class_and_never_by_the_text_of_the_service(
     ] {
         let (endpoint, _) = serve(vec![(status, body.to_owned())]);
         let mut secrets = secrets(&endpoint);
-        let error = secrets.access("awssm:eu-west-1/key", TIMEOUT).unwrap_err();
+        let error = secrets
+            .access("awssm:eu-west-1/key", TIMEOUT)
+            .err()
+            .expect("the access is refused");
         assert_eq!(error, ExecutionError::Secret, "{body}");
         assert_eq!(secrets.failure_class(&error), class, "{body}");
         assert!(!format!("{error:?}").contains("canary-text"));
@@ -181,7 +185,10 @@ fn a_payload_that_is_not_a_text_secret_is_invalid() {
     ] {
         let (endpoint, _) = serve(vec![(200, body.clone())]);
         let mut secrets = secrets(&endpoint);
-        let error = secrets.access("awssm:eu-west-1/key", TIMEOUT).unwrap_err();
+        let error = secrets
+            .access("awssm:eu-west-1/key", TIMEOUT)
+            .err()
+            .expect("the access is refused");
         assert_eq!(
             secrets.failure_class(&error),
             SecretClass::Invalid,
@@ -196,10 +203,14 @@ fn a_zero_time_limit_is_a_deadline_and_a_malformed_reference_is_invalid() {
     assert_eq!(
         secrets
             .access("awssm:eu-west-1/key", Duration::ZERO)
-            .unwrap_err(),
+            .err()
+            .expect("the access is refused"),
         ExecutionError::Deadline
     );
-    let error = secrets.access("env:NAME", TIMEOUT).unwrap_err();
+    let error = secrets
+        .access("env:NAME", TIMEOUT)
+        .err()
+        .expect("the access is refused");
     assert_eq!(secrets.failure_class(&error), SecretClass::Invalid);
 }
 
@@ -212,7 +223,10 @@ fn credentials_that_cannot_be_resolved_are_denied_before_any_call() {
         }
     }
     let mut secrets = AwsSecrets::loopback("http://127.0.0.1:9", Arc::new(NoCredentials)).unwrap();
-    let error = secrets.access("awssm:eu-west-1/key", TIMEOUT).unwrap_err();
+    let error = secrets
+        .access("awssm:eu-west-1/key", TIMEOUT)
+        .err()
+        .expect("the access is refused");
     assert_eq!(error, ExecutionError::Secret);
     assert_eq!(secrets.failure_class(&error), SecretClass::Denied);
     assert_eq!(

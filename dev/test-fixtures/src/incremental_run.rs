@@ -232,7 +232,7 @@ pub(crate) fn run_attempt(
         loaded,
         run_id,
         attempt_id,
-        &mut SteppingClock::from_seconds(start_second),
+        &mut SteppingClock::fine_from_seconds(start_second),
         &NotCancelled,
         http,
     )
@@ -248,7 +248,7 @@ pub(crate) struct LaggingClock {
 impl LaggingClock {
     pub(crate) fn new(start_second: i64, lag: Arc<AtomicU64>) -> Self {
         Self {
-            inner: SteppingClock::from_seconds(start_second),
+            inner: SteppingClock::fine_from_seconds(start_second),
             lag,
         }
     }
