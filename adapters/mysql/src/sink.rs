@@ -29,6 +29,9 @@ pub(crate) struct Sink {
     /// Set for a repair run: each window commits its rows and the repair's progress in one
     /// transaction.
     repair: Option<RepairCommit>,
+    /// `commit_granularity: window`: the run reads datetime windows on demand and publishes
+    /// those it read with the run, one transaction (no publication per window).
+    window_checkpoints: bool,
     /// A record without a primary key is refused, whether or not the pipeline deduplicates.
     require_keys: bool,
 }
@@ -192,6 +195,7 @@ impl Sink {
                     }),
                 pipeline_id: pipeline.to_owned(),
             }),
+            window_checkpoints: false,
             require_keys: plan
                 .repair()
                 .is_some_and(|repair| repair.dedup != runnel_core::commit::RepairDedup::None),
@@ -219,6 +223,13 @@ impl Sink {
                 _ => Err(CommitError::InvalidPreparedOutput),
             })
             .collect()
+    }
+
+    /// `commit_granularity: window`: the run reads datetime windows on demand, as many as its
+    /// limits hold, and the run's commit publishes them with the cursor at the end of the last.
+    pub fn with_window_checkpoints(mut self, enabled: bool) -> Self {
+        self.window_checkpoints = enabled;
+        self
     }
 
     /// Commit one window of a repair in one InnoDB transaction: the rows, as the repair's
@@ -602,7 +613,7 @@ impl RecordSink for Sink {
     }
 
     fn wants_checkpoints(&self) -> bool {
-        self.repair.is_some()
+        self.repair.is_some() || self.window_checkpoints
     }
 
     fn repair_commits_in_destination(&self) -> bool {

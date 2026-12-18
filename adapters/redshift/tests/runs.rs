@@ -893,6 +893,39 @@ impl HttpPort for FakeHttp {
     }
 }
 
+/// One record per day: the record of `2024-01-0N` has id N. It answers the window a request
+/// names by its `start`, as a source that applies both bounds.
+struct DailyHttp {
+    urls: Arc<Mutex<Vec<String>>>,
+}
+
+impl HttpPort for DailyHttp {
+    fn send(
+        &mut self,
+        request: &HttpRequest,
+        _: usize,
+        _: Duration,
+    ) -> Result<HttpResponse, ExecutionError> {
+        self.urls.lock().unwrap().push(request.url.clone());
+        let day = request
+            .url
+            .split("start=")
+            .nth(1)
+            .and_then(|rest| rest.split('&').next())
+            .unwrap()
+            .to_owned();
+        let id: i64 = day[8..].parse().unwrap();
+        Ok(HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: serde_json::to_vec(
+                &json!({ "results": [record(id, &format!("day-{id}"), &day)] }),
+            )
+            .unwrap(),
+        })
+    }
+}
+
 struct NoSecrets;
 
 impl SecretPort for NoSecrets {
@@ -992,6 +1025,8 @@ struct World {
     dir: PathBuf,
     state: Arc<Mutex<State>>,
     urls: Arc<Mutex<Vec<String>>>,
+    /// Further lines of the pipeline document before its streams, each ending in a newline.
+    pipeline_extra: String,
 }
 
 impl World {
@@ -1025,6 +1060,7 @@ impl World {
                 next_id: 0,
             })),
             urls: Arc::new(Mutex::new(Vec::new())),
+            pipeline_extra: String::new(),
         }
     }
 
@@ -1066,7 +1102,8 @@ impl World {
         std::fs::write(
             &pipeline,
             format!(
-                "id: items-pipeline\nstreams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
+                "id: items-pipeline\n{}streams:\n  - name: items\n    sync_mode: {sync_mode}\nconfig: {{}}\n",
+                self.pipeline_extra
             ),
         )
         .unwrap();
@@ -1125,6 +1162,54 @@ impl World {
             },
             None,
         )
+    }
+
+    /// A run that holds at most `partitions` windows, against a source that answers each daily
+    /// window with the record of its day.
+    fn run_daily(
+        &self,
+        loaded: &runnel_core::ValidatedConfiguration,
+        run_id: &str,
+        partitions: usize,
+    ) -> RunResult {
+        self.urls.lock().unwrap().clear();
+        let mut http = DailyHttp {
+            urls: self.urls.clone(),
+        };
+        self.runtime().run(
+            RunInvocation {
+                loaded,
+                run_id,
+                attempt_id: &format!("attempt-{run_id}"),
+                owner: "owner",
+                limits: &Limits {
+                    partitions,
+                    ..limits()
+                },
+                deadline_seconds: 60,
+                instance: None,
+                control_bucket: "",
+                control_database: None,
+                http: &mut http,
+                secrets: &mut NoSecrets,
+                clock: &mut SystemClock::default(),
+                cancellation: &NotCancelled,
+            },
+            None,
+        )
+    }
+
+    /// The `start` parameter of every source request of the last run, in order.
+    fn starts(&self) -> Vec<String> {
+        self.urls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|url| {
+                let (_, rest) = url.split_once("start=").expect("the request names a start");
+                rest.split('&').next().unwrap().to_owned()
+            })
+            .collect()
     }
 
     /// The control store of the destination, as a tool opens it: its own session.
@@ -1414,6 +1499,41 @@ fn a_resumed_incremental_run_continues_from_the_committed_cursor() {
         .map(|(_, row)| row.0)
         .expect("the pointer moved");
     assert!(generation_after_second > generation_after_first);
+}
+
+/// With `commit_granularity: window` a backfill of more windows than `max_partitions` ends each
+/// run with the windows it can hold, and the next run starts at the end of the last of them.
+#[test]
+fn a_backfill_with_more_windows_than_the_partition_limit_finishes_over_chained_runs() {
+    let mut world = World::new("windows");
+    world.pipeline_extra = "commit_granularity: window\n".to_owned();
+    let loaded = world.load(true);
+    let mut starts = Vec::new();
+    for run in 1..=3 {
+        let manifest = succeeded(world.run_daily(&loaded, &format!("run-{run}"), 2));
+        assert_eq!(manifest.windows_remaining, run < 3, "run {run}");
+        starts.extend(world.starts());
+    }
+    assert_eq!(
+        starts,
+        [
+            "2024-01-01",
+            "2024-01-02",
+            "2024-01-02",
+            "2024-01-03",
+            "2024-01-03",
+            "2024-01-04"
+        ]
+    );
+    let ids: BTreeSet<String> = world.items().into_iter().map(|(id, _)| id).collect();
+    assert_eq!(
+        ids,
+        ["1", "2", "3", "4"]
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
+        "every day is read"
+    );
 }
 
 /// A publication the service refuses commits nothing: no row, and no cursor. The next run asks

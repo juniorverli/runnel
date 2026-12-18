@@ -245,8 +245,9 @@ fn capabilities() -> destinations::OperationCapabilities {
         mode_pairs: destinations::STANDARD_MODE_PAIRS,
         default_write_mode: Some(WriteMode::Overwrite),
         control_columns: true,
-        // One commit unit: the run. Window checkpoints are accepted as configuration and publish
-        // with the run, in the same transaction.
+        // One commit unit: the run. `commit_granularity: window` makes the run read its datetime
+        // windows on demand, as many as its limits hold, and publish them with the run, in the same
+        // transaction.
         checkpoint: destinations::CheckpointBehavior::WithRun,
         checkpoint_write_modes: &[WriteMode::Append, WriteMode::AppendDeduped],
         unsupported_config_fields: &[],
