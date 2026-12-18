@@ -63,6 +63,53 @@ impl Mapper {
             extracted_at,
             None,
             key_fields,
+            None,
+        )
+    }
+
+    /// [`map_record_with_metadata_counted`](Self::map_record_with_metadata_counted) for a record
+    /// whose raw payload is `as_sent`: the text of the record before a normalization converted its
+    /// values. The control values still derive from `record`, as without it.
+    pub fn map_record_with_metadata_as_sent(
+        &self,
+        stream_index: usize,
+        record_index: usize,
+        record: &Value,
+        extracted_at: chrono::DateTime<chrono::Utc>,
+        key_fields: &[&str],
+        as_sent: Option<&str>,
+    ) -> Result<(Value, Vec<String>), MappingError> {
+        self.map_record_metadata(
+            stream_index,
+            record_index,
+            record,
+            extracted_at,
+            None,
+            key_fields,
+            as_sent,
+        )
+    }
+
+    /// [`map_record_with_context_counted`](Self::map_record_with_context_counted) for a record
+    /// whose raw payload is `as_sent`; see
+    /// [`map_record_with_metadata_as_sent`](Self::map_record_with_metadata_as_sent).
+    pub fn map_record_with_context_as_sent(
+        &self,
+        stream_index: usize,
+        record_index: usize,
+        record: &Value,
+        context: &RecordContext,
+        key_fields: &[&str],
+        as_sent: Option<&str>,
+    ) -> Result<(Value, Vec<String>), MappingError> {
+        self.map_record_metadata(
+            stream_index,
+            record_index,
+            record,
+            context.extracted_at,
+            Some(context),
+            key_fields,
+            as_sent,
         )
     }
 
@@ -109,9 +156,12 @@ impl Mapper {
             context.extracted_at,
             Some(context),
             key_fields,
+            None,
         )
     }
 
+    /// `as_sent` is the text the raw payload holds in place of the record's own, when a
+    /// normalization converted the record's values.
     #[allow(clippy::too_many_arguments)]
     fn map_record_metadata(
         &self,
@@ -121,6 +171,7 @@ impl Mapper {
         extracted_at: chrono::DateTime<chrono::Utc>,
         context: Option<&RecordContext>,
         key_fields: &[&str],
+        as_sent: Option<&str>,
     ) -> Result<(Value, Vec<String>), MappingError> {
         let Some(names) = &self.metadata_names else {
             return self
@@ -165,7 +216,10 @@ impl Mapper {
         );
         generated.insert(names.meta.clone(), Value::String(values.meta));
         // Retain the original declared values too: lenient conversion may null them.
-        generated.insert(PAYLOAD_FIELD.into(), Value::String(canonical));
+        generated.insert(
+            PAYLOAD_FIELD.into(),
+            Value::String(as_sent.map_or(canonical, str::to_owned)),
+        );
         self.map_record_leniently(
             stream_index,
             record_index,

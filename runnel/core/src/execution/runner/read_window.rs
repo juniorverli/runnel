@@ -748,6 +748,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let mut originals = originals.into_iter();
         let Some(mapper) = self.plan.mapper_of(index) else {
             let mut records = records;
+            for record in &mut records {
+                crate::mapping::take_as_sent(record);
+            }
             execution::file_stage::attach_columns(&mut records, file_columns);
             return Ok(records);
         };
@@ -816,6 +819,16 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .checked_add(records.len())
             .ok_or(ExecutionError::Budget)?;
         self.mapped_record_ordinals.insert(index, next_ordinal);
+        // `schema_drift.undeclared`: the field names the records carry that no column holds are
+        // counted for the commit unit, which decides when it ends. Names only, never a value.
+        if self.plan.schema_drift_of(index).undeclared
+            != crate::schema_drift::UndeclaredPolicy::Ignore
+        {
+            let undeclared = self.report.undeclared_fields.entry(index).or_default();
+            for (offset, record) in records.iter().enumerate() {
+                undeclared.observe(first_ordinal + offset, mapper.undeclared_fields(record));
+            }
+        }
         crate::sources::failure::set_step("map");
         let mut nulled = execution::NulledValues::default();
         let mapped = records
@@ -823,6 +836,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .enumerate()
             .map(|(offset, mut record)| {
                 let original = originals.next();
+                // The text of a record a normalization converted, as the source sent it: the raw
+                // payload keeps it. Off the record before anything else reads the record.
+                let as_sent = crate::mapping::take_as_sent(&mut record);
                 if let Some(policy) = partition_policy {
                     let context = context.as_ref().expect("partition context checked");
                     if let Some(original) = original.as_ref() {
@@ -845,20 +861,22 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 }
                 let record = &record;
                 let (mapped, nulled_fields) = if let Some(context) = &context {
-                    mapper.map_record_with_context_counted(
+                    mapper.map_record_with_context_as_sent(
                         index,
                         first_ordinal + offset,
                         record,
                         context,
                         &key_fields,
+                        as_sent.as_deref(),
                     )
                 } else {
-                    mapper.map_record_with_metadata_counted(
+                    mapper.map_record_with_metadata_as_sent(
                         index,
                         first_ordinal + offset,
                         record,
                         self.now,
                         &key_fields,
+                        as_sent.as_deref(),
                     )
                 }
                 .map_err(ExecutionError::Mapping)?;

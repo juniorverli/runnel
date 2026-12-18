@@ -156,6 +156,14 @@ pub struct ExecutionReport {
     /// only. Not persisted; see [`Self::schema_validations`].
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub nulled_values: BTreeMap<usize, NulledValues>,
+    /// How many values the stream's normalization (`schema_normalization: default`) converted to
+    /// the declared type, by source index. A count, never a value.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub coerced_values: BTreeMap<usize, usize>,
+    /// The fields the records of the commit unit each stream is reading carried that its schema
+    /// does not declare, by source index. Names only; taken when the unit ends. Never serialized.
+    #[serde(skip)]
+    pub(crate) undeclared_fields: BTreeMap<usize, crate::schema_drift::UndeclaredFields>,
     /// Async provider jobs deleted after successful read extraction or
     /// destination publication.
     pub async_jobs_deleted: usize,
@@ -259,15 +267,18 @@ impl ExecutionReport {
         *total = total.saturating_add(1);
     }
 
-    pub(in crate::execution) fn merge_schema_observations(
-        &mut self,
-        observations: &BTreeMap<usize, SourceSchemaObservation>,
-    ) {
-        for (&stream, &observation) in observations {
+    /// Add what a worker observed of the records' schema: the counts of the source schema
+    /// observation and the values its normalization converted.
+    pub(in crate::execution) fn merge_schema_observations(&mut self, other: &Self) {
+        for (&stream, &observation) in &other.source_schema_observations {
             self.source_schema_observations
                 .entry(stream)
                 .or_default()
                 .merge(observation);
+        }
+        for (&stream, &count) in &other.coerced_values {
+            let total = self.coerced_values.entry(stream).or_default();
+            *total = total.saturating_add(count);
         }
     }
 

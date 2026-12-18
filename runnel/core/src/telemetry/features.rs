@@ -250,6 +250,47 @@ pub(crate) fn schema_validation(valid: usize, mismatching: usize, nulled_values:
     phase.finish(false);
 }
 
+/// Counts the values a stream's normalization converted to the declared type in a run, in the
+/// counter of field changes (`change_type` `coerced`): a value whose JSON type was not its
+/// column's and that the conversion could carry, as `nulled` counts the ones it could not. No
+/// stream name, field name or value is a label.
+pub(crate) fn schema_coerced(count: u64) {
+    if count == 0 {
+        return;
+    }
+    observe(|m, run| {
+        m.schema_field_changes.add(
+            count,
+            &labelled(
+                run,
+                [
+                    KeyValue::new("change_type", "coerced"),
+                    KeyValue::new("reason_type", "type_mismatch"),
+                ],
+            ),
+        );
+    });
+}
+
+/// Counts one report of fields the records carried and the stream's schema does not declare:
+/// `refused` when the run ended on it, `reported` when it went on.
+pub(crate) fn schema_undeclared(refused: bool) {
+    let phase = Phase::start("runnel.schema.drift");
+    observe(|m, run| {
+        m.drift.add(
+            1,
+            &labelled(
+                run,
+                [
+                    KeyValue::new("classification", "undeclared"),
+                    KeyValue::new("decision", if refused { "refused" } else { "reported" }),
+                ],
+            ),
+        );
+    });
+    phase.finish(refused);
+}
+
 /// Counts one lost control-pointer write. `stage` is one of the closed names of
 /// [`crate::commit::ConflictStage`]; any other value counts nothing.
 pub(crate) fn commit_conflict(pipeline_id: &str, stage: &str) {

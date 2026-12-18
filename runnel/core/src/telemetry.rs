@@ -11,7 +11,8 @@ pub use features::{
 };
 pub(crate) use features::{
     cdc_record, commit_conflict, destination_retry, destination_swallowed, quality_check,
-    repair_commit, schema_drift, schema_validation, streaming_commit, streaming_reconnect,
+    repair_commit, schema_coerced, schema_drift, schema_undeclared, schema_validation,
+    streaming_commit, streaming_reconnect,
 };
 
 #[derive(Clone)]

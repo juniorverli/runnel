@@ -162,11 +162,21 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         self.plan.schema_validation().publish(validations);
     }
 
+    /// End the commit unit of `index` as far as undeclared fields go (`schema_drift.undeclared`):
+    /// report the names the unit's records carried, or refuse the unit before it is committed.
+    pub(super) fn settle_undeclared(&mut self, index: usize) -> Result<()> {
+        match self.report.undeclared_fields.remove(&index) {
+            Some(fields) => self.plan.settle_undeclared_unit(index, &fields),
+            None => Ok(()),
+        }
+    }
+
     /// Publish staged output and its cursor through the sink or the destination control store.
     /// True when the control store owns publication and can discard an unfinished tail.
     pub(super) fn publish_checkpoint(&mut self, index: usize, candidate: Value) -> Result<bool> {
         self.before_effect()?;
         self.work_remaining()?;
+        self.settle_undeclared(index)?;
         let mut outcome = crate::execution::ExecutionOutcome::new();
         outcome
             .cursor_boundary
@@ -606,4 +616,45 @@ fn is_backfill_limit(error: &ExecutionError) -> bool {
             | ExecutionError::WaitExceedsBudget
             | ExecutionError::WaitExceedsMaximum
     )
+}
+
+impl execution::ExecutionPlan {
+    /// The stream key of the selected stream at source index `index`, or empty.
+    fn stream_key_at(&self, index: usize) -> &str {
+        self.selected
+            .iter()
+            .position(|item| *item == index)
+            .and_then(|position| self.selected_stream_keys.get(position))
+            .map_or("", String::as_str)
+    }
+
+    /// Note how many values the normalization of the stream at `index` converted in this run.
+    pub(super) fn note_coerced_values(&self, index: usize, count: usize) {
+        crate::schema_drift::note_coerced(
+            self.stream_key_at(index),
+            u64::try_from(count).unwrap_or(u64::MAX),
+        );
+    }
+
+    /// The decision of `schema_drift.undeclared` for one commit unit of the stream at `index`
+    /// that carried `fields`: a report under `warn`, an error under `refuse` (it names the
+    /// stream, the ordinal of the first record and the field, never a value), nothing under
+    /// `ignore`.
+    pub(super) fn settle_undeclared_unit(
+        &self,
+        index: usize,
+        fields: &crate::schema_drift::UndeclaredFields,
+    ) -> Result<()> {
+        let policy = self.schema_drift_of(index).undeclared;
+        if !crate::schema_drift::note_undeclared(self.stream_key_at(index), policy, fields) {
+            return Ok(());
+        }
+        let (ordinal, field) = fields.first().unwrap_or((0, ""));
+        Err(ExecutionError::Mapping(crate::mapping::MappingError::new(
+            crate::schema_drift::CODE_UNDECLARED,
+            index,
+            ordinal,
+            format!("/{}", crate::mapping::json_pointer_escape(field)),
+        )))
+    }
 }

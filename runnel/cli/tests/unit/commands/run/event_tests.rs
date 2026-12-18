@@ -82,6 +82,22 @@ fn every_run_scoped_event_carries_run_id() {
         ),
         "runnel_quality_checks",
     );
+    let mut undeclared = runnel_core::schema_drift::UndeclaredFields::default();
+    undeclared.observe(0, ["extra"]);
+    assert_run_id(
+        &crate::commands::telemetry::schema_undeclared_event(
+            "run-1",
+            "conn",
+            &undeclared
+                .diagnostic("memos", runnel_core::schema_drift::UndeclaredPolicy::Warn)
+                .expect("a field was observed"),
+        ),
+        "runnel_schema_undeclared",
+    );
+    assert_run_id(
+        &crate::commands::telemetry::schema_coerced_event("run-1", "conn", "memos", 3),
+        "runnel_schema_coerced",
+    );
     assert_run_id(
         &crate::commands::schema_validation::event(
             "run-1",

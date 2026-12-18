@@ -161,6 +161,11 @@ pub fn safe_execution_error(error: &crate::execution::CommittedExecutionError) -
                 {
                     crate::dedup::PRIMARY_KEY_MISSING_CODE
                 }
+                ExecutionError::Mapping(mapping)
+                    if mapping.code() == crate::schema_drift::CODE_UNDECLARED =>
+                {
+                    crate::schema_drift::CODE_UNDECLARED
+                }
                 // A record the mapper refused keeps its own registered code; the stream, field
                 // and record ordinal travel in the run's terminal event.
                 ExecutionError::Mapping(mapping) if error.source_http_diagnostic().is_none() => {

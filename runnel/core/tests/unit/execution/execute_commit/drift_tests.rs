@@ -136,6 +136,7 @@ fn policy(
         additive,
         removal,
         widening,
+        ..DriftPolicy::default()
     }
 }
 

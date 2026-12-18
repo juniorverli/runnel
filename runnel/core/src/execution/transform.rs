@@ -3,11 +3,15 @@ use super::{ExecutionError, Result};
 use crate::expression::{Context, Page, Template, scalar};
 use serde_json::{Map, Value};
 
-pub(super) fn normalize_record(record: &mut Value, schema: &Value) {
-    normalize_value(record, schema, schema, 0);
+/// Convert the values of `record` to the types `schema` declares (`schema_normalization:
+/// default`), and return how many values were converted. A value that cannot be converted
+/// without loss stays as it is, for the mapper to null or refuse in the open.
+pub(super) fn normalize_record(record: &mut Value, schema: &Value) -> usize {
+    normalize_value(record, schema, schema, 0)
 }
 
-fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth: usize) {
+fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth: usize) -> usize {
+    let mut converted = 0;
     // Local references are common in hand-authored schemas. Bound recursion so
     // malformed self-references cannot prevent a record from being processed.
     if depth < 64
@@ -15,14 +19,14 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
         && let Some(pointer) = reference.strip_prefix("#/")
         && let Some(referenced_schema) = root_schema.pointer(&format!("/{}", pointer))
     {
-        normalize_value(value, referenced_schema, root_schema, depth + 1);
+        converted += normalize_value(value, referenced_schema, root_schema, depth + 1);
     }
     if let Some(properties) = schema.get("properties").and_then(Value::as_object)
         && let Some(object) = value.as_object_mut()
     {
         for (name, child_schema) in properties {
             if let Some(child) = object.get_mut(name) {
-                normalize_value(child, child_schema, root_schema, depth + 1);
+                converted += normalize_value(child, child_schema, root_schema, depth + 1);
             }
         }
     }
@@ -30,7 +34,7 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
         && let Some(array) = value.as_array_mut()
     {
         for item in array {
-            normalize_value(item, items, root_schema, depth + 1);
+            converted += normalize_value(item, items, root_schema, depth + 1);
         }
     }
     let types = schema.get("type").and_then(|ty| match ty {
@@ -38,12 +42,14 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
         Value::Array(names) => Some(names.iter().filter_map(Value::as_str).collect()),
         _ => None,
     });
-    let Some(types) = types else { return };
+    let Some(types) = types else {
+        return converted;
+    };
     let candidates: Vec<_> = types.into_iter().filter(|ty| *ty != "null").collect();
     if candidates.len() != 1 {
-        return;
+        return converted;
     }
-    let converted = match (candidates[0], &*value) {
+    let result = match (candidates[0], &*value) {
         ("string", Value::Number(number)) => Some(Value::String(number.to_string())),
         ("string", Value::Bool(boolean)) => Some(Value::String(boolean.to_string())),
         ("integer", Value::String(text)) => text
@@ -52,11 +58,7 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
             .or_else(|_| text.parse::<u64>().map(Into::into))
             .ok(),
         ("integer", Value::Number(number)) => number.as_i64().map(Into::into),
-        ("number", Value::String(text)) => text
-            .parse::<f64>()
-            .ok()
-            .and_then(serde_json::Number::from_f64)
-            .map(Into::into),
+        ("number", Value::String(text)) => exact_number(text),
         ("boolean", Value::String(text)) => match text.trim().to_ascii_lowercase().as_str() {
             "y" | "yes" | "t" | "true" | "on" | "1" => Some(Value::Bool(true)),
             "n" | "no" | "f" | "false" | "off" | "0" => Some(Value::Bool(false)),
@@ -64,9 +66,39 @@ fn normalize_value(value: &mut Value, schema: &Value, root_schema: &Value, depth
         },
         _ => None,
     };
-    if let Some(converted) = converted {
-        *value = converted;
+    // A value already of the declared type reads back as itself: that is no conversion.
+    if let Some(result) = result
+        && result != *value
+    {
+        *value = result;
+        converted += 1;
     }
+    converted
+}
+
+/// The most significant decimal digits a binary64 holds without rounding: a decimal text of this
+/// many digits or fewer reads back as itself.
+const EXACT_DECIMAL_DIGITS: usize = 15;
+
+/// The number `text` spells, only when a binary64 holds it without rounding. A text that
+/// carries more significant digits than that (`0.1234567890123456789`), one that is not finite
+/// and one a binary64 reads as zero or subnormal stay text: converting them would write another
+/// number than the source sent.
+fn exact_number(text: &str) -> Option<Value> {
+    let parsed = text.parse::<f64>().ok()?;
+    let number = serde_json::Number::from_f64(parsed)?;
+    let mantissa = text.split(['e', 'E']).next().unwrap_or_default();
+    let digits = mantissa
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect::<String>();
+    let significant = digits.trim_matches('0').len();
+    let read_back = if significant == 0 {
+        parsed == 0.0
+    } else {
+        parsed.is_normal()
+    };
+    (significant <= EXACT_DECIMAL_DIGITS && read_back).then(|| Value::Number(number))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

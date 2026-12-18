@@ -13,7 +13,7 @@
 use crate::mapping::{declared_format, declared_scalar};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The registered diagnostic code of an additive change.
 pub const CODE_ADDITIVE: &str = "RNL-SCHEMA-DRIFT-ADDITIVE";
@@ -27,6 +27,9 @@ pub const CODE_BREAKING: &str = "RNL-SCHEMA-DRIFT-BREAKING";
 pub const CODE_POLICY_INVALID: &str = "RNL-SCHEMA-DRIFT-POLICY-INVALID";
 /// A `schema_drift` value the destination type cannot honour.
 pub const CODE_POLICY_UNSUPPORTED: &str = "RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED";
+
+/// The registered diagnostic code of a run stopped by a field its stream's schema does not declare.
+pub const CODE_UNDECLARED: &str = "RNL-SCHEMA-DRIFT-UNDECLARED";
 
 /// The key of the policy in the `output` block of a pipeline and in an item of `streams`.
 pub const POLICY_FIELD: &str = "schema_drift";
@@ -504,6 +507,18 @@ pub enum WideningPolicy {
     Apply,
 }
 
+/// What a pipeline does about a top-level field of the records that the stream's schema does not
+/// declare. Such a field is kept in the raw payload column only, so no column holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UndeclaredPolicy {
+    /// Nothing is said about it.
+    Ignore,
+    /// The run reports the field names at the end of each commit unit and goes on.
+    Warn,
+    /// The run ends before the commit unit is committed, so the cursor does not move.
+    Refuse,
+}
+
 /// The `schema_drift` policy of a pipeline, or of one stream. A breaking change is never a
 /// setting: it is always refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -511,6 +526,9 @@ pub struct DriftPolicy {
     pub additive: AdditivePolicy,
     pub removal: RemovalPolicy,
     pub widening: WideningPolicy,
+    /// What the run does about a field of the records that the schema does not declare. It judges
+    /// the records the source sent, not the declared schema, so it is no class of a change.
+    pub undeclared: UndeclaredPolicy,
 }
 
 impl Default for DriftPolicy {
@@ -519,6 +537,7 @@ impl Default for DriftPolicy {
             additive: AdditivePolicy::Apply,
             removal: RemovalPolicy::Keep,
             widening: WideningPolicy::Refuse,
+            undeclared: UndeclaredPolicy::Ignore,
         }
     }
 }
@@ -528,8 +547,9 @@ impl Default for DriftPolicy {
 pub const ADDITIVE_VALUES: [&str; 2] = ["apply", "refuse"];
 pub const REMOVAL_VALUES: [&str; 2] = ["keep", "refuse"];
 pub const WIDENING_VALUES: [&str; 2] = ["refuse", "apply"];
+pub const UNDECLARED_VALUES: [&str; 3] = ["ignore", "warn", "refuse"];
 
-/// A `schema_drift` value that is not a mapping of the three keys with allowed values.
+/// A `schema_drift` value that is not a mapping of the four keys with allowed values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PolicyError {
     pub key: String,
@@ -568,6 +588,7 @@ impl DriftPolicy {
             } else {
                 WideningPolicy::Apply
             },
+            undeclared: default.undeclared,
         }
     }
 
@@ -587,6 +608,9 @@ impl DriftPolicy {
                 ("removal", "refuse") => policy.removal = RemovalPolicy::Refuse,
                 ("widening", "refuse") => policy.widening = WideningPolicy::Refuse,
                 ("widening", "apply") => policy.widening = WideningPolicy::Apply,
+                ("undeclared", "ignore") => policy.undeclared = UndeclaredPolicy::Ignore,
+                ("undeclared", "warn") => policy.undeclared = UndeclaredPolicy::Warn,
+                ("undeclared", "refuse") => policy.undeclared = UndeclaredPolicy::Refuse,
                 _ => return Err(invalid(key)),
             }
         }
@@ -788,14 +812,165 @@ impl Change {
     }
 }
 
+/// The most field names a report of undeclared fields lists.
+pub const UNDECLARED_NAMES_LISTED: usize = 64;
+/// The most bytes of each name a report of undeclared fields keeps.
+pub const UNDECLARED_NAME_BYTES: usize = 128;
+
+/// `name` cut to at most [`UNDECLARED_NAME_BYTES`], on a character boundary.
+fn clipped(name: &str) -> &str {
+    if name.len() <= UNDECLARED_NAME_BYTES {
+        return name;
+    }
+    let mut end = UNDECLARED_NAME_BYTES;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
+}
+
+/// The top-level fields the records of one commit unit of a stream carried that its schema does
+/// not declare. Names only, never a value, and at most [`UNDECLARED_NAMES_LISTED`] of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UndeclaredFields {
+    names: BTreeSet<String>,
+    /// Occurrences of names past the listed ones.
+    others: u64,
+    /// Records that carried at least one undeclared field.
+    records: u64,
+    /// The record ordinal and the field name of the first one seen: where a refusal points.
+    first: Option<(usize, String)>,
+}
+
+impl UndeclaredFields {
+    /// Whether no record of the unit carried an undeclared field.
+    pub fn is_empty(&self) -> bool {
+        self.records == 0
+    }
+
+    /// Count the undeclared `names` of the record at `ordinal`.
+    pub fn observe<'a>(&mut self, ordinal: usize, names: impl IntoIterator<Item = &'a str>) {
+        let mut carried = false;
+        for name in names {
+            carried = true;
+            let name = clipped(name);
+            if self.first.is_none() {
+                self.first = Some((ordinal, name.to_owned()));
+            }
+            if self.names.contains(name) {
+                continue;
+            }
+            if self.names.len() < UNDECLARED_NAMES_LISTED {
+                self.names.insert(name.to_owned());
+            } else {
+                self.others = self.others.saturating_add(1);
+            }
+        }
+        if carried {
+            self.records = self.records.saturating_add(1);
+        }
+    }
+
+    /// The ordinal of the first record that carried one and the name of its first field.
+    pub fn first(&self) -> Option<(usize, &str)> {
+        self.first
+            .as_ref()
+            .map(|(ordinal, name)| (*ordinal, name.as_str()))
+    }
+
+    /// The listed names, in order.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(String::as_str)
+    }
+
+    /// The diagnostic of `stream`'s unit under `policy`, or `None` when the policy ignores them
+    /// or the unit carried none.
+    pub fn diagnostic(&self, stream: &str, policy: UndeclaredPolicy) -> Option<DriftDiagnostic> {
+        if self.is_empty() || policy == UndeclaredPolicy::Ignore {
+            return None;
+        }
+        let refused = policy == UndeclaredPolicy::Refuse;
+        let listed = self.names().collect::<Vec<_>>().join(", ");
+        let more = if self.others > 0 {
+            format!(" and {} more occurrences of other names", self.others)
+        } else {
+            String::new()
+        };
+        let message = if refused {
+            format!(
+                "Stream {stream}: {} records carry fields the schema does not declare ({listed}{more}), and schema_drift.undeclared is refuse. The commit unit was not committed and the cursor did not move.",
+                self.records
+            )
+        } else {
+            format!(
+                "Stream {stream}: {} records carry fields the schema does not declare ({listed}{more}). They are kept in the raw payload column only; no column holds them.",
+                self.records
+            )
+        };
+        Some(DriftDiagnostic {
+            code: CODE_UNDECLARED.to_owned(),
+            class: "undeclared".to_owned(),
+            stream: stream.to_owned(),
+            field: listed,
+            old_type: None,
+            new_type: None,
+            outcome: if refused { "refused" } else { "reported" }.to_owned(),
+            message,
+            action: if refused {
+                "Declare the fields in the stream's schema (runnel manifest infer-schema --write reads them from a sample), or set schema_drift.undeclared to warn or ignore.".to_owned()
+            } else {
+                String::new()
+            },
+        })
+    }
+}
+
+/// Note what `stream`'s commit unit carried that its schema does not declare, for the tool that
+/// started the run, on this thread. Returns whether the policy refuses it.
+pub fn note_undeclared(stream: &str, policy: UndeclaredPolicy, fields: &UndeclaredFields) -> bool {
+    let Some(diagnostic) = fields.diagnostic(stream, policy) else {
+        return false;
+    };
+    let refused = policy == UndeclaredPolicy::Refuse;
+    #[cfg(feature = "otel")]
+    crate::telemetry::schema_undeclared(refused);
+    NOTED.with(|noted| {
+        let mut noted = noted.borrow_mut();
+        if refused {
+            noted.refused.push(diagnostic.clone());
+        }
+        noted.undeclared.push(diagnostic);
+    });
+    refused
+}
+
 thread_local! {
-    static NOTED: RefCell<Noted> = const { RefCell::new(Noted { applied: Vec::new(), refused: Vec::new() }) };
+    static NOTED: RefCell<Noted> = const { RefCell::new(Noted { applied: Vec::new(), refused: Vec::new(), undeclared: Vec::new(), coerced: Vec::new() }) };
 }
 
 #[derive(Default)]
 struct Noted {
     applied: Vec<DriftDiagnostic>,
     refused: Vec<DriftDiagnostic>,
+    undeclared: Vec<DriftDiagnostic>,
+    coerced: Vec<(String, u64)>,
+}
+
+/// Note that the normalization of `stream` (`schema_normalization: default`) converted `count`
+/// values to their declared type in this run, for the tool that started it, on this thread.
+pub fn note_coerced(stream: &str, count: u64) {
+    if count == 0 {
+        return;
+    }
+    #[cfg(feature = "otel")]
+    crate::telemetry::schema_coerced(count);
+    NOTED.with(|noted| noted.borrow_mut().coerced.push((stream.to_owned(), count)));
+}
+
+/// The streams whose values the normalization converted since the last take, with the counts,
+/// taken. A count, never a value.
+pub fn take_coerced() -> Vec<(String, u64)> {
+    NOTED.with(|noted| std::mem::take(&mut noted.borrow_mut().coerced))
 }
 
 /// Note the decision about `stream` for the tool that started the run, on this thread.
@@ -827,6 +1002,13 @@ pub fn take_applied() -> Vec<DriftDiagnostic> {
 /// The changes this thread noted as refused since the last take, taken.
 pub fn take_refused() -> Vec<DriftDiagnostic> {
     NOTED.with(|noted| std::mem::take(&mut noted.borrow_mut().refused))
+}
+
+/// The reports of undeclared fields this thread noted since the last take, taken: `reported` for
+/// a run that went on, `refused` for the one that ended. A refused one is also in
+/// [`take_refused`], where the tool that started the run prints it.
+pub fn take_undeclared() -> Vec<DriftDiagnostic> {
+    NOTED.with(|noted| std::mem::take(&mut noted.borrow_mut().undeclared))
 }
 
 pub(crate) fn refused() -> Vec<DriftDiagnostic> {

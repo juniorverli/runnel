@@ -529,6 +529,14 @@
                   "refuse",
                   "apply"
                 ]
+              },
+              "undeclared": {
+                "description": "A top-level field the stream's records carry that its schema does not declare, so no column holds it and it is kept in the raw payload only. ignore (default) says nothing; warn reports the field names at the end of each commit unit and goes on; refuse ends the run before that unit is committed, so the cursor does not move. Not accepted by a destination that writes no typed columns.",
+                "enum": [
+                  "ignore",
+                  "warn",
+                  "refuse"
+                ]
               }
             }
           }
@@ -655,6 +663,14 @@
               "enum": [
                 "refuse",
                 "apply"
+              ]
+            },
+            "undeclared": {
+              "description": "A top-level field the stream's records carry that its schema does not declare, so no column holds it and it is kept in the raw payload only. ignore (default) says nothing; warn reports the field names at the end of each commit unit and goes on; refuse ends the run before that unit is committed, so the cursor does not move. Not accepted by a destination that writes no typed columns.",
+              "enum": [
+                "ignore",
+                "warn",
+                "refuse"
               ]
             }
           }

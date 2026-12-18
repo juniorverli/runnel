@@ -774,3 +774,18 @@ fn only_the_mapping_codes_are_recorded_as_a_run_outcome() {
             .all(|code| code.starts_with("RNL-MAPPING-"))
     );
 }
+
+#[test]
+fn undeclared_fields_are_the_top_level_names_no_column_holds() {
+    let mapper = Mapper::compile(
+        &json!({"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"}}}),
+        "parquet",
+    )
+    .unwrap();
+    let record = json!({"id": 1, "name": "a", "region": "eu", "nested": {"id": 2}});
+    let mut undeclared = mapper.undeclared_fields(&record).collect::<Vec<_>>();
+    undeclared.sort_unstable();
+    assert_eq!(undeclared, ["nested", "region"]);
+    assert_eq!(mapper.undeclared_fields(&json!({"id": 1})).count(), 0);
+    assert_eq!(mapper.undeclared_fields(&json!([1, 2])).count(), 0);
+}

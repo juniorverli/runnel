@@ -273,6 +273,8 @@ streams:
       $ref: "#/schemas/Item"
 ```
 
+`schema_normalization: default` (the default is `none`) converts each value to the type the stream's schema declares before the record is validated and mapped: a number or a boolean to text, text to an integer, text to a `number`, text such as `yes` or `1` to a boolean. The raw payload column `_runnel_data_json` keeps the record as the source sent it, so a converted value stays recoverable there; only the typed column holds the converted value. Text becomes a `number` only when a binary64 holds it without rounding (up to 15 significant digits): `0.1234567890123456789` stays text, and the mapper then nulls it visibly (`field_changes`) or refuses the record, instead of writing another number. Each run counts the converted values per stream: the `runnel_schema_coerced` event and the `runnel.schema.field_changes` counter with `change_type=coerced` ([Observability](../operations/observability.md)).
+
 ### 8. Nested Field Transforms, Typed Values, and Cursor Options
 ```yaml
 api_version: runnel/v1

@@ -45,6 +45,60 @@ pub(crate) fn partition_retry_event(
     })
 }
 
+/// The structured event of fields a stream's records carried that its schema does not declare
+/// (`schema_drift.undeclared`), one per stream and commit unit. It holds field names and counts,
+/// never a value. `reported` is a warning the run went on from; `refused` ended the run.
+pub(crate) fn schema_undeclared_event(
+    run_id: &str,
+    pipeline_id: &str,
+    diagnostic: &runnel_core::schema_drift::DriftDiagnostic,
+) -> serde_json::Value {
+    serde_json::json!({
+        "severity": if diagnostic.outcome == "refused" { "ERROR" } else { "WARNING" },
+        "message": "runnel_schema_undeclared",
+        "run_id": run_id,
+        "pipeline_id": pipeline_id,
+        "schema_undeclared": diagnostic,
+    })
+}
+
+/// Write the event of each stream whose values the normalization converted in a run.
+pub(crate) fn emit_schema_coerced(run_id: &str, pipeline_id: &str, coerced: &[(String, u64)]) {
+    for (stream, count) in coerced {
+        log::emit(&schema_coerced_event(run_id, pipeline_id, stream, *count));
+    }
+}
+
+/// Write the event of each undeclared-field report a run noted.
+pub(crate) fn emit_schema_undeclared(
+    run_id: &str,
+    pipeline_id: &str,
+    reports: &[runnel_core::schema_drift::DriftDiagnostic],
+) {
+    for report in reports {
+        log::emit(&schema_undeclared_event(run_id, pipeline_id, report));
+    }
+}
+
+/// The structured event of the values a stream's normalization (`schema_normalization: default`)
+/// converted to their declared type in a run: the stream and a count, never a value. The raw
+/// payload column keeps the record as the source sent it.
+pub(crate) fn schema_coerced_event(
+    run_id: &str,
+    pipeline_id: &str,
+    stream: &str,
+    coerced_values: u64,
+) -> serde_json::Value {
+    serde_json::json!({
+        "severity": "INFO",
+        "message": "runnel_schema_coerced",
+        "run_id": run_id,
+        "pipeline_id": pipeline_id,
+        "stream": stream,
+        "coerced_values": coerced_values,
+    })
+}
+
 /// What the end of a run reports, as the signals read it. Holds identifiers and numbers only:
 /// never a secret, a URL, a record value or a pipeline document.
 #[cfg_attr(not(feature = "otel"), allow(dead_code))]

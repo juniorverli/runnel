@@ -362,9 +362,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         coordinator.report.merge_credentials(&output.report);
                         coordinator.report.merge_ignored(&output.report);
                         coordinator.report.schemas_validated += output.report.schemas_validated;
-                        coordinator
-                            .report
-                            .merge_schema_observations(&output.report.source_schema_observations);
+                        coordinator.report.merge_schema_observations(&output.report);
                         coordinator
                             .report
                             .merge_nulled_values(&output.report.nulled_values);
@@ -395,8 +393,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             self.report.merge_credentials(&report);
             self.report.merge_ignored(&report);
             self.report.schemas_validated += report.schemas_validated;
-            self.report
-                .merge_schema_observations(&report.source_schema_observations);
+            self.report.merge_schema_observations(&report);
             self.report.merge_nulled_values(&report.nulled_values);
             for (stream, evictions) in report.partition_evictions_by_stream {
                 self.report.record_partition_evictions(stream, evictions);
@@ -456,6 +453,7 @@ fn window_report_snapshot(report: &ExecutionReport) -> ExecutionReport {
         schemas_validated: report.schemas_validated,
         source_schema_observations: report.source_schema_observations.clone(),
         nulled_values: report.nulled_values.clone(),
+        coerced_values: report.coerced_values.clone(),
         partition_states_evicted: report.partition_states_evicted,
         partition_states_evicted_by_stream: report.partition_states_evicted_by_stream.clone(),
         partition_evictions_by_stream: report.partition_evictions_by_stream.clone(),

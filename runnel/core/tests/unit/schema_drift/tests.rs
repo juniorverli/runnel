@@ -542,3 +542,118 @@ fn the_default_policy_of_a_destination_is_the_nearest_one_it_honours() {
     assert_eq!(policy.widening, WideningPolicy::Refuse);
     assert_eq!(policy.additive, AdditivePolicy::Apply);
 }
+
+#[test]
+fn undeclared_is_ignored_by_default_and_read_over_the_pipeline_policy() {
+    assert_eq!(
+        DriftPolicy::default().undeclared,
+        UndeclaredPolicy::Ignore,
+        "a pipeline that says nothing behaves as before the key existed"
+    );
+    let pipeline =
+        DriftPolicy::overlay(DriftPolicy::default(), &json!({"undeclared": "warn"})).unwrap();
+    assert_eq!(pipeline.undeclared, UndeclaredPolicy::Warn);
+    // A key the stream leaves out takes the pipeline's value, and the three classes are untouched.
+    let stream = DriftPolicy::overlay(pipeline, &json!({"widening": "apply"})).unwrap();
+    assert_eq!(stream.undeclared, UndeclaredPolicy::Warn);
+    let strict = DriftPolicy::overlay(pipeline, &json!({"undeclared": "refuse"})).unwrap();
+    assert_eq!(strict.undeclared, UndeclaredPolicy::Refuse);
+    assert_eq!(strict.additive, DriftPolicy::default().additive);
+    for value in UNDECLARED_VALUES {
+        assert!(
+            DriftPolicy::overlay(DriftPolicy::default(), &json!({"undeclared": value})).is_ok()
+        );
+    }
+    for value in [json!({"undeclared": "apply"}), json!({"undeclared": true})] {
+        assert!(
+            DriftPolicy::overlay(DriftPolicy::default(), &value).is_err(),
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn undeclared_is_no_class_of_change() {
+    assert_eq!(DriftClass::ALL.len(), 4);
+    let refusing = DriftPolicy {
+        undeclared: UndeclaredPolicy::Refuse,
+        ..DriftPolicy::default()
+    };
+    assert!(refusing.applies(DriftClass::Additive));
+    assert!(!refusing.applies(DriftClass::Breaking));
+}
+
+#[test]
+fn undeclared_fields_keep_names_only_bounded_and_point_at_the_first_one() {
+    let mut fields = UndeclaredFields::default();
+    assert!(fields.is_empty());
+    assert!(
+        fields
+            .diagnostic("orders", UndeclaredPolicy::Refuse)
+            .is_none()
+    );
+    fields.observe(7, ["zeta", "alpha"]);
+    fields.observe(9, ["alpha"]);
+    fields.observe(10, []);
+    assert!(!fields.is_empty());
+    assert_eq!(fields.first(), Some((7, "zeta")));
+    assert_eq!(fields.names().collect::<Vec<_>>(), ["alpha", "zeta"]);
+    // `ignore` reports nothing; `warn` reports and `refuse` reports as refused.
+    assert!(
+        fields
+            .diagnostic("orders", UndeclaredPolicy::Ignore)
+            .is_none()
+    );
+    let warning = fields.diagnostic("orders", UndeclaredPolicy::Warn).unwrap();
+    assert_eq!(warning.code, CODE_UNDECLARED);
+    assert_eq!(warning.outcome, "reported");
+    assert_eq!(warning.field, "alpha, zeta");
+    assert!(warning.action.is_empty());
+    let refusal = fields
+        .diagnostic("orders", UndeclaredPolicy::Refuse)
+        .unwrap();
+    assert_eq!(refusal.outcome, "refused");
+    assert!(!refusal.action.is_empty());
+    assert!(refusal.message.contains("cursor did not move"));
+}
+
+#[test]
+fn undeclared_names_are_capped_and_clipped() {
+    let mut fields = UndeclaredFields::default();
+    let long = "é".repeat(200);
+    fields.observe(0, [long.as_str()]);
+    let clipped = fields.names().next().unwrap();
+    assert!(clipped.len() <= UNDECLARED_NAME_BYTES);
+    assert!(long.starts_with(clipped), "cut on a character boundary");
+    let names: Vec<String> = (0..UNDECLARED_NAMES_LISTED + 5)
+        .map(|index| format!("field_{index:03}"))
+        .collect();
+    fields.observe(1, names.iter().map(String::as_str));
+    assert_eq!(fields.names().count(), UNDECLARED_NAMES_LISTED);
+    let warning = fields.diagnostic("orders", UndeclaredPolicy::Warn).unwrap();
+    assert!(warning.message.contains("more occurrences of other names"));
+}
+
+#[test]
+fn a_reported_undeclared_field_is_noted_for_the_tool_that_started_the_run() {
+    let _ = take_undeclared();
+    let _ = take_refused();
+    let mut fields = UndeclaredFields::default();
+    fields.observe(0, ["extra"]);
+    assert!(!note_undeclared(
+        "orders",
+        UndeclaredPolicy::Ignore,
+        &fields
+    ));
+    assert!(take_undeclared().is_empty());
+    assert!(!note_undeclared("orders", UndeclaredPolicy::Warn, &fields));
+    let reported = take_undeclared();
+    assert_eq!(reported.len(), 1);
+    assert_eq!(reported[0].outcome, "reported");
+    assert!(take_refused().is_empty());
+    assert!(note_undeclared("orders", UndeclaredPolicy::Refuse, &fields));
+    assert_eq!(take_undeclared()[0].outcome, "refused");
+    let refused = take_refused();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].code, CODE_UNDECLARED);
+}

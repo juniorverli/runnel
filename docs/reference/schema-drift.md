@@ -57,10 +57,12 @@ output:
     additive: apply     # apply (default) | refuse
     removal: keep       # keep (default) | refuse
     widening: refuse    # refuse (default) | apply
+    undeclared: ignore  # ignore (default) | warn | refuse
 streams:
   - name: orders
     schema_drift:
       widening: apply
+      undeclared: refuse
 ```
 
 | Class | Values | Default | Meaning |
@@ -69,8 +71,21 @@ streams:
 | removal | `keep`, `refuse` | `keep` | `keep` leaves the column in place and writes null for the missing field. `refuse` stops the run. |
 | widening | `refuse`, `apply` | `refuse` | `apply` changes the column to the wider type. `refuse` stops the run. |
 | breaking | none | refused | Always refused. No key allows it. |
+| undeclared | `ignore`, `warn`, `refuse` | `ignore` | What the run does about a field the records carry that the schema does not declare. Not a class of change: it judges the records the source sent (see [Undeclared fields](#undeclared-fields)). |
 
-`runnel validate` checks the values, and refuses a value the destination cannot honour with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`. It checks only keys you wrote: the defaults are never a validation error. The defaults above are the engine's. For a destination whose manifest does not list a default value, the default is the nearest value it lists: SQL Server, BigQuery and Redshift list only `removal: refuse`, so an unwritten `removal` means `refuse` there, and a class a destination lists no value for (ClickHouse) is refused. A change that the destination's own layout check refuses first (Redshift, ClickHouse, SQL Server) ends with that destination's code, not a drift code. A value outside the vocabulary is `RNL-SCHEMA-DRIFT-POLICY-INVALID`.
+`runnel validate` checks the values, and refuses a value the destination cannot honour with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`. It checks only keys you wrote: the defaults are never a validation error. The defaults above are the engine's. For a destination whose manifest does not list a default value, the default is the nearest value it lists: SQL Server, BigQuery and Redshift list only `removal: refuse`, so an unwritten `removal` means `refuse` there, and a class a destination lists no value for (ClickHouse) is refused. A change that the destination's own layout check refuses first (Redshift, ClickHouse, SQL Server) ends with that destination's code, not a drift code. A value outside the vocabulary is `RNL-SCHEMA-DRIFT-POLICY-INVALID`. `undeclared` is decided in the core, so no destination manifest lists it: `runnel validate` accepts `ignore` everywhere and `warn` or `refuse` for a destination that writes typed columns, and refuses them for `sheets`, `pubsub` and `devnull` with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`.
+
+## Undeclared fields
+
+The comparison above sees only the schema you declared. A source can start to send a field the schema does not declare. Runnel keeps that field in `_runnel_data_json`, no column holds it, and nothing else changes. `undeclared` makes that visible:
+
+- `ignore` (default) is how Runnel behaved before the key existed.
+- `warn` reports, at the end of each commit unit of the stream, the top-level field names the records of the unit carried that the schema does not declare, and goes on. The report is the `runnel_schema_undeclared` event (`WARNING`), one line `Schema warning (RNL-SCHEMA-DRIFT-UNDECLARED): ...` in the text output of `runnel run`, a `schema_undeclared` array in its JSON result, and a count on `runnel.schema.drift` with `classification=undeclared`, `decision=reported`. Nothing about the column changes.
+- `refuse` ends the run before the unit is committed, with `RNL-SCHEMA-DRIFT-UNDECLARED`. The cursor does not move, so the next run reads the same records again. The same event is written at level `ERROR`, with `decision=refused` on the counter. The diagnostic names the stream, the ordinal of the first record and the first field, never a value.
+
+A commit unit ends at each checkpoint and at the end of the run. A report lists at most 64 names, each cut to 128 bytes; further occurrences are counted, not listed. Only top-level fields count, in line with "Only top-level fields are columns". The check reads the records after the source's transformations (`remove_fields`, `add_fields`, renames) and before the mapping to the destination, and it applies to the streams a source reads: a transform or enrich stage writes its own tables and has no such check. The key `additionalProperties` of the JSON Schema stays informative (it only changes the `mismatching` count of the source schema observation); it is not read as `refuse`.
+
+To learn the new field, run `runnel manifest infer-schema --pipeline <file> --write` and let `additive: apply` add the column on the next run.
 
 ## What a refusal does
 
