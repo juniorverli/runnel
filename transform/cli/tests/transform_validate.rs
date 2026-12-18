@@ -425,7 +425,7 @@ fn a_pipeline_without_a_transform_block_fails_and_names_runnel_run() {
     );
     let output = project.validate(true);
     let findings = failure(&output);
-    assert_eq!(codes(&findings), ["RNL-TRANSFORM-BLOCK-REQUIRED"]);
+    assert_eq!(codes(&findings), ["RNL-TRANSFORM-STAGE-REQUIRED"]);
     assert!(
         findings[0]["message"]
             .as_str()
@@ -437,7 +437,7 @@ fn a_pipeline_without_a_transform_block_fails_and_names_runnel_run() {
         &["run", "--pipeline", "composed-pipeline.json"],
         &project.dir,
     );
-    assert!(text(&run.stderr).contains("RNL-TRANSFORM-BLOCK-REQUIRED"));
+    assert!(text(&run.stderr).contains("RNL-TRANSFORM-STAGE-REQUIRED"));
 }
 
 #[test]

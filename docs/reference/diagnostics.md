@@ -1341,7 +1341,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-TRANSFORM-BLOCK-PRESENT` | A pipeline holds both a transform block and an enrich block. | Split them: enrich in one pipeline, transform in a pipeline that reads its output. |
-| `RNL-TRANSFORM-BLOCK-REQUIRED` | runnel-transform run was given a pipeline without a transform stage, so it has nothing to run. | Run the pipeline with runnel run, or add a transform stage. |
 | `RNL-TRANSFORM-CANCELLED` | A transform query was cancelled before any output committed. | Retry the run once the cancellation reason (such as shutdown) clears. |
 | `RNL-TRANSFORM-DEADLINE-EXCEEDED` | The run deadline left too little time for the next output table, so the run stopped without committing it. | Raise the run deadline. Outputs already committed stay committed, and the next run reads the same window and skips them. |
 | `RNL-TRANSFORM-ENGINE-FAILED` | The SQL engine failed for a reason that is not the SQL or the input, so no output was written. | Retry the run; if it repeats, report the code with the pipeline document. |
@@ -1373,6 +1372,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-TRANSFORM-SQL-PLAN` | The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error. | Fix the SQL file of the output named in the path; the detail line has the engine's message. |
 | `RNL-TRANSFORM-SQL-SYNTAX` | The SQL of an output does not parse as one SELECT statement. | Fix the SQL file of the output named in the path; the detail line has the parser's message. |
 | `RNL-TRANSFORM-SQL-UNREADABLE` | The SQL file of an output is missing, is not a regular text file, or is larger than 1 MiB. | Put the SQL file at the path the output names, relative to the Pipeline document. |
+| `RNL-TRANSFORM-STAGE-REQUIRED` | runnel-transform run was given a pipeline without a transform stage, so it has nothing to run. | Run the pipeline with runnel run, or add a transform stage. |
 | `RNL-TRANSFORM-STAGE-TIMEOUT` | A transform query ran longer than the time the run's lease leaves it, so the stage stopped before any output committed. | Read fewer origin rows per run, or simplify the SQL, so every query ends well inside the lease. |
 | `RNL-TRANSFORM-TARGET-MISSING` | An output table has no destination table schema to check its rows against. | Declare the destination table schema for every output table. |
 | `RNL-TRANSFORM-WORKER-UNAVAILABLE` | The run clock or cancellation signal has no worker view, so output runs could not share its deadline or its cancellation. | Report the runtime to its owner. The transform is refused before any commit, so nothing was written. |

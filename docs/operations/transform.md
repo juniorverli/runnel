@@ -285,7 +285,7 @@ their manifests in the bundle. The Pipeline must hold a
 | `--log-level` | `error`, `warn`, `info` (default) or `debug`; overrides `RUNNEL_TRANSFORM_LOG_LEVEL`. |
 
 It refuses, with exit code 2 and a registered code before any effect: a pipeline without a `transform` block
-(`RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`), or a destination type that has no writer for
+(`RNL-TRANSFORM-STAGE-REQUIRED`, which names `runnel run`), or a destination type that has no writer for
 stage outputs yet (`RNL-DESTINATION-OPERATION-UNSUPPORTED`).
 
 The result and the exit codes are `runnel run`'s. The JSON result has the same keys (`run_id`, `status`, `reused`,
@@ -470,7 +470,7 @@ It checks, in order:
 1. The Pipeline and the manifest of its source load exactly as `runnel-transform run` loads them at its start, with the
    same diagnostics: the document rules, the Iceberg table rules and the `events` declaration of the destination
    (`RNL-DESTINATION-ICEBERG-NOT-COMPILED` and `RNL-DESTINATION-EVENTS-NOT-COMPILED` in a build without those features).
-2. The pipeline has a `transform` block (`RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`, as for `runnel-transform run`), its
+2. The pipeline has a `transform` stage (`RNL-TRANSFORM-STAGE-REQUIRED`, which names `runnel run`, as for `runnel-transform run`), its
    destination is GCS or local, and the block reads: its SQL files, its table schemas and its `order_by` columns.
 3. Every output's SQL, by the Runnel Transform library (`RNL-TRANSFORM-SQL-SYNTAX` for SQL that does not parse as one `SELECT`,
    `RNL-TRANSFORM-INPUT-INVALID` for a table that is not an input stream, `RNL-TRANSFORM-SQL-PLAN` for an unknown
@@ -599,7 +599,7 @@ What `runnel-transform run` accepts:
   `output.schema` and stream schema for the input stream are still required, though the input stream is never
   written.
 - **Run.** `runnel-transform run` applies the block. A pipeline without a block is refused with
-  `RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`.
+  `RNL-TRANSFORM-STAGE-REQUIRED`, which names `runnel run`.
 
 
 `dev/scripts/check-transform-tree.sh` proves the dependency rules: `runnel` and `runnel-ops` never list `runnel-transform`,

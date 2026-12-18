@@ -2842,7 +2842,7 @@ FROM pokemon"#;
         let failure = json_of(&console.stdout);
         assert_eq!(failure["code"], "configuration_invalid");
         let diagnostic = &failure["diagnostics"][0];
-        assert_eq!(diagnostic["code"], "RNL-TRANSFORM-BLOCK-REQUIRED");
+        assert_eq!(diagnostic["code"], "RNL-TRANSFORM-STAGE-REQUIRED");
         assert_eq!(diagnostic["path"], "/transform");
         assert!(
             diagnostic["message"]
