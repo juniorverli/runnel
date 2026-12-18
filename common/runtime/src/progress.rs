@@ -447,6 +447,13 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         self.inner.source_schema_observations(observations);
     }
 
+    fn schema_validations(
+        &mut self,
+        validations: &std::collections::BTreeMap<usize, runnel_core::execution::SchemaValidation>,
+    ) {
+        self.inner.schema_validations(validations);
+    }
+
     fn partition_states_evicted(&mut self, stream_index: usize, count: usize) {
         self.inner.partition_states_evicted(stream_index, count);
         if count > 0 {

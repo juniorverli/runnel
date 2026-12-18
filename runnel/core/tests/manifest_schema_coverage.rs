@@ -1966,6 +1966,8 @@ fn add_quality_cases(cases: &mut Vec<(String, Value)>) {
     let min_records = json!({"count": 10});
     let not_null = json!({"fields": ["id"]});
     let freshness = json!({"field": "updated_at", "max_age": "PT6H"});
+    // The short form: no record may be invalid.
+    let valid_records = json!({});
     cases.push((
         "/$defs/stream/properties/quality".into(),
         stream(json!({"quality": {"min_records": min_records.clone()}})),
@@ -1974,6 +1976,7 @@ fn add_quality_cases(cases: &mut Vec<(String, Value)>) {
         ("min_records", min_records),
         ("not_null", not_null),
         ("freshness", freshness),
+        ("valid_records", valid_records),
     ] {
         cases.push((
             format!("/$defs/quality/properties/{check}"),
@@ -1990,6 +1993,10 @@ fn add_quality_cases(cases: &mut Vec<(String, Value)>) {
             ));
         }
     }
+    cases.push((
+        "/$defs/quality/properties/valid_records/properties/max_invalid_ratio".into(),
+        stream(json!({"quality": {"valid_records": {"max_invalid_ratio": 0.01}}})),
+    ));
 }
 
 fn with_on_fail(block: &Value, on_fail: &str) -> Value {

@@ -151,6 +151,17 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .map_or_else(BTreeMap::new, |timestamp| boundary.records_at(timestamp))
     }
 
+    /// Hand the sink the run's cumulative schema observations, and the plan the run's validation
+    /// numbers: the `valid_records` check reads them before the commit unit ends, and the run's
+    /// result, event and metrics read them after it.
+    pub(super) fn publish_schema_observations(&mut self) {
+        self.sink
+            .source_schema_observations(&self.report.source_schema_observations);
+        let validations = self.report.schema_validations();
+        self.sink.schema_validations(&validations);
+        self.plan.schema_validation().publish(validations);
+    }
+
     /// Publish staged output and its cursor through the sink or the destination control store.
     /// True when the control store owns publication and can discard an unfinished tail.
     pub(super) fn publish_checkpoint(&mut self, index: usize, candidate: Value) -> Result<bool> {
@@ -169,8 +180,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .selected_cursor_checkpoints(&outcome)?
             .remove(&index)
             .ok_or(ExecutionError::Configuration)?;
-        self.sink
-            .source_schema_observations(&self.report.source_schema_observations);
+        self.publish_schema_observations();
         let objects = self
             .sink
             .take_checkpoint_objects(index)

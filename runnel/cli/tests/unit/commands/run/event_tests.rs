@@ -83,6 +83,15 @@ fn every_run_scoped_event_carries_run_id() {
         "runnel_quality_checks",
     );
     assert_run_id(
+        &crate::commands::schema_validation::event(
+            "run-1",
+            "conn",
+            "[null,\"items\"]",
+            &runnel_core::execution::SchemaValidation::default(),
+        ),
+        "runnel_schema_validation",
+    );
+    assert_run_id(
         &run_resources_event("run-1", None, ResourceLimits::default()),
         "runnel_run_resources",
     );

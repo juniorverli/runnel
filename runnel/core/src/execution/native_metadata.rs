@@ -275,6 +275,9 @@ impl RecordSink for NativeMetadataSink<'_> {
     ) {
         self.sink.source_schema_observations(observations);
     }
+    fn schema_validations(&mut self, validations: &BTreeMap<usize, super::SchemaValidation>) {
+        self.sink.schema_validations(validations);
+    }
     fn partition_states_evicted(&mut self, stream_index: usize, count: usize) {
         self.sink.partition_states_evicted(stream_index, count);
     }

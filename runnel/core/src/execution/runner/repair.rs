@@ -367,8 +367,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .repair_of(index)
             .map(|repair| repair.dedup)
             .ok_or(ExecutionError::Configuration)?;
-        self.sink
-            .source_schema_observations(&self.report.source_schema_observations);
+        self.publish_schema_observations();
         let expected = self
             .lease_supervisor
             .as_deref()
@@ -434,8 +433,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             windows: carried.windows,
             counts: carried.counts,
         };
-        self.sink
-            .source_schema_observations(&self.report.source_schema_observations);
+        self.publish_schema_observations();
         let wrote_objects = !objects.is_empty();
         let supervisor = self
             .lease_supervisor

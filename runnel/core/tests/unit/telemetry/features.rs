@@ -25,6 +25,7 @@ fn feature_metrics_export_bounded_values() {
         ("not_null", CheckStatus::Pass),
         ("min_records", CheckStatus::Warn),
         ("freshness", CheckStatus::Fail),
+        ("valid_records", CheckStatus::Warn),
         ("arbitrary field name", CheckStatus::Fail),
     ] {
         quality_check(name, status);
@@ -39,6 +40,9 @@ fn feature_metrics_export_bounded_values() {
         applied: vec![change(DriftClass::Additive)],
         refused: vec![change(DriftClass::Breaking)],
     });
+    // 7 records matched, 2 did not, and 3 values were written as null: counted without a name.
+    schema_validation(7, 2, 3);
+    schema_validation(0, 0, 0);
     cdc_record("d", || Some(Duration::from_secs(3)));
     cdc_record("r", || None);
     provider.force_flush().unwrap();
@@ -53,8 +57,10 @@ fn feature_metrics_export_bounded_values() {
         ("runnel.streaming.reconnects", 1, 1),
         ("runnel.repair.windows", 2, 1),
         ("runnel.repair.rows", 19, 1),
-        ("runnel.quality.checks", 3, 3),
+        ("runnel.quality.checks", 4, 4),
         ("runnel.schema.drift", 2, 2),
+        ("runnel.schema.records", 9, 2),
+        ("runnel.schema.field_changes", 3, 1),
         ("runnel.cdc.records", 2, 2),
     ] {
         let AggregatedMetrics::U64(MetricData::Sum(data)) = metrics[name] else {

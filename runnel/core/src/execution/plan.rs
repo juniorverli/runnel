@@ -305,6 +305,8 @@ pub struct ExecutionPlan {
     pub(super) partition_retry: BTreeMap<usize, crate::partition_retry::PartitionRetryConfig>,
     /// The data-quality checks of the selected streams (`quality`), and what the latest run evaluated.
     pub(super) quality: crate::quality::QualityPlan,
+    /// What the latest run validated of each selected stream, by source index.
+    pub(super) schema_validation: super::SchemaValidationSlot,
     /// The sessions of the streams read as streams, kept from run to run.
     pub(super) streaming: super::streaming_read::StreamingSessions,
 }
@@ -473,6 +475,7 @@ impl ExecutionPlan {
             file_landing: super::FileLanding::default(),
             partition_retry: BTreeMap::new(),
             quality: Default::default(),
+            schema_validation: Default::default(),
         })
     }
 

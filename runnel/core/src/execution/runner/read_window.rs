@@ -806,7 +806,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .ok_or(ExecutionError::Budget)?;
         self.mapped_record_ordinals.insert(index, next_ordinal);
         crate::sources::failure::set_step("map");
-        records
+        let mut nulled = execution::NulledValues::default();
+        let mapped = records
             .into_iter()
             .enumerate()
             .map(|(offset, mut record)| {
@@ -832,8 +833,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     }
                 }
                 let record = &record;
-                if let Some(context) = &context {
-                    mapper.map_record_with_context(
+                let (mapped, nulled_fields) = if let Some(context) = &context {
+                    mapper.map_record_with_context_counted(
                         index,
                         first_ordinal + offset,
                         record,
@@ -841,7 +842,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         &key_fields,
                     )
                 } else {
-                    mapper.map_record_with_metadata(
+                    mapper.map_record_with_metadata_counted(
                         index,
                         first_ordinal + offset,
                         record,
@@ -849,13 +850,22 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         &key_fields,
                     )
                 }
-                .map_err(ExecutionError::Mapping)
+                .map_err(ExecutionError::Mapping)?;
+                nulled.note_row(&nulled_fields);
+                Ok::<_, ExecutionError>(mapped)
             })
-            .collect::<Result<Vec<Value>>>()
-            .map(|mut mapped| {
-                execution::file_stage::attach_columns(&mut mapped, file_columns);
-                mapped
-            })
+            .collect::<Result<Vec<Value>>>()?;
+        // Values written as null are counted for the run's result, event and metrics.
+        if !nulled.is_empty() {
+            self.report
+                .nulled_values
+                .entry(index)
+                .or_default()
+                .merge(&nulled);
+        }
+        let mut mapped = mapped;
+        execution::file_stage::attach_columns(&mut mapped, file_columns);
+        Ok(mapped)
     }
 }
 

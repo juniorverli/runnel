@@ -658,6 +658,37 @@ published snapshot, while a completed run reports its full extraction. DuckDB
 staging and BigQuery query intents retain observations through publication retries.
 Old records without observations remain readable and do not invent counts.
 
+### Schema validation of a run
+
+The mapper writes a value as null when its JSON type is not the one its optional column declares
+(see the [output contract](../reference/output-contract.md)); the row keeps the value in
+`_runnel_data_json` and lists the change in `_runnel_metadata_json`. A run counts these values
+beside the observations, and `runnel run --json` reports both as `schema_validation`, by stream key:
+
+```json
+{
+  "schema_validation": {
+    "[null,\"orders\"]": {
+      "examined": 1200,
+      "matching": 1188,
+      "mismatching": 12,
+      "rows_with_nulled_values": 12,
+      "nulled_by_field": {"amount": 12}
+    }
+  }
+}
+```
+
+`nulled_by_field` lists at most 20 declared field names, the ones with most values;
+`nulled_in_other_fields` counts the values of the rest and is left out when it is 0. A stream the
+run validated nothing of is absent. The numbers are the run's own: unlike the observations they are
+not stored in the run record, so a result read back later (`runnel status`) does not carry them. The
+`runnel_schema_validation` event and the `runnel.schema.records` and `runnel.schema.field_changes`
+metrics report the same counts (see [Observability](observability.md)), and the
+[`valid_records`](../reference/quality-checks.md) check stops a commit that holds too many invalid
+records. A run with a record that did not match or a value written as null prints a line naming the
+stream and the counts.
+
 ## Deduplicating finish failures
 
 A run whose deduplicating finish fails ends `execution_failed` and names the failing step in the

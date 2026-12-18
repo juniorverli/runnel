@@ -364,6 +364,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         let (terminal_state, error_code) = runnel_core::commit::run_outcome_state(&result);
         let is_reused = matches!(&result, Ok((_, true)));
         let quality = super::quality::last_report(&loaded, is_reused);
+        let schema_validation = super::schema_validation::last(&loaded, is_reused);
         let emitted_step_failure = result::is_failure_state(terminal_state).then(|| {
             step_failure
                 .clone()
@@ -464,6 +465,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                             insecure,
                             ResultNotes {
                                 quality: quality.as_ref(),
+                                schema_validation: &schema_validation,
                                 schema_changes: &drift_applied,
                                 not_modified: &not_modified,
                             },
@@ -475,6 +477,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                     let mut value = run_result_value(&manifest, reused, display_idempotency_key);
                     super::insecure_transport::mark_result(&mut value, insecure);
                     super::quality::mark_result(&mut value, quality.as_ref());
+                    super::schema_validation::mark_result(&mut value, &schema_validation);
                     mark_not_modified(&mut value, &manifest, &not_modified);
                     value["runs"] = serde_json::json!(runs);
                     value["run_ids"] = serde_json::json!(run_ids);
@@ -489,6 +492,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                         insecure,
                         ResultNotes {
                             quality: quality.as_ref(),
+                            schema_validation: &schema_validation,
                             schema_changes: &drift_applied,
                             not_modified: &not_modified,
                         },
@@ -540,10 +544,12 @@ fn start_failed(
     result::start_failed(console, json, run_id, idempotency_key, code, details)
 }
 
-/// What a run reports beyond its manifest: the quality results, the schema changes it applied and
-/// the streams that answered `304 Not Modified`.
+/// What a run reports beyond its manifest: the quality results, what it validated of each stream's
+/// records, the schema changes it applied and the streams that answered `304 Not Modified`.
 struct ResultNotes<'a> {
     quality: Option<&'a runnel_core::quality::QualityReport>,
+    schema_validation:
+        &'a std::collections::BTreeMap<String, runnel_core::execution::SchemaValidation>,
     schema_changes: &'a [runnel_core::schema_drift::DriftDiagnostic],
     not_modified: &'a [String],
 }
@@ -572,6 +578,7 @@ fn print_run_result(
 ) {
     let ResultNotes {
         quality,
+        schema_validation,
         schema_changes,
         not_modified,
     } = notes;
@@ -596,6 +603,7 @@ fn print_run_result(
         |value| {
             super::insecure_transport::mark_result(value, insecure);
             super::quality::mark_result(value, quality);
+            super::schema_validation::mark_result(value, schema_validation);
             mark_not_modified(value, manifest, not_modified);
             if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
                 && !schema_changes.is_empty()
@@ -612,6 +620,9 @@ fn print_run_result(
     }
     if let Some(report) = quality.filter(|_| !json) {
         super::quality::print_lines(console, report);
+    }
+    if !json {
+        super::schema_validation::print_lines(console, schema_validation);
     }
 }
 

@@ -113,6 +113,18 @@ string, list and map values. JSON null uses the text `null`, and unsigned intege
 the signed 64-bit range use decimal text. Log records carry the event severity and the active
 trace and span identifiers. The exporter adds no output to stderr for normal events.
 
+The `runnel_schema_validation` event is written once per stream for each run that examined a
+record of the stream or wrote a value of it as null. It holds `examined`, `matching` and
+`mismatching` (the records judged against the stream's declared schema, see
+[Source schema observations](run-status-and-logs.md#source-schema-observations)),
+`rows_with_nulled_values`, `nulled_values` (the values the mapper wrote as null because their JSON
+type is not the column's), `nulled_by_field` (the declared field names, at most 20, with the
+values nulled in each) and `nulled_in_other_fields` (the values nulled in the fields beyond those
+20). Its severity is `WARNING` when a record did not match or a value was written as null, and
+`INFO` otherwise. It never holds a value of a record. The numbers are those of the whole run; a
+run with several commit units writes one event for the stream, not one per unit. They are not
+persisted in the run record, so a run reused from a stored outcome writes none.
+
 What leaves the process is narrower than the stderr line. The `runnel_quality_checks` event keeps
 the record counts, the null counts, the age and the unreadable count of each check, and drops the
 newest timestamp a freshness check read: that is a value from a record, and the local report keeps
@@ -201,7 +213,7 @@ yet: its routes answer through the same code, but the project's own telemetry is
 **Relayed events.** The service forwards these events of a child: `runnel_run_lifecycle`,
 `runnel_run_terminal`, `runnel_serve_backoff_skipped`, `runnel_insecure_transport`,
 `runnel_run_progress`, `runnel_partition_retries`, `runnel_quality_checks`,
-`runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_run_soft_stop`,
+`runnel_schema_validation`, `runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_run_soft_stop`,
 `runnel_iceberg_full_listing`,
 `runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
@@ -354,6 +366,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.repair.window` | `runnel.repair.run` | read a repair window and commit its progress when due | none |
 | `runnel.quality.check` | `runnel.run` | collect the quality decisions for a commit unit | none |
 | `runnel.schema.drift` | `runnel.run` | record the drift policy decision | none |
+| `runnel.schema.validate` | `runnel.run` | count what the run validated of its streams' records so far, at each commit unit and at the end of the run | none |
 | `runnel.cdc.read` | `runnel.run` | read a change position range or initial snapshot | none |
 
 `runnel.outcome` is `succeeded`, `failed`, `cancelled`, `reused`, `idle` or `unknown` (see
@@ -447,8 +460,10 @@ Meter `runnel`.
 | `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`), `outcome` |
 | `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
-| `runnel.quality.checks` | counter | `{check}` | `pipeline_id`, `check` (`min_records`, `not_null`, `freshness`), `result` (`passed`, `warned`, `failed`) |
+| `runnel.quality.checks` | counter | `{check}` | `pipeline_id`, `check` (`min_records`, `not_null`, `freshness`, `valid_records`), `result` (`passed`, `warned`, `failed`) |
 | `runnel.schema.drift` | counter | `{change}` | `pipeline_id`, `classification` (`additive`, `removal`, `widening`, `breaking`), `decision` (`applied`, `refused`) |
+| `runnel.schema.records` | counter | `{record}` | `pipeline_id`, `outcome` (`valid`, `mismatch`): the records judged against the stream's declared schema. No stream or field name is a label. |
+| `runnel.schema.field_changes` | counter | `{field}` | `pipeline_id`, `change_type` (`nulled`), `reason_type` (`type_mismatch`): the values the mapper wrote as null because their JSON type is not the column's. |
 | `runnel.cdc.records` | counter | `{record}` | `pipeline_id`, `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
 | `runnel.cdc.lag` | histogram | `s` | `pipeline_id`, `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
 | `runnel.start_failures` | counter | `{failure}` | `class` (`validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment`, `other`) |

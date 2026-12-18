@@ -36,6 +36,26 @@ impl Mapper {
         extracted_at: chrono::DateTime<chrono::Utc>,
         key_fields: &[&str],
     ) -> Result<Value, MappingError> {
+        self.map_record_with_metadata_counted(
+            stream_index,
+            record_index,
+            record,
+            extracted_at,
+            key_fields,
+        )
+        .map(|(mapped, _)| mapped)
+    }
+
+    /// [`map_record_with_metadata`](Self::map_record_with_metadata), and the names of the
+    /// declared fields whose value was written as null (never a value).
+    pub fn map_record_with_metadata_counted(
+        &self,
+        stream_index: usize,
+        record_index: usize,
+        record: &Value,
+        extracted_at: chrono::DateTime<chrono::Utc>,
+        key_fields: &[&str],
+    ) -> Result<(Value, Vec<String>), MappingError> {
         self.map_record_metadata(
             stream_index,
             record_index,
@@ -62,6 +82,26 @@ impl Mapper {
         context: &RecordContext,
         key_fields: &[&str],
     ) -> Result<Value, MappingError> {
+        self.map_record_with_context_counted(
+            stream_index,
+            record_index,
+            record,
+            context,
+            key_fields,
+        )
+        .map(|(mapped, _)| mapped)
+    }
+
+    /// [`map_record_with_context`](Self::map_record_with_context), and the names of the declared
+    /// fields whose value was written as null (never a value).
+    pub fn map_record_with_context_counted(
+        &self,
+        stream_index: usize,
+        record_index: usize,
+        record: &Value,
+        context: &RecordContext,
+        key_fields: &[&str],
+    ) -> Result<(Value, Vec<String>), MappingError> {
         self.map_record_metadata(
             stream_index,
             record_index,
@@ -81,9 +121,11 @@ impl Mapper {
         extracted_at: chrono::DateTime<chrono::Utc>,
         context: Option<&RecordContext>,
         key_fields: &[&str],
-    ) -> Result<Value, MappingError> {
+    ) -> Result<(Value, Vec<String>), MappingError> {
         let Some(names) = &self.metadata_names else {
-            return self.map_record(stream_index, record_index, record);
+            return self
+                .map_record(stream_index, record_index, record)
+                .map(|mapped| (mapped, Vec::new()));
         };
         let canonical = lossless_json(record).map_err(|_| {
             MappingError::new(

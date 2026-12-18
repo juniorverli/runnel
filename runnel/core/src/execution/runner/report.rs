@@ -1,5 +1,5 @@
 //! Run observations and bounded partition-state eviction reporting.
-use crate::execution::SourceSchemaObservation;
+use crate::execution::{NulledValues, SchemaValidation, SourceSchemaObservation};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const PARTITION_STATE_EVICTION_WARNING: &str = "Partition cursor states exceeded the size bound and were evicted. These partitions may be read again from the start; append can contain duplicates. Use append_deduped with stable primary keys when repeated records must be collapsed.";
@@ -138,6 +138,10 @@ pub struct ExecutionReport {
     pub schemas_validated: usize,
     /// Safe source indexes; source values are never included.
     pub source_schema_observations: BTreeMap<usize, SourceSchemaObservation>,
+    /// The values the mapper wrote as null, by source index: counters and declared field names
+    /// only. Not persisted; see [`Self::schema_validations`].
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub nulled_values: BTreeMap<usize, NulledValues>,
     /// Async provider jobs deleted after successful read extraction or
     /// destination publication.
     pub async_jobs_deleted: usize,
@@ -223,6 +227,34 @@ impl ExecutionReport {
                 slot.insert(beyond);
             }
         }
+    }
+
+    pub(in crate::execution) fn merge_nulled_values(
+        &mut self,
+        nulled: &BTreeMap<usize, NulledValues>,
+    ) {
+        for (stream, values) in nulled {
+            self.nulled_values.entry(*stream).or_default().merge(values);
+        }
+    }
+
+    /// What the run validated of each stream so far: its source observation and the values the
+    /// mapper wrote as null.
+    #[must_use]
+    pub fn schema_validations(&self) -> BTreeMap<usize, SchemaValidation> {
+        self.source_schema_observations
+            .keys()
+            .chain(self.nulled_values.keys())
+            .map(|stream| {
+                (
+                    *stream,
+                    SchemaValidation::of(
+                        self.source_schema_observations.get(stream).copied(),
+                        self.nulled_values.get(stream),
+                    ),
+                )
+            })
+            .collect()
     }
 
     pub(in crate::execution) fn record_partition_evictions(

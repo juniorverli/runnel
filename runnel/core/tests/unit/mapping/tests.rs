@@ -622,6 +622,52 @@ fn a_value_an_optional_column_cannot_hold_is_nulled_and_recorded_in_the_meta() {
 }
 
 #[test]
+fn the_counted_mapping_names_the_fields_it_wrote_as_null_and_never_a_value() {
+    let schema = json!({
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+            "id": {"type": "integer"},
+            "amount": {"type": "number"},
+            "note": {"type": "integer"}
+        }
+    });
+    let mapper = Mapper::compile_with_metadata(&schema, "avro").unwrap();
+    let at = chrono::Utc::now();
+    let (mapped, nulled) = mapper
+        .map_record_with_metadata_counted(
+            0,
+            0,
+            &json!({"id": 1, "amount": "12.50", "note": "x"}),
+            at,
+            &["id"],
+        )
+        .unwrap();
+    assert_eq!(nulled, ["amount".to_owned(), "note".to_owned()]);
+    assert!(mapped.get("amount").is_none() && mapped.get("note").is_none());
+    // The plain mapping of the same record is the same row: counting changes nothing else.
+    let plain = mapper
+        .map_record_with_metadata(
+            0,
+            0,
+            &json!({"id": 1, "amount": "12.50", "note": "x"}),
+            at,
+            &["id"],
+        )
+        .unwrap();
+    assert_eq!(plain, mapped);
+    // A clean record reports nothing nulled; a key column is never nulled, so its record fails.
+    let (_, clean) = mapper
+        .map_record_with_metadata_counted(0, 1, &json!({"id": 2, "amount": 1.5}), at, &["id"])
+        .unwrap();
+    assert!(clean.is_empty());
+    let error = mapper
+        .map_record_with_metadata_counted(0, 2, &json!({"id": 3, "note": "x"}), at, &["id", "note"])
+        .unwrap_err();
+    assert_eq!(error.code(), "RNL-MAPPING-INCOMPATIBLE");
+}
+
+#[test]
 fn a_content_identity_mapper_gives_a_row_one_raw_id_in_every_run_and_position() {
     let mut mapper = Mapper::compile_with_metadata(
         &json!({"type":"object","properties":{"id":{"type":"integer"},"name":{"type":"string"}}}),

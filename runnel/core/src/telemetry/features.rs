@@ -16,6 +16,8 @@ pub struct FeatureMetrics {
     repair_rows: Counter<u64>,
     quality: Counter<u64>,
     drift: Counter<u64>,
+    schema_records: Counter<u64>,
+    schema_field_changes: Counter<u64>,
     cdc_records: Counter<u64>,
     cdc_lag: Histogram<f64>,
     commit_conflicts: Counter<u64>,
@@ -44,6 +46,20 @@ impl FeatureMetrics {
             repair_rows: counter("runnel.repair.rows", "{row}"),
             quality: counter("runnel.quality.checks", "{check}"),
             drift: counter("runnel.schema.drift", "{change}"),
+            schema_records: meter
+                .u64_counter("runnel.schema.records")
+                .with_unit("{record}")
+                .with_description(
+                    "Records judged against the stream's declared schema, by outcome: valid or mismatch",
+                )
+                .build(),
+            schema_field_changes: meter
+                .u64_counter("runnel.schema.field_changes")
+                .with_unit("{field}")
+                .with_description(
+                    "Values the mapper wrote as null because their type is not the column's, by change and reason",
+                )
+                .build(),
             cdc_records: counter("runnel.cdc.records", "{record}"),
             cdc_lag: seconds("runnel.cdc.lag"),
             commit_conflicts: meter
@@ -150,6 +166,7 @@ pub(crate) fn quality_check(kind: &str, status: crate::quality::CheckStatus) {
         "min_records" => "min_records",
         "not_null" => "not_null",
         "freshness" => "freshness",
+        "valid_records" => "valid_records",
         _ => return,
     };
     let result = match status {
@@ -193,6 +210,36 @@ pub(crate) fn schema_drift(decision: &crate::schema_drift::Decision) {
         }
     });
     phase.finish(!decision.refused.is_empty());
+}
+
+/// Counts what a run's validation added since its last snapshot: the records that matched their
+/// stream's declared schema, the ones that did not, and the values the mapper wrote as null. No
+/// stream name, field name or value is a label (cardinality); the run's pipeline is.
+pub(crate) fn schema_validation(valid: usize, mismatching: usize, nulled_values: usize) {
+    let phase = Phase::start("runnel.schema.validate");
+    observe(|m, run| {
+        for (outcome, count) in [("valid", valid), ("mismatch", mismatching)] {
+            if count > 0 {
+                m.schema_records.add(
+                    count as u64,
+                    &labelled(run, [KeyValue::new("outcome", outcome)]),
+                );
+            }
+        }
+        if nulled_values > 0 {
+            m.schema_field_changes.add(
+                nulled_values as u64,
+                &labelled(
+                    run,
+                    [
+                        KeyValue::new("change_type", "nulled"),
+                        KeyValue::new("reason_type", "type_mismatch"),
+                    ],
+                ),
+            );
+        }
+    });
+    phase.finish(false);
 }
 
 /// Counts one lost control-pointer write. `stage` is one of the closed names of

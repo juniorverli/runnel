@@ -2,9 +2,10 @@
 //! counters per checked stream: a record is read and dropped, never kept, so the memory a run uses
 //! for its checks does not grow with the records.
 use super::{
-    CODE_FRESHNESS, CODE_MIN_RECORDS, CODE_NOT_NULL, MAX_RESULTS, OnFail, QualityConfig,
-    StreamQuality,
+    CODE_FRESHNESS, CODE_MIN_RECORDS, CODE_NOT_NULL, CODE_VALID_RECORDS, MAX_RESULTS, OnFail,
+    QualityConfig, StreamQuality,
 };
+use crate::execution::SchemaValidation;
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -25,7 +26,7 @@ pub enum CheckStatus {
 pub struct QualityResult {
     /// The stream key.
     pub stream: String,
-    /// `min_records`, `not_null` or `freshness`.
+    /// `min_records`, `not_null`, `freshness` or `valid_records`.
     pub check: String,
     /// The commit unit of the stream in this run, from 1: a run that checkpoints has one per
     /// checkpoint, and a run that does not has one.
@@ -77,6 +78,7 @@ impl QualityReport {
                 (CheckStatus::Fail, "min_records") => CODE_MIN_RECORDS,
                 (CheckStatus::Fail, "not_null") => CODE_NOT_NULL,
                 (CheckStatus::Fail, "freshness") => CODE_FRESHNESS,
+                (CheckStatus::Fail, "valid_records") => CODE_VALID_RECORDS,
                 _ => continue,
             };
             if !codes.contains(&code) {
@@ -84,6 +86,42 @@ impl QualityReport {
             }
         }
         codes
+    }
+}
+
+/// What the run's validation of a stream counted, cumulative: the numbers `valid_records` reads.
+#[derive(Clone, Copy, Debug, Default)]
+struct ValidationCounts {
+    examined: u64,
+    mismatching: u64,
+    rows_with_nulled_values: u64,
+}
+
+impl ValidationCounts {
+    fn of(validation: &SchemaValidation) -> Self {
+        let count = |value: usize| u64::try_from(value).unwrap_or(u64::MAX);
+        Self {
+            examined: count(validation.examined),
+            mismatching: count(validation.mismatching),
+            rows_with_nulled_values: count(validation.rows_with_nulled_values),
+        }
+    }
+
+    /// What was counted after `earlier`, a snapshot of the same run.
+    fn since(self, earlier: Self) -> Self {
+        Self {
+            examined: self.examined.saturating_sub(earlier.examined),
+            mismatching: self.mismatching.saturating_sub(earlier.mismatching),
+            rows_with_nulled_values: self
+                .rows_with_nulled_values
+                .saturating_sub(earlier.rows_with_nulled_values),
+        }
+    }
+
+    /// The records counted invalid: the larger of the two numbers, as
+    /// [`SchemaValidation::invalid_records`] counts.
+    fn invalid(self) -> u64 {
+        self.mismatching.max(self.rows_with_nulled_values)
     }
 }
 
@@ -99,6 +137,10 @@ pub struct StreamTracker {
     /// Timestamps later than the start of the run plus [`CLOCK_SKEW_ALLOWANCE`].
     future: u64,
     unit: u32,
+    /// The run's validation of the stream as of its latest snapshot, and as of the end of the
+    /// previous unit: their difference is what the unit being read validated.
+    validated: ValidationCounts,
+    validated_before_unit: ValidationCounts,
 }
 
 impl StreamTracker {
@@ -119,6 +161,8 @@ impl StreamTracker {
             unparsable: 0,
             future: 0,
             unit: 0,
+            validated: ValidationCounts::default(),
+            validated_before_unit: ValidationCounts::default(),
         }
     }
 
@@ -176,6 +220,8 @@ impl StreamTracker {
         let nulls = std::mem::take(&mut self.nulls);
         self.nulls = vec![0; nulls.len()];
         (self.records, self.unparsable, self.future, self.newest) = (0, 0, 0, None);
+        let validated = self.validated.since(self.validated_before_unit);
+        self.validated_before_unit = self.validated;
         let result =
             |check: &str, on_fail: OnFail, passed: bool, code, observed, expected| QualityResult {
                 stream: self.key.clone(),
@@ -235,6 +281,32 @@ impl StreamTracker {
                 json!({"field": check.field.as_str(), "max_age_seconds": check.max_age.num_seconds()}),
             ));
         }
+        if let Some(check) = &self.config.valid_records {
+            // The records the unit was judged on: those the destination received, or those the
+            // schema examined when more (a filter may drop records after they were examined).
+            let judged = records.max(validated.examined);
+            let invalid = validated.invalid();
+            let ratio = if judged == 0 {
+                0.0
+            } else {
+                invalid as f64 / judged as f64
+            };
+            results.push(result(
+                "valid_records",
+                check.on_fail,
+                ratio <= check.max_invalid_ratio,
+                CODE_VALID_RECORDS,
+                json!({
+                    "records": judged,
+                    "examined": validated.examined,
+                    "mismatching": validated.mismatching,
+                    "rows_with_nulled_values": validated.rows_with_nulled_values,
+                    "invalid_records": invalid,
+                    "invalid_ratio": (ratio * 1_000_000.0).round() / 1_000_000.0,
+                }),
+                json!({"max_invalid_ratio": check.max_invalid_ratio}),
+            ));
+        }
         results
     }
 }
@@ -284,6 +356,16 @@ impl QualityRun {
     #[must_use]
     pub fn checks(&self, index: usize) -> bool {
         self.streams.contains_key(&index)
+    }
+
+    /// Take the run's validation numbers so far (cumulative, by source index): what the checked
+    /// streams validated, read by their `valid_records` check when the unit ends.
+    pub fn schema_validations(&mut self, validations: &BTreeMap<usize, SchemaValidation>) {
+        for (index, validation) in validations {
+            if let Some(stream) = self.streams.get_mut(index) {
+                stream.validated = ValidationCounts::of(validation);
+            }
+        }
     }
 
     /// Count a page of the stream at `index`; a stream with no checks is not counted.

@@ -1021,6 +1021,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-QUALITY-MIN-RECORDS-FAILED` | The commit unit holds fewer records than min_records. | Check why the source returned fewer records, or lower min_records, or set on_fail to warn. |
 | `RNL-QUALITY-NOT-NULL-FAILED` | At least one record of the commit unit leaves a not_null field null or absent. | Fix the source data, or remove the field from not_null, or set on_fail to warn. |
 | `RNL-QUALITY-SOURCE-UNSUPPORTED` | A stream of a source with its own document format, such as a files source, declares a quality block, which that source does not run. | Remove the quality block from the stream, or read the data through a manifest source. |
+| `RNL-QUALITY-VALID-RECORDS-FAILED` | The share of records of the commit unit that do not match the stream's declared schema or had a value written as null is above valid_records.max_invalid_ratio. | Read the counts in the runnel_quality_checks and runnel_schema_validation events, fix the source or the declared schema, or raise max_invalid_ratio, or set on_fail to warn. |
 
 ## read
 
