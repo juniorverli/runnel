@@ -235,7 +235,7 @@ A call the server refuses by itself has only `diagnostics`, with one of these co
 
 - The caller gives `max_runs`, from 1 to 1000. The server gives it no default.
 - A Pipeline document that the server cannot read is refused before any of this, as an unreadable document (`RNL-MCP-ARGUMENT-INVALID`).
-- The `enrich` block has no `audio` block (`RNL-MCP-AUDIO-REFUSED`). Runnel Enrich would read the audio files that the rows name, from places the document does not name.
+- No `enrich` stage has an `audio` key (`RNL-MCP-AUDIO-REFUSED`). Runnel Enrich would read the audio files that the rows name, from places the document does not name.
 - The model endpoint, when the document names one, is Google's Vertex origin: `https://aiplatform.googleapis.com` or `https://<region>-aiplatform.googleapis.com`, with no path, no user information, and no port but 443. A custom endpoint (`allow_custom_endpoint`) and a loopback origin are refused (`RNL-MCP-ENDPOINT-REFUSED`). Without an endpoint, the model is the Vertex origin of the block's `location`, and Runnel Enrich builds that host under `googleapis.com`.
 
 The operator reviews the Runnel Enrich Pipeline and sets its SHA-256 digest in `RUNNEL_ENRICH_MCP_PIPELINE_SHA256`, then starts MCP with `--pass-env RUNNEL_ENRICH_MCP_PIPELINE_SHA256`. Runnel Enrich reports USD cost using the prices in those approved bytes; its limits are in tokens, not in USD. Reapprove the digest whenever the Pipeline changes.

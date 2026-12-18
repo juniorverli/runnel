@@ -759,8 +759,8 @@ fn pipeline_schema_takes_blocks_and_the_fields_of_each_stream() {
         named["source"]["manifest"] = json!(retired);
         assert!(!validator.is_valid(&named), "{retired}");
     }
-    // The per-stream maps of the earlier shape are refused, except the table schemas of a
-    // transform or an enrich stage.
+    // The per-stream maps are no field of a document, with or without stages: the schema of a
+    // stage's output table is in `outputs.<table>.schema` of the stage.
     let mut tables = pipeline.clone();
     tables["output"]["stream_schemas"] = json!({"pokemon_derived": {"type": "object"}});
     assert!(!validator.is_valid(&tables));
@@ -772,6 +772,14 @@ fn pipeline_schema_takes_blocks_and_the_fields_of_each_stream() {
             "schema": {"type": "object"}
         }}
     }});
+    assert!(
+        !validator.is_valid(&tables),
+        "the schema accepted output.stream_schemas next to a stage"
+    );
+    tables["output"]
+        .as_object_mut()
+        .unwrap()
+        .remove("stream_schemas");
     assert!(
         validator.is_valid(&tables),
         "{:?}",

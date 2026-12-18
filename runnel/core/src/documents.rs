@@ -70,8 +70,10 @@ pub const OUTPUT_FIELDS: &[&str] = &[
     "schema_drift",
 ];
 
-/// The `output` field that holds the schema of each output table of a `runnel-transform` or `runnel-enrich`
-/// block. A pipeline without one of those blocks declares a stream's schema in `streams`.
+/// The `output` field that holds the schema of each output table of the Pipeline a companion reads,
+/// which is rebuilt from a stage (the stage itself holds each table's schema in its `outputs`). No
+/// Pipeline document writes it: it is refused with `RNL-DOCUMENT-FIELD-MISPLACED`, and a stream's
+/// schema goes in `streams`.
 pub const OUTPUT_TABLE_SCHEMAS_FIELD: &str = "stream_schemas";
 
 /// Output fields that place the pipeline below the destination. Each is a string.
@@ -144,6 +146,8 @@ fn check_envelope(
 
 /// The `output` block of a Pipeline document.
 fn check_pipeline_output(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
+    // The Pipeline a companion reads is rebuilt from a stage and holds the key of its tool; only
+    // that value takes `stream_schemas`. A document is checked with its stages removed.
     let derived = pipeline.get("transform").is_some() || pipeline.get("enrich").is_some();
     match pipeline.get("output") {
         None => {}
@@ -169,7 +173,9 @@ fn check_pipeline_output(pipeline: &Value, errors: &mut Vec<Diagnostic>) {
                     "RNL-DOCUMENT-FIELD-MISPLACED",
                     "pipeline",
                     format!("/output/{}", pointer_segment(key)),
-                    if STREAM_SETTINGS_IN_OUTPUT.contains(&key.as_str()) {
+                    if key == OUTPUT_TABLE_SCHEMAS_FIELD {
+                        "A stream's schema belongs in its item of streams, and the schema of the output table of a stage in the schema of that output of the stage."
+                    } else if STREAM_SETTINGS_IN_OUTPUT.contains(&key.as_str()) {
                         "A stream's schema, write_mode and date_partitioning belong in its item of streams."
                     } else {
                         "output holds only pipeline-owned destination fields."

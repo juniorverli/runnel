@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Runnel serve project",
-  "description": "A serve project (kind: serve) for runnel serve --serve-project: the Pipeline documents one process hosts, each on its own cadence (interval_seconds, else the uniform period of its schedule) or after another pipeline, and the limits of the whole process. The listed documents are the one-document Pipeline form, unchanged; a document with a transform block runs as a runnel-transform run child. Keys not listed here are rejected. This schema checks shape only; runnel validate --serve-project stays authoritative.",
+  "description": "A serve project (kind: serve) for runnel serve --serve-project: the Pipeline documents one process hosts, each on its own cadence (interval_seconds, else the uniform period of its schedule) or after another pipeline, and the limits of the whole process. The listed documents are Pipeline documents; an entry with a stage runs that stage as a runnel-transform run child. Keys not listed here are rejected. This schema checks shape only; runnel validate --serve-project stays authoritative.",
   "type": "object",
   "required": ["api_version", "kind", "limits", "pipelines"],
   "additionalProperties": false,
@@ -71,7 +71,7 @@
         "additionalProperties": false,
         "properties": {
           "pipeline": {
-            "description": "Path to a Pipeline document in its one-document form (it names its source and destination). Relative paths resolve from the serve project. A document with a transform block runs as a runnel-transform run child, checked by runnel-transform validate.",
+            "description": "Path to a Pipeline document (it names its source and destination). Relative paths resolve from the serve project. An entry with a stage runs that stage as a runnel-transform run child, checked by runnel-transform validate.",
             "type": "string",
             "minLength": 1
           },

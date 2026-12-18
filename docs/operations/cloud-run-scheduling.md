@@ -338,7 +338,7 @@ pipelines:
   budget to export the final metrics and traces.
 - A change to the serve project or to a listed document takes effect on restart. Pin a document with
   the `sha256` of its entry; `RUNNEL_PIPELINE_CONFIG_SHA256` is refused with a serve project.
-- A listed document with a `transform` block runs as a `runnel-transform run` child, holding a slot and one run's
+- A listed entry with `stage: <stage id>` runs that stage of the document's `transform` key as a `runnel-transform run --stage` child, holding a slot and one run's
   share of the memory like any run; `after: <pipeline_id>` runs an entry once after each run of that
   pipeline that committed new rows, instead of on a timer, one at a time with one follow-up held. See
   [Runnel Transform in a serve project](transform.md#runnel-transform-in-a-serve-project).

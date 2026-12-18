@@ -576,10 +576,6 @@
           "description": "Optional. The JSON Schema every stream without a schema of its own is written with. Default: the schema the manifest declares for each stream. Declare it only when what is written differs from the manifest.",
           "type": "object"
         },
-        "stream_schemas": {
-          "description": "Only with a transform or an enrich block: the JSON Schema of each output table, keyed by table name. A pipeline without one of those blocks declares a stream's schema in its item of streams.",
-          "type": "object"
-        },
         "date_partitioning": {
           "description": "Date partitioning of the written records.",
           "type": "object"
@@ -826,31 +822,5 @@
       "description": "Optional. The `transform` stages of this Pipeline, a map from stage id to stage, each naming the streams it reads in inputs, and one SQL file (in sql, relative to this document) and one primary key (in primary_key) per output table. The map is described by transform-stage.schema.json; `runnel run` ignores the stages and `runnel-transform run --stage` runs one.",
       "$ref": "transform-stage.schema.json"
     }
-  },
-  "if": {
-    "required": [
-      "output"
-    ],
-    "properties": {
-      "output": {
-        "required": [
-          "stream_schemas"
-        ]
-      }
-    }
-  },
-  "then": {
-    "anyOf": [
-      {
-        "required": [
-          "transform"
-        ]
-      },
-      {
-        "required": [
-          "enrich"
-        ]
-      }
-    ]
   }
 }
