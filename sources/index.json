@@ -5,10 +5,33 @@
       "versions": [
         {
           "version": "0.1.0",
-          "sha256": "b74f3b4b308ef8fee8af9f842636f1e3d3390144b1fabf78e7b3ceca4cb449d7",
           "min_runnel": "0.1.7",
           "date": "2026-12-18",
-          "path": "api/0.1.0/manifest.yaml"
+          "files": [
+            {
+              "path": "api/0.1.0/manifest.yaml",
+              "sha256": "b74f3b4b308ef8fee8af9f842636f1e3d3390144b1fabf78e7b3ceca4cb449d7"
+            }
+          ]
+        }
+      ]
+    },
+    "gtfs-realtime": {
+      "versions": [
+        {
+          "version": "0.1.0",
+          "min_runnel": "0.1.7",
+          "date": "2026-12-18",
+          "files": [
+            {
+              "path": "gtfs-realtime/0.1.0/manifest.yaml",
+              "sha256": "db602730d7b487291f3b2125a4e36b1f19dd8b0b946ff94b62acef5cc3e9c144"
+            },
+            {
+              "path": "gtfs-realtime/0.1.0/gtfs-realtime.pb",
+              "sha256": "8237075ceb76b04b7e74df8a417c4d020966037a5e53abf93cb35a48d4b96a46"
+            }
+          ]
         }
       ]
     },
@@ -16,10 +39,14 @@
       "versions": [
         {
           "version": "0.1.0",
-          "sha256": "1fd0adfc76845f8077179b32e2655295b117c50beffb4123a9e05ecd79872de5",
           "min_runnel": "0.1.7",
           "date": "2026-12-18",
-          "path": "pokeapi/0.1.0/manifest.yaml"
+          "files": [
+            {
+              "path": "pokeapi/0.1.0/manifest.yaml",
+              "sha256": "1fd0adfc76845f8077179b32e2655295b117c50beffb4123a9e05ecd79872de5"
+            }
+          ]
         }
       ]
     }

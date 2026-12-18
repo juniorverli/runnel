@@ -614,7 +614,12 @@ fn main() -> ExitCode {
             level
         },
     );
-    let _logs = (!matches!(&cli.command, Command::Repair(_))).then(|| {
+    let own_telemetry = match &cli.command {
+        Command::Repair(_) => true,
+        Command::Source(args) => args.starts_telemetry(),
+        _ => false,
+    };
+    let _logs = (!own_telemetry).then(|| {
         runnel_runtime::telemetry::LogExport::from_environment(
             env!("CARGO_BIN_NAME"),
             env!("CARGO_PKG_VERSION"),

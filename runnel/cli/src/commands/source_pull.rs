@@ -1,11 +1,12 @@
 //! `runnel source pull <id>[@<version>]`: download one published version of an official source
 //! manifest into a bundle.
 //!
-//! The index and the manifest come from the public repository (or from `RUNNEL_SOURCES_URL`), the
-//! manifest is checked against the SHA-256 of the index, and only then is it written, by rename, to
-//! `manifests/<id>/manifest.yaml`. A file that did not verify is never written. Stored cursors live in
-//! the Pipeline's state, not in the manifest, so replacing a manifest keeps them.
-use super::source_index::{Entry, Index, IndexFault, Version, is_id};
+//! The index and the files of a version come from the public repository (or from
+//! `RUNNEL_SOURCES_URL`). Every file is checked against the SHA-256 of the index before any is
+//! written; then each goes to a temporary file beside its target and is renamed into place, the
+//! manifest last, to `manifests/<id>/<name>`. A file that did not verify is never written. Stored
+//! cursors live in the Pipeline's state, not in the manifest, so replacing a manifest keeps them.
+use super::source_index::{Entry, Index, IndexFault, MANIFEST_FILE, Version, is_id};
 use runnel_core::digest::sha256_hex;
 use serde_json::{Value, json};
 use std::{
@@ -19,7 +20,7 @@ pub(crate) const SOURCES_URL: &str = "RUNNEL_SOURCES_URL";
 
 /// The most bytes read of the index and of a manifest.
 const MAX_INDEX_BYTES: usize = 1024 * 1024;
-const MAX_MANIFEST_BYTES: usize = 4 * 1024 * 1024;
+const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 
 /// A failed pull: the diagnostic code and the sentence that carries its hint.
 #[derive(Debug, PartialEq, Eq)]
@@ -36,9 +37,36 @@ impl Refusal {
         }
     }
 
+    /// The closed class of the `runnel.start_failures` counter: `arguments` for a request the index
+    /// cannot serve, `environment` for the network and the mirror, `resources` for the bundle.
+    pub(crate) fn class(&self) -> &'static str {
+        match self.code {
+            "RNL-SOURCE-PULL-ARGUMENT-INVALID"
+            | "RNL-SOURCE-PULL-ID-UNKNOWN"
+            | "RNL-SOURCE-PULL-VERSION-UNKNOWN"
+            | "RNL-SOURCE-PULL-VERSION-UNSUPPORTED"
+            | "RNL-SOURCE-PULL-REPLACE-REQUIRED" => "arguments",
+            "RNL-SOURCE-PULL-WRITE-FAILED" => "resources",
+            "RNL-SOURCE-PULL-OFFLINE"
+            | "RNL-SOURCE-PULL-HTTP-STATUS"
+            | "RNL-SOURCE-PULL-RESPONSE-TOO-LARGE"
+            | "RNL-SOURCE-PULL-INDEX-INVALID"
+            | "RNL-SOURCE-PULL-HASH-MISMATCH" => "environment",
+            _ => "other",
+        }
+    }
+
     pub(crate) fn line(&self) -> String {
         runnel_core::diagnostic_text_line(self.code, "source", &self.message, "")
     }
+}
+
+/// One file a pull put in the bundle.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PulledFile {
+    /// Relative to the bundle: `manifests/<id>/<name>`.
+    pub(crate) path: String,
+    pub(crate) sha256: String,
 }
 
 /// What a pull did.
@@ -46,9 +74,8 @@ impl Refusal {
 pub(crate) struct Pulled {
     pub(crate) id: String,
     pub(crate) version: String,
-    pub(crate) sha256: String,
-    /// Relative to the bundle.
-    pub(crate) path: String,
+    /// Every file of the version, the manifest first.
+    pub(crate) files: Vec<PulledFile>,
     /// The version the replaced manifest declared, when a manifest was replaced.
     pub(crate) previous_version: Option<String>,
     pub(crate) replaced: bool,
@@ -57,13 +84,36 @@ pub(crate) struct Pulled {
 }
 
 impl Pulled {
+    fn manifest_path(&self) -> &str {
+        self.files.first().map_or("", |file| file.path.as_str())
+    }
+
+    /// The files beside the manifest, as ` with <name>, <name>`, or nothing for a lone manifest.
+    fn sidecars(&self) -> String {
+        let names: Vec<&str> = self
+            .files
+            .iter()
+            .skip(1)
+            .filter_map(|file| file.path.rsplit('/').next())
+            .collect();
+        if names.is_empty() {
+            String::new()
+        } else {
+            format!(" with {}", names.join(", "))
+        }
+    }
+
     pub(crate) fn to_json(&self) -> Value {
+        let files: Vec<Value> = self
+            .files
+            .iter()
+            .map(|file| json!({"path": file.path, "sha256": file.sha256}))
+            .collect();
         json!({
             "schema_version": 1,
             "id": self.id,
             "version": self.version,
-            "sha256": self.sha256,
-            "path": self.path,
+            "files": files,
             "replaced": self.replaced,
             "previous_version": self.previous_version,
             "unchanged": self.unchanged,
@@ -71,22 +121,24 @@ impl Pulled {
     }
 
     pub(crate) fn text(&self) -> String {
+        let path = self.manifest_path();
+        let sidecars = self.sidecars();
         if self.unchanged {
             return format!(
-                "{} {} is already in {}; nothing was written",
-                self.id, self.version, self.path
+                "{} {} is already in {path}{sidecars}; nothing was written",
+                self.id, self.version
             );
         }
         match &self.previous_version {
             Some(previous) if self.replaced => format!(
-                "replaced {} {previous} with {} in {}",
-                self.id, self.version, self.path
+                "replaced {} {previous} with {} in {path}{sidecars}",
+                self.id, self.version
             ),
             _ if self.replaced => format!(
-                "replaced {} with version {} in {}",
-                self.id, self.version, self.path
+                "replaced {} with version {} in {path}{sidecars}",
+                self.id, self.version
             ),
-            _ => format!("pulled {} {} into {}", self.id, self.version, self.path),
+            _ => format!("pulled {} {} into {path}{sidecars}", self.id, self.version),
         }
     }
 }
@@ -132,15 +184,14 @@ impl Request {
     }
 }
 
-/// The base URL of the `sources` folder: `RUNNEL_SOURCES_URL`, else the folder of the tag of this
-/// binary in the public repository.
+/// The base URL of the `sources` folder: `RUNNEL_SOURCES_URL`, else the folder on the `main` branch
+/// of the public repository. A version of a manifest moves independently of the Runnel releases,
+/// so the index is read from `main`; a published entry never changes and every file is checked
+/// against its SHA-256, so reading the branch is safe.
 pub(crate) fn base_url(environment: Option<&str>) -> String {
     match environment {
         Some(url) if !url.trim().is_empty() => url.trim().trim_end_matches('/').to_owned(),
-        _ => format!(
-            "https://raw.githubusercontent.com/juniorverli/runnel/v{}/sources",
-            env!("CARGO_PKG_VERSION")
-        ),
+        _ => "https://raw.githubusercontent.com/juniorverli/runnel/main/sources".to_owned(),
     }
 }
 
@@ -288,86 +339,126 @@ pub(crate) fn pull(
         .map_err(|fault| offline("index", &fault))?;
     let index = Index::parse(&index_bytes).map_err(|fault| index_invalid(&fault))?;
     let entry = choose(&index, request, running)?;
-    let bytes = fetch(&format!("{base}/{}", entry.path), MAX_MANIFEST_BYTES)
-        .map_err(|fault| offline("manifest", &fault))?;
-    let digest = sha256_hex(&bytes);
-    if digest != entry.sha256 {
-        return Err(Refusal::new(
-            "RNL-SOURCE-PULL-HASH-MISMATCH",
-            format!(
-                "The downloaded manifest {} {} does not match the SHA-256 of the index. Nothing was written. Retry, or use another mirror: a file that does not verify is never installed.",
-                request.id, entry.version
-            ),
-        ));
+    // Every file is downloaded and verified before the first byte reaches the bundle.
+    let mut files: Vec<(&str, Vec<u8>, String)> = Vec::new();
+    for file in &entry.files {
+        let bytes = fetch(&format!("{base}/{}", file.path), MAX_FILE_BYTES)
+            .map_err(|fault| offline("file", &fault))?;
+        let digest = sha256_hex(&bytes);
+        if digest != file.sha256 {
+            return Err(Refusal::new(
+                "RNL-SOURCE-PULL-HASH-MISMATCH",
+                format!(
+                    "The downloaded file {} of {} {} does not match the SHA-256 of the index. Nothing was written. Retry, or use another mirror: a file that does not verify is never installed.",
+                    file.name, request.id, entry.version
+                ),
+            ));
+        }
+        // The manifest goes first in the report and last into place.
+        if file.name == MANIFEST_FILE {
+            files.insert(0, (file.name.as_str(), bytes, digest));
+        } else {
+            files.push((file.name.as_str(), bytes, digest));
+        }
     }
 
-    let relative = format!("manifests/{}/manifest.yaml", request.id);
-    let target = bundle.join(&relative);
+    let folder = format!("manifests/{}", request.id);
     let mut pulled = Pulled {
         id: request.id.clone(),
         version: entry.version.clone(),
-        sha256: digest,
-        path: relative,
+        files: files
+            .iter()
+            .map(|(name, _, digest)| PulledFile {
+                path: format!("{folder}/{name}"),
+                sha256: digest.clone(),
+            })
+            .collect(),
         previous_version: None,
         replaced: false,
         unchanged: false,
     };
-    match fs::read(&target) {
-        Ok(existing) if existing == bytes => {
-            pulled.unchanged = true;
-            return Ok(pulled);
-        }
-        Ok(existing) => {
-            let previous = declared_version(&existing);
-            if !replace {
+    // What the bundle holds of these files: identical, different or missing.
+    let (mut differs, mut missing) = (false, false);
+    for (name, bytes, _) in &files {
+        match fs::read(bundle.join(&folder).join(name)) {
+            Ok(existing) if existing == *bytes => {}
+            Ok(existing) => {
+                differs = true;
+                if *name == MANIFEST_FILE {
+                    pulled.previous_version = declared_version(&existing);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => missing = true,
+            Err(_) => {
                 return Err(Refusal::new(
-                    "RNL-SOURCE-PULL-REPLACE-REQUIRED",
-                    format!(
-                        "{} already holds {} of {}; pulling {} would replace it. Nothing was written. Run again with --replace to replace it: stored cursors are kept.",
-                        pulled.path,
-                        previous
-                            .as_deref()
-                            .map_or("a manifest with no version".to_owned(), |version| {
-                                format!("version {version}")
-                            }),
-                        request.id,
-                        pulled.version
-                    ),
+                    "RNL-SOURCE-PULL-WRITE-FAILED",
+                    "A file of the bundle could not be read. Nothing was written. Check its permissions or choose another --dir.",
                 ));
             }
-            pulled.previous_version = previous;
-            pulled.replaced = true;
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => {
-            return Err(Refusal::new(
-                "RNL-SOURCE-PULL-WRITE-FAILED",
-                "The manifest in the bundle could not be read. Nothing was written. Check its permissions or choose another --dir.",
-            ));
         }
     }
-    install(&target, &bytes)?;
+    if !differs && !missing {
+        pulled.unchanged = true;
+        return Ok(pulled);
+    }
+    if differs {
+        if !replace {
+            return Err(Refusal::new(
+                "RNL-SOURCE-PULL-REPLACE-REQUIRED",
+                format!(
+                    "{} already holds {} of {}; pulling {} would replace it. Nothing was written. Run again with --replace to replace it: stored cursors are kept.",
+                    pulled.manifest_path(),
+                    pulled
+                        .previous_version
+                        .as_deref()
+                        .map_or("a manifest with no version".to_owned(), |version| {
+                            format!("version {version}")
+                        }),
+                    request.id,
+                    pulled.version
+                ),
+            ));
+        }
+        pulled.replaced = true;
+    }
+    let ordered: Vec<(&str, &[u8])> = files
+        .iter()
+        .rev()
+        .map(|(name, bytes, _)| (*name, bytes.as_slice()))
+        .collect();
+    install(&bundle.join(&folder), &ordered)?;
     Ok(pulled)
 }
 
-/// Writes `bytes` beside `target` and renames them into place, so an interrupted pull never leaves
-/// a truncated manifest.
-fn install(target: &Path, bytes: &[u8]) -> Result<(), Refusal> {
+/// Writes every file to a temporary file in `folder`, and only when all are written renames each
+/// into place, in the order given (the manifest is last). An interrupted pull leaves no truncated
+/// file; a failure removes the temporary files that remain.
+fn install(folder: &Path, files: &[(&str, &[u8])]) -> Result<(), Refusal> {
     let failed = || {
         Refusal::new(
             "RNL-SOURCE-PULL-WRITE-FAILED",
-            "The manifest could not be written to the bundle. Nothing was changed. Check that --dir is writable and has room.",
+            "The manifest could not be written to the bundle. Check that --dir is writable and has room.",
         )
     };
-    let folder: PathBuf = target.parent().map(Path::to_path_buf).ok_or_else(failed)?;
-    fs::create_dir_all(&folder).map_err(|_| failed())?;
-    let temporary = folder.join(format!(".runnel-pull-{}", uuid::Uuid::new_v4()));
-    if fs::write(&temporary, bytes)
-        .and_then(|()| fs::rename(&temporary, target))
-        .is_err()
-    {
-        let _ = fs::remove_file(&temporary);
-        return Err(failed());
+    fs::create_dir_all(folder).map_err(|_| failed())?;
+    let token = uuid::Uuid::new_v4();
+    let temporary = |name: &str| -> PathBuf { folder.join(format!(".runnel-pull-{token}-{name}")) };
+    let cleanup = || {
+        for (name, _) in files {
+            let _ = fs::remove_file(temporary(name));
+        }
+    };
+    for (name, bytes) in files {
+        if fs::write(temporary(name), bytes).is_err() {
+            cleanup();
+            return Err(failed());
+        }
+    }
+    for (name, _) in files {
+        if fs::rename(temporary(name), folder.join(name)).is_err() {
+            cleanup();
+            return Err(failed());
+        }
     }
     Ok(())
 }

@@ -15,6 +15,8 @@ use std::time::Duration;
 const OLD: &str = "api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.1.0\n";
 const NEW: &str = "api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.2.0\n";
 const LATER: &str = "api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.3.0\n";
+const PAIR: &str = "api_version: runnel/v1\nkind: manifest\nid: pairs\nversion: 0.1.0\n";
+const SIDECAR: &str = "descriptor bytes of the pair";
 
 fn digest(text: &str) -> String {
     Sha256::digest(text.as_bytes())
@@ -36,19 +38,32 @@ fn index() -> String {
     let entry = |version: &str, text: &str, min_runnel: &str| {
         json!({
             "version": version,
-            "sha256": digest(text),
             "min_runnel": min_runnel,
             "date": "2026-12-18",
-            "path": format!("items/{version}/manifest.yaml"),
+            "files": [{
+                "path": format!("items/{version}/manifest.yaml"),
+                "sha256": digest(text),
+            }],
         })
     };
     json!({
         "schema_version": 1,
-        "sources": {"items": {"versions": [
-            entry("0.1.0", OLD, "0.1.0"),
-            entry("0.2.0", NEW, &running()),
-            entry("0.3.0", LATER, "99.0.0"),
-        ]}},
+        "sources": {
+            "items": {"versions": [
+                entry("0.1.0", OLD, "0.1.0"),
+                entry("0.2.0", NEW, &running()),
+                entry("0.3.0", LATER, "99.0.0"),
+            ]},
+            "pairs": {"versions": [{
+                "version": "0.1.0",
+                "min_runnel": "0.1.0",
+                "date": "2026-12-18",
+                "files": [
+                    {"path": "pairs/0.1.0/manifest.yaml", "sha256": digest(PAIR)},
+                    {"path": "pairs/0.1.0/pairs.pb", "sha256": digest(SIDECAR)},
+                ],
+            }]},
+        },
     })
     .to_string()
 }
@@ -104,6 +119,8 @@ impl Mirror {
                 text,
             );
         }
+        mirror.put("/sources/pairs/0.1.0/manifest.yaml", 200, PAIR);
+        mirror.put("/sources/pairs/0.1.0/pairs.pb", 200, SIDECAR);
         mirror
     }
 
@@ -232,8 +249,7 @@ fn a_pinned_version_is_written_and_json_reports_it() {
             "schema_version": 1,
             "id": "items",
             "version": "0.2.0",
-            "sha256": digest(NEW),
-            "path": "manifests/items/manifest.yaml",
+            "files": [{"path": "manifests/items/manifest.yaml", "sha256": digest(NEW)}],
             "replaced": true,
             "previous_version": "0.1.0",
             "unchanged": false,
@@ -399,4 +415,34 @@ fn a_failed_pull_writes_one_event_that_names_no_address() {
         events[0]
     );
     assert!(!events[0].contains("127.0.0.1"), "{}", events[0]);
+}
+
+#[test]
+fn a_version_with_a_sidecar_writes_both_files_and_a_bad_sidecar_writes_none() {
+    let mirror = Mirror::start();
+    mirror.put("/sources/pairs/0.1.0/pairs.pb", 200, "not the descriptor");
+    let bundle = Bundle::new();
+    let refused = pull(&mirror.url(), &bundle.0, &["pairs"]);
+    refused_with(&refused, "RNL-SOURCE-PULL-HASH-MISMATCH");
+    assert!(err(&refused).contains("pairs.pb"), "{}", err(&refused));
+    assert!(
+        !bundle.0.join("manifests").exists(),
+        "not even the manifest"
+    );
+
+    mirror.put("/sources/pairs/0.1.0/pairs.pb", 200, SIDECAR);
+    let pulled = pull(&mirror.url(), &bundle.0, &["pairs"]);
+    assert_eq!(pulled.status.code(), Some(0), "{}", err(&pulled));
+    assert_eq!(
+        out(&pulled).trim(),
+        "pulled pairs 0.1.0 into manifests/pairs/manifest.yaml with pairs.pb"
+    );
+    assert_eq!(
+        std::fs::read_to_string(bundle.0.join("manifests/pairs/manifest.yaml")).unwrap(),
+        PAIR
+    );
+    assert_eq!(
+        std::fs::read_to_string(bundle.0.join("manifests/pairs/pairs.pb")).unwrap(),
+        SIDECAR
+    );
 }

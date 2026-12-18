@@ -21,6 +21,14 @@ pub(crate) struct SourceArgs {
     command: SourceCommand,
 }
 
+impl SourceArgs {
+    /// Whether the command starts its own telemetry (`source pull`), so the process must not
+    /// start the log export a second time.
+    pub(crate) fn starts_telemetry(&self) -> bool {
+        cfg!(feature = "http") && matches!(self.command, SourceCommand::Pull { .. })
+    }
+}
+
 #[derive(Subcommand)]
 enum SourceCommand {
     /// List the manifests this binary ships and the ones under the bundle's manifests folder.
@@ -159,7 +167,7 @@ pub(crate) fn run(args: SourceArgs, json: bool) -> ExitCode {
         SourceCommand::List { dir } => list(&dir, json),
         SourceCommand::Describe { id, dir } => describe(&id, &dir, json),
         #[cfg(feature = "http")]
-        SourceCommand::Pull { id, dir, replace } => pull(&id, &dir, replace, json),
+        SourceCommand::Pull { id, dir, replace } => pull_traced(&id, &dir, replace, json),
         #[cfg(not(feature = "http"))]
         SourceCommand::Pull { .. } => {
             return runnel_runtime::exit::command_not_compiled(
@@ -322,13 +330,35 @@ pub(crate) fn streams_of(document: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// `runnel source pull`: see [`source_pull`]. A failure is one diagnostic line on standard error
-/// and one `runnel_source_pull_failed` event, and exit code 2.
+/// `runnel source pull` under the span `runnel.source.pull`, with the process telemetry the other
+/// one-shot commands use (`runnel repair`): the exporters start only when an endpoint is set. A
+/// pull that fails ends the span as failed with the diagnostic code, counts one start failure of
+/// its closed class, and writes the `runnel_source_pull_failed` event inside the span.
 #[cfg(feature = "http")]
-fn pull(argument: &str, dir: &Path, replace: bool, json: bool) -> Result<(), String> {
+fn pull_traced(argument: &str, dir: &Path, replace: bool, json: bool) -> Result<(), String> {
+    use runnel_runtime::telemetry::{Operation, ProcessTelemetry, record_start_failure};
+    let _telemetry = ProcessTelemetry::from_environment("runnel", env!("CARGO_PKG_VERSION"));
+    let operation = Operation::start("runnel.source.pull", &[]);
+    match pull(argument, dir, replace, json) {
+        Ok(()) => {
+            operation.finish("succeeded");
+            Ok(())
+        }
+        Err(refusal) => {
+            operation.finish_with("failed", &[("code", refusal.code)]);
+            record_start_failure(refusal.class());
+            Err(refusal.line())
+        }
+    }
+}
+
+/// `runnel source pull`: see [`source_pull`]. A failure is a [`source_pull::Refusal`], which the
+/// caller prints as one diagnostic line on standard error with exit code 2.
+#[cfg(feature = "http")]
+fn pull(argument: &str, dir: &Path, replace: bool, json: bool) -> Result<(), source_pull::Refusal> {
     let fail = |request: Option<&source_pull::Request>, refusal: source_pull::Refusal| {
         runnel_runtime::log::emit(&source_pull::failure_event(request, &refusal));
-        refusal.line()
+        refusal
     };
     let request = source_pull::Request::parse(argument).map_err(|refusal| fail(None, refusal))?;
     let environment = std::env::var(source_pull::SOURCES_URL).ok();

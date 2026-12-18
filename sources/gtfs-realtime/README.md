@@ -10,21 +10,33 @@ through the checked-in descriptor. It has not been run against a live publisher.
 
 Reference: [gtfs-realtime](../../docs/reference/sources/gtfs-realtime.md).
 
+## Versions
+
+| Version | Needs Runnel | Date | What changed |
+|---|---|---|---|
+| `0.1.0` | 0.1.7 | 2026-12-18 | First published version: the manifest as it was, with its descriptor. |
+
+A version is a folder, `<x.y.z>/`, that holds every file the manifest needs; it never changes once
+published. [`runnel source pull gtfs-realtime`](../../docs/reference/cli.md#runnel-source-pull) downloads
+both files of a version into `manifests/gtfs-realtime/` of the bundle, checks each against its own
+SHA-256 in [`index.json`](../index.json) and writes none unless both verify.
+
 ## Files
 
 | File | What it is |
 |---|---|
-| `manifest.yaml` | The native manifest: three streams, `records_path: [entity]`, an optional API key as a secret reference. |
-| `gtfs-realtime.proto` | The public message definition, copied unchanged (origin and licence below). |
-| `gtfs-realtime.pb` | The serialized `FileDescriptorSet` of the `.proto`, which the decoder reads. Built by `build-descriptor.sh`. |
-| `build-descriptor.sh` | Runs `protoc --include_imports` on the `.proto`. The only tool it needs is `protoc`. The canonical way to build the descriptor. |
-| `build-descriptor.py` | The fallback where `protoc` does not exist: a small parser of the proto2 subset the `.proto` uses, which builds the same descriptor with python3 and the `protobuf` package, then checks it. Run it as `python3 -I sources/gtfs-realtime/build-descriptor.py`. |
+| `<x.y.z>/manifest.yaml` | The native manifest of that version: three streams, `records_path: [entity]`, an optional API key as a secret reference. |
+| `<x.y.z>/gtfs-realtime.pb` | The serialized `FileDescriptorSet` of the `.proto`, which the decoder reads. It is a build product, checked in beside the manifest because the decoder reads it from the manifest folder at load. |
+| `gtfs-realtime.proto` | The public message definition, copied unchanged (origin and licence below). Not part of a version. |
+| `build-descriptor.sh` | Runs `protoc --include_imports` on the `.proto` and writes the descriptor into the version folder given as its one argument. The only tool it needs is `protoc`. The canonical way to build the descriptor. |
+| `build-descriptor.py` | The fallback where `protoc` does not exist: a small parser of the proto2 subset the `.proto` uses, which builds the same descriptor with python3 and the `protobuf` package, then checks it. Run it as `python3 -I sources/gtfs-realtime/build-descriptor.py sources/gtfs-realtime/0.1.0`. |
 
-`gtfs-realtime.pb` is a build product and is checked in beside the manifest, because the decoder
-reads the descriptor from the manifest folder at load. Rebuild it with
-`sources/gtfs-realtime/build-descriptor.sh` whenever the `.proto` changes. The checked-in file was
-written by `build-descriptor.py`; the two scripts must give descriptors that are equal in content,
-and a test that compares them where `protoc` exists is unverified until it is written and run.
+Build a descriptor with `sh sources/gtfs-realtime/build-descriptor.sh sources/gtfs-realtime/<x.y.z>`
+when the `.proto` changes, into the folder of a new version, and list both files of it in
+`sources/index.json` (see [versions of the official manifests](../../docs/reference/sources/README.md#versions-of-the-official-manifests)).
+Never rebuild into a published folder. The checked-in `0.1.0` descriptor was written by
+`build-descriptor.py`; the two scripts must give descriptors that are equal in content, and a test that
+compares them where `protoc` exists is unverified until it is written and run.
 
 ## Origin and licence
 

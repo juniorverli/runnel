@@ -6,10 +6,9 @@ const DIGEST: &str = "1fd0adfc76845f8077179b32e2655295b117c50beffb4123a9e05ecd79
 fn entry(version: &str, min_runnel: &str) -> serde_json::Value {
     json!({
         "version": version,
-        "sha256": DIGEST,
         "min_runnel": min_runnel,
         "date": "2026-12-18",
-        "path": format!("items/{version}/manifest.yaml"),
+        "files": [{"path": format!("items/{version}/manifest.yaml"), "sha256": DIGEST}],
     })
 }
 
@@ -111,11 +110,29 @@ fn an_index_with_a_fault_is_refused_with_the_fault_named() {
     bad_version["version"] = json!("latest");
     assert!(refused(index_of(&[bad_version])).contains("x.y.z"));
     let mut bad_digest = entry("0.1.0", "0.1.0");
-    bad_digest["sha256"] = json!("ABC");
+    bad_digest["files"][0]["sha256"] = json!("ABC");
     assert!(refused(index_of(&[bad_digest])).contains("sha256"));
-    let mut bad_path = entry("0.1.0", "0.1.0");
-    bad_path["path"] = json!("../items/0.1.0/manifest.yaml");
-    assert!(refused(index_of(&[bad_path])).contains("path"));
+    for bad in [
+        "../items/0.1.0/manifest.yaml",
+        "items/0.2.0/manifest.yaml",
+        "items/0.1.0/sub/manifest.yaml",
+        "items/0.1.0/.hidden",
+        "items/0.1.0/",
+    ] {
+        let mut bad_path = entry("0.1.0", "0.1.0");
+        bad_path["files"][0]["path"] = json!(bad);
+        assert!(refused(index_of(&[bad_path])).contains("path"), "{bad}");
+    }
+    let mut no_files = entry("0.1.0", "0.1.0");
+    no_files.as_object_mut().unwrap().remove("files");
+    assert!(refused(index_of(&[no_files])).contains("files list"));
+    let mut no_manifest = entry("0.1.0", "0.1.0");
+    no_manifest["files"][0]["path"] = json!("items/0.1.0/other.pb");
+    assert!(refused(index_of(&[no_manifest])).contains("manifest.yaml"));
+    let mut twice = entry("0.1.0", "0.1.0");
+    let file = twice["files"][0].clone();
+    twice["files"].as_array_mut().unwrap().push(file);
+    assert!(refused(index_of(&[twice])).contains("one file twice"));
     let mut bad_date = entry("0.1.0", "0.1.0");
     bad_date["date"] = json!("yesterday");
     assert!(refused(index_of(&[bad_date])).contains("date"));
@@ -145,4 +162,19 @@ fn an_id_is_lower_case_letters_digits_dash_and_underscore() {
     ] {
         assert!(!is_id(bad), "{bad:?}");
     }
+}
+
+#[test]
+fn a_version_lists_each_of_its_files_with_the_name_it_has_in_a_bundle() {
+    let mut with_sidecar = entry("0.1.0", "0.1.0");
+    with_sidecar["files"].as_array_mut().unwrap().push(json!({
+        "path": "items/0.1.0/items.pb",
+        "sha256": DIGEST,
+    }));
+    let index = Index::parse(&index_of(&[with_sidecar])).unwrap();
+    let files = &index.versions("items")[0].files;
+    let names: Vec<&str> = files.iter().map(|file| file.name.as_str()).collect();
+    assert_eq!(names, ["manifest.yaml", "items.pb"]);
+    assert_eq!(files[1].path, "items/0.1.0/items.pb");
+    assert_eq!(files[1].sha256, DIGEST);
 }

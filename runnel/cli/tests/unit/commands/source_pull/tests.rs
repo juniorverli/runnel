@@ -29,6 +29,8 @@ impl Drop for Bundle {
 }
 
 const BASE: &str = "https://mirror.example/sources";
+/// The sidecar of the two-file version `pairs` below.
+const SIDECAR: &[u8] = b"\x0a\x05descriptor-bytes";
 const OLD: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.1.0\n";
 const NEW: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.2.0\n";
 const LATER: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.3.0\n";
@@ -37,10 +39,12 @@ fn index_text() -> Vec<u8> {
     let entry = |version: &str, bytes: &[u8], min_runnel: &str| {
         json!({
             "version": version,
-            "sha256": sha256_hex(bytes),
             "min_runnel": min_runnel,
             "date": "2026-12-18",
-            "path": format!("items/{version}/manifest.yaml"),
+            "files": [{
+                "path": format!("items/{version}/manifest.yaml"),
+                "sha256": sha256_hex(bytes),
+            }],
         })
     };
     serde_json::to_vec(&json!({
@@ -126,10 +130,16 @@ fn a_request_is_an_id_with_an_optional_version() {
 }
 
 #[test]
-fn the_default_base_is_the_tag_of_the_binary_and_the_variable_overrides_it() {
+fn the_default_base_is_the_main_branch_and_the_variable_overrides_it() {
     let default = base_url(None);
-    assert!(default.starts_with("https://raw.githubusercontent.com/juniorverli/runnel/v"));
-    assert!(default.ends_with(&format!("{}/sources", env!("CARGO_PKG_VERSION"))));
+    assert_eq!(
+        default,
+        "https://raw.githubusercontent.com/juniorverli/runnel/main/sources"
+    );
+    assert!(
+        !default.contains(env!("CARGO_PKG_VERSION")),
+        "a manifest version does not follow the Runnel release"
+    );
     assert_eq!(base_url(Some("")), default);
     assert_eq!(base_url(Some("  ")), default);
     assert_eq!(
@@ -143,10 +153,10 @@ fn without_a_version_the_newest_supported_one_is_pulled() {
     let bundle = Bundle::new();
     let pulled = pull_from(&mirror(), "items", &bundle, false).unwrap();
     assert_eq!(pulled.version, "0.2.0", "0.3.0 needs a newer binary");
-    assert_eq!(pulled.path, "manifests/items/manifest.yaml");
+    assert_eq!(pulled.manifest_path(), "manifests/items/manifest.yaml");
     assert!(!pulled.replaced && !pulled.unchanged);
     assert_eq!(fs::read(bundle.manifest("items")).unwrap(), NEW);
-    assert_eq!(pulled.sha256, sha256_hex(NEW));
+    assert_eq!(pulled.files[0].sha256, sha256_hex(NEW));
 }
 
 #[test]
@@ -175,10 +185,9 @@ fn an_id_with_no_supported_version_is_refused() {
         "schema_version": 1,
         "sources": {"items": {"versions": [{
             "version": "0.3.0",
-            "sha256": sha256_hex(LATER),
             "min_runnel": "9.0.0",
             "date": "2026-12-18",
-            "path": "items/0.3.0/manifest.yaml",
+            "files": [{"path": "items/0.3.0/manifest.yaml", "sha256": sha256_hex(LATER)}],
         }]}},
     }))
     .unwrap();
@@ -355,8 +364,7 @@ fn the_report_names_what_was_pulled() {
             "schema_version": 1,
             "id": "items",
             "version": "0.2.0",
-            "sha256": sha256_hex(NEW),
-            "path": "manifests/items/manifest.yaml",
+            "files": [{"path": "manifests/items/manifest.yaml", "sha256": sha256_hex(NEW)}],
             "replaced": false,
             "previous_version": null,
             "unchanged": false,
@@ -427,4 +435,121 @@ fn only_a_loopback_mirror_may_use_plain_http() {
         download("http://127.0.0.1:9/x", 10, false),
         Err(FetchFault::Unreachable)
     );
+}
+
+/// A mirror whose id `pairs` has one version of two files: its manifest and a descriptor.
+fn pairs_mirror() -> Answers {
+    let manifest: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: pairs\nversion: 0.1.0\n";
+    let index = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "sources": {"pairs": {"versions": [{
+            "version": "0.1.0",
+            "min_runnel": "0.1.0",
+            "date": "2026-12-18",
+            "files": [
+                {"path": "pairs/0.1.0/pairs.pb", "sha256": sha256_hex(SIDECAR)},
+                {"path": "pairs/0.1.0/manifest.yaml", "sha256": sha256_hex(manifest)},
+            ],
+        }]}},
+    }))
+    .unwrap();
+    let mut answers = Answers::new();
+    answers.insert(format!("{BASE}/index.json"), Ok(index));
+    answers.insert(
+        format!("{BASE}/pairs/0.1.0/manifest.yaml"),
+        Ok(manifest.to_vec()),
+    );
+    answers.insert(format!("{BASE}/pairs/0.1.0/pairs.pb"), Ok(SIDECAR.to_vec()));
+    answers
+}
+
+#[test]
+fn every_file_of_a_version_is_written_and_the_manifest_leads_the_report() {
+    let bundle = Bundle::new();
+    let pulled = pull_from(&pairs_mirror(), "pairs", &bundle, false).unwrap();
+    let paths: Vec<&str> = pulled.files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        ["manifests/pairs/manifest.yaml", "manifests/pairs/pairs.pb"]
+    );
+    assert_eq!(
+        fs::read(bundle.0.join("manifests/pairs/pairs.pb")).unwrap(),
+        SIDECAR
+    );
+    assert!(bundle.manifest("pairs").is_file());
+    assert_eq!(
+        pulled.text(),
+        "pulled pairs 0.1.0 into manifests/pairs/manifest.yaml with pairs.pb"
+    );
+    let leftovers: Vec<_> = fs::read_dir(bundle.0.join("manifests/pairs"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(leftovers.len(), 2, "no temporary file stays: {leftovers:?}");
+}
+
+#[test]
+fn one_file_that_does_not_verify_stops_the_pull_before_any_file_is_written() {
+    let bundle = Bundle::new();
+    let mut answers = pairs_mirror();
+    answers.insert(
+        format!("{BASE}/pairs/0.1.0/pairs.pb"),
+        Ok(b"tampered".to_vec()),
+    );
+    let refusal = pull_from(&answers, "pairs", &bundle, false).unwrap_err();
+    assert_eq!(refusal.code, "RNL-SOURCE-PULL-HASH-MISMATCH");
+    assert!(refusal.message.contains("pairs.pb"), "{}", refusal.message);
+    assert!(
+        !bundle.0.join("manifests").exists(),
+        "not even the manifest"
+    );
+    // A file that cannot be downloaded stops it the same way.
+    let mut answers = pairs_mirror();
+    answers.remove(&format!("{BASE}/pairs/0.1.0/pairs.pb"));
+    assert_eq!(
+        code(pull_from(&answers, "pairs", &bundle, false)),
+        "RNL-SOURCE-PULL-OFFLINE"
+    );
+    assert!(!bundle.0.join("manifests").exists());
+}
+
+#[test]
+fn a_differing_sidecar_needs_replace_and_a_missing_one_is_added() {
+    let bundle = Bundle::new();
+    pull_from(&pairs_mirror(), "pairs", &bundle, false).unwrap();
+    // The same bytes: nothing to do.
+    let again = pull_from(&pairs_mirror(), "pairs", &bundle, false).unwrap();
+    assert!(again.unchanged);
+    // The sidecar differs: the manifest is the same, and a replace is still required.
+    fs::write(bundle.0.join("manifests/pairs/pairs.pb"), b"edited").unwrap();
+    assert_eq!(
+        code(pull_from(&pairs_mirror(), "pairs", &bundle, false)),
+        "RNL-SOURCE-PULL-REPLACE-REQUIRED"
+    );
+    assert_eq!(
+        fs::read(bundle.0.join("manifests/pairs/pairs.pb")).unwrap(),
+        b"edited"
+    );
+    let replaced = pull_from(&pairs_mirror(), "pairs", &bundle, true).unwrap();
+    assert!(replaced.replaced);
+    assert_eq!(
+        fs::read(bundle.0.join("manifests/pairs/pairs.pb")).unwrap(),
+        SIDECAR
+    );
+    // A sidecar that is missing is written without --replace.
+    fs::remove_file(bundle.0.join("manifests/pairs/pairs.pb")).unwrap();
+    let completed = pull_from(&pairs_mirror(), "pairs", &bundle, false).unwrap();
+    assert!(!completed.replaced && !completed.unchanged);
+    assert!(bundle.0.join("manifests/pairs/pairs.pb").is_file());
+}
+
+#[test]
+fn a_refusal_names_a_closed_class_for_the_failure_counter() {
+    let class = |code: &'static str| Refusal::new(code, "x").class();
+    assert_eq!(class("RNL-SOURCE-PULL-ARGUMENT-INVALID"), "arguments");
+    assert_eq!(class("RNL-SOURCE-PULL-REPLACE-REQUIRED"), "arguments");
+    assert_eq!(class("RNL-SOURCE-PULL-VERSION-UNSUPPORTED"), "arguments");
+    assert_eq!(class("RNL-SOURCE-PULL-OFFLINE"), "environment");
+    assert_eq!(class("RNL-SOURCE-PULL-HASH-MISMATCH"), "environment");
+    assert_eq!(class("RNL-SOURCE-PULL-WRITE-FAILED"), "resources");
 }

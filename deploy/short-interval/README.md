@@ -27,7 +27,7 @@ The files assume the bundle layout `pipelines/` beside `manifests/`:
   manifests/gtfs-realtime/gtfs-realtime.pb
 ```
 
-Build `gtfs-realtime.pb` with `sources/gtfs-realtime/build-descriptor.sh`. The `runnel` binary needs the `protobuf` Cargo feature to read the feeds (`cargo build -p runnel --features protobuf`); a build without it loads the Pipeline and fails the read with `RNL-EXECUTION-UNSUPPORTED`.
+`runnel source pull gtfs-realtime --dir /etc/runnel` writes `manifests/gtfs-realtime/manifest.yaml` and `gtfs-realtime.pb` together, each checked against the index; or copy both from `sources/gtfs-realtime/<version>/`. The `runnel` binary needs the `protobuf` Cargo feature to read the feeds (`cargo build -p runnel --features protobuf`); a build without it loads the Pipeline and fails the read with `RNL-EXECUTION-UNSUPPORTED`.
 
 `runnel validate --serve-project serve.yaml` checks the serve project offline; `runnel validate --pipeline pipelines/transit-feeds/pipeline.yaml` checks the Pipeline.
 

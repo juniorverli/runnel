@@ -155,27 +155,37 @@ runnel source pull pokeapi@0.1.0 --dir .   # one version
 runnel source pull pokeapi --replace       # replace the manifest the bundle already has
 ```
 
-- **Where it reads.** The index `sources/index.json` and the manifest come from the public repository
-  over HTTPS, at the tag of the running binary (`raw.githubusercontent.com/juniorverli/runnel/v<version>/sources`).
+- **Where it reads.** The index `sources/index.json` and the files come from the `main` branch of the public
+  repository over HTTPS (`raw.githubusercontent.com/juniorverli/runnel/main/sources`), not from the tag of the
+  running binary: a manifest version is published on its own, with no Runnel release. That is safe because an
+  entry of the index never changes once published and every file is checked against its SHA-256.
   `RUNNEL_SOURCES_URL` points the command at a mirror of the `sources` folder instead: a base URL under
-  which `index.json` and `<id>/<version>/manifest.yaml` are served. Plain `http://` is accepted only for
+  which `index.json` and `<id>/<version>/<file>` are served. Plain `http://` is accepted only for
   a mirror on this machine (`localhost`, `127.0.0.1`, `[::1]`), for tests. Redirects and proxies are never
-  followed, and an answer is read up to 1 MiB (the index) or 4 MiB (a manifest).
-- **What it checks.** For each version the index lists `version`, `sha256`, `min_runnel` (the oldest Runnel
-  that supports it), `date` and `path`. The SHA-256 of the downloaded bytes must equal the index's; a file
-  that does not verify is never written. The file is written by rename, so an interrupted pull leaves no
-  truncated manifest.
+  followed, and an answer is read up to 1 MiB (the index) or 4 MiB (a file).
+- **What it checks.** For each version the index lists `version`, `min_runnel` (the oldest Runnel that
+  supports it), `date` and `files`: every file of the version as `path` and its own `sha256`
+  (`manifest.yaml`, and for `gtfs-realtime` its `gtfs-realtime.pb` descriptor). The SHA-256 of each
+  downloaded file must equal the index's. All files are downloaded and verified before any is written, so
+  one that does not verify writes none. The files are written to temporary names and renamed at the end,
+  the manifest last, so an interrupted pull leaves no truncated file and a complete manifest means a
+  complete pull.
 - **Which version.** `<id>` alone takes the newest version whose `min_runnel` this binary meets.
   `<id>@<version>` takes that version, and refuses one this binary does not support
   (`RNL-SOURCE-PULL-VERSION-UNSUPPORTED`, which names the Runnel it needs).
-- **A manifest already there.** The command writes over `manifests/<id>/manifest.yaml` only with
+- **A manifest already there.** The command writes over the files of `manifests/<id>/` only with
   `--replace`; without it, it exits 2 with `RNL-SOURCE-PULL-REPLACE-REQUIRED` and names the version
-  of the file in the bundle and the one it would write. A file with the same bytes is left alone and
-  is not an error. Replacing a manifest keeps the stored cursors: they are part of the Pipeline's state,
+  of the manifest in the bundle and the one it would write. A file the version adds is written without it;
+  when every file has the same bytes, nothing is written and it is not an error. Replacing a manifest keeps the stored cursors: they are part of the Pipeline's state,
   and a manifest edit continues from them (only a change of `source_identity` is refused).
-- **Output.** `pulled <id> <version> into <path>` or `replaced <id> <old> with <new> in <path>`. With
-  `--json`: `schema_version`, `id`, `version`, `sha256`, `path`, `replaced`, `previous_version` and
-  `unchanged`.
+- **Output.** `pulled <id> <version> into <path>` or `replaced <id> <old> with <new> in <path>`, followed by
+  ` with <name>, ...` when the version has more files than the manifest. With `--json`: `schema_version`,
+  `id`, `version`, `files` (`path` and `sha256` of each, the manifest first), `replaced`,
+  `previous_version` and `unchanged`.
+- **Telemetry.** The command starts the OpenTelemetry providers like `run`, `check`, `read` and `serve`: one
+  span `runnel.source.pull` per call, one `runnel.commands` count with the outcome, and on a failure
+  `runnel.start_failures` with the class of the refusal (see
+  [observability](../operations/observability.md#source-pull-events)).
 - **Failures** exit 2 with one diagnostic line and its hint, and write nothing:
   `RNL-SOURCE-PULL-ARGUMENT-INVALID`, `-OFFLINE`, `-HTTP-STATUS`, `-RESPONSE-TOO-LARGE`, `-INDEX-INVALID`,
   `-ID-UNKNOWN`, `-VERSION-UNKNOWN`, `-VERSION-UNSUPPORTED`, `-HASH-MISMATCH`, `-REPLACE-REQUIRED` and

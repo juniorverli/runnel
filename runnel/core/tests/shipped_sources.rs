@@ -203,6 +203,21 @@ fn changed_published_entries(base: &serde_json::Value, current: &serde_json::Val
         .collect()
 }
 
+/// The files of one entry as `(path, sha256)`.
+fn files_of(entry: &serde_json::Value) -> Vec<(String, String)> {
+    entry["files"]
+        .as_array()
+        .expect("a files list")
+        .iter()
+        .map(|file| {
+            (
+                file["path"].as_str().expect("a path").to_owned(),
+                file["sha256"].as_str().expect("a sha256").to_owned(),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn the_index_lists_every_version_file_with_its_digest() {
     let sources = sources_dir();
@@ -219,50 +234,71 @@ fn the_index_lists_every_version_file_with_its_digest() {
             semver(minimum).is_some(),
             "{id} {version}: min_runnel {minimum}"
         );
-        let digest = entry["sha256"].as_str().expect("a sha256");
-        assert!(is_hex_digest(digest), "{id} {version}: sha256 {digest}");
         let date = entry["date"].as_str().expect("a date");
         assert!(
             chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok(),
             "{id} {version}: date {date}"
         );
-        let path = entry["path"].as_str().expect("a path");
-        assert_eq!(
-            path,
-            format!("{id}/{version}/manifest.yaml"),
-            "{id} {version}"
-        );
         assert!(
             seen.insert((id.clone(), version.to_owned())),
             "{id} {version} is listed twice"
         );
-        let bytes = fs::read(sources.join(path))
-            .unwrap_or_else(|error| panic!("{path} is listed but cannot be read: {error}"));
-        assert_eq!(
-            runnel_core::digest::sha256_hex(&bytes),
-            digest,
-            "{path} differs from the digest of the index: a published version never changes, so publish a new version instead"
+        let files = files_of(entry);
+        let mut names = std::collections::BTreeSet::new();
+        for (path, digest) in &files {
+            assert!(is_hex_digest(digest), "{path}: sha256 {digest}");
+            let name = path
+                .strip_prefix(&format!("{id}/{version}/"))
+                .unwrap_or_else(|| panic!("{path} is not under {id}/{version}/"));
+            assert!(
+                !name.is_empty() && !name.contains('/') && !name.starts_with('.'),
+                "{path} is not a plain file name"
+            );
+            assert!(names.insert(name.to_owned()), "{path} is listed twice");
+            let bytes = fs::read(sources.join(path))
+                .unwrap_or_else(|error| panic!("{path} is listed but cannot be read: {error}"));
+            assert_eq!(
+                runnel_core::digest::sha256_hex(&bytes),
+                *digest,
+                "{path} differs from the digest of the index: a published version never changes, so publish a new version instead"
+            );
+        }
+        assert!(
+            names.contains("manifest.yaml"),
+            "{id} {version} lists no manifest.yaml"
         );
+        let manifest = fs::read(sources.join(format!("{id}/{version}/manifest.yaml"))).unwrap();
         let document: serde_json::Value =
-            serde_saphyr::from_str(std::str::from_utf8(&bytes).unwrap()).unwrap();
-        assert_eq!(document["id"], id.as_str(), "{path} declares another id");
+            serde_saphyr::from_str(std::str::from_utf8(&manifest).unwrap()).unwrap();
+        assert_eq!(
+            document["id"],
+            id.as_str(),
+            "{id} {version} declares another id"
+        );
         assert_eq!(
             document["version"], version,
-            "{path} declares another version than its folder"
+            "{id} {version} declares another version than its folder"
         );
-        assert_eq!(document["kind"], "manifest", "{path}");
+        assert_eq!(document["kind"], "manifest", "{id} {version}");
     }
 }
 
 #[test]
-fn every_version_folder_is_listed_and_holds_only_its_manifest() {
+fn every_version_folder_is_listed_and_holds_exactly_the_files_the_index_lists() {
     let sources = sources_dir();
     let index = read_index(&fs::read(sources.join("index.json")).unwrap());
-    let listed: std::collections::BTreeSet<(String, String)> = entries_of(&index)
-        .into_iter()
-        .map(|(id, entry)| (id, entry["version"].as_str().unwrap().to_owned()))
-        .collect();
-    let mut found = std::collections::BTreeSet::new();
+    let listed: std::collections::BTreeMap<(String, String), std::collections::BTreeSet<String>> =
+        entries_of(&index)
+            .into_iter()
+            .map(|(id, entry)| {
+                let names = files_of(&entry)
+                    .into_iter()
+                    .map(|(path, _)| path.rsplit('/').next().unwrap().to_owned())
+                    .collect();
+                ((id, entry["version"].as_str().unwrap().to_owned()), names)
+            })
+            .collect();
+    let mut found = std::collections::BTreeMap::new();
     for source in fs::read_dir(&sources).unwrap() {
         let source = source.unwrap().path();
         if !source.is_dir() {
@@ -278,21 +314,23 @@ fn every_version_folder_is_listed_and_holds_only_its_manifest() {
             else {
                 continue;
             };
-            let files: Vec<_> = fs::read_dir(&folder)
+            let files: std::collections::BTreeSet<String> = fs::read_dir(&folder)
                 .unwrap()
                 .map(|entry| entry.unwrap().file_name().into_string().unwrap())
                 .collect();
-            assert_eq!(files, ["manifest.yaml"], "sources/{id}/{version}");
-            found.insert((id.clone(), version.to_owned()));
+            found.insert((id.clone(), version.to_owned()), files);
         }
-        if listed.iter().any(|(listed_id, _)| *listed_id == id) {
+        if listed.keys().any(|(listed_id, _)| *listed_id == id) {
             assert!(
                 !source.join("manifest.yaml").exists(),
                 "sources/{id} is versioned: its manifest.yaml belongs in a version folder"
             );
         }
     }
-    assert_eq!(found, listed, "the version folders and the index disagree");
+    assert_eq!(
+        found, listed,
+        "the version folders and the index disagree: a folder holds exactly the files its entry lists"
+    );
 }
 
 #[test]
@@ -327,7 +365,15 @@ fn the_image_ships_the_newest_listed_version_of_each_id() {
             .iter()
             .find(|(listed, entry)| listed == id && entry["version"] == version)
             .unwrap_or_else(|| panic!("{id} {version} is not in the index"));
-        assert_eq!(listed.1["sha256"], digest, "{path}");
+        assert!(
+            files_of(&listed.1)
+                .iter()
+                .any(
+                    |(listed_path, listed_digest)| path.ends_with(listed_path.as_str())
+                        && listed_digest == digest
+                ),
+            "{path}: the index lists another digest"
+        );
     }
     let mut unique = ids.clone();
     unique.sort();
@@ -339,8 +385,8 @@ fn the_image_ships_the_newest_listed_version_of_each_id() {
 fn a_published_entry_that_changed_or_disappeared_is_found() {
     let entry = |digest: &str| {
         serde_json::json!({
-            "version": "0.1.0", "sha256": digest, "min_runnel": "0.1.7",
-            "date": "2026-12-18", "path": "items/0.1.0/manifest.yaml",
+            "version": "0.1.0", "min_runnel": "0.1.7", "date": "2026-12-18",
+            "files": [{"path": "items/0.1.0/manifest.yaml", "sha256": digest}],
         })
     };
     let index = |entries: Vec<serde_json::Value>| serde_json::json!({"schema_version": 1, "sources": {"items": {"versions": entries}}});
@@ -348,7 +394,7 @@ fn a_published_entry_that_changed_or_disappeared_is_found() {
     // A new version beside the published one is fine.
     let mut added = entry(&"b".repeat(64));
     added["version"] = "0.2.0".into();
-    added["path"] = "items/0.2.0/manifest.yaml".into();
+    added["files"][0]["path"] = "items/0.2.0/manifest.yaml".into();
     assert!(
         changed_published_entries(&base, &index(vec![entry(&"a".repeat(64)), added])).is_empty()
     );
