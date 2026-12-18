@@ -292,7 +292,7 @@ impl EnrichProducer {
                 &self.pipeline,
                 "ENR-OUTPUT-INVALID",
                 &format!("/enrich/outputs/{table}"),
-                "The table is not an output of the enrich block.",
+                "The table is not an output of the enrich stage.",
             )),
         }
     }

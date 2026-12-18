@@ -233,7 +233,7 @@ absent.
 **Cost per operation.** `runnel-enrich plan` and `runnel-enrich describe` print, for every operation, the model it will
 call and its cost line, and `--json` carries the same as `model` and `cost` (`model`, `model_overridden`, `mode`,
 `online`, `batch`, `price_source`). The only price data is `enrich.<stage>.model.pricing`: no price is stored anywhere else and
-none is invented. The list belongs to the mode of the block, so an online block has an online rate and a batch block has a
+none is invented. The list belongs to the mode of the stage, so an online stage has an online rate and a batch stage has a
 batch rate, and the rate of the other mode reads `no price declared`. A stage without a list reads `<model>, online price unknown;
 batch no price declared`. An operation with a `model` of its own is marked as overridden, because the stage's list is then
 applied to a model it may not have been written for. For example:

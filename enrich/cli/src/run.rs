@@ -81,7 +81,7 @@ const MAX_RUNS: u32 = 1000;
 
 #[derive(clap::Args, Clone, Default)]
 pub struct RunArgs {
-    /// Pipeline document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` stage. It names its source and
     /// destination documents itself.
     #[arg(long)]
     pub pipeline: Option<PathBuf>,
@@ -174,7 +174,7 @@ pub fn output_specs(
                     "ENR-STREAM-SCHEMA-MISSING",
                     "pipeline",
                     format!("/output/stream_schemas/{}", output.table),
-                    "An output table has no schema in output.stream_schemas.",
+                    "An output table has no `schema` under `outputs.<table>` of its enrich stage.",
                 )]))
             })?;
         let digest = valid

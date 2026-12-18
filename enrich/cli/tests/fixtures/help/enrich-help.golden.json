@@ -48,7 +48,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -119,7 +119,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -172,7 +172,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -195,7 +195,7 @@
       "path": [
         "validate"
       ],
-      "about": "Check a pipeline's enrich block, its taxonomy and prompt files and its output table schemas without network, store or lease: exit code 0 when valid, 2 when not",
+      "about": "Check a pipeline's enrich stage, its taxonomy and prompt files and its output table schemas without network, store or lease: exit code 0 when valid, 2 when not",
       "takes_documents": [
         "pipeline:reads"
       ],
@@ -207,7 +207,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -299,7 +299,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -455,7 +455,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -497,7 +497,7 @@
           "value_type": "integer",
           "required": false,
           "repeatable": false,
-          "help": "How many texts to sample. Default: `propose.sample_size` of the block, else 300",
+          "help": "How many texts to sample. Default: `propose.sample_size` of the stage, else 300",
           "minimum": 1,
           "maximum": 100000
         },
@@ -507,7 +507,7 @@
           "value_type": "integer",
           "required": false,
           "repeatable": false,
-          "help": "The seed of the sample. Default: `propose.seed` of the block, else 0"
+          "help": "The seed of the sample. Default: `propose.seed` of the stage, else 0"
         },
         {
           "long": "--max-labels",
@@ -515,7 +515,7 @@
           "value_type": "integer",
           "required": false,
           "repeatable": false,
-          "help": "The most labels of the draft. Default: `propose.max_labels` of the block, else 20"
+          "help": "The most labels of the draft. Default: `propose.max_labels` of the stage, else 20"
         },
         {
           "long": "--chunk-tokens",
@@ -565,7 +565,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -637,7 +637,7 @@
           "value_type": "path",
           "required": false,
           "repeatable": false,
-          "help": "Pipeline document that holds the `enrich` block. It names its source and destination documents itself"
+          "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
         },
         {
           "long": "--stage",
@@ -669,7 +669,7 @@
           "value_type": "number",
           "required": false,
           "repeatable": false,
-          "help": "Act when the share of `other` is greater than this (0 to 1). Default: `drift.other_threshold` of the block, else 0.15"
+          "help": "Act when the share of `other` is greater than this (0 to 1). Default: `drift.other_threshold` of the stage, else 0.15"
         },
         {
           "long": "--min-items",
@@ -677,7 +677,7 @@
           "value_type": "integer",
           "required": false,
           "repeatable": false,
-          "help": "Act only when at least this many items were classified in the window. Default: `drift.min_items` of the block, else 200",
+          "help": "Act only when at least this many items were classified in the window. Default: `drift.min_items` of the stage, else 200",
           "minimum": 1,
           "maximum": 10000000
         },
@@ -687,7 +687,7 @@
           "value_type": "integer",
           "required": false,
           "repeatable": false,
-          "help": "The days the stats are summed over, today included. Default: `drift.window_days` of the block, else 7",
+          "help": "The days the stats are summed over, today included. Default: `drift.window_days` of the stage, else 7",
           "minimum": 1,
           "maximum": 365
         },
@@ -697,7 +697,7 @@
           "value_type": "integer",
           "required": false,
           "repeatable": false,
-          "help": "The most labels of the draft. Default: `propose.max_labels` of the block, else 20"
+          "help": "The most labels of the draft. Default: `propose.max_labels` of the stage, else 20"
         },
         {
           "long": "--json",

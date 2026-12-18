@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-878 codes in 106 families.
+877 codes in 105 families.
 
 ## adapter
 
@@ -107,7 +107,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-BATCH-JOB-FAILED` | A batch job failed or expired, was submitted once more and failed again, so the window failed and committed nothing. | Read the provider's job state, fix the cause (quota, model, input), then run again: the collected answers are cached. |
-| `ENR-BATCH-REQUIRES-BATCH-MODE` | A batch block is set but the mode is not batch. | Set enrich.<stage>.mode to batch, or remove the batch block. |
+| `ENR-BATCH-REQUIRES-BATCH-MODE` | enrich.<stage>.batch is set but the mode is not batch. | Set enrich.<stage>.mode to batch, or remove enrich.<stage>.batch. |
 | `ENR-BATCH-SUBMIT-FAILED` | The provider refused a batch job call (create, search or status), so the run stopped and committed nothing. | Check the model settings, the quota and the access of the Vertex service agent to the destination bucket. |
 
 ## bigquery
@@ -130,12 +130,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-BIGQUERY-TABLE-ADOPTION-REQUIRED` | A committed stream points at a table other than its pipeline-scoped target table. | Reset the stream, or re-point it to the pipeline-scoped target table. |
 | `RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED` | BigQuery denied the read-only preflight that checks the ownership metadata of the destination table. | Grant the runtime identity read access to the destination table metadata. |
 | `RNL-BIGQUERY-TABLE-NOT-OWNED` | An existing BigQuery table lacks this pipeline's runnel-pipeline label, so Runnel refuses it. |  |
-
-## block
-
-| Code | Meaning | Action |
-| --- | --- | --- |
-| `ENR-BLOCK-REQUIRED` | The pipeline has no enrich block, so there is nothing for Runnel Enrich to run. | Add an enrich block, or run the pipeline with runnel or runnel-transform. |
 
 ## budget
 
@@ -897,13 +891,13 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-ORDER-BY-NOT-DECLARED` | order_by names a column that the table's schema does not declare. | Declare the column in output.stream_schemas, or use _runnel_enrich_enriched_at. |
+| `ENR-ORDER-BY-NOT-DECLARED` | order_by names a column that the table's schema does not declare. | Declare the column in the table schema under enrich.<stage>.outputs.<table>.schema, or use _runnel_enrich_enriched_at. |
 
 ## output
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-OUTPUT-INVALID` | The enriched rows do not fit the table schema in output.stream_schemas, or the table is not an output of the block. | Declare each column with the type the operation produces, and list required columns every row has. |
+| `ENR-OUTPUT-INVALID` | The enriched rows do not fit the table schema under enrich.<stage>.outputs.<table>.schema, or the table is not an output of the enrich stage. | Declare each column with the type the operation produces, and list required columns every row has. |
 
 ## partition
 
@@ -1240,6 +1234,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
+| `ENR-STAGE-REQUIRED` | The pipeline holds no enrich stage, so there is nothing for Runnel Enrich to run. | Add a stage under enrich, or run the pipeline with runnel or runnel-transform. |
 | `RNL-STAGE-BELONGS-IN-ORIGIN` | A view Pipeline with a stage reads a Pipeline of the same bundle on the same store, so the stage has two places to be written. | Write the stage in the Pipeline it reads, under its transform or enrich key, and remove the view Pipeline. |
 | `RNL-STAGE-DESTINATION-UNSUPPORTED` | A stage's Pipeline writes to a destination type a stage cannot be rebuilt for; stages support gcs and local. | Use a gcs or local destination for the Pipeline, or keep the companion as its own Pipeline. |
 | `RNL-STAGE-ID-INVALID` | A stage id is not a valid document id or is a key of the tool's own block, or the tool's key is not a map from stage id to stage. | Use lower-case letters, digits and hyphens, starting with a letter, and not a tool's block key. |
@@ -1279,9 +1274,9 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-STREAM-SCHEMA-MISSING` | An output table has no schema in output.stream_schemas. | Declare the table's schema; `runnel-enrich describe` prints one to copy. |
+| `ENR-STREAM-SCHEMA-MISSING` | An output table has no schema under enrich.<stage>.outputs.<table>.schema. | Declare the table's schema; `runnel-enrich describe` prints one to copy. |
 | `ENR-STREAM-SCHEMA-PROPERTY-UNKNOWN` | A property of a table's schema is neither an input column nor a column an operation or the row produces. | Remove it, or fix the name; `runnel-enrich describe` lists the columns. |
-| `ENR-STREAM-SCHEMA-UNKNOWN-TABLE` | output.stream_schemas names a table that is not an output of the enrich block. | Remove the schema or add the output. |
+| `ENR-STREAM-SCHEMA-UNKNOWN-TABLE` | A table schema is declared for a table that is not an output of the enrich stage. | Remove the schema or add the output under enrich.<stage>.outputs. |
 | `ENR-STREAM-UNKNOWN` | The enrich stream is not one of the pipeline's streams. | Name a stream of the pipeline. |
 | `RNL-STREAM-DESCRIPTOR-INVALID` | Each selected stream requires a non-empty name and optional string namespace. |  |
 | `RNL-STREAM-DUPLICATE` | Stream is selected more than once. |  |
@@ -1302,7 +1297,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-TABLE-UNKNOWN` | describe names a table that is not an output of the enrich block. | Use the name of an output table. |
+| `ENR-TABLE-UNKNOWN` | describe names a table that is not an output of the enrich stage. | Use the name of an output table. |
 
 ## taxonomy
 
@@ -1340,7 +1335,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `ENR-TRANSFORM-BLOCK-PRESENT` | A pipeline holds both a transform block and an enrich block. | Split them: enrich in one pipeline, transform in a pipeline that reads its output. |
 | `RNL-TRANSFORM-BLOCK-REQUIRED` | runnel-transform run was given a pipeline without a transform block, so it has nothing to run. | Run the pipeline with runnel run, or add a transform block. |
 | `RNL-TRANSFORM-CANCELLED` | A transform query was cancelled before any output committed. | Retry the run once the cancellation reason (such as shutdown) clears. |
 | `RNL-TRANSFORM-DEADLINE-EXCEEDED` | The run deadline left too little time for the next output table, so the run stopped without committing it. | Raise the run deadline. Outputs already committed stay committed, and the next run reads the same window and skips them. |

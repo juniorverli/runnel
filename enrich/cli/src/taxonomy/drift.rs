@@ -33,7 +33,7 @@ use crate::validate::{self, Failure, Valid};
 
 /// The `ce-type` of the event that announces a drift draft.
 pub const EVENT_TYPE: &str = "taxonomy.proposed";
-/// The threshold, the window and the minimum when neither a flag nor the block gives one.
+/// The threshold, the window and the minimum when neither a flag nor the stage gives one.
 const DEFAULT_OTHER_THRESHOLD: f64 = 0.15;
 const DEFAULT_WINDOW_DAYS: u32 = 7;
 const DEFAULT_MIN_ITEMS: u32 = 200;
@@ -62,18 +62,18 @@ pub struct DriftArgs {
     #[arg(long)]
     pub name: Option<String>,
     /// Act when the share of `other` is greater than this (0 to 1). Default: `drift.other_threshold`
-    /// of the block, else 0.15.
+    /// of the stage, else 0.15.
     #[arg(long, value_parser = threshold_in_range)]
     pub threshold: Option<f64>,
     /// Act only when at least this many items were classified in the window. Default:
-    /// `drift.min_items` of the block, else 200.
+    /// `drift.min_items` of the stage, else 200.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=10_000_000))]
     pub min_items: Option<u32>,
     /// The days the stats are summed over, today included. Default: `drift.window_days` of the
-    /// block, else 7.
+    /// stage, else 7.
     #[arg(long, value_parser = clap::value_parser!(u32).range(1..=365))]
     pub window_days: Option<u32>,
-    /// The most labels of the draft. Default: `propose.max_labels` of the block, else 20.
+    /// The most labels of the draft. Default: `propose.max_labels` of the stage, else 20.
     #[arg(long, value_parser = clap::value_parser!(u32).range(2..=128))]
     pub max_labels: Option<u32>,
     /// Print the result as JSON.
@@ -89,7 +89,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The flags over the block's `drift` and `propose`, over the defaults.
+    /// The flags over the stage's `drift` and `propose`, over the defaults.
     fn of(args: &DriftArgs, target: &Target<'_>) -> Self {
         let block = target.classification.drift;
         Self {
@@ -114,7 +114,7 @@ impl Settings {
         }
     }
 
-    /// The block's own settings, for the check after a run.
+    /// The stage's own settings, for the check after a run.
     fn of_block(target: &Target<'_>) -> Option<Self> {
         Some(Self {
             drift: target.classification.drift?,

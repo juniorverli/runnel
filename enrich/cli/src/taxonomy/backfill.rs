@@ -10,7 +10,7 @@
 //! manifest its source block names, in the `manifests` directory of the bundle.
 //!
 //! The stub is built as a value and checked with the engine's own parser, so what is written is a
-//! block `runnel-enrich validate` accepts.
+//! stage `runnel-enrich validate` accepts.
 
 use std::path::Path;
 
@@ -94,7 +94,7 @@ pub(crate) fn stub(
     let pipeline = pipeline_value(&valid.loaded);
     let main = pipeline
         .get("enrich")
-        .ok_or_else(|| problem("the pipeline has no enrich block"))?;
+        .ok_or_else(|| problem("the pipeline has no enrich stage"))?;
     let operation = target.operation;
     let id = format!(
         "{}-reclassify-{}-v{}",
@@ -108,7 +108,7 @@ pub(crate) fn stub(
         .outputs
         .iter()
         .find(|o| o.table == target.table)
-        .ok_or_else(|| problem("the table of the classification is not in the block"))?;
+        .ok_or_else(|| problem("the table of the classification is not in the stage"))?;
     let mut key = output.primary_key.clone();
     key.push(version_column);
 
@@ -210,7 +210,7 @@ pub(crate) fn stub(
     );
     if let VersionChange::ReclassifySince(date) = &target.classification.on_version_change {
         header.push_str(&format!(
-            "# The pipeline asks to reclassify only the rows since {date}. This stub reads the whole view,\n# because the enrich block has no row filter yet: take the rows since {date} when you read the table.\n"
+            "# The pipeline asks to reclassify only the rows since {date}. This stub reads the whole view,\n# because the enrich stage has no row filter yet: take the rows since {date} when you read the table.\n"
         ));
     }
     if destination.is_none() {

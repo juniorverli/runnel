@@ -36,7 +36,7 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// The flags of `runnel-enrich validate`: the document flags of `runnel-transform validate` and `--json`.
 #[derive(clap::Args, Clone, Default)]
 pub struct ValidateArgs {
-    /// Pipeline document that holds the `enrich` block. It names its source and
+    /// Pipeline document that holds the `enrich` stage. It names its source and
     /// destination documents itself.
     #[arg(long)]
     pub pipeline: Option<PathBuf>,
@@ -185,10 +185,10 @@ fn read_block(
     let pipeline = pipeline_value(&loaded);
     let Some(block_value) = pipeline.get("enrich") else {
         return Err(Failure(vec![Diagnostic::new(
-            "ENR-BLOCK-REQUIRED",
+            "ENR-STAGE-REQUIRED",
             "pipeline",
             "/enrich",
-            "This pipeline has no enrich block, so there is nothing for Runnel Enrich to run. Run it with `runnel run` or `runnel-transform run`.",
+            "This pipeline holds no enrich stage, so there is nothing for Runnel Enrich to run. Run it with `runnel run` or `runnel-transform run`.",
         )]));
     };
     if !runnel_core::destinations::runtime(&loaded.destination_type)

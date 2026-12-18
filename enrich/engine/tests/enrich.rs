@@ -522,17 +522,6 @@ fn the_stream_must_be_one_of_the_pipelines() {
 }
 
 #[test]
-fn transform_may_not_appear_with_enrich() {
-    let pipeline = edited(|c| {
-        c["transform"] = json!({"outputs": {"t": {"sql": "t.sql", "primary_key": ["a"]}}});
-    });
-    assert_eq!(
-        refused(&pipeline),
-        [("ENR-TRANSFORM-BLOCK-PRESENT", "/transform".to_owned())]
-    );
-}
-
-#[test]
 fn bad_values_are_refused_at_their_pointer() {
     for (pointer, value, code) in [
         (

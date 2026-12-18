@@ -284,7 +284,7 @@ fn a_pipeline_without_an_enrich_stage_fails_and_names_the_other_tools() {
     let cut = before.find("enrich:\n").unwrap();
     project.write(PIPELINE, &before[..cut]);
     let findings = failure(&project.validate_json());
-    assert_eq!(codes(&findings), ["ENR-BLOCK-REQUIRED"]);
+    assert_eq!(codes(&findings), ["ENR-STAGE-REQUIRED"]);
     assert!(
         findings[0]["message"]
             .as_str()
