@@ -1535,11 +1535,6 @@
               ]
             },
             "end": { "$ref": "#/$defs/datetime_bound" },
-            "delay": {
-              "description": "Datetime cursor: end the window this long before the run clock (an ISO 8601 duration such as PT10M), so records the API has not indexed yet are read next run. Cannot be combined with end.",
-              "type": "string",
-              "minLength": 2
-            },
             "read_formats": { "type": "array", "items": { "type": "string", "minLength": 1 } },
             "step": { "type": "string" },
             "lookback": { "type": "string" },

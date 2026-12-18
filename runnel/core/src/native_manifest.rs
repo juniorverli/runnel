@@ -2393,36 +2393,6 @@ mod tests {
     }
 
     #[test]
-    fn a_delay_lowers_to_an_end_a_span_behind_the_run_clock() {
-        let mut manifest = golden(1);
-        manifest["streams"][0]["incremental"] = json!({
-            "cursor_field": "updated_at",
-            "format": "%Y-%m-%d",
-            "start": "2026-01-01",
-            "delay": "PT10M"
-        });
-        let ir = lower(&manifest).unwrap();
-        assert_eq!(
-            ir["streams"][0]["incremental_sync"]["end_datetime"],
-            json!("{{ now_utc() - duration('PT10M') }}")
-        );
-        manifest["streams"][0]["incremental"]["end"] = json!("2026-02-01");
-        assert_eq!(
-            lower(&manifest).unwrap_err().0[0].path,
-            "/streams/0/incremental/delay"
-        );
-        manifest["streams"][0]["incremental"]
-            .as_object_mut()
-            .unwrap()
-            .remove("end");
-        manifest["streams"][0]["incremental"]["delay"] = json!("10 minutes");
-        assert_eq!(
-            lower(&manifest).unwrap_err().0[0].path,
-            "/streams/0/incremental/delay"
-        );
-    }
-
-    #[test]
     fn lower_query_properties_a13() {
         let mut manifest = golden(1);
         manifest["streams"][0]["query_properties"] = json!({

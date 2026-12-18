@@ -9,7 +9,6 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ### Added
 
-- **`incremental.delay` ends a datetime window behind the clock.** `delay: PT10M` (an ISO 8601 duration, not negative) sets the end of the window to the run clock minus that span, so records the API has not indexed yet are read by the next run. It is the short form of `end: "{{ now_utc() - duration('PT10M') }}"` and cannot be combined with `end`. Without it nothing changes. Written without a build or a test run.
 - **`--max-runs` with `--json` names every run.** The one JSON object of a chain adds `run_ids`, the id of each run in order, beside `runs`; a chain that fails prints the error object of the failing run with the same `run_ids`, so the earlier runs are not hidden. A single run prints what it printed before. Written without a build or a test run.
 
 ### Documentation

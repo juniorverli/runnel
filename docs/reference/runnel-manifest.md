@@ -87,7 +87,7 @@ streams:
       required: [date, title]
 ```
 
-A datetime cursor ends its window at the run clock. `delay: PT10M` ends it that long before the clock instead, so records the API has not indexed yet are read by the next run; it replaces `end` (set one of them) and is the same as `end: "{{ now_utc() - duration('PT10M') }}"`.
+A datetime cursor ends its window at the run clock. To end it earlier, so records the API has not indexed yet are read by the next run, set `end` to the clock minus a span: `end: "{{ now_utc() - duration('PT10M') }}"`.
 
 ### 3. OAuth2 + Parent-Child `resolve`
 ```yaml

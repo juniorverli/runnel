@@ -847,10 +847,6 @@ fn cases() -> BTreeMap<String, Value> {
             incremental(json!({"end": "2026-02-01T00:00:00Z"})),
         ),
         (
-            format!("{INCREMENTAL}/delay"),
-            incremental(json!({"delay": "PT10M"})),
-        ),
-        (
             format!("{INCREMENTAL}/read_formats"),
             incremental(json!({"read_formats": ["%Y-%m-%dT%H:%M:%S.%fZ"]})),
         ),
