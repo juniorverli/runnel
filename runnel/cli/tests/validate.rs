@@ -48,33 +48,22 @@ impl Drop for FixtureDir {
     }
 }
 
+/// A native manifest of one `items` stream with no authentication and no configuration, as YAML;
+/// `extra` is more top-level keys.
 fn source_yaml(extra: &str) -> String {
     format!(
-        r#"type: DeclarativeSource
-check:
-  type: CheckStream
-  stream_names: [items]
+        r#"api_version: runnel/v1
+kind: manifest
+id: items-source
+version: 0.1.0
+base_url: https://example.invalid/
+check: {{stream_names: [items]}}
 streams:
-  - type: DeclarativeStream
-    name: items
-    retriever:
-      type: SimpleRetriever
-      requester:
-        type: HttpRequester
-        url: https://example.invalid/items
-        http_method: GET
-        authenticator:
-          type: NoAuth
-      record_selector:
-        type: RecordSelector
-        extractor:
-          type: DpathExtractor
-          field_path: []
-    schema_loader:
-      type: InlineSchemaLoader
-      schema: {{ type: object }}
-{extra}version: 7.28.0
-"#
+  - name: items
+    path: items
+    records_path: []
+    schema: {{type: object}}
+{extra}"#
     )
 }
 
@@ -320,7 +309,7 @@ fn run_rejects_invalid_configuration_before_creating_effect_adapters() {
     let paths = inputs(
         &dir,
         "manifest.yaml",
-        b"type: NotADeclarativeSource\n",
+        b"kind: not-a-manifest\n",
         PIPELINE.as_bytes(),
         DESTINATION.as_bytes(),
     );
@@ -350,7 +339,7 @@ fn unsupported_template_code(code: &Value) -> bool {
 fn missing_required_source_configuration_fails_offline() {
     let dir = FixtureDir::new();
     let mut source: Value = serde_saphyr::from_str(&source_yaml("")).unwrap();
-    source["spec"] = serde_json::json!({"connection_specification":{"type":"object","required":["start"],"properties":{"start":{"type":"string"}}}});
+    source["config_schema"] = serde_json::json!({"type":"object","additionalProperties":false,"required":["start"],"properties":{"start":{"type":"string"}}});
     let paths = inputs(
         &dir,
         "source.json",
@@ -394,6 +383,1031 @@ fn yaml_duplicate_keys_and_invalid_utf8_are_rejected_without_echoing_input() {
             .iter()
             .any(|d| d["code"] == "RNL-DOCUMENT-INVALID-UTF8")
     );
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn validate_names_the_streams_it_ignores_for_a_blocked_secret_with_the_cause() {
+    // A native manifest of a clean stream and one whose own bearer token is written into it.
+    let mut source = native_source();
+    let mut leaky = source["streams"][0].clone();
+    leaky["name"] = "leaky".into();
+    leaky["path"] = "leaky".into();
+    leaky["auth"] = serde_json::json!({"type": "bearer", "token": "abcdef0123456789"});
+    source["streams"].as_array_mut().unwrap().push(leaky);
+    let source = serde_json::to_string(&source).unwrap();
+    let dir = FixtureDir::new();
+    let paths = inputs(
+        &dir,
+        "source.json",
+        source.as_bytes(),
+        PIPELINE.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let output = run_cli(&paths);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["ignored_streams"]["count"], 1);
+    let ignored = &report["ignored_streams"]["streams"][0];
+    assert_eq!(ignored["name"], "leaky");
+    assert_eq!(ignored["cause"], "secret_placement");
+    assert_eq!(ignored["code"], "RNL-INLINE-SECRET");
+    let plain = command_with_triple("validate", &paths, &[])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&plain.stdout);
+    assert!(
+        text.contains("Ignored 1 stream(s): leaky (secret_placement: RNL-INLINE-SECRET at /streams/1/retriever/requester/authenticator/api_token)"),
+        "{text}"
+    );
+    // Selecting it is refused with the registered code that names the stream and the cause.
+    let selected = dir.write(
+        "leaky.yaml",
+        b"id: local-test\nstreams:\n  - name: leaky\n    sync_mode: full_refresh\n",
+    );
+    let refused = run_cli(&(paths.0.clone(), selected, paths.2.clone()));
+    assert!(!refused.status.success());
+    let diagnostics: Vec<Value> = serde_json::from_slice(&refused.stderr).unwrap();
+    assert_eq!(diagnostics[0]["code"], "RNL-MANIFEST-STREAM-UNSUPPORTED");
+    assert!(diagnostics[0]["path"].as_str().unwrap().contains("leaky"));
+}
+
+#[cfg(feature = "http")]
+#[test]
+fn an_unknown_destination_is_refused_as_a_manifest_this_build_does_not_have() {
+    let dir = FixtureDir::new();
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source_yaml("").as_bytes(),
+        PIPELINE.as_bytes(),
+        b"type: unknown_test_destination\n",
+    );
+    let direct = run_cli(&paths);
+    assert!(!direct.status.success());
+    let diagnostics: Vec<Value> = serde_json::from_slice(&direct.stderr).unwrap();
+    let unsupported = diagnostics
+        .iter()
+        .find(|error| error["code"] == "RNL-MANIFEST-NOT-FOUND")
+        .unwrap();
+    assert_eq!(unsupported["path"], "/destination/manifest");
+    // The destinations a Pipeline can name are the compiled ones, and the message says so.
+    assert_eq!(
+        unsupported["message"],
+        "No destination has this id: destinations are compiled into the binary."
+    );
+}
+
+/// The destination digest of a report: the SHA-256 of the destination block's values.
+#[cfg(all(feature = "gcs", feature = "http"))]
+fn assert_is_sha256(value: &Value) {
+    let text = value.as_str().expect("a digest");
+    assert!(
+        text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "{text}"
+    );
+}
+
+/// A removed destination type is refused as an unknown type, with the diagnostic of any type this
+/// build does not register, before any effect.
+#[cfg(feature = "http")]
+fn assert_removed_destination_type_is_refused(kind: &str, document: &str) {
+    let dir = FixtureDir::new();
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source_yaml("").as_bytes(),
+        PIPELINE.as_bytes(),
+        document.as_bytes(),
+    );
+    let direct = run_cli(&paths);
+    assert!(!direct.status.success(), "{kind} is refused");
+    let diagnostics: Vec<Value> = serde_json::from_slice(&direct.stderr).unwrap();
+    assert!(
+        diagnostics
+            .iter()
+            .any(|error| error["code"] == "RNL-MANIFEST-NOT-FOUND"
+                && error["path"] == "/destination/manifest"),
+        "{kind}: RNL-MANIFEST-NOT-FOUND expected, got {diagnostics:?}"
+    );
+    assert!(
+        diagnostics.iter().all(|error| {
+            error["code"] != "RNL-TYPE-NOT-COMPILED"
+                || !error["message"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains(&format!("`{kind}`"))
+        }),
+        "{kind} is a removed type, not a compiled-out adapter"
+    );
+}
+
+#[cfg(feature = "http")]
+#[test]
+fn removed_starrocks_destination_is_refused_as_an_unknown_type() {
+    assert_removed_destination_type_is_refused(
+        "starrocks",
+        "type: starrocks\nendpoint: http://127.0.0.1:9\nbackend_origins: [http://127.0.0.1:9]\ndatabase: fixture\ntable: raw_records\nwrite_mode: append\n",
+    );
+}
+
+/// The Amazon S3 destination is a compiled-in adapter now, so a build without its feature refuses the
+/// type as one it left out, naming the feature, and not as an unknown type.
+#[cfg(all(feature = "http", not(feature = "s3")))]
+#[test]
+fn s3_destination_is_refused_as_not_compiled_in_a_build_without_its_feature() {
+    let dir = FixtureDir::new();
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source_yaml("").as_bytes(),
+        PIPELINE.as_bytes(),
+        b"type: s3\nbucket: fixture-bucket\nregion: us-east-1\nformat: avro\nwrite_mode: append\nschema: {type: object}\n",
+    );
+    let direct = run_cli(&paths);
+    assert!(!direct.status.success());
+    let diagnostics: Vec<Value> = serde_json::from_slice(&direct.stderr).unwrap();
+    let refusal = diagnostics
+        .iter()
+        .find(|error| error["code"] == "RNL-TYPE-NOT-COMPILED")
+        .unwrap_or_else(|| panic!("RNL-TYPE-NOT-COMPILED expected, got {diagnostics:?}"));
+    assert!(
+        refusal["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("`s3`")
+    );
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn an_iceberg_table_with_avro_is_refused_offline_in_the_default_build() {
+    let destination = "type: gcs\nbucket: example-bucket\nformat: avro\nwrite_mode: append\ntable: iceberg\nschema: {type: object}\niceberg:\n  catalog:\n    type: biglake\n    uri: https://biglake.googleapis.com/iceberg/v1/restcatalog\n    warehouse: bl://projects/PROJECT/catalogs/CATALOG\n  namespace: raw\n  table: example_records\n";
+    let dir = FixtureDir::new();
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source_yaml("").as_bytes(),
+        PIPELINE.as_bytes(),
+        destination.as_bytes(),
+    );
+    let output = run_cli(&paths);
+    assert!(!output.status.success());
+    let diagnostics: Vec<Value> = serde_json::from_slice(&output.stderr).unwrap();
+    let refused = diagnostics
+        .iter()
+        .find(|error| error["code"] == "RNL-DESTINATION-ICEBERG-FORMAT-INVALID")
+        .expect("the Avro format is refused by the Iceberg table rules");
+    assert_eq!(
+        refused["message"],
+        "An Iceberg table writes Parquet data files."
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .all(|error| error["code"] != "RNL-DESTINATION-TABLE-INVALID"),
+        "the registered table format owns the name, so no unknown-table refusal"
+    );
+}
+
+#[cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
+fn assert_single_matching_source_observation(stderr: &[u8]) {
+    let text = std::str::from_utf8(stderr).unwrap();
+    let lines = text.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 1, "unexpected stderr: {text}");
+    let observations: Value = serde_json::from_str(
+        lines[0]
+            .strip_prefix("Source schema observations: ")
+            .expect("schema counts use a separate diagnostic line"),
+    )
+    .unwrap();
+    assert_eq!(
+        observations,
+        serde_json::json!({"items": {
+            "examined": 1, "matching": 1, "mismatching": 0
+        }}),
+        "only safe per-stream counters may be printed"
+    );
+}
+
+// The command takes no destination, so the test shim names one of the types a build can compile:
+// `local` or `gcs`.
+#[cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
+#[test]
+fn native_read_emits_the_records_of_the_source() {
+    let dir = FixtureDir::new();
+    let (url, certificate, server) = tls_fixture(1);
+    let source = dir.write(
+        "source.yaml",
+        source_yaml("")
+            .replace("https://example.invalid/", &url)
+            .as_bytes(),
+    );
+    let pipeline = dir.write("pipeline.yaml", PIPELINE.as_bytes());
+    let certificate_path = dir.write("test-ca.pem", &certificate);
+    let output = command_with_legacy(vec![
+        "read".to_owned(),
+        "--source".to_owned(),
+        source.to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        pipeline.to_string_lossy().into_owned(),
+    ])
+    .env("RUNNEL_TEST_CA_CERT", &certificate_path)
+    .output()
+    .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_single_matching_source_observation(&output.stderr);
+    let lines = String::from_utf8(output.stdout).unwrap();
+    let messages = lines
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0]["record"]["stream"], "items");
+    assert_eq!(
+        messages[0]["record"]["data"],
+        serde_json::json!({"id":1,"ok":true})
+    );
+    assert_eq!(messages[1]["state"]["streams"], serde_json::json!({}));
+    assert!(server.join().unwrap());
+}
+
+// The command takes no destination, so the test shim names one of the types a build can compile:
+// `local` or `gcs`.
+#[cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
+#[test]
+fn native_check_and_dry_run_exercise_the_source() {
+    let dir = FixtureDir::new();
+    let (url, certificate, server) = tls_fixture(2);
+    let source = dir.write(
+        "source.yaml",
+        source_yaml("")
+            .replace("https://example.invalid/", &url)
+            .as_bytes(),
+    );
+    let pipeline = dir.write("pipeline.yaml", PIPELINE.as_bytes());
+    let certificate_path = dir.write("test-ca.pem", &certificate);
+
+    for operation in ["check", "dry-run"] {
+        let output = command_with_legacy(vec![
+            (*operation).to_owned(),
+            "--source".to_owned(),
+            source.to_string_lossy().into_owned(),
+            "--pipeline".to_owned(),
+            pipeline.to_string_lossy().into_owned(),
+        ])
+        .env("RUNNEL_TEST_CA_CERT", &certificate_path)
+        .output()
+        .unwrap();
+        assert!(
+            output.status.success(),
+            "{operation}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(output.stderr.is_empty());
+        assert!(String::from_utf8_lossy(&output.stdout).contains("No data persisted."));
+    }
+    assert!(server.join().unwrap());
+}
+
+// The command takes no destination, so the test shim names one of the types a build can compile:
+// `local` or `gcs`.
+#[cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
+#[test]
+fn native_discover_lists_the_streams_of_the_source() {
+    let dir = FixtureDir::new();
+    let source = dir.write("source.yaml", source_yaml("").as_bytes());
+    let pipeline = dir.write("pipeline.yaml", PIPELINE.as_bytes());
+    let output = command_with_legacy(vec![
+        "discover".to_owned(),
+        "--source".to_owned(),
+        source.to_string_lossy().into_owned(),
+        "--pipeline".to_owned(),
+        pipeline.to_string_lossy().into_owned(),
+    ])
+    .output()
+    .unwrap();
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let catalog: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(catalog["streams"][0]["name"], "items");
+    assert_eq!(catalog["streams"][0]["json_schema"]["type"], "object");
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn run_and_serve_fail_closed_when_packaged_pipeline_digest_mismatches() {
+    let dir = FixtureDir::new();
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source_yaml("").as_bytes(),
+        PIPELINE.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let wrong_digest = "0".repeat(64);
+
+    let run = command_with_triple("run", &paths, &["--json"])
+        .env("RUNNEL_PIPELINE_CONFIG_SHA256", &wrong_digest)
+        .output()
+        .expect("run the CLI with an incorrect packaged-config digest");
+    assert_eq!(run.status.code(), Some(2));
+    let run_report: Value = serde_json::from_slice(&run.stdout).unwrap();
+    assert_eq!(run_report["code"], "RNL-RUN-PIPELINE-CONFIG-MISMATCH");
+    assert!(String::from_utf8_lossy(&run.stderr).contains("RNL-RUN-PIPELINE-CONFIG-MISMATCH"));
+
+    let serve = command_with_triple("serve", &paths, &["--bind", "127.0.0.1", "--port", "0"])
+        .env("RUNNEL_PIPELINE_CONFIG_SHA256", &wrong_digest)
+        .output()
+        .expect("start the Service with an incorrect packaged-config digest");
+    assert_eq!(serve.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&serve.stderr)
+            .contains("pipeline config does not match its schedule configuration")
+    );
+}
+
+#[cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
+fn tls_fixture(requests: usize) -> (String, Vec<u8>, std::thread::JoinHandle<bool>) {
+    tls_fixture_with_body(requests, b"{\"id\":1,\"ok\":true}")
+}
+
+#[cfg(all(feature = "http", any(feature = "gcs", feature = "localfs")))]
+fn tls_fixture_with_body(
+    requests: usize,
+    response_body: &'static [u8],
+) -> (String, Vec<u8>, std::thread::JoinHandle<bool>) {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::Duration;
+
+    let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let pem = certificate.cert.pem();
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der());
+    let config = Arc::new(
+        rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certificate.cert.der().clone()], key.into())
+        .unwrap(),
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "https://localhost:{}/",
+        listener.local_addr().unwrap().port()
+    );
+    let server = thread::spawn(move || {
+        for _ in 0..requests {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let connection = rustls::ServerConnection::new(config.clone()).unwrap();
+            let mut tls = rustls::StreamOwned::new(connection, socket);
+            let mut request = Vec::new();
+            let mut byte = [0; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                if tls.read_exact(&mut byte).is_err() {
+                    return false;
+                }
+                request.push(byte[0]);
+                if request.len() > 8192 {
+                    return false;
+                }
+            }
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                response_body.len()
+            );
+            if tls
+                .write_all(headers.as_bytes())
+                .and_then(|()| tls.write_all(response_body))
+                .and_then(|()| tls.flush())
+                .is_err()
+            {
+                return false;
+            }
+        }
+        true
+    });
+    (url, pem.into_bytes(), server)
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn validate_reports_the_digests_of_its_documents_without_rewriting_the_source() {
+    let dir = FixtureDir::new();
+    fs::create_dir_all(dir.0.join("sources/pokeapi")).unwrap();
+    fs::create_dir_all(dir.0.join("pipelines")).unwrap();
+    fs::create_dir_all(dir.0.join("destinations/gcs")).unwrap();
+    let source = dir.write("sources/pokeapi/manifest.yaml", source_yaml("").as_bytes());
+    let source_bytes = fs::read(&source).unwrap();
+    let pipeline = dir.write("pipelines/pokeapi.yaml", PIPELINE.as_bytes());
+    let destination = dir.write("destinations/gcs/destination.yaml", DESTINATION.as_bytes());
+    let direct = run_cli(&(source.clone(), pipeline.clone(), destination.clone()));
+    assert!(
+        direct.status.success(),
+        "{}",
+        String::from_utf8_lossy(&direct.stderr)
+    );
+    let report: Value = serde_json::from_slice(&direct.stdout).unwrap();
+    assert_eq!(report["source_sha256"], sha256(&source_bytes));
+    let (manifest_doc, pipeline_doc) = legacy_args::last_documents().unwrap();
+    assert_eq!(
+        report["pipeline_sha256"],
+        sha256(&fs::read(pipeline_doc).unwrap())
+    );
+    assert_eq!(fs::read(manifest_doc).unwrap(), source_bytes);
+    assert_is_sha256(&report["destination_sha256"]);
+    assert_eq!(fs::read(source).unwrap(), source_bytes);
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn cli_validates_yaml_and_json_and_returns_provenance_without_external_effects() {
+    let dir = FixtureDir::new();
+    // The manifest of the fixture, written once as YAML and once as JSON.
+    let manifest: Value = serde_saphyr::from_str(&source_yaml("")).unwrap();
+    let yaml = serde_saphyr::to_string(&manifest).unwrap();
+    let yaml_inputs = inputs(
+        &dir,
+        "source.yaml",
+        yaml.as_bytes(),
+        PIPELINE.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let yaml_output = run_cli(&yaml_inputs);
+    assert!(
+        yaml_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&yaml_output.stderr)
+    );
+    let yaml_report: Value = serde_json::from_slice(&yaml_output.stdout).unwrap();
+    assert_eq!(yaml_report["selected_streams"], 1);
+    assert_eq!(yaml_report["source_sha256"], sha256(yaml.as_bytes()));
+    let (_, pipeline_doc) = legacy_args::last_documents().unwrap();
+    assert_eq!(
+        yaml_report["pipeline_sha256"],
+        sha256(&fs::read(pipeline_doc).unwrap())
+    );
+    assert_is_sha256(&yaml_report["destination_sha256"]);
+
+    let json_source = serde_json::to_vec(&manifest).unwrap();
+    let json_inputs = inputs(
+        &dir,
+        "source.json",
+        &json_source,
+        PIPELINE.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let json_output = run_cli(&json_inputs);
+    assert!(
+        json_output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&json_output.stderr)
+    );
+    let json_report: Value = serde_json::from_slice(&json_output.stdout).unwrap();
+    assert_eq!(json_report["source_sha256"], sha256(&json_source));
+    let (_, pipeline_doc) = legacy_args::last_documents().unwrap();
+    assert_eq!(
+        json_report["pipeline_sha256"],
+        sha256(&fs::read(pipeline_doc).unwrap())
+    );
+    // The destination digest is of the destination block's values, the same in both runs.
+    assert_eq!(
+        json_report["destination_sha256"],
+        yaml_report["destination_sha256"]
+    );
+    assert_eq!(
+        yaml_report["source_semantic_sha256"],
+        json_report["source_semantic_sha256"]
+    );
+    assert_ne!(yaml_report["source_sha256"], json_report["source_sha256"]);
+    assert_eq!(
+        yaml_report["cursor_definition_sha256"],
+        json_report["cursor_definition_sha256"]
+    );
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn bucket_preflight_rejects_invalid_names_without_echoing_or_rewriting_them() {
+    let dir = FixtureDir::new();
+    let source = source_yaml("");
+    let long_name = "length-canary".repeat(6);
+    for (bucket, expected_code) in [
+        (
+            "gs://sensitive-bucket-canary/path",
+            "RNL-DESTINATION-BUCKET-INVALID",
+        ),
+        ("192.168.5.4", "RNL-DESTINATION-BUCKET-INVALID"),
+        ("my_google_bucket", "RNL-DESTINATION-BUCKET-INVALID"),
+        (long_name.as_str(), "RNL-DESTINATION-BUCKET-INVALID"),
+        // The destination manifest's `config_schema` refuses an empty name before the adapter.
+        ("", "RNL-VALUE-INVALID"),
+        ("   ", "RNL-DESTINATION-BUCKET-REQUIRED"),
+    ] {
+        let mut destination: Value = serde_saphyr::from_str(DESTINATION).unwrap();
+        destination["bucket"] = Value::String(bucket.into());
+        let bytes = serde_json::to_vec(&destination).unwrap();
+        let paths = inputs(
+            &dir,
+            "source.yaml",
+            source.as_bytes(),
+            PIPELINE.as_bytes(),
+            &bytes,
+        );
+        let output = run_cli(&paths);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        let diagnostics = parse_diagnostics(&output);
+        assert!(
+            diagnostics.iter().any(|item| item["code"] == expected_code
+                && item["document"] == "pipeline"
+                && item["path"] == "/destination/config/bucket"),
+            "{bucket:?}: {diagnostics:?}"
+        );
+        let text_output = command_with_triple("validate", &paths, &[])
+            .output()
+            .unwrap();
+        assert_eq!(text_output.status.code(), Some(2));
+        assert!(text_output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&text_output.stderr).contains(expected_code));
+        if !bucket.trim().is_empty() {
+            assert!(!String::from_utf8_lossy(&output.stderr).contains(bucket));
+            assert!(!String::from_utf8_lossy(&text_output.stderr).contains(bucket));
+        }
+        assert_eq!(fs::read(&paths.2).unwrap(), bytes);
+    }
+    for bucket in ["data_archive", "test.example.com"] {
+        let destination = DESTINATION.replace("example-bucket", bucket);
+        let paths = inputs(
+            &dir,
+            "source.yaml",
+            source.as_bytes(),
+            PIPELINE.as_bytes(),
+            destination.as_bytes(),
+        );
+        assert!(run_cli(&paths).status.success());
+    }
+}
+
+#[cfg(feature = "http")]
+#[test]
+fn invalid_selection_is_actionable_and_rejected_before_any_adapter_is_created() {
+    let dir = FixtureDir::new();
+    let source = source_yaml("");
+    let pipeline = "id: local-test\nstreams:\n  - name: missing\n    sync_mode: incremental\n";
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source.as_bytes(),
+        pipeline.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let output = run_cli(&paths);
+    assert_eq!(output.status.code(), Some(2));
+    let diagnostics = parse_diagnostics(&output);
+    assert!(
+        diagnostics
+            .iter()
+            .any(|item| item["code"] == "RNL-STREAM-UNDECLARED")
+    );
+    assert!(diagnostics.iter().any(|item| item["path"] == "/streams/0"));
+
+    let empty_pipeline = "id: local-test\nstreams: []\n";
+    let empty = inputs(
+        &dir,
+        "source.yaml",
+        source.as_bytes(),
+        empty_pipeline.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    assert!(
+        parse_diagnostics(&run_cli(&empty))
+            .iter()
+            .any(|item| item["code"] == "RNL-STREAM-SELECTION-REQUIRED")
+    );
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn unsupported_pipeline_and_destination_fields_are_not_silently_ignored() {
+    let dir = FixtureDir::new();
+    let source = source_yaml("");
+    // A document's own unknown fields are reported before the composed configuration loads, so
+    // each document is checked on its own.
+    let pipeline = PIPELINE.replace("id:", "idd:");
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source.as_bytes(),
+        pipeline.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let output = run_cli(&paths);
+    assert!(!output.status.success());
+    let diagnostics = parse_diagnostics(&output);
+    assert_eq!(diagnostics[0]["code"], "RNL-DOCUMENT-UNKNOWN-FIELD");
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic["document"] == "pipeline" && diagnostic["path"] == "/idd"
+    }));
+
+    let destination = DESTINATION.replace("format: avro", "format: avro\nparititioning: day");
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source.as_bytes(),
+        PIPELINE.as_bytes(),
+        destination.as_bytes(),
+    );
+    let output = run_cli(&paths);
+    assert!(!output.status.success());
+    let diagnostics = parse_diagnostics(&output);
+    assert_eq!(
+        diagnostics[0]["code"], "RNL-VALUE-UNKNOWN",
+        "{diagnostics:?}"
+    );
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic["document"] == "pipeline"
+            && diagnostic["path"] == "/destination/config/parititioning"
+    }));
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn a_pipeline_may_set_its_run_limits_within_their_bounds() {
+    let dir = FixtureDir::new();
+    let source = source_yaml("");
+    let valid = format!(
+        "{PIPELINE}limits:\n  max_requests: 10000\n  max_pages: 10000\n  max_records: 1000000\n  max_partitions: 10000\n  max_retries: 0\n  deadline_seconds: 3300\n"
+    );
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source.as_bytes(),
+        valid.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let output = run_cli(&paths);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+
+    for (limits, path) in [
+        ("limits: 10", "/limits"),
+        ("limits:\n  max_requests: 10001", "/limits/max_requests"),
+        (
+            "limits:\n  deadline_seconds: 10",
+            "/limits/deadline_seconds",
+        ),
+        ("limits:\n  max_records: -1", "/limits/max_records"),
+        ("limits:\n  max_pages: 1.5", "/limits/max_pages"),
+        ("limits:\n  max_pagez: 10", "/limits/max_pagez"),
+        ("limits:\n  max_requests: 0", "/limits/max_requests"),
+        ("limits:\n  max_retries: 1001", "/limits/max_retries"),
+        (
+            "limits:\n  max_response_bytes: 33554433",
+            "/limits/max_response_bytes",
+        ),
+        (
+            "limits:\n  max_total_bytes: 17179869185",
+            "/limits/max_total_bytes",
+        ),
+        (
+            "limits:\n  max_retry_delay_seconds: 3601",
+            "/limits/max_retry_delay_seconds",
+        ),
+        ("limits:\n  max_pages: null", "/limits/max_pages"),
+        ("limits:\n  max_pages: \"100\"", "/limits/max_pages"),
+    ] {
+        let pipeline = format!("{PIPELINE}{limits}\n");
+        let paths = inputs(
+            &dir,
+            "source.yaml",
+            source.as_bytes(),
+            pipeline.as_bytes(),
+            DESTINATION.as_bytes(),
+        );
+        let diagnostics = parse_diagnostics(&run_cli(&paths));
+        assert!(
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic["code"] == "RNL-PIPELINE-LIMITS-INVALID" && diagnostic["path"] == path
+            }),
+            "{limits}: {diagnostics:?}"
+        );
+    }
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn duplicate_selection_and_incremental_overwrite_are_both_rejected() {
+    let dir = FixtureDir::new();
+    let source = source_yaml("");
+    let pipeline = "id: local-test\nstreams:\n  - {name: items, sync_mode: incremental}\n  - {name: items, sync_mode: incremental}\n";
+    let destination = "type: gcs\nbucket: example-bucket\nformat: parquet\nwrite_mode: overwrite\nschema: {type: object}\n";
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source.as_bytes(),
+        pipeline.as_bytes(),
+        destination.as_bytes(),
+    );
+    let diagnostics = parse_diagnostics(&run_cli(&paths));
+    let codes: Vec<_> = diagnostics
+        .iter()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert!(codes.contains(&"RNL-STREAM-DUPLICATE"));
+    assert!(codes.contains(&"RNL-SYNC-DESTINATION-INCOMPATIBLE"));
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn source_bytes_remain_unchanged_after_cli_validation() {
+    let dir = FixtureDir::new();
+    let source = source_yaml("");
+    let source_path = dir.write("source.yaml", source.as_bytes());
+    let before = fs::read(&source_path).unwrap();
+    let paths = (
+        source_path.clone(),
+        dir.write("pipeline.yaml", PIPELINE.as_bytes()),
+        dir.write("destination.yaml", DESTINATION.as_bytes()),
+    );
+    assert!(run_cli(&paths).status.success());
+    assert_eq!(fs::read(Path::new(&source_path)).unwrap(), before);
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn dry_run_and_source_check_subprocesses_use_https_and_emit_safe_reports() {
+    let dir = FixtureDir::new();
+    let (url, certificate, server) = tls_fixture(2);
+    let source = source_yaml("").replace("https://example.invalid/", &url);
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source.as_bytes(),
+        PIPELINE.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let certificate_path = dir.write("test-ca.pem", &certificate);
+    for command in ["dry-run", "check"] {
+        let output = command_with_triple(command, &paths, &["--json"])
+            .env("RUNNEL_TEST_CA_CERT", &certificate_path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(report["requests"], 1);
+        assert_eq!(report["pages"], 1);
+        assert!(!String::from_utf8_lossy(&output.stdout).contains(&url));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("\"id\""));
+    }
+    assert!(server.join().unwrap());
+}
+
+#[cfg(feature = "http")]
+#[test]
+fn discover_checks_the_stream_selection_like_validate() {
+    for (selection, code) in [
+        (
+            "  - name: nope\n    sync_mode: full_refresh\n",
+            "RNL-STREAM-UNDECLARED",
+        ),
+        (
+            "  - name: items\n    sync_mode: full_refresh\n  - name: items\n    sync_mode: full_refresh\n",
+            "RNL-STREAM-DUPLICATE",
+        ),
+        (
+            "  - name: items\n    sync_mode: incremental\n",
+            "RNL-SYNC-MODE-INCOMPATIBLE",
+        ),
+    ] {
+        let dir = FixtureDir::new();
+        let source = dir.write("source.yaml", source_yaml("").as_bytes());
+        let pipeline = dir.write(
+            "pipeline.yaml",
+            format!("id: local-test\nstreams:\n{selection}").as_bytes(),
+        );
+        let destination = dir.write("destination.yaml", DESTINATION.as_bytes());
+        let output = command_with_triple("discover", &(source, pipeline, destination), &[])
+            .output()
+            .unwrap();
+        let shown = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(2), "{code}: {shown}");
+        assert!(shown.contains(code), "{code}: {shown}");
+    }
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn a_compile_failure_names_the_stream_it_comes_from() {
+    let dir = FixtureDir::new();
+    // A datetime format outside the supported set passes the audit and is
+    // refused by the compiler; the diagnostic must point at its stream.
+    let mut source = native_source();
+    source["streams"][0]["incremental"] =
+        serde_json::json!({"cursor_field": "date", "format": "%A %B", "start": "2026-09-01"});
+    let paths = inputs(
+        &dir,
+        "source.json",
+        &serde_json::to_vec(&source).unwrap(),
+        PIPELINE.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let output = run_cli(&paths);
+    let shown = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.status.code(), Some(2), "{shown}");
+    assert!(
+        shown.contains("/streams/0"),
+        "the diagnostic must name the failing stream: {shown}"
+    );
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn validate_warns_when_interval_seconds_is_shorter_than_deadline() {
+    let dir = FixtureDir::new();
+    let short_conn = format!(
+        "{PIPELINE}\nschedule: \"* * * * *\"\ninterval_seconds: 30\nlimits:\n  deadline_seconds: 60\n"
+    );
+    let paths = inputs(
+        &dir,
+        "source.yaml",
+        source_yaml("").as_bytes(),
+        short_conn.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let text_out = command_with_triple("validate", &paths, &[])
+        .output()
+        .unwrap();
+    assert!(
+        text_out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&text_out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&text_out.stdout);
+    assert!(
+        stdout.contains("Warning: interval_seconds (30s) is shorter than the run deadline (60s)"),
+        "expected interval warning in stdout: {stdout}"
+    );
+
+    let json_out = command_with_triple("validate", &paths, &["--json"])
+        .output()
+        .unwrap();
+    assert!(json_out.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&json_out.stdout).unwrap();
+    assert_eq!(report["interval_warning"]["interval_seconds"], 30);
+    assert_eq!(report["interval_warning"]["deadline_seconds"], 60);
+
+    // No warning when interval_seconds >= deadline_seconds.
+    let equal_conn = format!(
+        "{PIPELINE}\nschedule: \"* * * * *\"\ninterval_seconds: 30\nlimits:\n  deadline_seconds: 30\n"
+    );
+    let equal_paths = inputs(
+        &dir,
+        "source.yaml",
+        source_yaml("").as_bytes(),
+        equal_conn.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let equal_json = command_with_triple("validate", &equal_paths, &["--json"])
+        .output()
+        .unwrap();
+    assert!(equal_json.status.success());
+    let equal_report: serde_json::Value = serde_json::from_slice(&equal_json.stdout).unwrap();
+    assert!(equal_report.get("interval_warning").is_none());
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn validate_accepts_the_transformations_and_record_filter_that_compile_accepts() {
+    let dir = FixtureDir::new();
+    let mut source = native_source();
+    source["streams"][0]["transformations"] = serde_json::json!({
+        "add_fields": {"copied_id": "{{ record['id'] }}"},
+        "filter": "{{ record['id'] > 0 }}"
+    });
+    let paths = inputs(
+        &dir,
+        "source.json",
+        &serde_json::to_vec(&source).unwrap(),
+        PIPELINE.as_bytes(),
+        DESTINATION.as_bytes(),
+    );
+    let output = run_cli(&paths);
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn validate_accepts_file_decoders_that_compile_accepts() {
+    for decoder in [
+        serde_json::json!({"type": "csv", "delimiter": ";"}),
+        serde_json::json!({"type": "gzip", "decoder": "jsonl"}),
+        serde_json::json!("xml"),
+    ] {
+        let dir = FixtureDir::new();
+        let mut source = native_source();
+        source["streams"][0]["decoder"] = decoder.clone();
+        let paths = inputs(
+            &dir,
+            "source.json",
+            &serde_json::to_vec(&source).unwrap(),
+            PIPELINE.as_bytes(),
+            DESTINATION.as_bytes(),
+        );
+        let output = run_cli(&paths);
+        assert!(
+            output.status.success(),
+            "{decoder}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[cfg(all(feature = "gcs", feature = "http"))]
+#[test]
+fn validate_accepts_every_response_action_the_compiler_accepts() {
+    for action in [
+        "rate_limited",
+        "ignore",
+        "retry",
+        "fail",
+        "success",
+        "split_request_window",
+    ] {
+        let dir = FixtureDir::new();
+        let mut source = native_source();
+        source["streams"][0]["retry"] = serde_json::json!({
+            "max_attempts": 2,
+            "rules": [{"action": action, "http_codes": [429]}]
+        });
+        if action == "split_request_window" {
+            // The action needs a window to split: a datetime cursor with a step, the two request
+            // parameters that carry the window and the smallest window left.
+            source["streams"][0]["incremental"] = serde_json::json!({
+                "cursor_field": "updated_at", "format": "%Y-%m-%dT%H:%M:%SZ",
+                "start": "2026-01-01T00:00:00Z", "step": "P10D", "granularity": "PT1S",
+                "start_param": "from", "end_param": "to",
+                "split_window": {"min_window": "P1D"}
+            });
+        }
+        let paths = inputs(
+            &dir,
+            "source.json",
+            &serde_json::to_vec(&source).unwrap(),
+            PIPELINE.as_bytes(),
+            DESTINATION.as_bytes(),
+        );
+        let output = run_cli(&paths);
+        assert!(
+            output.status.success(),
+            "{action}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
