@@ -589,66 +589,6 @@ fn replacing_a_manifest_and_then_changing_cursors_never_stops_a_stream_or_loses_
     assert_nothing_removed(&store, &after_first);
 }
 
-/// Rewrite the stored identity of every stream as 0.1.5 wrote it: a digest of the former internal
-/// form (which no definition of this build matches), no meaning, and another manifest digest.
-fn age_state(store: &mut Counting, loaded: &crate::ValidatedConfiguration) {
-    let mut pointer = store.pointer();
-    for key in loaded.plan.selected_stream_keys() {
-        let checkpoint = pointer.cursor_states.get_mut(key).unwrap();
-        checkpoint.identity.cursor_definition_sha256 = "f".repeat(64);
-        checkpoint.identity.cursor_meaning = None;
-        checkpoint.identity.manifest_sha256 = "0".repeat(64);
-    }
-    let generation = store.objects[POINTER].generation;
-    store.objects.get_mut(POINTER).unwrap().bytes = serde_json::to_vec(&pointer).unwrap();
-    store.objects.get_mut(POINTER).unwrap().generation = generation;
-}
-
-#[test]
-fn state_written_by_0_1_5_continues_when_its_value_reads_and_is_rewritten() {
-    forget_notes();
-    let mut store = Counting::default();
-    let loaded = load("legacy", &["a", "b"], |_| {});
-    run_on(&loaded, &mut store, "run-1", "2026-09-05")
-        .0
-        .unwrap();
-    age_state(&mut store, &loaded);
-    forget_notes();
-
-    run_on(&loaded, &mut store, "run-2", "2026-09-12")
-        .0
-        .expect("the stored value reads, so the run continues from it");
-    let changed = crate::commit::identity_change::take_changed();
-    assert_eq!(changed.len(), 2);
-    assert!(
-        changed
-            .iter()
-            .all(|change| change.cursor == "changed_continued")
-    );
-    // The run's commit wrote the identity in the form of this build.
-    let pointer = store.pointer();
-    for selected in loaded.plan.selected_stream_descriptors() {
-        let stream = selected.stream_key.as_str();
-        let identity = loaded
-            .plan
-            .cursor_identity_of(selected.source_index)
-            .unwrap();
-        let stored = &pointer.cursor_states[stream].identity;
-        assert!(stored.cursor_meaning.is_some(), "{stream}");
-        assert_eq!(
-            stored.cursor_definition_sha256, identity.cursor_definition_sha256,
-            "{stream}"
-        );
-    }
-
-    // The next run has nothing to say.
-    forget_notes();
-    run_on(&loaded, &mut store, "run-3", "2026-09-20")
-        .0
-        .unwrap();
-    assert!(crate::commit::identity_change::take_changed().is_empty());
-}
-
 #[test]
 fn the_cursor_meaning_ignores_every_edit_but_what_the_stored_value_means() {
     let base = load("meaning-base", &["a", "b"], |_| {});

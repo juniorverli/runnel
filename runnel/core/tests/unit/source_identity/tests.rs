@@ -8,12 +8,12 @@ use std::collections::BTreeSet;
 #[test]
 fn explicit_source_identity_is_stable_scoped_and_never_echoed_on_error() {
     let digest = "a".repeat(64);
-    let legacy = bind_source_identity(&json!({}), digest.clone()).unwrap();
-    assert_eq!(legacy, digest);
+    let unlabelled = bind_source_identity(&json!({}), digest.clone()).unwrap();
+    assert_eq!(unlabelled, digest);
     let pipeline = json!({"source_identity":"tenant-a/usw2", "config":{"timeout":1},
         "secrets":{"token":"projects/p/secrets/s/versions/1"}});
     let bound = bind_source_identity(&pipeline, digest.clone()).unwrap();
-    assert_ne!(bound, legacy);
+    assert_ne!(bound, unlabelled);
     let rotated = json!({"source_identity":"tenant-a/usw2", "config":{"timeout":30},
         "secrets":{"token":"projects/p/secrets/s/versions/2"}});
     assert_eq!(

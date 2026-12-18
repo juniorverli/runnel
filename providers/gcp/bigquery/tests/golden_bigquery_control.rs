@@ -147,7 +147,7 @@ fn query_intent_with_provider_project_and_location_is_pinned() {
 
 #[test]
 fn query_intent_without_provider_project_and_location_is_pinned() {
-    assert_golden("query-intent-legacy.json", &intent(None));
+    assert_golden("query-intent-without-provider.json", &intent(None));
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn pinned_intents_pass_the_intent_read_path() {
     register().unwrap();
     for (name, expected) in [
         ("query-intent.json", intent(Some(("demo-project", "US")))),
-        ("query-intent-legacy.json", intent(None)),
+        ("query-intent-without-provider.json", intent(None)),
         ("query-intent-numeric-cursor.json", numeric_intent()),
     ] {
         let mut store = MemoryStore::default();

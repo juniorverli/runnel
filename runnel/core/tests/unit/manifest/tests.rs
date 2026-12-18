@@ -114,22 +114,22 @@ fn inert_metadata_and_json_schema_local_refs_are_preserved() {
         &std::collections::BTreeSet::new(),
     )
     .expect("advanced auth is inert source-spec metadata");
-    // The legacy `authSpecification` and a `changelog_url` (lever-hiring) are inert too, and an
+    // The `authSpecification` and a `changelog_url` (lever-hiring) are inert too, and an
     // unknown field of the spec is not.
-    let mut with_legacy = source.clone();
-    with_legacy["spec"]["authSpecification"] = json!({"auth_type":"oauth2.0"});
-    with_legacy["spec"]["changelog_url"] = json!("https://docs.example.invalid/changelog");
+    let mut with_extra_metadata = source.clone();
+    with_extra_metadata["spec"]["authSpecification"] = json!({"auth_type":"oauth2.0"});
+    with_extra_metadata["spec"]["changelog_url"] = json!("https://docs.example.invalid/changelog");
     audit(
-        &with_legacy,
+        &with_extra_metadata,
         "",
         &serde_json::Map::new(),
         &std::collections::BTreeSet::new(),
     )
-    .expect("legacy spec metadata is inert");
-    with_legacy["spec"]["unknown_field"] = json!("x");
+    .expect("extra spec metadata is inert");
+    with_extra_metadata["spec"]["unknown_field"] = json!("x");
     assert!(
         audit(
-            &with_legacy,
+            &with_extra_metadata,
             "",
             &serde_json::Map::new(),
             &std::collections::BTreeSet::new(),

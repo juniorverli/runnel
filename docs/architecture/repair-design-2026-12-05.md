@@ -230,12 +230,13 @@ its correction). A repair does not open that door. `abandon` therefore releases 
 | --- | --- | --- |
 | Datetime cursor with a step or without, both bounds sent (`incremental.start_param` and `end_param`, or request templates reading `stream_interval.start_time` and `end_time`) | Allowed. | The API returns the window. |
 | Request templates read a configuration key that the cursor bound also reads | Refused, `RNL-REPAIR-BOUND-FROM-CONFIG`. | The request would carry the configured date, and the repair would extract another period. |
-| Start bound only | Refused in this release, `RNL-REPAIR-NO-END-BOUND`. | Reading from `from` until the cursor passes `to` needs the source to return records in cursor order, which Runnel cannot check (the data feed caveat of `docs/reference/delivery-guarantees.md`). Reading to the present and dropping later records costs every request up to today, and the plan cannot bound it. A later release may add it as an explicit choice. |
-| End bound only | Refused, `RNL-REPAIR-NO-START-BOUND`. | Every window would send the same start and read the same data. |
+| Start bound only | Refused, `RNL-REPAIR-NO-END-BOUND`, unless `--client-side-range` (0.1.7). | Reading from `from` until the cursor passes `to` needs the source to return records in cursor order, which Runnel cannot check (the data feed caveat of `docs/reference/delivery-guarantees.md`). Reading to the present and dropping later records costs every request up to today, and the plan cannot bound it, so it is an explicit choice: with it each partition is read to the present in one window and keeps the rows of `[from, to)`. |
+| End bound only, or neither | Refused, `RNL-REPAIR-NO-START-BOUND` (or `NO-END-BOUND`), unless `--client-side-range`. | Every window would send the same start and read the same data. With the choice it is the same single window to the present. |
 | Client-side incremental or data feed with both bounds sent | Allowed. | The bounds reach the API. Without them, the live code already refuses several windows (`window.rs:146`). |
 | Incrementing or sync-token cursor, full refresh | Refused, `RNL-REPAIR-CURSOR-UNSUPPORTED`. | No datetime range exists. |
-| Child of a parent, partition routers, per-partition cursors | Refused in this release, `RNL-REPAIR-STREAM-UNSUPPORTED`. | The live checkpoint path excludes partition routers (`runner/checkpoints.rs:17`), and a child's range would need one window sequence per parent record. |
-| Asynchronous job, or a stream that switches between a full and an incremental branch (`StateSwitchStream`) | Refused in this release, `RNL-REPAIR-STREAM-UNSUPPORTED`. | The job creation and its download follow another path (`runner/async_retriever.rs`). |
+| Child of a parent, partition routers, per-partition cursors, `global_substream_cursor` (0.1.7) | Allowed: one window sequence for each partition the live run would read. | See [Partitions in a repair](#partitions-in-a-repair). |
+| Asynchronous job whose creation request sends the window (0.1.7) | Allowed: one job for each window. | The job runs inside the window's read, so a repair window reuses the live path; the bounds are those of the creation request, which the cursor's own options do not reach. |
+| A stream that switches between a full and an incremental branch (`StateSwitchStream`) | Refused in this release, `RNL-REPAIR-STREAM-UNSUPPORTED`. | It has no one cursor. |
 | `files` block | Refused in this release. | A repair would land the files again; their reuse and collection rules need their own design. |
 | `lookback_window` | Ignored. | The range is explicit. |
 
@@ -247,6 +248,34 @@ stops at the first: range, stream, stream shape, cursor, alignment, step, bounds
 deduplication, start date, then, with the pointer, the live cursor, the identities and the overlap. It takes no
 HTTP port and no store, so a refusal cannot have made a request or a write. The caller says whether the destination
 takes part, because the plan does not know the destination's layout.
+
+### Partitions in a repair
+
+Decision of 0.1.7 (owner, 2026-12-18): every stream with a datetime range can be repaired, partitioned or not.
+
+- **Window-major.** The unit of a repair is the window. For each window the runner reads every partition the
+  live run would read (the live code builds the partitions, so the parents, their `incremental_dependency` floors,
+  read here from `from`, and the substreams are the live ones), in the order of `partition_state_key`, stages
+  all of them, and commits them as one window. An earlier design read each partition through the whole range and
+  kept a watermark (partition, position) in the entry; it needed a second field, could not resume per
+  (partition, window) inside the entry's size, missed a partition that appeared behind the watermark, and could
+  not replace a period without deleting the rows of the partitions not yet read. With the window as the unit the
+  entry holds one `done_through`, a new partition is read in every later window, and a replacement deletes the
+  period once, after all partitions of the window are staged (write, commit, then delete).
+- **Where a partition ends.** With a cursor for each partition, a partition is read up to one granularity after its
+  own live cursor (or `to`): the live run reads everything after it, and the rows dated at the cursor are read again
+  so that a replacement of the window's period replaces them too. A window that begins at or after that end has
+  nothing of the partition in it. A partition with no cursor is the live run's; with one shared cursor every
+  partition is read through the range.
+- **The claim.** `live_cursor_at_creation` of a per-partition cursor is the digest of the map, so the claim's
+  byte-for-byte comparison (R2) still catches a live run that moved a partition between the check and the claim.
+- **Cost.** The window's requests, pages and rows add up over its partitions, so the limits of a window bound all
+  of them; a stream with many partitions takes a shorter `--step`.
+- **Never written.** `cursor_states`, the parent floors and the owed-partition ledger stay as the live run left
+  them (R1). The retry ledger of partitions that failed is not used by a repair: a failed window fails the run.
+- **The plan.** It reports the partitions the manifest lists, the parents the rest come from, and the fewest
+  requests (`windows × partitions`, three for each window of a job); it cannot bound pages or the parents' own
+  requests, and says so.
 
 ## E. Write modes
 
@@ -584,8 +613,8 @@ Added by these answers:
 
 - `write_mode: append_deduped` (designed in E).
 - Destinations other than GCS with `layout: flat_parts`. The port below is designed; no other destination implements it.
-- Streams whose API takes no end bound, child streams, partition routers, asynchronous jobs, `files` blocks,
-  incrementing and sync-token cursors.
+- `files` blocks, incrementing and sync-token cursors, and `StateSwitchStream`. (Child streams, partition routers,
+  asynchronous jobs and APIs that take no window bound were added in 0.1.7.)
 - Deduplication read of Avro output, and adoption of Avro files.
 - Reading a repair's windows in parallel.
 - Repairs started by `runnel serve`.

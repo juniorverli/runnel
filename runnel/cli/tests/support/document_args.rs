@@ -78,7 +78,7 @@ pub(crate) fn expand_in(args: &[String], base: &Path) -> Vec<String> {
         return args.to_vec();
     };
     let Some(pipeline) = pipeline else {
-        panic!("legacy args: --source without --pipeline is not a form the product keeps");
+        panic!("document args: --source without --pipeline is not a form the product keeps");
     };
     // A pipeline that cannot be read or parsed reaches the product as it is, so the product
     // reports the diagnostic.
@@ -88,7 +88,7 @@ pub(crate) fn expand_in(args: &[String], base: &Path) -> Vec<String> {
         return rest;
     }
     let document = pipeline_document(&source, &pipeline, destination.as_deref())
-        .unwrap_or_else(|error| panic!("legacy args: {error}"));
+        .unwrap_or_else(|error| panic!("document args: {error}"));
     rest.push("--pipeline".into());
     rest.push(document.to_string_lossy().into_owned());
     rest
@@ -154,7 +154,7 @@ fn write(path: &Path, value: &Value) -> Result<(), String> {
 }
 
 fn bundle() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("runnel-legacy-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("runnel-documents-{}", uuid::Uuid::new_v4()));
     let _ = std::fs::create_dir_all(dir.join("pipelines"));
     let _ = std::fs::create_dir_all(dir.join("control"));
     dir

@@ -232,15 +232,15 @@ fn history_visits_newest_entries_first_across_archive_boundary() {
 }
 
 #[test]
-fn legacy_inline_history_remains_protected_without_an_inventory() {
+fn inline_history_objects_remain_protected_without_an_inventory() {
     let mut store = Store::default();
     let kept = data("legacy", 0);
     let lost = data("lost", 0);
-    let mut legacy = entry(&mut store, "legacy", &[]);
-    legacy.objects = vec![kept.clone()];
-    legacy.prepared_record = None;
+    let mut inline_entry = entry(&mut store, "legacy", &[]);
+    inline_entry.objects = vec![kept.clone()];
+    inline_entry.prepared_record = None;
     let mut pointer = CommitPointer::empty();
-    pointer.history.push(legacy);
+    pointer.history.push(inline_entry);
     let listed = [&kept, &lost];
     let input = candidates(&listed);
     let remaining = unreferenced_history_candidates(

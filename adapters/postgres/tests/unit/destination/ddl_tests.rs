@@ -60,6 +60,20 @@ fn an_unchanged_table_needs_nothing() {
 }
 
 #[test]
+fn a_table_without_a_contract_column_is_refused() {
+    let columns = [column("id", ColumnKind::BigInt, true)];
+    for lacking in std::iter::once(PAYLOAD_COLUMN).chain(CONTROL_COLUMNS.iter().map(|c| c.name)) {
+        let mut existing = table_of(&columns);
+        existing.remove(lacking);
+        assert_eq!(
+            plan_evolution(existing, &columns, &[]),
+            Err("schema_type_conflict"),
+            "{lacking}"
+        );
+    }
+}
+
+#[test]
 fn a_new_field_is_added_nullable() {
     let before = [column("id", ColumnKind::BigInt, true)];
     let after = [

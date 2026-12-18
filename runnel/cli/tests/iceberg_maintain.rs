@@ -4,8 +4,8 @@
 //! come before any catalog request. The expiry over a REST catalog is tested in `iceberg_rest.rs`,
 //! which serves the same command function over an in-memory catalog.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 
 use std::{
     path::PathBuf,
@@ -48,7 +48,7 @@ fn maintain(args: &[&str]) -> Output {
     let mut full = vec!["iceberg".to_owned(), "maintain".to_owned()];
     full.extend(args.iter().map(|argument| (*argument).to_owned()));
     Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(legacy_args::expand(&full))
+        .args(document_args::expand(&full))
         .output()
         .expect("the binary runs")
 }

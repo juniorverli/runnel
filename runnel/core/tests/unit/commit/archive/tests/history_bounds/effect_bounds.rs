@@ -280,7 +280,7 @@ fn missing_pointer_reads_cannot_return_late_status_or_recovery_absence() {
 }
 
 #[test]
-fn storage_failure_after_verified_segments_keeps_progress_and_legacy_errors() {
+fn storage_failure_after_verified_segments_keeps_progress_and_plain_errors() {
     let mut store = Effects::new(3);
     store.fail_terminal = true;
     let mut history = HistoryReadContext::new(T, None);

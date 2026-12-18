@@ -15,8 +15,8 @@
 //!     class: backfill
 //! ```
 //!
-//! A listed document with a `transform` block is a Runnel Transform pipeline: Runnel reads only its
-//! `pipeline_id` and its cadence, and each run is a `runnel-transform run` child (see `runnel-transform`). An entry
+//! A listed entry with a `stage` is a Runnel Transform stage: Runnel reads only its
+//! stage id and its cadence, and each run is a `runnel-transform run --stage` child (see `runnel-transform`). An entry
 //! with `after` has no timer: it runs once after each run of the named pipeline that committed a
 //! new generation.
 //!
@@ -75,7 +75,7 @@ pub(crate) struct ProcessLimits {
 pub(crate) enum EntryRunner {
     /// A Runnel pipeline, loaded and validated offline. Its runs execute in this process.
     InProcess(Box<ValidatedConfiguration>),
-    /// A pipeline with a `transform` block. Each run is a `runnel-transform run` child, and `runnel-transform
+    /// An entry with a transform stage. Each run is a `runnel-transform run --stage` child, and `runnel-transform
     /// validate` is its offline check: Runnel reads only its ID and its cadence.
     Transform(TransformEntry),
 }
@@ -84,8 +84,8 @@ pub(crate) enum EntryRunner {
 pub(crate) struct TransformEntry {
     /// The Pipeline's `id`, or the stage id when the entry names a stage.
     pub(crate) pipeline_id: String,
-    /// The stage the entry runs: `runnel-transform run --stage <id>`; `None` for the old single block.
-    pub(crate) stage: Option<String>,
+    /// The stage the entry runs: `runnel-transform run --stage <id>`.
+    pub(crate) stage: String,
     /// The SHA-256 of the document's bytes, as `runnel-transform run` computes it for a pin.
     pub(crate) pipeline_sha256: String,
 }
@@ -124,10 +124,10 @@ impl ProjectEntry {
         }
     }
 
-    /// The stage a Runnel Transform entry runs, when it names one.
+    /// The stage a Runnel Transform entry runs.
     pub(crate) fn stage(&self) -> Option<&str> {
         match &self.runner {
-            EntryRunner::Transform(transform) => transform.stage.as_deref(),
+            EntryRunner::Transform(transform) => Some(transform.stage.as_str()),
             EntryRunner::InProcess(_) => None,
         }
     }
@@ -414,7 +414,7 @@ fn parse(
 }
 
 /// Load one listed document and find when it runs. Its own diagnostics keep their document and
-/// gain the entry's place in their path. A document with a `transform` block is read, not loaded:
+/// gain the entry's place in their path. An entry that names a stage is read, not loaded:
 /// `runnel-transform validate` is its check.
 fn load_entry(
     index: usize,
@@ -435,15 +435,16 @@ fn load_entry(
                 .collect(),
         )
     };
-    let stage_document = match &stage {
+    let (runner, document, interval) = match &stage {
         Some(wanted) => {
-            let (document, bytes) = read_pipeline_document(pipeline).ok_or_else(|| {
+            let invalid = || {
                 ValidationFailure(vec![diagnostic(
                     TRANSFORM_INVALID,
                     format!("/pipelines/{index}"),
                     TRANSFORM_INVALID_MESSAGE,
                 )])
-            })?;
+            };
+            let (document, bytes) = read_pipeline_document(pipeline).ok_or_else(invalid)?;
             if !has_stage(&document, wanted) {
                 return Err(ValidationFailure(vec![diagnostic(
                     "RNL-STAGE-NOT-FOUND",
@@ -451,38 +452,24 @@ fn load_entry(
                     "stage must name a stage of the Pipeline's transform key: a map of stage ids.",
                 )]));
             }
-            Some((document, bytes))
+            let transform = transform_entry(&document, &bytes, wanted).ok_or_else(invalid)?;
+            let interval = runnel_core::interval::parse_interval_config(&document)
+                .map_err(|diagnostic| prefix(ValidationFailure(vec![diagnostic])))?
+                .map(|interval| interval.interval_seconds);
+            (EntryRunner::Transform(transform), document, interval)
         }
-        None => None,
+        None => {
+            let loaded = load(pipeline).map_err(prefix)?;
+            super::super::check_transform(&loaded).map_err(prefix)?;
+            let document = runnel_core::transform::pipeline_document(&loaded.pipeline_bytes)
+                .unwrap_or(Value::Null);
+            let interval = loaded
+                .plan
+                .interval_config()
+                .map(|interval| interval.interval_seconds);
+            (EntryRunner::InProcess(Box::new(loaded)), document, interval)
+        }
     };
-    let (runner, document, interval) =
-        match stage_document.or_else(|| read_transform_document(pipeline)) {
-            Some((document, bytes)) => {
-                let transform =
-                    transform_entry(&document, &bytes, stage.as_deref()).ok_or_else(|| {
-                        ValidationFailure(vec![diagnostic(
-                            TRANSFORM_INVALID,
-                            format!("/pipelines/{index}"),
-                            TRANSFORM_INVALID_MESSAGE,
-                        )])
-                    })?;
-                let interval = runnel_core::interval::parse_interval_config(&document)
-                    .map_err(|diagnostic| prefix(ValidationFailure(vec![diagnostic])))?
-                    .map(|interval| interval.interval_seconds);
-                (EntryRunner::Transform(transform), document, interval)
-            }
-            None => {
-                let loaded = load(pipeline).map_err(prefix)?;
-                super::super::check_transform(&loaded).map_err(prefix)?;
-                let document = runnel_core::transform::pipeline_document(&loaded.pipeline_bytes)
-                    .unwrap_or(Value::Null);
-                let interval = loaded
-                    .plan
-                    .interval_config()
-                    .map(|interval| interval.interval_seconds);
-                (EntryRunner::InProcess(Box::new(loaded)), document, interval)
-            }
-        };
     if let Some(after) = after {
         return Ok((runner, Trigger::After(after)));
     }
@@ -504,7 +491,7 @@ fn load_entry(
 
 /// The code of a Runnel Transform pipeline Runnel cannot name, or `runnel-transform validate` refused.
 pub(crate) const TRANSFORM_INVALID: &str = "RNL-SERVE-TRANSFORM-INVALID";
-pub(crate) const TRANSFORM_INVALID_MESSAGE: &str = "A pipeline with a transform block must name a valid pipeline_id, and runnel-transform validate must accept it.";
+pub(crate) const TRANSFORM_INVALID_MESSAGE: &str = "A serve entry with a stage names a Pipeline document that can be read and holds that stage in its transform key, and runnel-transform validate must accept it.";
 
 /// The Pipeline document at `path` and its bytes. An unreadable or oversize document is left
 /// to the loader, whose diagnostics name it.
@@ -526,28 +513,7 @@ fn read_pipeline_document(path: &Path) -> Option<(Value, Vec<u8>)> {
 fn has_stage(document: &Value, id: &str) -> bool {
     runnel_core::transform::stages(document, runnel_core::transform::Tool::Transform)
         .iter()
-        .any(|entry| entry.form == runnel_core::transform::Form::Mapped && entry.id == Some(id))
-}
-
-/// The Pipeline document at `path` and its bytes, when it holds a Runnel Transform block in the old
-/// single form and no Runnel Enrich one: a Runnel Transform pipeline of its own. A Pipeline whose `transform` key
-/// is a map of stages is an extraction, and its stages are served by entries that name them.
-fn read_transform_document(path: &Path) -> Option<(Value, Vec<u8>)> {
-    let (document, bytes) = read_pipeline_document(path)?;
-    let legacy = |tool| {
-        runnel_core::transform::stages(&document, tool)
-            .iter()
-            .any(|entry| entry.form == runnel_core::transform::Form::Legacy)
-    };
-    (legacy(runnel_core::transform::Tool::Transform)
-        && !legacy(runnel_core::transform::Tool::Enrich))
-    .then_some((document, bytes))
-}
-
-/// The `pipeline_id` of the Runnel Transform pipeline at `path`, when it still reads as one.
-pub(crate) fn transform_pipeline_id(path: &Path) -> Option<String> {
-    let (document, bytes) = read_transform_document(path)?;
-    transform_entry(&document, &bytes, None).map(|entry| entry.pipeline_id)
+        .any(|entry| entry.id == id)
 }
 
 /// The id of the Runnel Transform stage `stage` of the Pipeline at `path`, when it is still there.
@@ -556,19 +522,16 @@ pub(crate) fn transform_stage_id(path: &Path, stage: &str) -> Option<String> {
     has_stage(&document, stage).then(|| stage.to_owned())
 }
 
-/// What Runnel keeps of a Runnel Transform pipeline: its `id`, when valid, and its digest.
-fn transform_entry(document: &Value, bytes: &[u8], stage: Option<&str>) -> Option<TransformEntry> {
+/// What Runnel keeps of a Runnel Transform stage: the stage id, when the Pipeline's `id` is valid,
+/// and the digest of the document.
+fn transform_entry(document: &Value, bytes: &[u8], stage: &str) -> Option<TransformEntry> {
     document
         .get("id")
         .and_then(Value::as_str)
         .filter(|id| runnel_core::valid_document_id(id))?;
-    let pipeline_id = match stage {
-        Some(stage) => stage,
-        None => document["id"].as_str()?,
-    };
     Some(TransformEntry {
-        pipeline_id: pipeline_id.to_owned(),
-        stage: stage.map(str::to_owned),
+        pipeline_id: stage.to_owned(),
+        stage: stage.to_owned(),
         pipeline_sha256: runnel_core::digest::sha256_hex(bytes),
     })
 }

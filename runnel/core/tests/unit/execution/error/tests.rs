@@ -67,12 +67,12 @@ fn all_stop_reasons_have_one_stable_safe_wire_name() {
 }
 
 #[test]
-fn legacy_http_diagnostics_omit_the_new_field_and_round_trip_unchanged() {
-    let legacy = serde_json::json!({"status":429,"category":"transient_error","action":"RATE_LIMITED","attempts":1,"retry_exhausted":false});
-    let diagnostic: SourceHttpDiagnostic = serde_json::from_value(legacy.clone()).unwrap();
+fn http_diagnostics_without_a_stop_reason_omit_the_field_and_round_trip_unchanged() {
+    let plain = serde_json::json!({"status":429,"category":"transient_error","action":"RATE_LIMITED","attempts":1,"retry_exhausted":false});
+    let diagnostic: SourceHttpDiagnostic = serde_json::from_value(plain.clone()).unwrap();
     assert_eq!(diagnostic, rate_limit());
     assert!(diagnostic.is_valid());
-    assert_eq!(serde_json::to_value(diagnostic).unwrap(), legacy);
+    assert_eq!(serde_json::to_value(diagnostic).unwrap(), plain);
 }
 
 #[test]

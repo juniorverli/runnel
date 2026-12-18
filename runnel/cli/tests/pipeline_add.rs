@@ -204,11 +204,10 @@ fn t50_every_byte_outside_the_inserted_lines_is_kept() {
 #[test]
 fn t50_flow_style_is_refused_and_the_file_is_unchanged() {
     let bundle = Bundle::new();
-    let flow = format!("{}transform: {{}}\n", bundle.text());
-    // An empty flow map is the old single form; a map of stages in flow style is what cannot be extended.
-    let flow = flow.replace(
-        "transform: {}",
-        "transform: {existing: {inputs: [{stream: pokemon}], outputs: {pokemon: {sql: sql/pokemon.sql, primary_key: [name]}}}}",
+    // A map of stages in flow style cannot be extended.
+    let flow = format!(
+        "{}transform: {{existing: {{inputs: [{{stream: pokemon}}], outputs: {{pokemon: {{sql: sql/pokemon.sql, primary_key: [name]}}}}}}}}\n",
+        bundle.text()
     );
     std::fs::write(bundle.pipeline(), &flow).unwrap();
     let before = bundle.files();

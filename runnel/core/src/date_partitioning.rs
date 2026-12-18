@@ -290,7 +290,7 @@ impl DatePartitionPolicy {
     pub fn identity_document(&self, mapper: &mapping::Mapper) -> Value {
         json!({
             // Preserve the base mapper's exact-number serializer marker at the
-            // root; wrapping it must never select the legacy f64 canonicalizer.
+            // root; wrapping it must never select the f64 canonicalizer.
             "mapping_policy": mapper.identity_document()["mapping_policy"],
             "base_output": mapper.identity_document(),
             "date_partitioning": {

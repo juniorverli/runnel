@@ -9,6 +9,7 @@
 use super::super as execution;
 use super::Runner;
 use super::parent_rows::ParentRows;
+use super::partitions::PartitionProduct;
 use super::read_window::Window;
 use chrono::{DateTime, Utc};
 use execution::{
@@ -48,6 +49,35 @@ struct Carried {
     counts: crate::commit::RepairCounts,
 }
 
+/// The partitions a repair reads in every window, each with the instant its reads end.
+pub(super) enum RepairTargets<'a> {
+    /// A stream without partitions: the one empty partition, read through the range.
+    One(&'a Map<String, Value>, DateTime<Utc>),
+    /// A stream with partitions: the ordinals of `product` in the order of their keys, each with
+    /// the instant its reads end (its live cursor, one granularity on, or the range's end).
+    Many(&'a PartitionProduct, Vec<(usize, DateTime<Utc>)>),
+}
+
+impl RepairTargets<'_> {
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::One(..) => 1,
+            Self::Many(_, order) => order.len(),
+        }
+    }
+
+    /// The `n`th partition and where its reads end.
+    pub(super) fn get(&self, n: usize) -> (Map<String, Value>, DateTime<Utc>) {
+        match self {
+            Self::One(partition, limit) => ((*partition).clone(), *limit),
+            Self::Many(product, order) => {
+                let (ordinal, limit) = order[n];
+                (product.partition(ordinal), limit)
+            }
+        }
+    }
+}
+
 impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
     /// The repair this run performs on stream `index`, when it is that stream's.
     pub(super) fn repair_of(&self, index: usize) -> Option<&RepairResolution> {
@@ -60,13 +90,18 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     /// Read every window of the repair of stream `index` that its entry has not committed, one commit
     /// per window that wrote a row and one for the quiet windows after the last of them.
     ///
+    /// A window is read through every partition the live run would read for it (each up to its own
+    /// live cursor, one granularity on) and committed once, so that a window's rows of all partitions
+    /// and the repair's progress are one swap, and a replacement of the window's period deletes it
+    /// once, after every partition of it is staged. A partition that appears between two runs is read
+    /// in every later window.
+    ///
     /// Returns `true` when the sink stopped the read, which a repair never asks for.
     pub(super) fn read_repair_windows(
         &mut self,
         stream: &Stream,
         index: usize,
-        partition: &Map<String, Value>,
-        state: &Map<String, Value>,
+        targets: &RepairTargets<'_>,
         projection: Option<&super::parent_rows::ParentProjection>,
         collected: &mut ParentRows,
     ) -> Result<bool> {
@@ -76,10 +111,28 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .ok_or(ExecutionError::Configuration)?;
         let resolution = &resolution;
         if self.repair_source_count.is_some() {
-            return self.count_repair_windows(
-                stream, index, resolution, partition, state, projection, collected,
-            );
+            // Counting reads each partition through the range, without a lease or a write.
+            for n in 0..targets.len() {
+                let (partition, limit) = targets.get(n);
+                let state = self.state_for_partition(index, stream, &partition)?;
+                self.count_repair_windows(
+                    stream,
+                    index,
+                    resolution,
+                    (resolution.from, limit),
+                    (&partition, &state),
+                    projection,
+                    collected,
+                )?;
+            }
+            return Ok(false);
         }
+        let begin = self
+            .lease_supervisor
+            .as_deref()
+            .and_then(|supervisor| supervisor.repair_hold())
+            .map(|hold| hold.done_through)
+            .ok_or(ExecutionError::Configuration)?;
         // A repair commits through the run's control store, one object set per window. An
         // `append_deduped` stream's sink holds each window and merges it into the view instead.
         if !matches!(self.mode, Mode::Extract)
@@ -87,12 +140,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         {
             return Err(ExecutionError::Configuration);
         }
-        let mut position = self
-            .lease_supervisor
-            .as_deref()
-            .and_then(|supervisor| supervisor.repair_hold())
-            .map(|hold| hold.done_through)
-            .ok_or(ExecutionError::Configuration)?;
+        let mut position = begin;
         self.report.repair.get_or_insert_with(Default::default);
         let mut carried = Carried::default();
         let mut stopped = None;
@@ -129,37 +177,56 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             windows_read += 1;
             #[cfg(feature = "otel")]
             let mut phase = crate::telemetry::RepairWindow::start();
-            let interval = Map::from_iter([
-                ("start_time".to_owned(), Value::from(window.request_start)),
-                ("end_time".to_owned(), Value::from(window.request_end)),
-            ]);
-            let read_window = Window {
-                stream,
-                index,
-                partition,
-                state,
-                parent: false,
-                auxiliary: false,
-                schema_sample: false,
-                client_window: None,
-                repair: Some(RepairFilter {
-                    resolution,
-                    begin: window.begin,
-                    end: window.end,
-                }),
-                projection,
-            };
-            // OUTPUT CONTRACT (repair rows): the rows this window reads are one commit unit. When a
-            // destination writes the output contract, they take `_runnel_loaded_at` here, one
-            // value for the whole window, and `_runnel_metadata_json` with `origin_type = "repair"`
-            // beside the repair's `run_id`. Today the record context comes once per run from
-            // `Lease::record_context` (`lease.rs`), which is the live run's unit; a repair window needs
-            // its own value from this point.
+            // OUTPUT CONTRACT (repair rows): the rows this window reads, of every partition, are one
+            // commit unit. When a destination writes the output contract, they take
+            // `_runnel_loaded_at` here, one value for the whole window, and `_runnel_metadata_json`
+            // with `origin_type = "repair"` beside the repair's `run_id`. Today the record context
+            // comes once per run from `Lease::record_context` (`lease.rs`), which is the live run's
+            // unit; a repair window needs its own value from this point.
             let before = self.report.records;
             let outside_before = self.outside_range_rows();
-            // A split after a delivered page is refused (`reject_replay`), as the live read does.
-            if self.read_window_group(&read_window, interval, 0, collected, true)? {
-                return Err(ExecutionError::Configuration);
+            for n in 0..targets.len() {
+                let (partition, limit) = targets.get(n);
+                // A partition whose reads end before this window has nothing in it.
+                let Some(part) = resolution
+                    .window_before(window.begin, limit)
+                    .map_err(|_| ExecutionError::Configuration)?
+                else {
+                    continue;
+                };
+                self.before_effect()?;
+                #[cfg(feature = "otel")]
+                let mut partition_phase = matches!(targets, RepairTargets::Many(..))
+                    .then(crate::telemetry::RepairPartition::start);
+                let state = self.state_for_partition(index, stream, &partition)?;
+                let interval = Map::from_iter([
+                    ("start_time".to_owned(), Value::from(part.request_start)),
+                    ("end_time".to_owned(), Value::from(part.request_end)),
+                ]);
+                let read_window = Window {
+                    stream,
+                    index,
+                    partition: &partition,
+                    state: &state,
+                    parent: false,
+                    auxiliary: false,
+                    schema_sample: false,
+                    client_window: None,
+                    repair: Some(RepairFilter {
+                        resolution,
+                        begin: part.begin,
+                        end: part.end,
+                    }),
+                    projection,
+                };
+                // A split after a delivered page is refused (`reject_replay`), as the live read does.
+                if self.read_window_group(&read_window, interval, 0, collected, true)? {
+                    return Err(ExecutionError::Configuration);
+                }
+                #[cfg(feature = "otel")]
+                if let Some(phase) = partition_phase.as_mut() {
+                    phase.complete();
+                }
             }
             let written = (self.report.records - before) as u64;
             carried.windows += 1;
@@ -238,6 +305,18 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             self.report.windows_remaining = true;
             if let Some(report) = self.report.repair.as_mut() {
                 report.stopped = Some(stop);
+            }
+        }
+        // Each partition this run passed through: read in every window it took, or stopped with
+        // the windows that were left.
+        #[cfg(feature = "otel")]
+        if matches!(targets, RepairTargets::Many(..)) {
+            for _ in 0..targets.len() {
+                crate::telemetry::repair_partition(if stopped.is_some() {
+                    "stopped"
+                } else {
+                    "read"
+                });
             }
         }
         Ok(false)
@@ -336,15 +415,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         stream: &Stream,
         index: usize,
         resolution: &RepairResolution,
-        partition: &Map<String, Value>,
-        state: &Map<String, Value>,
+        (begin, limit): (DateTime<Utc>, DateTime<Utc>),
+        (partition, state): (&Map<String, Value>, &Map<String, Value>),
         projection: Option<&super::parent_rows::ParentProjection>,
         collected: &mut ParentRows,
     ) -> Result<bool> {
-        let mut position = resolution.from;
+        let mut position = begin;
         let mut partial = false;
         while let Some(window) = resolution
-            .window_from(position)
+            .window_before(position, limit)
             .map_err(|_| ExecutionError::Configuration)?
         {
             self.before_effect()?;
@@ -375,7 +454,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             match self.read_window_group(&read_window, interval, 0, collected, true) {
                 Ok(false) => {
                     position = window.end;
-                    if let Some(count) = self.repair_source_count.as_mut() {
+                    if let Some(count) = self.repair_source_count.as_mut()
+                        && !resolution.partitioned
+                    {
                         count.counted_through = Some(position);
                     }
                 }
@@ -388,8 +469,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         if let Some(count) = self.repair_source_count.as_mut() {
-            count.partial = partial;
-            if !partial {
+            count.partial |= partial;
+            // A stream with partitions is counted through the range once its last partition is.
+            if !partial && !resolution.partitioned {
                 count.counted_through = Some(resolution.to);
             }
         }

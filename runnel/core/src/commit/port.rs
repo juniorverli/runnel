@@ -196,7 +196,7 @@ pub enum CasResult {
 pub trait CommitControlPort: Send {
     /// Canonical immutable namespace of separately composed data storage.
     /// A bound pointer may be claimed only through a store with the same scope.
-    /// Legacy adapters remain unbound; wrappers forward the underlying value.
+    /// Adapters without a namespace remain unbound; wrappers forward the underlying value.
     fn object_namespace(&self) -> Option<&str> {
         None
     }
@@ -257,8 +257,8 @@ pub trait CommitControlPort: Send {
         1
     }
 
-    /// Verify an entire batch before publication. The default keeps legacy
-    /// adapters sequential and shares one deadline across every object.
+    /// Verify an entire batch before publication. The default verifies the objects
+    /// sequentially and shares one deadline across every object.
     fn verify_outputs(
         &mut self,
         objects: &[ObjectRef],

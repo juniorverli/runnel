@@ -774,7 +774,7 @@ fn a_table_schema_as_the_api_returns_it_matches_the_one_runnel_creates() {
         {"name":"active","type":"BOOL","mode":"NULLABLE"},
         {"name":"payload","type":"JSON","mode":"NULLABLE"}
     ]}});
-    // Legacy type names, a defaulted mode and properties Runnel never sets.
+    // Alternate type names, a defaulted mode and properties Runnel never sets.
     let returned = serde_json::json!({"schema":{"fields":[
         {"name":"id","type":"INTEGER","mode":"REQUIRED","description":""},
         {"name":"amount","type":"NUMERIC","policyTags":{"names":[]}},
@@ -988,7 +988,7 @@ fn bigquery_schema_relation_classifies_additive_tails() {
     let tags = column("tags", "STRING", "REPEATED");
     let base = columns(vec![id.clone()]);
 
-    // The API's legacy type spellings describe the same columns.
+    // The API's alternate type spellings describe the same columns.
     assert_eq!(
         relate(&columns(vec![column("id", "INTEGER", "REQUIRED")]), &base),
         SchemaRelation::Same

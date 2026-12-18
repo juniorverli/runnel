@@ -1,5 +1,5 @@
-//! The Runnel Transform pipelines of a serve project. A listed Pipeline document with a `transform` block
-//! runs as a `runnel-transform run` child of the serve process: the `runnel` binary holds none of
+//! The Runnel Transform pipelines of a serve project. A listed entry with a `stage` of a Pipeline document's `transform` key
+//! runs as a `runnel-transform run --stage` child of the serve process: the `runnel` binary holds none of
 //! Runnel Transform. The child is the executable the companion lookup finds (`RUNNEL_TRANSFORM_BIN`, or
 //! beside `runnel`; `PATH` is not searched), started with the document, the run's idempotency key and
 //! `--json`, so Runnel Transform takes the run's lease itself and its exit code is the run's: `0` succeeded, idle or reused, `3`
@@ -38,7 +38,7 @@ const INSTANCE_MEMORY_ENV: &str = "RUNNEL_INSTANCE_MEMORY_BYTES";
 const PIPELINE_PIN_ENV: &str = "RUNNEL_PIPELINE_CONFIG_SHA256";
 /// The code of a serve project whose Runnel Transform pipeline needs a `runnel-transform` executable none was found.
 const RUNNEL_TRANSFORM_MISSING: &str = "RNL-SERVE-TRANSFORM-MISSING";
-const RUNNEL_TRANSFORM_MISSING_MESSAGE: &str = "A serve project that lists a pipeline with a transform block needs the runnel-transform executable: RUNNEL_TRANSFORM_BIN or a runnel-transform beside runnel.";
+const RUNNEL_TRANSFORM_MISSING_MESSAGE: &str = "A serve project that lists an entry with a transform stage needs the runnel-transform executable: RUNNEL_TRANSFORM_BIN or a runnel-transform beside runnel.";
 
 /// The diagnostic object of a serve project entry, as `runnel validate --json` prints it.
 fn diagnostic(code: &str, index: usize, message: &str) -> Value {
@@ -274,23 +274,19 @@ fn exited_event(pipeline_id: &str, code: Option<i32>, elapsed: Duration) -> Valu
     })
 }
 
-/// The readiness of a Runnel Transform pipeline: its document still names it and holds its `runnel-transform`
-/// block, and the `runnel-transform` executable is found. Its secrets and its control store are Runnel Transform's to
+/// The readiness of a Runnel Transform stage: its document still holds it, and the `runnel-transform` executable is found. Its secrets and its control store are Runnel Transform's to
 /// reach when it runs, so those two checks pass.
 pub(super) struct TransformProbes {
     pub(super) pipeline: PathBuf,
     pub(super) pipeline_id: String,
     /// The stage the entry runs; its document must still hold it.
-    pub(super) stage: Option<String>,
+    pub(super) stage: String,
 }
 
 impl ReadinessProbes for TransformProbes {
     fn configuration(&self) -> bool {
-        let named = match &self.stage {
-            Some(stage) => project::transform_stage_id(&self.pipeline, stage),
-            None => project::transform_pipeline_id(&self.pipeline),
-        };
-        named.as_deref() == Some(self.pipeline_id.as_str())
+        project::transform_stage_id(&self.pipeline, &self.stage).as_deref()
+            == Some(self.pipeline_id.as_str())
             && companion::installed(&TRANSFORM).is_ok()
     }
 

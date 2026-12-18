@@ -22,8 +22,8 @@ BULK=runnel-e2e-pokemon-bulk
 DERIVED=runnel-e2e-derived-rss
 TARGET_OBJECTS="${CLOUD_PROOF_BULK_OBJECTS:-260}"
 PACE="${CLOUD_PROOF_PACE_SECONDS:-2}"
-BULK_CONFIG="$CLOUD_PROOF_WORK/configs/bulk/pipeline.yaml"
-DERIVED_PROJECT="$CLOUD_PROOF_WORK/configs/derived-rss/runnel.yaml"
+BULK_CONFIG="$(cloud_proof_pipeline_file bulk)"
+DERIVED_PIPELINE="$(cloud_proof_pipeline_file derived-rss)"
 OUT="$CLOUD_PROOF_WORK/item5"
 # The derived read of 260 objects needs the dedup spill directory (without it the run fails at about 29 s
 # with execution_failed, at the in-memory dedup buffer) and run limits above the defaults (64 MiB of
@@ -93,12 +93,12 @@ echo "proof: origin view objects=$origin_objects rows=$origin_rows distinct=$ori
 cloud_proof_check "100k or more rows in the origin view" "$([[ "$origin_rows" -ge 100000 ]] && echo 0 || echo 1)" "rows=$origin_rows"
 
 # Cold start: the offline validation of the derived project, measured on its own.
-read -r cold_rss cold_wall < <(cloud_proof_measure "$CLOUD_PROOF_BIN" validate --project "$DERIVED_PROJECT" --json)
+read -r cold_rss cold_wall < <(cloud_proof_measure "$CLOUD_PROOF_BIN" validate --pipeline "$DERIVED_PIPELINE" --json)
 echo "proof: cold start validate max_rss_bytes=$cold_rss wall_seconds=$cold_wall" >&2
 
 # Full read: a fresh derived pipeline reads the whole segmented origin view.
 set +e
-/usr/bin/time -l -o "$OUT/full-time.txt" "$CLOUD_PROOF_BIN" run --project "$DERIVED_PROJECT" "${DERIVED_LIMITS[@]}" --json \
+/usr/bin/time -l -o "$OUT/full-time.txt" "$CLOUD_PROOF_BIN" run --pipeline "$DERIVED_PIPELINE" "${DERIVED_LIMITS[@]}" --json \
     >"$OUT/full.stdout" 2>"$OUT/full.stderr"
 full_status=$?
 set -e
@@ -130,7 +130,7 @@ origin_distinct_extra="$(echo "$extra_origin_stats" | jq '.distinct_raw_ids')"
 echo "proof: origin view after one more object rows=$origin_rows_extra distinct=$origin_distinct_extra" >&2
 
 set +e
-/usr/bin/time -l -o "$OUT/incremental-time.txt" "$CLOUD_PROOF_BIN" run --project "$DERIVED_PROJECT" "${DERIVED_LIMITS[@]}" --json \
+/usr/bin/time -l -o "$OUT/incremental-time.txt" "$CLOUD_PROOF_BIN" run --pipeline "$DERIVED_PIPELINE" "${DERIVED_LIMITS[@]}" --json \
     >"$OUT/incremental.stdout" 2>"$OUT/incremental.stderr"
 incremental_status=$?
 set -e

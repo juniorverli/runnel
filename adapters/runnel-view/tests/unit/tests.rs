@@ -868,15 +868,7 @@ fn removed_origin_profile_and_layout_fields_are_rejected_as_unknown() {
             json!({"column_profile": "runnel"}),
             "/origin/column_profile",
         ),
-        (
-            json!({"column_profile": "legacy"}),
-            "/origin/column_profile",
-        ),
         (json!({"record_layout": "direct"}), "/origin/record_layout"),
-        (
-            json!({"record_layout": "legacy_raw"}),
-            "/origin/record_layout",
-        ),
     ] {
         let error = compile_document(&document_with_origin(fields)).unwrap_err();
         assert_eq!(error.code, "RNL-VIEW-FIELD-UNKNOWN");

@@ -30,7 +30,7 @@ The container image ships no pipelines. Operators publish configuration bundles 
 
 ## D6. Pipelines reference manifests by ID
 
-A Pipeline document (`api_version: runnel/v1`, `kind: pipeline`) carries inline `source:` and `destination:` blocks that name a source manifest ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) and a destination manifest ID (resolved from the catalog compiled into the binary), together with pipeline-specific values and secret references (`runnel/core/src/load/pipeline_document.rs`). Legacy linked three-document configurations (`source`, `destination`, `pipeline`) remain readable during migration and merge into the same internal shape before validation and digest computation.
+A Pipeline document (`api_version: runnel/v1`, `kind: pipeline`) carries inline `source:` and `destination:` blocks that name a source manifest ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) and a destination manifest ID (resolved from the catalog compiled into the binary), together with pipeline-specific values and secret references (`runnel/core/src/load/pipeline_document.rs`).
 
 ## D7. Pipeline-owned destination settings live in the Pipeline document
 
@@ -46,7 +46,7 @@ Built-in destination manifests ship compiled into the binary catalog; reusable s
 
 ## D10. Single-pipeline CLI selection
 
-`runnel` operates on Pipeline documents via `--pipeline <selector>` (or a serve project via `--serve-project`). Combined legacy triple flags (`--source` + `--pipeline` + `--destination`) and `--project` are not part of the `runnel` CLI.
+`runnel` operates on Pipeline documents via `--pipeline <selector>` (or a serve project via `--serve-project`). Combined `--source` + `--pipeline` + `--destination` flags and `--project` are not part of the `runnel` CLI.
 
 ## D11. Minimal default features; adapters are opt-in
 

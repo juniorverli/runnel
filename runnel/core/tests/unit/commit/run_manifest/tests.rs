@@ -803,14 +803,14 @@ fn source_schema_checkpoints_reload_latest_snapshot_without_double_counting() {
         }
     );
     assert_eq!(manifest.checkpoint_outputs.len(), 2);
-    // Legacy prepared streams omit the diagnostic metadata entirely.
-    let legacy = prepared(
+    // Prepared streams without observations omit the diagnostic metadata entirely.
+    let plain = prepared(
         "legacy-schema",
         "items",
         WriteMode::Append,
         "staging/conn/legacy-schema/attempt/p.avro",
     );
-    let bytes = serde_json::to_vec(&legacy).unwrap();
+    let bytes = serde_json::to_vec(&plain).unwrap();
     assert!(
         !String::from_utf8(bytes.clone())
             .unwrap()

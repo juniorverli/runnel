@@ -335,7 +335,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .cloned()
             .map(|value| (cursor.field.clone(), value))
             .collect();
-        let (intervals, more_windows) = self.cursor_intervals(&parent, &partition, &state, true)?;
+        let (intervals, more_windows) =
+            self.cursor_intervals(&parent, &partition, &state, true, None)?;
         let client_window = (cursor.client_side || cursor.data_feed)
             .then(|| self.client_side_window(cursor, &partition, &state))
             .transpose()?;

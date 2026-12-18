@@ -76,15 +76,15 @@ fn audit_operation_models_route_each_request_and_identify_the_responding_models(
         .unwrap()
         .replace(
             "kind: summary\n",
-            "kind: summary\n          model: summary-model\n",
+            "kind: summary\n            model: summary-model\n",
         )
         .replace(
-            "  budget:\n",
-            "  budget:\n    max_input_tokens_per_item: 2000\n",
+            "    budget:\n",
+            "    budget:\n      max_input_tokens_per_item: 2000\n",
         )
         .replace(
             "_runnel_enrich_status: {type: string}\n",
-            "_runnel_enrich_status: {type: string}\n        _runnel_enrich_model: {type: string}\n",
+            "_runnel_enrich_status: {type: string}\n            _runnel_enrich_model: {type: string}\n",
         );
     std::fs::write(&pipeline, text).unwrap();
 
@@ -137,14 +137,16 @@ fn audit_validation_rejects_untrusted_https_endpoint_before_provider_io() {
     let (code, result, stderr) = validate();
     assert_eq!(code, Some(2), "{result} {stderr}");
     assert!(
-        result.to_string().contains("/enrich/model/endpoint")
-            || stderr.contains("/enrich/model/endpoint"),
+        result
+            .to_string()
+            .contains("/enrich/surveys-endpoint/model/endpoint")
+            || stderr.contains("/enrich/surveys-endpoint/model/endpoint"),
         "{result} {stderr}"
     );
 
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "    endpoint:",
-        "    allow_custom_endpoint: true\n    endpoint:",
+        "      endpoint:",
+        "      allow_custom_endpoint: true\n      endpoint:",
     );
     std::fs::write(&pipeline, text).unwrap();
     let (code, result, stderr) = validate();
@@ -172,7 +174,7 @@ fn audit_daily_total_counts_paid_calls_from_uncommitted_runs() {
     assert_eq!(result["published"], false, "{result}");
     assert_eq!(result["limit"]["level"], "pipeline", "{result}");
     assert_eq!(
-        result["limit"]["key"], "enrich.budget.max_tokens",
+        result["limit"]["key"], "enrich.surveys-daily.budget.max_tokens",
         "{result}"
     );
     assert_eq!(result["limit"]["limit"], 10_250, "{result}");
@@ -189,7 +191,7 @@ fn audit_daily_total_counts_paid_calls_from_uncommitted_runs() {
     );
     let reached = event(&stderr, "enrich.limit_reached");
     assert_eq!(
-        reached["limit"]["key"], "enrich.budget.max_tokens",
+        reached["limit"]["key"], "enrich.surveys-daily.budget.max_tokens",
         "{stderr}"
     );
     assert_eq!(reached["limit"]["items_done"], 2, "{stderr}");
@@ -252,8 +254,8 @@ fn audit_a_billed_retry_uses_a_generation_slot_and_is_recorded() {
     settings.ops = Ops::TranscriptOnly;
     let pipeline = world.write_pipeline(&settings);
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  outputs:\n",
-        "  limits:\n    max_calls_per_run: 1\n  outputs:\n",
+        "    outputs:\n",
+        "    limits:\n      max_calls_per_run: 1\n    outputs:\n",
     );
     std::fs::write(&pipeline, text).unwrap();
 
@@ -284,7 +286,7 @@ fn audit_missing_pricing_warns_without_requiring_it_for_token_limits() {
     settings.max_tokens = Some(10_000);
     let pipeline = world.write_pipeline(&settings);
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "    pricing:\n      input_text: 0.30\n      input_audio: 1.00\n      output: 2.50\n",
+        "      pricing:\n        input_text: 0.30\n        input_audio: 1.00\n        output: 2.50\n",
         "",
     );
     std::fs::write(&pipeline, text).unwrap();
@@ -305,7 +307,7 @@ fn audit_missing_pricing_warns_without_requiring_it_for_token_limits() {
             .iter()
             .any(|warning| {
                 warning["code"] == "ENR-PRICING-MISSING"
-                    && warning["path"] == "/enrich/model/pricing"
+                    && warning["path"] == "/enrich/surveys-unpriced/model/pricing"
             })
     );
     assert!(fake.seen().is_empty());
@@ -512,8 +514,8 @@ fn item_limit_defaults_to_instance_memory_and_refuses_the_window_before_calls() 
     assert_eq!(plan()["max_items_per_run"], 2048);
 
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  outputs:\n",
-        "  limits:\n    max_items_per_run: 2\n  outputs:\n",
+        "    outputs:\n",
+        "    limits:\n      max_items_per_run: 2\n    outputs:\n",
     );
     std::fs::write(&pipeline, &text).unwrap();
     let estimate = plan();
@@ -577,8 +579,8 @@ fn a_call_cap_carries_across_item_batches_and_retry_reuses_the_checkpointed_answ
     settings.max_concurrency = 4;
     let pipeline = world.write_pipeline(&settings);
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  outputs:\n",
-        "  limits:\n    max_calls_per_run: 129\n  outputs:\n",
+        "    outputs:\n",
+        "    limits:\n      max_calls_per_run: 129\n    outputs:\n",
     );
     std::fs::write(&pipeline, text).unwrap();
 
@@ -770,17 +772,17 @@ fn the_schema_describe_prints_is_the_schema_the_run_writes() {
 }
 
 #[test]
-fn legacy_list_is_read_for_plan_and_each_run_without_model_calls_for_matches() {
+fn skip_list_is_read_for_plan_and_each_run_without_model_calls_for_matches() {
     let world = World::new("memo-skip");
     world.publish_origin("origin-1", &[Memo::stored("r1"), Memo::stored("r2")]);
     let (fake, generated) = responder::start(Script::default());
-    let pipeline = world.write_pipeline(&Settings::new("surveys-legacy", &fake.endpoint));
+    let pipeline = world.write_pipeline(&Settings::new("surveys-skip", &fake.endpoint));
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  stream: survey_memos\n",
-        "  stream: survey_memos\n  skip:\n    path: legacy.csv\n    input_key: memo_id\n    list_key: memo_id\n",
+        "    input: {stream: survey_memos}\n",
+        "    input: {stream: survey_memos}\n    skip:\n      path: skip.csv\n      input_key: memo_id\n      list_key: memo_id\n",
     );
     std::fs::write(&pipeline, text).unwrap();
-    std::fs::write(world.dir.join("legacy.csv"), "memo_id\nr1\n").unwrap();
+    std::fs::write(world.dir.join("skip.csv"), "memo_id\nr1\n").unwrap();
     let (code, plan, stderr) = parsed(
         world
             .enrich(&["plan", "--json"], &pipeline)
@@ -791,17 +793,17 @@ fn legacy_list_is_read_for_plan_and_each_run_without_model_calls_for_matches() {
     assert_eq!(plan["items"], 1);
     assert_eq!(plan["skipped_reasons"]["skip_list"], 1);
     assert_eq!(generated.load(Ordering::SeqCst), 0);
-    std::fs::write(world.dir.join("legacy.csv"), "memo_id\nr1\nr2\n").unwrap();
-    let (code, result, stderr) = world.run(&pipeline, "legacy-run");
+    std::fs::write(world.dir.join("skip.csv"), "memo_id\nr1\nr2\n").unwrap();
+    let (code, result, stderr) = world.run(&pipeline, "skip-run");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["skipped"], 2);
     assert_eq!(result["skipped_reasons"]["skip_list"], 2);
     assert_eq!(generated.load(Ordering::SeqCst), 0);
-    if output_pointer(&world, "surveys-legacy").exists() {
+    if output_pointer(&world, "surveys-skip").exists() {
         assert!(
             view_rows(
                 &world.destination(),
-                "surveys-legacy--memo_enrichment",
+                "surveys-skip--memo_enrichment",
                 "memo_enrichment"
             )
             .is_empty()
@@ -810,17 +812,17 @@ fn legacy_list_is_read_for_plan_and_each_run_without_model_calls_for_matches() {
 }
 
 #[test]
-fn a_malformed_legacy_list_is_refused_before_any_model_call() {
-    let world = World::new("legacy-invalid");
+fn a_malformed_skip_list_is_refused_before_any_model_call() {
+    let world = World::new("skip-invalid");
     world.publish_origin("origin-1", &[Memo::stored("r1")]);
     let (fake, generated) = responder::start(Script::default());
-    let pipeline = world.write_pipeline(&Settings::new("surveys-legacy-invalid", &fake.endpoint));
+    let pipeline = world.write_pipeline(&Settings::new("surveys-skip-invalid", &fake.endpoint));
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  stream: survey_memos\n",
-        "  stream: survey_memos\n  skip:\n    path: legacy.csv\n    input_key: memo_id\n    list_key: memo_id\n",
+        "    input: {stream: survey_memos}\n",
+        "    input: {stream: survey_memos}\n    skip:\n      path: skip.csv\n      input_key: memo_id\n      list_key: memo_id\n",
     );
     std::fs::write(&pipeline, text).unwrap();
-    std::fs::write(world.dir.join("legacy.csv"), "wrong_column\nr1\n").unwrap();
+    std::fs::write(world.dir.join("skip.csv"), "wrong_column\nr1\n").unwrap();
     let (code, result, stderr) = world.run(&pipeline, "invalid-list");
     assert_ne!(code, Some(0), "{result} {stderr}");
     assert_stopped(&stderr, "RNL-ENRICH-SKIP-INVALID", "refused");
@@ -869,12 +871,12 @@ fn write_memo_skip_parquet(path: &Path, entries: &[(&str, &str, i32, &str, &str)
 }
 
 #[test]
-fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
+fn parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
     let rec_both = "11111111-1111-4111-8111-111111111111";
     let rec_pollination_only = "22222222-2222-4222-8222-222222222222";
     let rec_unlisted_same_conv = "33333333-3333-4333-8333-333333333333";
 
-    let world = World::new("legacy-parquet-skip");
+    let world = World::new("skip-parquet");
     world.publish_origin(
         "origin-1",
         &[
@@ -884,17 +886,17 @@ fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
         ],
     );
     let (fake, generated) = responder::start(Script::default());
-    let pipeline = world.write_pipeline(&Settings::new("surveys-legacy-pq", &fake.endpoint));
+    let pipeline = world.write_pipeline(&Settings::new("surveys-skip-pq", &fake.endpoint));
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  stream: survey_memos\n",
-        "  stream: survey_memos\n  skip:\n    path: legacy_herbarium_analyses.parquet\n    input_key: memo_id\n    list_key: memo_id\n",
+        "    input: {stream: survey_memos}\n",
+        "    input: {stream: survey_memos}\n    skip:\n      path: analyzed_memos.parquet\n      input_key: memo_id\n      list_key: memo_id\n",
     );
     std::fs::write(&pipeline, text).unwrap();
 
     // Fixture with exact production columns: (pipeline, unit_id, survey_date, survey_id, memo_id).
     // Include rec_pollination_only with rec_unlisted_same_conv's survey_id (`conv-<rec>`) to prove
     // matching uses `memo_id` and does not skip a sibling memo in the same survey.
-    let skip_path = world.dir.join("legacy_herbarium_analyses.parquet");
+    let skip_path = world.dir.join("analyzed_memos.parquet");
     let shared_conv = format!("conv-{rec_unlisted_same_conv}");
     write_memo_skip_parquet(
         &skip_path,
@@ -923,7 +925,7 @@ fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
         ],
     );
 
-    // Plan reports 2 skipped by legacy list and 1 remaining item, with 0 provider calls.
+    // Plan reports 2 skipped by the skip list and 1 remaining item, with 0 provider calls.
     let (code, plan, stderr) = parsed(
         world
             .enrich(&["plan", "--json"], &pipeline)
@@ -937,7 +939,7 @@ fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
     assert_eq!(generated.load(Ordering::SeqCst), 0);
 
     // Run makes provider calls ONLY for the unlisted memo (rec_unlisted_same_conv).
-    let (code, result, stderr) = world.run(&pipeline, "legacy-pq-run-1");
+    let (code, result, stderr) = world.run(&pipeline, "skip-pq-run-1");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["items"], 1, "{result}");
     assert_eq!(result["skipped"], 2, "{result}");
@@ -946,7 +948,7 @@ fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
     assert_eq!(generated.load(Ordering::SeqCst), FULL_CALLS_A_ROW as usize);
     let rows = view_rows(
         &world.destination(),
-        "surveys-legacy-pq--memo_enrichment",
+        "surveys-skip-pq--memo_enrichment",
         "memo_enrichment",
     );
     assert_eq!(rows.len(), 1, "{rows:?}");
@@ -965,7 +967,7 @@ fn legacy_parquet_skip_list_with_prod_columns_skips_listed_survey_memos() {
             rec_all_listed,
         )],
     );
-    let (code, result2, stderr) = world.run(&pipeline, "legacy-pq-run-2");
+    let (code, result2, stderr) = world.run(&pipeline, "skip-pq-run-2");
     assert_eq!(code, Some(0), "{result2} {stderr}");
     assert_eq!(result2["items"], 0, "{result2}");
     assert_eq!(result2["skipped"], 1, "{result2}");
@@ -1000,41 +1002,38 @@ streams:
   - name: survey_memos
     sync_mode: incremental
 enrich:
-  stream: survey_memos
-  model:
-    provider: vertex
-    project: example-project
-    location: us-central1
-    name: gemini-2.5-flash
-    thinking_budget: 0
-    endpoint: {endpoint}
-    pricing: {{input_text: 0.30, input_audio: 1.00, output: 2.50}}
-  budget:
-    max_tokens: 1000000000
-  outputs:
-    memo_enrichment:
-      primary_key: [survey_id, memo_id]
-      order_by: _runnel_enrich_enriched_at
-      operations:
-        analysis:
-          kind: analysis
-          from: audio
-          automatic: [summary]
-{extra_field}output:
-  write_mode: append_deduped
-  schema: {{type: object}}
-  stream_schemas:
-    memo_enrichment:
-      type: object
-      required: [survey_id, memo_id, _runnel_enrich_status]
-      properties:
-        survey_id: {{type: string}}
-        memo_id: {{type: string}}
-        analysis_summary: {{type: [string, "null"]}}
-{extra_schema}        _runnel_enrich_status: {{type: string}}
-        _runnel_enrich_errors_json: {{type: string}}
-        _runnel_enrich_cost_usd: {{type: number}}
-        _runnel_enrich_enriched_at: {{type: string, format: date-time}}
+  surveys-backfill:
+    input: {{stream: survey_memos}}
+    model:
+      provider: vertex
+      project: example-project
+      location: us-central1
+      name: gemini-2.5-flash
+      thinking_budget: 0
+      endpoint: {endpoint}
+      pricing: {{input_text: 0.30, input_audio: 1.00, output: 2.50}}
+    budget:
+      max_tokens: 1000000000
+    outputs:
+      memo_enrichment:
+        primary_key: [survey_id, memo_id]
+        order_by: _runnel_enrich_enriched_at
+        operations:
+          analysis:
+            kind: analysis
+            from: audio
+            automatic: [summary]
+{extra_field}        schema:
+          type: object
+          required: [survey_id, memo_id, _runnel_enrich_status]
+          properties:
+            survey_id: {{type: string}}
+            memo_id: {{type: string}}
+            analysis_summary: {{type: [string, "null"]}}
+{extra_schema}            _runnel_enrich_status: {{type: string}}
+            _runnel_enrich_errors_json: {{type: string}}
+            _runnel_enrich_cost_usd: {{type: number}}
+            _runnel_enrich_enriched_at: {{type: string, format: date-time}}
 "#
         )
     };
@@ -1053,8 +1052,8 @@ enrich:
     std::fs::write(
         &base_pipeline,
         analysis_yaml(
-            "          fields:\n            tone: {type: string, enum: [calm, upset]}\n",
-            "        analysis_tone: {type: [string, \"null\"]}\n",
+            "            fields:\n              tone: {type: string, enum: [calm, upset]}\n",
+            "            analysis_tone: {type: [string, \"null\"]}\n",
         ),
     )
     .unwrap();
@@ -1121,8 +1120,8 @@ fn the_population_guards_are_counted_by_plan_and_run_before_any_model_call() {
     let (fake, generated) = responder::start(Script::default());
     let pipeline = world.write_pipeline(&Settings::new("surveys-population", &fake.endpoint));
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  stream: survey_memos\n",
-        "  stream: survey_memos\n  only:\n    path: listed_memos.csv\n    input_key: memo_id\n    list_key: memo_id\n  recency:\n    column: started_at\n    max_age_days: 30\n",
+        "    input: {stream: survey_memos}\n",
+        "    input: {stream: survey_memos}\n    only:\n      path: listed_memos.csv\n      input_key: memo_id\n      list_key: memo_id\n    recency:\n      column: started_at\n      max_age_days: 30\n",
     );
     std::fs::write(&pipeline, text).unwrap();
 
@@ -1162,8 +1161,8 @@ fn a_run_cap_makes_the_plan_wait_and_the_runs_finish_the_window_within_the_cap()
     let (fake, generated) = responder::start(Script::default());
     let pipeline = world.write_pipeline(&Settings::new("surveys-capped", &fake.endpoint));
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  outputs:\n",
-        "  limits:\n    max_calls_per_run: 5\n  outputs:\n",
+        "    outputs:\n",
+        "    limits:\n      max_calls_per_run: 5\n    outputs:\n",
     );
     std::fs::write(&pipeline, text).unwrap();
 
@@ -1206,8 +1205,8 @@ fn a_population_list_that_cannot_be_read_is_refused_under_its_code_before_any_mo
     let (fake, generated) = responder::start(Script::default());
     let pipeline = world.write_pipeline(&Settings::new("surveys-invalid-only", &fake.endpoint));
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  stream: survey_memos\n",
-        "  stream: survey_memos\n  only:\n    path: missing.csv\n    input_key: memo_id\n    list_key: memo_id\n",
+        "    input: {stream: survey_memos}\n",
+        "    input: {stream: survey_memos}\n    only:\n      path: missing.csv\n      input_key: memo_id\n      list_key: memo_id\n",
     );
     std::fs::write(&pipeline, text).unwrap();
     let (code, result, stderr) = world.run(&pipeline, "invalid-only");

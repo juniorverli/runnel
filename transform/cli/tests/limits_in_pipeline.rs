@@ -135,23 +135,17 @@ streams:
   - name: items
     sync_mode: incremental
 transform:
-  outputs:
-    out_items:
-      sql: query.sql
-      primary_key: [id]
-output:
-  write_mode: append_deduped
-  schema:
-    type: object
-    properties:
-      id: {type: integer}
-    required: [id]
-  stream_schemas:
-    out_items:
-      type: object
-      properties:
-        id: {type: integer}
-      required: [id]
+  transform-mem:
+    inputs: [{stream: items}]
+    outputs:
+      out_items:
+        sql: query.sql
+        primary_key: [id]
+        schema:
+          type: object
+          properties:
+            id: {type: integer}
+          required: [id]
 resources:
   memory_limit_bytes: 134217728
 "#,
@@ -186,23 +180,17 @@ streams:
   - name: items
     sync_mode: incremental
 transform:
-  outputs:
-    out_items:
-      sql: query.sql
-      primary_key: [id]
-output:
-  write_mode: append_deduped
-  schema:
-    type: object
-    properties:
-      id: {type: integer}
-    required: [id]
-  stream_schemas:
-    out_items:
-      type: object
-      properties:
-        id: {type: integer}
-      required: [id]
+  transform-res:
+    inputs: [{stream: items}]
+    outputs:
+      out_items:
+        sql: query.sql
+        primary_key: [id]
+        schema:
+          type: object
+          properties:
+            id: {type: integer}
+          required: [id]
 resources:
   batch_bytes: 67108864
   record_bytes: 67108864

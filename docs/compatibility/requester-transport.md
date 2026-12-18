@@ -55,8 +55,8 @@ every option. Existing OS/transport connection-failure controls still apply.
 
 Each requester has its own policy, including pagination/retries, async
 creation/polling/download/abort/deletion, schema/property fetchers and
-`SessionTokenAuth.login_request`. Internal OAuth and legacy session
-requests retain their defaults; they do not inherit a data requester's policy.
+`SessionTokenAuth.login_request`. Internal OAuth requests
+retain their defaults; they do not inherit a data requester's policy.
 
 Custom `HttpPort` implementations default to accepting only unspecified options.
 They must explicitly implement `supports_transport_options` to advertise the

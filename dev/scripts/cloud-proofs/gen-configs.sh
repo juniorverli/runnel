@@ -13,104 +13,83 @@ CONFIGS="$CLOUD_PROOF_WORK/configs"
 rm -rf -- "$CONFIGS"
 mkdir -p -- "$CONFIGS"
 
-# A PokeAPI origin: the example's pipeline document with this proof's id, prefix and page size.
+# A PokeAPI origin: a bundle (manifests/ and pipelines/) with this proof's id, prefix and page size.
 # Append mode, so every run adds an object and the view grows; overwrite would replace it.
 write_origin() {
     local dir="$1" id="$2" page="$3" prefix="$4" manifest="$5"
     cloud_proof_require_pipeline_id "$id"
-    mkdir -p -- "$dir"
-    cat >"$dir/source.yaml" <<EOF
+    mkdir -p -- "$dir/manifests/pokeapi" "$dir/pipelines/$id"
+    cp -- "$manifest" "$dir/manifests/pokeapi/manifest.yaml"
+    cat >"$dir/pipelines/$id/pipeline.yaml" <<EOF
 api_version: runnel/v1
-config:
-  page_size: $page
-id: pokeapi
-kind: source
-manifest: $manifest
-EOF
-    cat >"$dir/destination.yaml" <<EOF
-api_version: runnel/v1
-bucket: $CLOUD_PROOF_BUCKET
-format: parquet
-id: gcs-$id
-kind: destination
-type: gcs
-EOF
-    cat >"$dir/pipeline.yaml" <<EOF
-api_version: runnel/v1
-id: $id
-destination: destination.yaml
 kind: pipeline
+id: $id
+source:
+  manifest: pokeapi
+  config:
+    page_size: $page
+destination:
+  manifest: gcs
+  config:
+    bucket: $CLOUD_PROOF_BUCKET
+    format: parquet
+streams:
+  - name: pokemon
+    sync_mode: full_refresh
 output:
   prefix: $prefix
-  column_profile: runnel
-  record_layout: direct
-  schema:
-    properties:
-      name:
-        type: string
-      url:
-        format: uri
-        type: string
-    required:
-    - name
-    - url
-    type: object
   write_mode: append
-source: source.yaml
-streams:
-- name: pokemon
-  sync_mode: full_refresh
+  schema:
+    type: object
+    properties:
+      name: {type: string}
+      url: {type: string, format: uri}
+    required: [name, url]
 EOF
 }
 
-# A runnel-view derived pipeline. It is a project, because native sources are configured through
-# the project form, and the view source reads the origin's committed view through its pointer.
+# A runnel-view derived pipeline: the view manifest reads the origin's committed view through its pointer.
 write_derived() {
     local dir="$1" id="$2" origin="$3" prefix="$4" write_mode="$5"
     cloud_proof_require_pipeline_id "$id"
     cloud_proof_require_pipeline_id "$origin"
-    mkdir -p -- "$dir"
-    cat >"$dir/runnel.yaml" <<EOF
-api_version: runnel/v1
-source:
-  id: pokemon-view
-  type: view
-  manifest: source.yaml
-pipeline: pipeline.yaml
-destination:
-  type: gcs
-  config: destination.yaml
-EOF
-    cat >"$dir/source.yaml" <<EOF
+    local origin_prefix
+    origin_prefix="$(cloud_proof_data_prefix_of "$origin")"
+    mkdir -p -- "$dir/manifests/pokemon-view" "$dir/pipelines/$id"
+    cat >"$dir/manifests/pokemon-view/manifest.yaml" <<EOF
 api_version: runnel/v1
 kind: runnel-view
 origin:
   pipeline_id: $origin
   bucket: $CLOUD_PROOF_BUCKET
+  prefix: ${origin_prefix%/}
   format: parquet
 streams:
   - name: pokemon
 EOF
-    cat >"$dir/pipeline.yaml" <<EOF
+    cat >"$dir/pipelines/$id/pipeline.yaml" <<EOF
+api_version: runnel/v1
+kind: pipeline
 id: $id
+source:
+  manifest: pokemon-view
+destination:
+  manifest: gcs
+  config:
+    bucket: $CLOUD_PROOF_BUCKET
+    format: parquet
 streams:
   - name: pokemon
     sync_mode: incremental
-EOF
-    cat >"$dir/destination.yaml" <<EOF
-type: gcs
-bucket: $CLOUD_PROOF_BUCKET
-prefix: $prefix
-format: parquet
-write_mode: $write_mode
-column_profile: runnel
-record_layout: direct
-schema:
-  type: object
-  properties:
-    name: {type: string}
-    url: {type: string, format: uri}
-  required: [name, url]
+output:
+  prefix: $prefix
+  write_mode: $write_mode
+  schema:
+    type: object
+    properties:
+      name: {type: string}
+      url: {type: string, format: uri}
+    required: [name, url]
 EOF
 }
 
@@ -119,9 +98,10 @@ write_origin "$CONFIGS/cas" runnel-e2e-cas 200 e2e-view/cas/ "$CLOUD_PROOF_SOURC
 write_origin "$CONFIGS/bulk" runnel-e2e-pokemon-bulk 1000 e2e-view/pokemon-bulk/ "$CLOUD_PROOF_SOURCE_MANIFEST"
 
 # A PokeAPI origin whose list path does not exist: its run fails after it claims the pipeline.
-mkdir -p -- "$CONFIGS/failing"
-sed 's/path: pokemon$/path: runnel-e2e-does-not-exist/' "$CLOUD_PROOF_SOURCE_MANIFEST" >"$CONFIGS/failing/manifest.yaml"
-write_origin "$CONFIGS/failing" runnel-e2e-failing 200 e2e-view/failing/ "$CONFIGS/failing/manifest.yaml"
+failing_manifest="$CONFIGS/failing-manifest.yaml"
+sed 's/path: pokemon$/path: runnel-e2e-does-not-exist/' "$CLOUD_PROOF_SOURCE_MANIFEST" >"$failing_manifest"
+write_origin "$CONFIGS/failing" runnel-e2e-failing 200 e2e-view/failing/ "$failing_manifest"
+rm -f -- "$failing_manifest"
 
 # A runnel-view stream must write a deduplicating mode (the M3 guard refuses append): the view source
 # keys rows on _runnel_raw_id, so a replay does not duplicate them. The RSS measurement (item 5) is
@@ -133,12 +113,8 @@ echo "proof: configs written to $CONFIGS" >&2
 
 if [[ -n "${CLOUD_PROOF_BIN:-}" ]]; then
     cloud_proof_require_binary
-    for config in origin cas bulk failing; do
-        "$CLOUD_PROOF_BIN" validate --pipeline "$CONFIGS/$config/pipeline.yaml" --json >/dev/null
-        echo "PASS validate $config (document form)"
-    done
-    for config in derived derived-rss; do
-        "$CLOUD_PROOF_BIN" validate --project "$CONFIGS/$config/runnel.yaml" --json >/dev/null
-        echo "PASS validate $config (project form)"
+    for config in origin cas bulk failing derived derived-rss; do
+        "$CLOUD_PROOF_BIN" validate --pipeline "$(cloud_proof_pipeline_file "$config")" --json >/dev/null
+        echo "PASS validate $config"
     done
 fi

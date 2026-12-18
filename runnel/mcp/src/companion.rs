@@ -119,7 +119,7 @@ pub(crate) fn check_enrich(pipeline: &Value, argument: &str) -> Result<(), Refus
     Ok(())
 }
 
-/// [`check_enrich`] for one block: the old single block, or one stage of the map.
+/// [`check_enrich`] for one stage of the map.
 fn check_enrich_block(block: &Value, argument: &str) -> Result<(), Refusal> {
     if block.get("audio").is_some() {
         return Err(Refusal::new(

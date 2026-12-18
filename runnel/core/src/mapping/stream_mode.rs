@@ -1,4 +1,4 @@
-//! Bind an explicit stream write policy without changing legacy mapper identities.
+//! Bind an explicit stream write policy without changing mapper identities.
 use super::{Mapper, MappingConfigError, schema_document_identity};
 use serde_json::json;
 

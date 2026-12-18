@@ -109,7 +109,7 @@ of [the CLI reference](cli.md#exit-codes).
 ```text
 runnel repair plan --pipeline <file> --stream <name>
     [--from <instant>] [--to <instant>] [--dedup none|skip_existing|when_changed]
-    [--step <duration>] [--allow-before-start-date]
+    [--step <duration>] [--allow-before-start-date] [--client-side-range]
     [--count metadata|data|source] [--low-ratio <number>] [--json]
     [limit flags] [resource flags]
 ```
@@ -170,7 +170,7 @@ How `--count metadata` reads the view:
 ```text
 runnel repair run --pipeline <file> --stream <name>
     --from <instant> --to <instant> --dedup none|skip_existing|when_changed --step <duration>
-    [--allow-before-start-date] [--max-runs <n>] [--json]
+    [--allow-before-start-date] [--client-side-range] [--max-runs <n>] [--json]
     [limit flags] [resource flags]
 ```
 
@@ -303,6 +303,70 @@ it uses the same rule as a normal run of that stream, and it needs the stream's 
   repair stays `append` only. `bigquery`, `databricks`, `clickhouse` and the other destinations that take no part in
   a repair refuse as before with `RNL-REPAIR-DESTINATION-UNSUPPORTED`.
 
+## Streams with partitions
+
+A child of a parent stream, a stream with a partition router (a list, a range or a parent's records) and a stream
+whose partitions share one cursor are repaired through the partitions the live run would read.
+
+- **The window is the unit.** A repair reads one window at a time. For each window it reads every partition the
+  live run would read, one after the other in the order of their keys (the digest the live cursor state already
+  uses for each partition, so two runs agree on the order whatever order the parents return their records in),
+  stages the rows of all of them, and commits them as one window, with the repair's progress, in one swap. A
+  parent that the child reads incrementally (`incremental_dependency`) is read over the range, so the partitions
+  are those of the range.
+- **One cursor for each partition.** A partition is read only as far as its own live cursor, one granularity on:
+  the live run reads everything after that, and a repair that read it too would write those rows twice. The
+  rows dated at the cursor itself are read again, so that a window that replaces its period replaces them with the
+  rest. The live cursor of the stream, for `--to` and for `RNL-REPAIR-TO-AHEAD-OF-CURSOR`, is the greatest of the
+  partitions' cursors. A partition the live run has not read yet (it has no cursor) is left to the live run, and the
+  plan counts it as skipped.
+- **One cursor for all of them** (`partitions.resolve.scope: stream`, `global_substream_cursor`). The one cursor
+  bounds every partition, and each partition is read through every window of the range.
+- **Resume.** The entry holds one position, `done_through`, as for any stream: the end of the last committed window.
+  A run that is lost inside a window commits nothing of it, and the next run reads that window again through every
+  partition. A partition that appears between two runs (the live run read it meanwhile, or a parent gained a
+  record) is read in every later window, and its rows of the earlier windows are the live run's.
+- **`replace`.** A window replaces its period once, after the rows of every partition of it are staged and
+  committed, on object stores and tables alike. The period is the same for every partition, so the rows a stream's
+  partitions hold in it are replaced together and none is deleted that is not read again.
+- **Live cursors.** A repair never writes one: every partition's cursor, and the one of a stream with a shared
+  cursor, is what the live run left.
+- **Limits.** The limits of a window (`--max-requests`, `--max-pages`, `--max-records`) count the window's
+  requests, pages and rows over all of its partitions: a window of many partitions needs a shorter `--step`.
+  A window that exceeds one fails and commits nothing.
+- **The plan.** It prints the partitions it knows before any request (the lists of the manifest), the parents
+  the others come from, whether each partition has its own cursor, the windows, and the fewest requests the
+  repair takes (`partitions.requests_at_least`). It cannot bound the pages a window pages through, nor the
+  requests that read the parents, so `partitions.requests_bounded` is `false`.
+
+## Asynchronous job streams
+
+A stream read by creating a job, polling it and downloading its report is repaired window by window: each window
+creates one job with the window's own start and end, and the job's rows are filtered to the window like any
+other. The request that creates the job must send the window, through `stream_interval.start_time` and
+`stream_interval.end_time` in its URL, query, headers or body. The window options of the cursor belong to no
+request of the job, so a stream whose creation request sends no bound is refused as one that sends no window
+bound.
+
+A job that fails, expires or is skipped fails or skips its window as it does in a live run: a window that fails
+commits nothing and the next run reads it again. The plan counts at least three requests for each window of a
+partition (the creation, one poll and the download).
+
+## Streams with no window bound
+
+An API that takes no start, no end or neither cannot be asked for a window. Without a choice the repair is refused
+(`RNL-REPAIR-NO-START-BOUND` or `RNL-REPAIR-NO-END-BOUND`). The choice is `--client-side-range`, on `plan` and on
+`run`:
+
+- each partition is read to the present in one window, as a live run of that stream does, and only the rows whose
+  cursor lies in `[--from, --to)` are kept; the rest are counted as `rows_outside_range` and dropped;
+- `--step` has no effect, and the plan reports one window for each partition;
+- the number of requests of a read to the present cannot be bounded before it, so the plan says so
+  (`whole_range: true`), and the limit flags bound the run;
+- a window of this kind is as resumable as any other: it is committed whole or not at all.
+
+The plan prints `--client-side-range` in the `run` arguments it gives, so the same command continues the repair.
+
 ## Which streams can be repaired
 
 A repair is checked before its first request. A stream that does not qualify is refused with a diagnostic, and
@@ -312,10 +376,11 @@ nothing is read or written.
 | --- | --- |
 | Incremental, with a datetime cursor, sending both window bounds to the API (`incremental.start_param` and `incremental.end_param`, or request templates that read `stream_interval.start_time` and `stream_interval.end_time`) | Allowed. |
 | Its request reads a configuration key that the cursor's start or end also reads (for example `{{ config.start_date }}` in a request parameter) | Refused: `RNL-REPAIR-BOUND-FROM-CONFIG`. The request would carry the configured date, not the window's. |
-| The API takes a start but no end | Refused in this release: `RNL-REPAIR-NO-END-BOUND`. A repair would read from `from` up to today. |
-| The API takes an end but no start | Refused: `RNL-REPAIR-NO-START-BOUND`. Every window would read the same data. |
-| An incrementing or sync-token cursor, or full refresh | Refused: `RNL-REPAIR-CURSOR-UNSUPPORTED`. They have no datetime range. |
-| A child of a parent stream, a stream with partition routers, an asynchronous job stream, a stream with a `files` block, a stream that switches between a full and an incremental branch, or a stream of a source that is not an API | Refused in this release: `RNL-REPAIR-STREAM-UNSUPPORTED`. |
+| The API takes a start but no end, an end but no start, or neither | Refused: `RNL-REPAIR-NO-END-BOUND` or `RNL-REPAIR-NO-START-BOUND`, because a window cannot bound what the API returns. With `--client-side-range` the stream is read to the present in one window (for each partition) and keeps the rows of the range, see [Streams with no window bound](#streams-with-no-window-bound). |
+| A child of a parent stream, a stream with a partition router, or a stream whose partitions share one cursor (`global_substream_cursor`) | Allowed: each partition is repaired through the range, see [Streams with partitions](#streams-with-partitions). |
+| An asynchronous job stream whose request that creates the job sends the window (`stream_interval.start_time` and `stream_interval.end_time`) | Allowed: each window is one job, see [Asynchronous job streams](#asynchronous-job-streams). |
+| An incrementing or sync-token cursor, or full refresh | Refused: `RNL-REPAIR-CURSOR-UNSUPPORTED`. They have no datetime range. A stream without a cursor (a child that lists a parent's records every run) is refused the same way. |
+| A stream with a `files` block, a stream that switches between a full and an incremental branch, or a stream of a source that is not an API | Refused in this release: `RNL-REPAIR-STREAM-UNSUPPORTED`. A file's rows have no cursor window to read again, a switching stream has no one cursor, and a source that is not an API has no request to repeat. |
 | `write_mode: append` | Allowed, with every `--dedup` value. |
 | `write_mode: append_deduped` | Allowed on the destinations that repair `append`, with a primary key and `--dedup none` only: each window is merged by the stream's own rule, see [A repair of an `append_deduped` stream](#a-repair-of-an-append_deduped-stream). Without a primary key: `RNL-REPAIR-DEDUP-REQUIRES-KEY`. With `skip_existing` or `when_changed`: `RNL-REPAIR-DEDUP-NOT-APPLICABLE`. |
 | `write_mode: overwrite` or `overwrite_deduped` | Refused: `RNL-REPAIR-WRITE-MODE-UNSUPPORTED`. The folder holds one complete view, and a repair would add rows to a view that the next run replaces. Run the pipeline instead. |
@@ -580,7 +645,9 @@ defined in `.github/workflows/gate.yml`.
 - One stream per command.
 - Supported destinations: object-store destinations that commit through a commit pointer (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, and `azure_blob`), the table destinations `duckdb`, `postgres`, `mysql` and `mssql`, and, experimental, `snowflake` and `redshift`. Every other destination refuses at preflight with `RNL-REPAIR-DESTINATION-UNSUPPORTED` naming its destination type.
 - `write_mode: append`, and `append_deduped` on the destinations that repair `append` and list it as a write mode, with `--dedup none` only (`overwrite` and `overwrite_deduped` are not repaired in this release).
-- Datetime cursors whose API takes both window bounds only.
+- Datetime cursors only. The API takes both window bounds, or `--client-side-range` reads each partition to the present.
+- A stream with partitions: the partitions the live run has read, in the order of their keys, through every window; the limits of a window count all of its partitions.
+- Asynchronous job streams whose creation request sends the window.
 - `skip_existing` and `when_changed` on Parquet output only (an object store); a table destination takes them whatever its columns, with a primary key of top-level columns.
 - Windows are read one after the other, never in parallel.
 - `run.committed` event `repair` metadata, `runnel-ops flat-parts --adopt`, and `runnel serve`-scheduled repairs are not in this release.
@@ -614,7 +681,9 @@ Field names are stable. A field that has no value is `null`, never left out.
 | `overlapping_repairs` | array | Each `{ "id", "status", "from", "to" }` of the stream's repairs whose range overlaps. |
 | `warnings` | array | Each `{ "code", "message" }`, for example `rows_written_again` when `dedup` is `none`. |
 | `repair_id` | string or null | The ID of the repair these arguments continue, or `null` when `run` would start a new one. |
-| `run_arguments` | object | The exact arguments of `repair run`: `pipeline`, `stream`, `from`, `to`, `dedup`, `step`, `allow_before_start_date`. |
+| `run_arguments` | object | The exact arguments of `repair run`: `pipeline`, `stream`, `from`, `to`, `dedup`, `step`, `allow_before_start_date`, and `client_side_range` when the repair needs it. |
+| `partitions` | object | Only for a stream with partitions: `known` (the count the manifest's lists give, or `null`), `parents`, `cursor_per_partition`, `asynchronous_job`, `windows_per_partition`, `requests_at_least` (or `null`) and `requests_bounded` (always `false`). |
+| `whole_range` | boolean | Only with `--client-side-range`: `true`. |
 
 ### `repair run --json`
 
@@ -680,10 +749,10 @@ For `dedup: none` and `dedup: when_changed`, `repair_run` also requires the MCP 
 | `RNL-REPAIR-BOUND-UNREPRESENTABLE` | `--dedup none` on a table destination whose cursor column cannot hold a bound of the range or of a window (a `DATE` column and a bound that is not a midnight; a timestamp column narrower than the bound). The message names the column type and the bound. | Use bounds the column holds, or `--dedup skip_existing` or `when_changed`. |
 | `RNL-REPAIR-STREAM-NOT-SELECTED` | The pipeline does not select the stream. | Name a stream the pipeline selects. |
 | `RNL-REPAIR-CURSOR-UNSUPPORTED` | The stream has no datetime cursor. | Run the pipeline; this stream has no range to repair. |
-| `RNL-REPAIR-NO-END-BOUND` | The stream sends no window end to the API. | Declare `incremental.end_param` if the API takes one. |
-| `RNL-REPAIR-NO-START-BOUND` | The stream sends no window start to the API, so every window would read the same data. | Declare the start option (`incremental.start_param` or a request template reading `stream_interval.start_time`). |
+| `RNL-REPAIR-NO-END-BOUND` | The stream sends no window end to the API (for an asynchronous job, its creation request sends none). | Declare `incremental.end_param` if the API takes one, or add `--client-side-range`. |
+| `RNL-REPAIR-NO-START-BOUND` | The stream sends no window start to the API, so every window would read the same data. | Declare the start option (`incremental.start_param` or a request template reading `stream_interval.start_time`), or add `--client-side-range`. |
 | `RNL-REPAIR-BOUND-FROM-CONFIG` | A request template reads a configuration key that the cursor's start or end reads. | Send the window through `incremental.start_param` and `end_param`, or `stream_interval`. |
-| `RNL-REPAIR-STREAM-UNSUPPORTED` | The stream has a parent, partition routers, an asynchronous job or a `files` block. | Not in this release. |
+| `RNL-REPAIR-STREAM-UNSUPPORTED` | The stream has a `files` block, switches between a full and an incremental branch, or belongs to a source that is not an API. | Not in this release. |
 | `RNL-REPAIR-WRITE-MODE-UNSUPPORTED` | The stream's write mode is not `append` or `append_deduped`. | Run the pipeline. |
 | `RNL-REPAIR-DEDUP-NOT-APPLICABLE` | `skip_existing` or `when_changed` on an `append_deduped` stream, whose own rule decides which rows are written. | Use `--dedup none`. |
 | `RNL-REPAIR-DESTINATION-UNSUPPORTED` | The destination cannot take part in a repair: this release repairs `gcs`, `local`, `s3`, `azure_blob`, `duckdb`, `postgres`, `mysql` and `mssql`, and, experimental, `snowflake` and `redshift`. The message names the destination type. | Run the pipeline; this destination is not repaired in this release. |

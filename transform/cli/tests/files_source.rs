@@ -321,17 +321,22 @@ fn world(name: &str) -> World {
     };
     write_project(
         &world,
-        json!({"outputs": {
+        json!({
             "orders_clean": {"sql": "transform/orders_clean.sql", "primary_key": ["order_id"]},
             "window_size": {"sql": "transform/window_size.sql", "primary_key": ["k"]},
-        }}),
+        }),
         json!({"orders_clean": orders_schema(), "window_size": window_schema()}),
         json!("parquet"),
     );
     world
 }
 
-fn write_project(world: &World, block: Value, stream_schemas: Value, format: Value) {
+/// Writes the project: the files source, the SQL, and a Pipeline whose one stage, named by the
+/// Pipeline's id, has `outputs` (each table's `sql` and `primary_key`) and gives each its schema.
+fn write_project(world: &World, mut outputs: Value, schemas: Value, format: Value) {
+    for (table, schema) in schemas.as_object().unwrap() {
+        outputs[table]["schema"] = schema.clone();
+    }
     let write = |file: &str, value: &Value| {
         std::fs::write(world.dir.join(file), serde_json::to_vec(value).unwrap()).unwrap();
     };
@@ -348,13 +353,11 @@ fn write_project(world: &World, block: Value, stream_schemas: Value, format: Val
                 "config": {"bucket": "derived-bucket", "format": "parquet"},
             },
             "streams": [{"name": "orders", "sync_mode": "incremental"}],
-            "transform": block,
-            "output": {
-                "prefix": "derived",
-                "write_mode": "append_deduped",
-                "schema": orders_schema(),
-                "stream_schemas": stream_schemas,
-            },
+            "transform": {(world.pipeline_id()): {
+                "inputs": [{"stream": "orders"}],
+                "outputs": outputs,
+                "output": {"prefix": "derived"},
+            }},
         }),
     );
     std::fs::write(world.dir.join("transform/orders_clean.sql"), ORDERS_SQL).unwrap();
@@ -814,10 +817,10 @@ fn an_order_column_makes_the_latest_value_win_across_runs() {
     let world = world("order-by");
     write_project(
         &world,
-        json!({"outputs": {
+        json!({
             "orders_clean": {"sql": "transform/orders_clean.sql", "primary_key": ["order_id"], "order_by": "updated_at"},
             "window_size": {"sql": "transform/window_size.sql", "primary_key": ["k"]},
-        }}),
+        }),
         json!({
             "orders_clean": {"type": "object", "properties": {
                 "order_id": {"type": "integer"},
@@ -1026,15 +1029,15 @@ mod events {
         let world = world(name);
         write_project(
             &world,
-            json!({"outputs": {
+            json!({
                 "orders_clean": {"sql": "transform/orders_clean.sql", "primary_key": ["order_id"]},
-            }}),
+            }),
             json!({"orders_clean": orders_schema()}),
             json!("parquet"),
         );
         let path = world.dir.join("pipeline.json");
         let mut pipeline: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        pipeline["output"]["events"] = json!({
+        pipeline["transform"][world.pipeline_id()]["output"]["events"] = json!({
             "topic": "projects/example-project/topics/order-events",
             "key": "{{ record['order_id'] }}",
             "source": "urn:runnel:example-org:pipelines:example-pipeline",

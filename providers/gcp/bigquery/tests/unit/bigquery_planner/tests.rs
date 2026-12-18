@@ -18,7 +18,7 @@ pub(crate) fn destination_config(write_mode: &str) -> Value {
 #[test]
 fn bigquery_merge_lists_added_columns() {
     use super::*;
-    // The legacy raw layout sorts `note` after every column the table has, as BigQuery appends it.
+    // The new column `note` sorts after every column the table has, as BigQuery appends it.
     let config = DestinationConfig::parse(&serde_json::json!({
         "type":"bigquery",
         "project_id":"runnel-test-1",

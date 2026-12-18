@@ -745,16 +745,16 @@ fn pinned_pointers_pass_the_core_read_paths() {
 }
 
 #[test]
-fn run_manifest_step_failure_and_transport_kind_round_trip_and_keep_legacy_compatibility() {
-    let legacy_json = std::fs::read_to_string(fixture_path("run-record-bigquery.json")).unwrap();
-    let legacy: RunManifest = serde_json::from_str(&legacy_json).unwrap();
-    assert_eq!(legacy.step_failure, None);
-    assert_eq!(legacy.transport_kind, None);
-    let legacy_reencoded = serde_json::to_string(&legacy).unwrap();
-    assert!(!legacy_reencoded.contains("step_failure"));
-    assert!(!legacy_reencoded.contains("transport_kind"));
+fn run_manifest_step_failure_and_transport_kind_round_trip_and_stay_absent_when_unset() {
+    let plain_json = std::fs::read_to_string(fixture_path("run-record-bigquery.json")).unwrap();
+    let plain: RunManifest = serde_json::from_str(&plain_json).unwrap();
+    assert_eq!(plain.step_failure, None);
+    assert_eq!(plain.transport_kind, None);
+    let plain_reencoded = serde_json::to_string(&plain).unwrap();
+    assert!(!plain_reencoded.contains("step_failure"));
+    assert!(!plain_reencoded.contains("transport_kind"));
 
-    let mut populated = legacy;
+    let mut populated = plain;
     populated.step_failure = Some(runnel_core::commit::PersistedStepFailure {
         step: "extract".into(),
         diagnostic_code: Some("RNL-SOURCE-HTTP".into()),

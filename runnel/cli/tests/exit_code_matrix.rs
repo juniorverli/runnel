@@ -4,8 +4,8 @@
 //! Rows assume the default features (`http` and `gcs`).
 #![cfg(all(feature = "http", feature = "gcs"))]
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::process::{Command, Output, Stdio};
 
 struct Row {
@@ -366,7 +366,7 @@ fn run_in(name: &str, args: &[&str], files: &[(&str, &str)], env: &[(&str, &str)
     for (file, contents) in files {
         std::fs::write(dir.join(file), contents).unwrap();
     }
-    let args = legacy_args::expand_in(
+    let args = document_args::expand_in(
         &args
             .iter()
             .map(|argument| (*argument).to_owned())

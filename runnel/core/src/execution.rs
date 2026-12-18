@@ -85,12 +85,12 @@ pub(crate) mod quality_sink;
 pub use quality_plan::quality_failure;
 mod repair_defaults;
 mod repair_range;
-pub use repair_defaults::{DEFAULT_REPAIR_STEP, RepairDefaults};
+pub use repair_defaults::{DEFAULT_REPAIR_STEP, RepairDefaults, RepairPartitions};
 mod request;
 pub use repair_range::{
-    RangePosition, RecordVerdict, RepairDataCountError, RepairDisposition, RepairRefusal,
-    RepairRefusalCode, RepairRequest, RepairResolution, RepairSourceCount, RepairSourceDayCount,
-    RepairWindow, count_view_by_data, parse_instant,
+    RangePosition, RecordVerdict, RepairDataCountError, RepairDisposition, RepairOptions,
+    RepairRefusal, RepairRefusalCode, RepairRequest, RepairResolution, RepairSourceCount,
+    RepairSourceDayCount, RepairWindow, count_view_by_data, parse_instant,
 };
 mod request_observer;
 mod requester_transport;
@@ -199,13 +199,13 @@ pub use source_job::{
 
 pub(crate) use auth::fragment_requester;
 pub(crate) use auth::{
-    AuthIssue, JWT_FIELDS, LEGACY_FIELDS, OAUTH_FIELDS, OAuthForm, OAuthIssue, SELECTIVE_FIELDS,
-    SESSION_FIELDS, TokenTemplate, Unselected, api_key_in_body, api_key_parts,
-    api_key_secrets_mapped, api_key_token, check as auth_check, check_jwt,
-    effective as effective_authenticator, literal_user, oauth_credential_in, oauth_credentials,
-    oauth_endpoint_in, oauth_error_classifier, oauth_form, oauth_headers, oauth_scopes,
-    oauth_templates, oauth_updater, password_placeholder, selected as selected_authenticator,
-    undefined_password, unselected as unselected_authenticators,
+    AuthIssue, JWT_FIELDS, OAUTH_FIELDS, OAuthForm, OAuthIssue, SELECTIVE_FIELDS, SESSION_FIELDS,
+    TokenTemplate, Unselected, api_key_in_body, api_key_parts, api_key_secrets_mapped,
+    api_key_token, check as auth_check, check_jwt, effective as effective_authenticator,
+    literal_user, oauth_credential_in, oauth_credentials, oauth_endpoint_in,
+    oauth_error_classifier, oauth_form, oauth_headers, oauth_scopes, oauth_templates,
+    oauth_updater, password_placeholder, selected as selected_authenticator, undefined_password,
+    unselected as unselected_authenticators,
 };
 pub use budget::{BUDGET_GROUP_FIELD, BudgetGroups, MAX_GROUP_WAIT};
 pub(crate) use budget::{BudgetIssue, check_api_budget, validate_budget_group};

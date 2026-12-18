@@ -202,7 +202,7 @@ impl FailureKind {
 }
 
 /// Where a run's execution failed, and of what kind. Persisted with the failed terminal outcome
-/// (absent in legacy outcomes), so an operator sees the failing step without the run's logs.
+/// (absent when not recorded), so an operator sees the failing step without the run's logs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutionFailure {
@@ -220,7 +220,7 @@ pub struct SourceHttpDiagnostic {
     pub action: SourceHttpAction,
     pub attempts: u32,
     pub retry_exhausted: bool,
-    /// Absent on plain HTTP failures and legacy records. Keeps the local/auth error
+    /// Absent on plain HTTP failures. Keeps the local/auth error
     /// reason alongside the response that preceded it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_reason: Option<SourceHttpStopReason>,
@@ -596,7 +596,7 @@ pub enum ExecutionError {
     /// (for example, not an unencrypted PKCS#1 or PKCS#8 PEM private key),
     /// or the signed token is not sendable.
     JwtSigning,
-    /// A session login (or legacy session validation) endpoint could not be
+    /// A session login endpoint could not be
     /// reached or answered with a non-2xx status.
     SessionLoginEndpoint,
     /// The session login response was not JSON, or its session token was not

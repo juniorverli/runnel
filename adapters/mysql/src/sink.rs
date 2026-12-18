@@ -500,6 +500,12 @@ impl Sink {
         let existing: BTreeMap<_, _> = existing.into_iter().collect();
         for column in &self.columns {
             match existing.get(&column.name) {
+                // A table without a column of the output contract was not made by this build:
+                // it is refused, never given the column.
+                None if is_contract_column(&column.name) => {
+                    refusal::note("schema_type_conflict");
+                    return Err(CommitError::InvalidPreparedOutput);
+                }
                 None => {
                     db.text(
                         &format!(
@@ -512,9 +518,6 @@ impl Sink {
                     )?;
                 }
                 Some(kind) if kind.as_str() == column.kind.sql().as_ref() => {}
-                // A table an earlier build made holds the payload as `json`. It keeps that type,
-                // and the staged text converts on the way in.
-                Some(kind) if column.name == sql::PAYLOAD && kind.as_str() == "json" => {}
                 // A widening the policy approved: the column takes the wider type, and the rows
                 // already in it are converted by the server. A pair that is not a lossless
                 // widening of the existing column type is a conflict like any other.
@@ -838,4 +841,12 @@ impl DestinationRecordSink for Sink {
     ) -> std::result::Result<Self, ExecutionError> {
         Ok(self)
     }
+}
+
+/// Whether `name` is the payload or a control column of the output contract.
+fn is_contract_column(name: &str) -> bool {
+    name == sql::PAYLOAD
+        || runnel_core::output_contract::CONTROL_COLUMNS
+            .iter()
+            .any(|column| column.name == name)
 }

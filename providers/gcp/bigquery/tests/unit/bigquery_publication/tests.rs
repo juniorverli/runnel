@@ -1707,13 +1707,13 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
     let mut store = GcsObjectStore::new("example-bucket".into(), FakeStorage::default());
     // Commit a view that points at a table using the old naming scheme.
     let (generation, fence) = claim_bigquery_test_run(&mut store, "run-legacy", now);
-    let legacy = BigQueryTableRef {
+    let previous = BigQueryTableRef {
         project: "demo-project".into(),
         dataset: "analytics".into(),
         table: "runnel_legacyname".into(),
     };
     let (schema, format) = config.output_identity().unwrap();
-    let mut legacy_client = BigQueryRestClient::new(
+    let mut previous_client = BigQueryRestClient::new(
         FakeBigQueryHttp {
             responses: VecDeque::from([
                 ok(br#"{"jobReference":{"jobId":"runnel_job_legacy"}}"#.to_vec()),
@@ -1724,7 +1724,7 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
         },
         FakeBigQueryAuth,
     );
-    legacy_client
+    previous_client
         .execute_staged_query_and_commit(
             &mut store,
             BigQueryQueryExecution {
@@ -1748,7 +1748,7 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
                 BigQueryStreamCommit {
                     source_schema_observation: None,
                     identity: OutputIdentity { schema, format },
-                    target: legacy.clone(),
+                    target: previous.clone(),
                     mode: WriteMode::Append,
                     source_mode: SourceSyncMode::FullRefresh,
                     records: 1,
@@ -1801,7 +1801,7 @@ fn configured_bigquery_requires_explicit_adoption_when_committed_target_differs(
             .bytes,
     )
     .unwrap();
-    assert_eq!(pointer.external_streams[stream_key].target, legacy);
+    assert_eq!(pointer.external_streams[stream_key].target, previous);
     assert!(
         !store
             .client()

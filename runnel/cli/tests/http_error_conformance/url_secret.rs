@@ -135,7 +135,7 @@ fn run_against(
     ]);
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
     command
-        .args(super::legacy_args::expand(&command_args))
+        .args(super::document_args::expand(&command_args))
         .env("RUNNEL_TEST_CA_CERT", fixture.dir.join("ca.pem"))
         .env("RUNNEL_MATRIX_PATH_SECRET", PATH_SECRET)
         .env("RUNNEL_MATRIX_QUERY_SECRET", QUERY_SECRET);

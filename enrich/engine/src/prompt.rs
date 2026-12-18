@@ -64,7 +64,7 @@ const CLASSIFICATION_PROMPT: &str = "Classify the input with the labels below. U
 pub(crate) struct Inputs<'a> {
     /// The input row's columns.
     pub columns: &'a Map<String, Value>,
-    /// The stage's allow-list of input columns and paths (`enrich.allow_input`): when set, only these
+    /// The stage's allow-list of input columns and paths (`allow_input`): when set, only these
     /// reach the prompt and the metadata template.
     pub allow: Option<&'a [String]>,
     /// The text of the operation it reads, or of the input column: `None` for audio.

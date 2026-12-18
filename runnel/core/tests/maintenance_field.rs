@@ -60,7 +60,7 @@ fn minimal_destination() -> Value {
     })
 }
 
-fn legacy_pipeline(maintenance: Option<Value>) -> Value {
+fn pipeline_document(maintenance: Option<Value>) -> Value {
     let mut conn = json!({
         "id": "maintenance-test",
         "streams": [{
@@ -74,10 +74,7 @@ fn legacy_pipeline(maintenance: Option<Value>) -> Value {
     conn
 }
 
-fn try_load_legacy(
-    name: &str,
-    pipeline: Value,
-) -> Result<ValidatedConfiguration, ValidationFailure> {
+fn try_load(name: &str, pipeline: Value) -> Result<ValidatedConfiguration, ValidationFailure> {
     common::register_objects();
     let dir = fixture_dir(name);
     let source_path = dir.join("source.json");
@@ -137,15 +134,15 @@ fn the_document_field_and_the_schema_accept_a_maintenance_block() {
 
 #[test]
 fn a_pipeline_without_the_block_has_no_maintenance() {
-    let loaded = try_load_legacy("absent", legacy_pipeline(None)).unwrap();
+    let loaded = try_load("absent", pipeline_document(None)).unwrap();
     assert_eq!(loaded.plan.maintenance_config(), None);
 }
 
 #[test]
 fn a_loaded_plan_carries_the_validated_settings() {
-    let loaded = try_load_legacy(
+    let loaded = try_load(
         "present",
-        legacy_pipeline(Some(
+        pipeline_document(Some(
             json!({"interval_seconds": 600, "time_budget_seconds": 120}),
         )),
     )
@@ -154,7 +151,7 @@ fn a_loaded_plan_carries_the_validated_settings() {
     assert_eq!(config.interval, Duration::from_secs(600));
     assert_eq!(config.time_budget, Duration::from_secs(120));
     assert_eq!(config.min_age, Duration::from_secs(1800));
-    let off = try_load_legacy("off", legacy_pipeline(Some(json!({"enabled": false})))).unwrap();
+    let off = try_load("off", pipeline_document(Some(json!({"enabled": false})))).unwrap();
     assert_eq!(off.plan.maintenance_config(), None);
 }
 
@@ -170,9 +167,9 @@ fn refused_blocks_report_the_registered_diagnostic_offline() {
     .into_iter()
     .enumerate()
     {
-        let error = try_load_legacy(
+        let error = try_load(
             &format!("refused-{index}"),
-            legacy_pipeline(Some(block.clone())),
+            pipeline_document(Some(block.clone())),
         )
         .err()
         .unwrap_or_else(|| panic!("expected refusal for {block}"));

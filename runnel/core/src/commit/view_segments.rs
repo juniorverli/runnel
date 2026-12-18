@@ -30,7 +30,7 @@ pub const VIEW_INLINE_OBJECTS_MAX: usize = 256;
 const POINTER_VIEW_TRIGGER_BYTES: usize = MAX_POINTER_BYTES / 2;
 /// Room in a segment for its objects; the rest is its header.
 const SEGMENT_OBJECT_BUDGET_BYTES: usize = MAX_POINTER_BYTES - 4096;
-/// Legacy callers materialize a complete view (including deduplication preflight).
+/// Callers that materialize a complete view (including deduplication preflight).
 /// Bound the reference count and encoded input size until those callers use the
 /// streaming visitor. These ceilings are not a measurement or bound of RSS.
 pub const MAX_MATERIALIZED_VIEW_OBJECTS: usize = 100_000;

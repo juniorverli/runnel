@@ -127,14 +127,15 @@ fn world(name: &str, with_events: bool) -> (World, std::path::PathBuf) {
     if with_events {
         let text = std::fs::read_to_string(&pipeline).unwrap();
         let events = format!(
-            "  events:\n    topic: {TOPIC}\n    source: \"{SOURCE}\"\n    key: \"{{{{ record['survey_id'] }}}}\"\n"
+            "    output:\n      events:\n        topic: {TOPIC}\n        source: \"{SOURCE}\"\n        key: \"{{{{ record['survey_id'] }}}}\"\n"
         );
         let before = text.clone();
-        let text = text.replace(
-            "output:\n  write_mode: append_deduped\n",
-            &format!("output:\n  write_mode: append_deduped\n{events}"),
+        let anchor = "    input: {stream: survey_memos}\n";
+        let text = text.replace(anchor, &format!("{anchor}{events}"));
+        assert_ne!(
+            text, before,
+            "the events block is added to the stage's output"
         );
-        assert_ne!(text, before, "the events block is added to the output");
         std::fs::write(&pipeline, text).unwrap();
     }
     // The pipeline writes to a GCS destination here; nothing opens it.
