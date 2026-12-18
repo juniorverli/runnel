@@ -840,8 +840,8 @@ impl ExecutionPlan {
                 "the destination cannot take part in a repair in this release",
             );
         }
-        let write_mode = match self.destination_write_modes.get(position) {
-            Some(WriteMode::Append) => WriteMode::Append,
+        match self.destination_write_modes.get(position) {
+            Some(WriteMode::Append) => {}
             Some(WriteMode::AppendDeduped) => {
                 if compiled.primary_key.is_empty() {
                     return refuse(
@@ -855,7 +855,6 @@ impl ExecutionPlan {
                         "write_mode append_deduped merges each window by the stream's own rule, so --dedup skip_existing and --dedup when_changed do not apply; use --dedup none",
                     );
                 }
-                WriteMode::AppendDeduped
             }
             _ => {
                 return refuse(
@@ -863,7 +862,7 @@ impl ExecutionPlan {
                     "the folder of an overwrite stream holds one complete view, which the next run replaces; run the pipeline",
                 );
             }
-        };
+        }
         if request.dedup != RepairDedup::None {
             if compiled.primary_key.is_empty() {
                 return refuse(
@@ -950,7 +949,7 @@ impl ExecutionPlan {
             let (live_cursor, live_cursor_text) = live
                 .map(|(at, checkpoint)| (at, live_text(checkpoint)))
                 .unwrap_or_else(|| (entry.to, entry.live_cursor_at_creation.clone()));
-            let mut resolution = self.resolution(
+            let resolution = self.resolution(
                 request,
                 index,
                 stream,
