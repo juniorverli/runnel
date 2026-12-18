@@ -1309,13 +1309,13 @@ fn oauth_https_auth_failures_and_budget_stops_keep_original_codes_and_context() 
         ),
         (
             Reply::error(429),
-            "RNL-RUN-BUDGET",
+            "RNL-EXECUTION-WAIT-EXCEEDS-BUDGET",
             429,
             "transient_error",
             "RATE_LIMITED",
             1,
             false,
-            "budget",
+            "wait_exceeds_budget",
             0,
         ),
     ] {

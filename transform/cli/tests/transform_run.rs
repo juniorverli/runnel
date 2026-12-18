@@ -2973,7 +2973,7 @@ FROM pokemon"#;
             (code, console.stdout.trim(), console.stderr.trim()),
             (
                 2,
-                r#"{"code":"RNL-RUN-IDEMPOTENCY-KEY-INVALID","hint":"Pass a key in that form, or leave it out to have one generated."}"#,
+                r#"{"code":"RNL-RUN-IDEMPOTENCY-KEY-INVALID","hint":"Pass a key in that form, or leave it out to have one generated.","retry_class":"unknown","retryable":true}"#,
                 "RNL-RUN-IDEMPOTENCY-KEY-INVALID"
             )
         );

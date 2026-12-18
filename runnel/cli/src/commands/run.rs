@@ -694,6 +694,7 @@ fn run_result_value(
     result::run_result_value_with(manifest, reused, idempotency_key, |_| None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn print_run_error_with_history(
     console: &mut dyn Console,
     json: bool,
