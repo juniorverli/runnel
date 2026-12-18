@@ -5,14 +5,17 @@
 #[path = "../../../dev/test-fixtures/src/otlp.rs"]
 mod otlp;
 #[allow(dead_code)]
+#[path = "support/serve_port.rs"]
+mod serve_port;
+#[allow(dead_code)]
 #[path = "audit_regression/source.rs"]
 mod source;
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 struct Project(PathBuf);
@@ -75,30 +78,21 @@ fn a_hosted_child_lifecycle_event_is_exported_once() {
     let receiver = otlp::Receiver::start();
     let source = source::MockSource::start();
     let directory = project(&format!("127.0.0.1:{}", source.port()));
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
     let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
     otlp::clean_environment(&mut command);
-    let service = command
+    command
         .current_dir(&directory.0)
-        .args(["serve", "--bind", "127.0.0.1", "--port", &port.to_string()])
+        .args(["serve", "--bind", "127.0.0.1", "--port", "0"])
         .args(["--pipeline", "pipelines/pipeline.yaml"])
-        .env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let status = post_run(port);
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint());
+    let service = serve_port::Serve::start(command);
+    let status = post_run(service.port());
     let terminated = Command::new("kill")
         .args(["-TERM", &service.id().to_string()])
         .status()
         .unwrap();
     assert!(terminated.success());
-    let output = service.wait_with_output().unwrap();
+    let output = service.wait_with_output();
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&output.stderr));
     let mut seen = BTreeMap::<String, usize>::new();
     for event in receiver.log_events() {

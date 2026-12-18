@@ -24,12 +24,15 @@
 mod fake_gcs;
 #[path = "support/object_doubles.rs"]
 mod object_doubles;
+#[allow(dead_code)]
+#[path = "support/serve_port.rs"]
+mod serve_port;
 
 use std::fs;
 use std::io::{Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
@@ -68,7 +71,7 @@ impl Drop for Workspace {
 }
 
 struct RunningServe {
-    child: Child,
+    serve: serve_port::Serve,
     addr: SocketAddr,
 }
 
@@ -89,18 +92,13 @@ impl RunningServe {
                 "api_version: runnel/v1\nkind: pipeline\nid: serve-every\nsource:\n  manifest: pokeapi\n{destination_yaml}streams:\n  - name: pokemon\n    sync_mode: full_refresh\n{output_yaml}"
             ),
         );
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_runnel"));
         cmd.args([
             "serve",
             "--bind",
             "127.0.0.1",
             "--port",
-            &port.to_string(),
+            "0",
             "--pipeline",
             pipeline.to_str().unwrap(),
         ])
@@ -110,28 +108,23 @@ impl RunningServe {
         .env_remove("RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN")
         .env_remove("RUNNEL_SERVE_AUTH_TOKEN_SHA256")
         .env_remove("RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN_SHA256")
-        .env_remove("RUNNEL_SERVE_AUTH_HEADER")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .env_remove("RUNNEL_SERVE_AUTH_HEADER");
         for (k, v) in envs {
             cmd.env(k, v);
         }
-        let child = cmd.spawn().expect("spawn runnel serve");
-        Self {
-            child,
-            addr: SocketAddr::from(([127, 0, 0, 1], port)),
-        }
+        let serve = serve_port::Serve::start(cmd);
+        let addr = SocketAddr::from(([127, 0, 0, 1], serve.port()));
+        Self { serve, addr }
     }
 
     fn get(&mut self, path: &str) -> (u16, String) {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
-            if let Some(status) = self.child.try_wait().unwrap() {
-                let mut stderr = String::new();
-                if let Some(mut pipe) = self.child.stderr.take() {
-                    let _ = pipe.read_to_string(&mut stderr);
-                }
-                panic!("runnel serve exited early with {status}: {stderr}");
+            if let Some(status) = self.serve.exited() {
+                panic!(
+                    "runnel serve exited early with {status}: {}",
+                    self.serve.stderr_text()
+                );
             }
             if let Ok(mut stream) = TcpStream::connect(self.addr) {
                 stream
@@ -163,13 +156,6 @@ impl RunningServe {
             );
             std::thread::sleep(Duration::from_millis(25));
         }
-    }
-}
-
-impl Drop for RunningServe {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
