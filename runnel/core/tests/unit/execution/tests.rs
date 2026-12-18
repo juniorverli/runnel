@@ -52,6 +52,8 @@ mod requester_transport;
 mod schema_observations;
 #[path = "tests/split_replay.rs"]
 mod split_replay;
+#[path = "tests/start_offset.rs"]
+mod start_offset;
 #[path = "tests/streamed_pages.rs"]
 mod streamed_pages;
 #[path = "tests/sync_token.rs"]

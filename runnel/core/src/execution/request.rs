@@ -842,13 +842,27 @@ impl Stream {
         }
         if let Some(c) = &self.cursor {
             if let Some(o) = &c.start_option {
+                // The value a `start_offset` moved past the committed one; the configured start
+                // is sent as written.
+                let offset_value;
                 let start_value = match c.kind {
                     super::cursor::CursorKind::Datetime => &ctx.interval["start_time"],
-                    super::cursor::CursorKind::Incrementing => ctx
-                        .state
-                        .get(&c.field)
-                        .or(c.start_value.as_ref())
-                        .ok_or(ExecutionError::Configuration)?,
+                    super::cursor::CursorKind::Incrementing => match ctx.state.get(&c.field) {
+                        Some(committed) if c.start_offset != 0 => {
+                            offset_value = Value::String(
+                                super::cursor::integer_cursor_value(committed)?
+                                    .checked_add(c.start_offset)
+                                    .ok_or(ExecutionError::Response)?
+                                    .to_string(),
+                            );
+                            &offset_value
+                        }
+                        Some(committed) => committed,
+                        None => c
+                            .start_value
+                            .as_ref()
+                            .ok_or(ExecutionError::Configuration)?,
+                    },
                     super::cursor::CursorKind::SyncToken => {
                         return Err(ExecutionError::Configuration);
                     }

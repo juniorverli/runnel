@@ -20,7 +20,7 @@ mod streaming;
 
 use auth::*;
 use incremental::lower_incremental;
-use partitions::lower_partitions;
+use partitions::{lower_partitions, shares_one_cursor};
 use records::*;
 use retry::*;
 
@@ -681,6 +681,21 @@ fn lower_stream(
                 ],
             );
             lowered["retriever"]["request_window_splitting"] = node;
+        }
+    }
+    if let Some(partitions) = stream.get("partitions")
+        && shares_one_cursor(partitions, &format!("{path}/partitions"))?
+    {
+        match lowered.get_mut("incremental_sync") {
+            Some(cursor) if cursor["type"] == "DatetimeBasedCursor" => {
+                cursor["global_substream_cursor"] = json!(true);
+            }
+            _ => {
+                return Err(invalid(
+                    format!("{path}/partitions/resolve/scope"),
+                    "scope: stream keeps one datetime cursor for all partitions; set a datetime incremental.",
+                ));
+            }
         }
     }
     if stream.get("conditional_get").is_some() {
@@ -2036,6 +2051,89 @@ mod tests {
                 },
                 "completion_condition": "{{ not response.more }}", "initial_token": "*"
             })
+        );
+    }
+
+    #[test]
+    fn lower_start_offset_of_an_incrementing_cursor() {
+        let mut manifest = golden(1);
+        manifest["streams"][0]["incremental"] = json!({
+            "type": "incrementing_count", "cursor_field": "seq", "start": 100,
+            "start_param": "after", "start_offset": 1
+        });
+        let cursor = lower(&manifest).unwrap()["streams"][0]["incremental_sync"].clone();
+        assert_eq!(cursor["start_offset"], 1);
+        // Zero is the default: a manifest that spells it has the cursor of one that does not.
+        manifest["streams"][0]["incremental"]["start_offset"] = json!(0);
+        let spelled = lower(&manifest).unwrap()["streams"][0]["incremental_sync"].clone();
+        manifest["streams"][0]["incremental"]
+            .as_object_mut()
+            .unwrap()
+            .remove("start_offset");
+        assert_eq!(
+            spelled,
+            lower(&manifest).unwrap()["streams"][0]["incremental_sync"]
+        );
+        // The offset applies to what start_param sends, and to an incrementing cursor only.
+        manifest["streams"][0]["incremental"]["start_offset"] = json!(1);
+        manifest["streams"][0]["incremental"]
+            .as_object_mut()
+            .unwrap()
+            .remove("start_param");
+        assert_eq!(
+            lower(&manifest).unwrap_err().0[0].path,
+            "/streams/0/incremental/start_offset"
+        );
+        manifest["streams"][0]["incremental"]["start_param"] = json!("after");
+        manifest["streams"][0]["incremental"]["start_offset"] = json!(2);
+        assert!(lower(&manifest).is_err(), "only 0 and 1");
+        manifest["streams"][0]["incremental"] = json!({
+            "cursor_field": "updated_at", "format": "%Y", "start": "2026", "start_offset": 1
+        });
+        assert_eq!(
+            lower(&manifest).unwrap_err().0[0].path,
+            "/streams/0/incremental/start_offset"
+        );
+    }
+
+    #[test]
+    fn lower_the_scope_of_a_partitioned_cursor() {
+        let mut manifest = golden(2);
+        let child = &mut manifest["streams"][1];
+        child["incremental"] = json!({
+            "cursor_field": "updated_at", "format": "%Y-%m-%dT%H:%M:%SZ",
+            "start": "2026-01-01T00:00:00Z"
+        });
+        let without_global = |lowered: &Value| {
+            lowered["streams"][1]["incremental_sync"]
+                .get("global_substream_cursor")
+                .is_none()
+        };
+        assert!(without_global(&lower(&manifest).unwrap()));
+        manifest["streams"][1]["partitions"]["resolve"]["scope"] = json!("partition");
+        assert!(without_global(&lower(&manifest).unwrap()));
+        manifest["streams"][1]["partitions"]["resolve"]["scope"] = json!("stream");
+        let lowered = lower(&manifest).unwrap();
+        assert_eq!(
+            lowered["streams"][1]["incremental_sync"]["global_substream_cursor"],
+            true
+        );
+        crate::manifest::resolve(&lowered).unwrap();
+        // One cursor for all the partitions is a datetime cursor that exists.
+        manifest["streams"][1]["incremental"] = json!({
+            "type": "incrementing_count", "cursor_field": "seq", "start": 0
+        });
+        assert_eq!(
+            lower(&manifest).unwrap_err().0[0].path,
+            "/streams/1/partitions/resolve/scope"
+        );
+        manifest["streams"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("incremental");
+        assert_eq!(
+            lower(&manifest).unwrap_err().0[0].path,
+            "/streams/1/partitions/resolve/scope"
         );
     }
 

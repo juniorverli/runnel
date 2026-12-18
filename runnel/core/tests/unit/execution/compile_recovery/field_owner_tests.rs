@@ -187,6 +187,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "allow_catalog_defined_cursor_field",
             "start_value",
             "start_value_option",
+            "start_offset",
         ],
     ),
 ];

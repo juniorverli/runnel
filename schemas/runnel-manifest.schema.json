@@ -1550,6 +1550,12 @@
             },
             "granularity": { "type": "string" },
             "start_param": { "type": "string" },
+            "start_offset": {
+              "description": "incrementing_count: what the committed value grows by before start_param sends it. 0 (the default) sends the value as committed, for a filter that includes it; the rows of that value that an earlier run published are skipped, not written again. 1 sends the next value, for a filter that excludes the value sent.",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            },
             "end_param": { "type": "string" },
             "token_path": {
               "description": "sync_token: path to the next token in the response.",
@@ -1599,6 +1605,10 @@
                       "enum": ["request_parameter", "header", "path"]
                     },
                     "incremental_dependency": { "type": "boolean" },
+                    "scope": {
+                      "description": "partition (the default): the stream keeps one cursor value for each partition. stream: one value for all the partitions, read as the start of each and moved to the newest record of any; it keeps the state small when the parent has many records, and needs a datetime incremental.",
+                      "enum": ["partition", "stream"]
+                    },
                     "extra_fields": {
                       "type": "array",
                       "items": {

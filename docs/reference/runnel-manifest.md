@@ -682,6 +682,43 @@ additional cursor read formats. An incremental bound can be a string using the c
 a `{datetime, format}` mapping with its own optional format, or a `{template}` mapping for a
 bare date expression.
 
+### Integer cursors and one cursor for all partitions
+
+An `incrementing_count` cursor sends the committed value as `start_param`. `start_offset` says
+what the API does with it. `0` (the default) sends the value as committed, for a filter that
+includes it (`id >= N`); the rows at that value that an earlier run published come back and are
+skipped, by the digest of the record, so an `append` stream does not write them again. `1` sends
+the committed value plus one, for a filter that excludes the value sent (`id > N`). The configured
+`start` is sent as written either way. Changing `start_offset` changes the definition of the
+cursor: the run is refused with `RNL-STATE-IDENTITY-MISMATCH` until the stream's state is reset
+(`runnel state reset`; see [schema drift](schema-drift.md)).
+
+```yaml
+incremental:
+  type: incrementing_count
+  cursor_field: id
+  start: 0
+  start_param: since_id
+  start_offset: 1
+```
+
+`partitions.resolve.scope` sets how many cursor values a child stream keeps. `partition` (the
+default) keeps one for each partition. `stream` keeps one for all of them: each partition starts
+from that value and it moves to the newest record of any partition. The state stays one value
+however many parent records there are, where one value for each partition is bounded by the size of
+the cursor state (older partitions are dropped and read again). `scope: stream` needs a datetime
+`incremental`. Changing `scope` changes the definition of the cursor, which is refused as a change of
+`start_offset` is.
+
+```yaml
+partitions:
+  resolve:
+    parent_stream: queues
+    parent_key: id
+    param: queue_id
+    scope: stream
+```
+
 ### The `protobuf` decoder
 
 A stream whose response body is one protobuf message sets `decoder` to `protobuf`:

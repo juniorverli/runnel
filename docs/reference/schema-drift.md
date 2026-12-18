@@ -39,6 +39,8 @@ A change of the cursor (its field or its type) is breaking, and for a streaming 
 
 An append stream can start with a full-refresh baseline and switch to incremental when it has no committed cursor. After the first incremental checkpoint, an incremental run with another cursor than the recorded one is breaking. A full-refresh run on the same output, such as a re-baseline, has no cursor: it is not a cursor change, it commits as it does without drift checking, and it leaves the recorded cursor in place, so the next incremental run is held to it. Adding the first declared primary key is independent of the hand-off. A plain object-store append can adopt the key, while a table or deduplicating mode treats a change from a recorded empty key as breaking.
 
+The definition of the cursor that the commit pointer holds as a digest includes `incremental.start_offset` and `partitions.resolve.scope`: changing either is a change of cursor identity, refused with `RNL-STATE-IDENTITY-MISMATCH` until the stream's state is reset.
+
 Runnel records each stream's definition (key, cursor field and cursor type) beside its committed state, at `pipelines/<pipeline_id>/definitions/<hash>.json`, and compares against it before any source request. Limits:
 
 - A stream committed by a build that did not record its definition has no key comparison. Its cursor is still compared by the digest the commit pointer holds, and the diagnostic then names the cursor kind it has but not the old field. The record is written by the first run that passes the check, so the next change is compared in full.

@@ -867,6 +867,10 @@ fn cases() -> BTreeMap<String, Value> {
             incremental(json!({"start_param": "since"})),
         ),
         (
+            format!("{INCREMENTAL}/start_offset"),
+            counting(json!({"start_param": "after", "start_offset": 1})),
+        ),
+        (
             format!("{INCREMENTAL}/end_param"),
             incremental(json!({"end": "2026-02-01T00:00:00Z", "end_param": "until"})),
         ),
@@ -1138,6 +1142,39 @@ fn cases() -> BTreeMap<String, Value> {
             child(
                 json!({"resolve": {"parent_stream": "items", "parent_key": "id", "param": "user_id", "incremental_dependency": true}}),
             ),
+        ),
+        (
+            format!("{PARTITIONS}/0/properties/resolve/properties/scope"),
+            child(
+                json!({"resolve": {"parent_stream": "items", "parent_key": "id", "param": "user_id", "scope": "partition"}}),
+            ),
+        ),
+        (
+            format!("{PARTITIONS}/0/properties/resolve/properties/scope=partition"),
+            child(
+                json!({"resolve": {"parent_stream": "items", "parent_key": "id", "param": "user_id", "scope": "partition"}}),
+            ),
+        ),
+        (
+            format!("{PARTITIONS}/0/properties/resolve/properties/scope=stream"),
+            manifest(|manifest| {
+                manifest["streams"].as_array_mut().unwrap().push(json!({
+                    "name": "details",
+                    "path": "details",
+                    "partitions": {"resolve": {
+                        "parent_stream": "items", "parent_key": "id", "param": "user_id",
+                        "scope": "stream"
+                    }},
+                    "incremental": {
+                        "cursor_field": "updated_at",
+                        "format": "%Y-%m-%dT%H:%M:%SZ",
+                        "start": "2026-01-01T00:00:00Z"
+                    },
+                    "schema": {"type": "object", "properties": {
+                        "id": {"type": "integer"}, "updated_at": {"type": "string"}
+                    }}
+                }));
+            }),
         ),
         (
             format!("{PARTITIONS}/0/properties/resolve/properties/extra_fields"),
