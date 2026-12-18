@@ -75,6 +75,7 @@ impl Project {
             output_extra: String::new(),
             tables: vec![("orders_clean".to_owned(), "orders_clean".to_owned())],
             closed_tables: false,
+            declared: String::new(),
         }
     }
 
@@ -152,6 +153,9 @@ struct Doc {
     tables: Vec<(String, String)>,
     /// Whether the schema of each output table says it has no column besides its properties.
     closed_tables: bool,
+    /// Property lines added to the schema of each output table, so that a primary key column the
+    /// SQL does not produce is still a property of the schema the stage declares.
+    declared: String,
 }
 
 impl Doc {
@@ -183,6 +187,13 @@ impl Doc {
         self
     }
 
+    /// Declares `column` (of the type `kind`) in the schema of each output table.
+    fn declared(mut self, column: &str, kind: &str) -> Self {
+        self.declared
+            .push_str(&format!("            {column}: {{type: {kind}}}\n"));
+        self
+    }
+
     fn closed_tables(mut self) -> Self {
         self.closed_tables = true;
         self
@@ -204,8 +215,9 @@ impl Doc {
             .iter()
             .map(|(table, file)| {
                 format!(
-                    "      {table}:\n        sql: transform/{file}.sql\n        primary_key: [{}]\n{order_by}        schema:\n          type: object\n          properties:\n            order_id: {{type: integer}}\n            customer: {{type: string}}\n            updated_at: {{type: string, format: date-time}}\n{closed}          required: [order_id]\n",
-                    self.primary_key
+                    "      {table}:\n        sql: transform/{file}.sql\n        primary_key: [{}]\n{order_by}        schema:\n          type: object\n          properties:\n            order_id: {{type: integer}}\n            customer: {{type: string}}\n            updated_at: {{type: string, format: date-time}}\n{declared}{closed}          required: [order_id]\n",
+                    self.primary_key,
+                    declared = self.declared
                 )
             })
             .collect();
@@ -429,7 +441,11 @@ fn a_primary_key_column_the_sql_does_not_produce_fails_and_lists_the_columns() {
     let project = Project::new("primary-key", Kind::Files);
     project.write(
         "pipeline.yaml",
-        &project.doc().primary_key("order_id, customer_id").text(),
+        &project
+            .doc()
+            .primary_key("order_id, customer_id")
+            .declared("customer_id", "integer")
+            .text(),
     );
     let findings = failure(&project.validate(true));
     assert_eq!(
@@ -981,7 +997,11 @@ fn a_primary_key_the_sql_does_not_produce_fails_over_declared_columns() {
     let project = Project::new("columns-primary-key", Kind::Columns);
     project.write(
         "pipeline.yaml",
-        &project.doc().primary_key("order_id, amount").text(),
+        &project
+            .doc()
+            .primary_key("order_id, amount")
+            .declared("amount", "number")
+            .text(),
     );
     let findings = failure(&project.validate(true));
     assert_eq!(
