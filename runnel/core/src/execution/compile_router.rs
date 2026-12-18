@@ -108,6 +108,20 @@ pub(super) fn compile_router(
     })
 }
 
+/// `partition_concurrency` of a retriever: how many partitions the stream reads at once, from 1
+/// (one after the other, the default) to the run's worker limit. It needs a partition router.
+pub(super) fn partition_concurrency(retriever: &Value, partitioned: bool) -> Result<usize> {
+    match retriever.get("partition_concurrency") {
+        None => Ok(1),
+        Some(value) if partitioned => value
+            .as_u64()
+            .and_then(|level| usize::try_from(level).ok())
+            .filter(|level| (1..=super::concurrency::MAX_RUN_CONCURRENCY).contains(level))
+            .ok_or(ExecutionError::Configuration),
+        Some(_) => Err(ExecutionError::Configuration),
+    }
+}
+
 /// `ListPartitionRouter.values`: a list written in the manifest, or a template that
 /// evaluates to one.
 pub(super) fn partition_values(router: &Value, context: &Context<'_>) -> Result<Vec<Value>> {

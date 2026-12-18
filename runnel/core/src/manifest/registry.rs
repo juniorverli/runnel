@@ -252,6 +252,7 @@ pub(crate) fn component_fields(
             "request_window_splitting",
             "page_size_reduction",
             "conditional_get",
+            "partition_concurrency",
         ]),
         Some("HttpRequester") => Some(&[
             "url",

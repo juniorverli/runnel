@@ -682,6 +682,52 @@ additional cursor read formats. An incremental bound can be a string using the c
 a `{datetime, format}` mapping with its own optional format, or a `{template}` mapping for a
 bare date expression.
 
+### Grouped and concurrent partitions
+
+`partitions.group_size` sends that many parent values together as one partition, so an API that
+takes `ids=a,b,c` is asked once for each group of a hundred parents instead of once for each
+parent. It works on `partitions.values` and on `partitions.resolve`; the last group may be shorter,
+and `deduplicate` drops repeated values inside each group. With `resolve`, the values of a group
+reach the API as the engine sends any grouped partition (a repeated query parameter, or one header
+value for each), and `extra_fields` read as the list of their values over the group. A grouped
+`resolve` is read in full on every run, so it is refused with `incremental`, with
+`resolve.incremental_dependency` and with `inject_into: path`, with `RNL-MANIFEST-INVALID` and the
+path of the key.
+
+```yaml
+partitions:
+  resolve: { parent_stream: items, parent_key: id, param: ids, inject_into: request_parameter }
+  group_size: 100
+  deduplicate: true
+```
+
+`partitions.concurrency` (1 to 32, default 1) reads that many partitions at once. The records still
+reach the destination in partition order, and the stream's cursor ends up as it does when the
+partitions are read in turn, so a run's output and state do not depend on the number; a failed
+partition ends the run after the partitions before it. `api_budget`, `limits` and the memory budget
+count all the workers together, so concurrency shortens the run without raising the request rate
+past the budget. A stream reads its partitions one after the other, whatever `concurrency` says,
+when it is read as another stream's parent, or retries its partitions (`partition_retry`), or has
+an incremental `step`, `is_data_feed` or `is_client_side_incremental`, or a `sync_token` cursor, or
+runs a `job`, lands `files`, uses `streaming`, a session login, a dynamic schema or
+`query_properties` fetched from an endpoint, or a destination date partition. A run that rotates a
+secret, a sample, a check, and a stream that runs as one of several independent streams read in
+parallel (`concurrency` above 1 with several of them selected) read their partitions in turn too.
+Only the partitions are read at once; the pages of one partition stay in order.
+
+```yaml
+partitions:
+  resolve: { parent_stream: items, parent_key: id, param: item_id, inject_into: path }
+  concurrency: 4
+```
+
+A run stops when the partitions it has to read pass `limits.max_partitions` (at most 10000, 1000
+without a `limits` block), or its requests, pages or records pass theirs. It ends with
+`runnel_run_budget_refused` naming the limit, including when the partitions are counted before
+the first is read, and nothing of that run is committed: a full refresh over more parents than the
+ceiling does not finish by being repeated, so read it incrementally, narrow the parent list, or
+raise the limit.
+
 ### The `protobuf` decoder
 
 A stream whose response body is one protobuf message sets `decoder` to `protobuf`:

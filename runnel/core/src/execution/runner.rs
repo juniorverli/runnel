@@ -28,6 +28,7 @@ mod checkpoints;
 mod continuation;
 mod file_landing;
 mod helpers;
+mod parallel_partitions;
 mod parallel_windows;
 pub(super) mod parent_rows;
 mod partition_retry;
@@ -865,8 +866,35 @@ impl ExecutionPlan {
             } else {
                 Vec::new()
             };
-            let window_workers = if !window_indices.is_empty() {
-                (0..self.concurrency_level)
+            // Streams that read their partitions at once (`partitions.concurrency`) borrow the same
+            // handles: a pool of the most any of them asks for.
+            let partition_pool_indices = if worker_ports.is_empty()
+                && sample.is_none()
+                && matches!(mode, Mode::Extract | Mode::Read)
+            {
+                indices
+                    .iter()
+                    .copied()
+                    .filter(|&index| {
+                        self.partition_pool(
+                            index,
+                            self.execution_stream(index, &cursor_states, now),
+                        ) > 1
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+            let handles = partition_pool_indices
+                .iter()
+                .map(|&index| {
+                    self.partition_pool(index, self.execution_stream(index, &cursor_states, now))
+                })
+                .chain((!window_indices.is_empty()).then_some(self.concurrency_level))
+                .max()
+                .unwrap_or(0);
+            let window_workers = if handles > 1 {
+                (0..handles)
                     .map(|_| {
                         Some(WorkerPorts {
                             http: http.fork_for_worker()?,
@@ -882,8 +910,13 @@ impl ExecutionPlan {
             } else {
                 Vec::new()
             };
+            let handle_indices = window_indices
+                .iter()
+                .chain(&partition_pool_indices)
+                .copied()
+                .collect::<Vec<_>>();
             for worker in &window_workers {
-                self.check_transport_support(&*worker.http, &window_indices)?;
+                self.check_transport_support(&*worker.http, &handle_indices)?;
             }
             let window_workers = window_workers
                 .into_iter()

@@ -15,21 +15,37 @@ pub(super) fn lower_partitions(
     path: &str,
 ) -> Result<Value, Diagnostic> {
     if let Some(resolve) = partitions.get("resolve") {
-        if [
-            "values",
-            "param",
-            "partition_field",
-            "inject_into",
-            "group_size",
-            "deduplicate",
-        ]
-        .iter()
-        .any(|key| partitions.get(key).is_some())
+        if ["values", "param", "partition_field", "inject_into"]
+            .iter()
+            .any(|key| partitions.get(key).is_some())
         {
             return Err(invalid(
                 path,
-                "Choose resolved partitions, or static values with param, inject_into and group_size.",
+                "Choose resolved partitions, or static values with param and inject_into.",
             ));
+        }
+        let grouped = partitions.get("group_size").is_some();
+        if partitions.get("deduplicate").is_some() && !grouped {
+            return Err(invalid(
+                format!("{path}/deduplicate"),
+                "deduplicate applies to grouped partitions; set group_size.",
+            ));
+        }
+        if grouped {
+            // A group is a list of parent values sent together: it cannot fill a path segment,
+            // and its state would be kept per group, which changes whenever the parents do.
+            if resolve["inject_into"] == "path" {
+                return Err(invalid(
+                    format!("{path}/group_size"),
+                    "A group of parent values cannot fill the request path; use request_parameter or header.",
+                ));
+            }
+            if resolve["incremental_dependency"] == true || stream.get("incremental").is_some() {
+                return Err(invalid(
+                    format!("{path}/group_size"),
+                    "Grouped resolved partitions are read in full on every run: remove incremental and incremental_dependency, or remove group_size.",
+                ));
+            }
         }
         let mut found = streams
             .iter()
@@ -73,7 +89,17 @@ pub(super) fn lower_partitions(
                 ("extra_fields", "extra_fields"),
             ],
         );
-        Ok(json!({"type": "SubstreamPartitionRouter", "parent_stream_configs": [config]}))
+        let router = json!({"type": "SubstreamPartitionRouter", "parent_stream_configs": [config]});
+        if let Some(group_size) = partitions.get("group_size") {
+            let mut grouped = json!({
+                "type": "GroupingPartitionRouter",
+                "group_size": group_size,
+                "underlying_partition_router": router,
+            });
+            copy_fields(partitions, &mut grouped, &[("deduplicate", "deduplicate")]);
+            return Ok(grouped);
+        }
+        Ok(router)
     } else {
         require_fields(partitions, path, &["values", "param"])?;
         let location = partitions["inject_into"]

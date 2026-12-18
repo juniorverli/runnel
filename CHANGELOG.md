@@ -7,6 +7,12 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A fan-out can read its partitions at once.** `partitions.concurrency` (1 to 32, default 1, which is today's behaviour) reads that many partitions of a child stream in parallel, on the handles the run preflights for its windows. The records reach the destination in partition order and the stream's cursor ends as a serial read leaves it, so the output and the state do not depend on the number; a failed partition ends the run after the partitions before it. The request rate stays under `api_budget` and `limits` for all workers together. A stream that retries its partitions (`partition_retry`), a parent, a sample or check, a stepped, data-feed, client-side or sync-token cursor, a job, files, a streaming read, a session login, a dynamic schema or a destination date partition reads in turn as before. The key is a field of the retriever (`partition_concurrency`) in the compiled form and is in the manifest schema and its coverage test.
+- **`partitions.group_size` and `deduplicate` work on `partitions.resolve`.** The parent values of a group go in one request (`ids=a,b,c`), so 10,000 parents need 100 requests, not 10,000. A grouped `resolve` is read in full on every run and is refused with `incremental`, `incremental_dependency` and `inject_into: path`: the state of a group is not kept (open decision).
+- **A fan-out refused at its ceiling now says so.** When the partitions a child resolves pass `limits.max_partitions`, before the first is read, the run emits `runnel_run_budget_refused` with `limit: partitions` and its remedy, as a refused window does; until now only a refusal while reading windows did. Resuming a full refresh over a larger fan-out (`resume_full_refresh` over partitions) is not part of this change. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

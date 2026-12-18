@@ -802,17 +802,22 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             let mut combined_len = 1usize;
             for router in p.routers() {
                 if stream.cursor.is_none() && matches!(router, Partition::Parent { .. }) {
-                    let lazy = self.lazy_parent_router(router)?;
+                    let lazy = self
+                        .lazy_parent_router(router)
+                        .map_err(|error| self.refuse_fan_out(index, &stream, error))?;
                     if combined_len.saturating_mul(lazy.values.len().max(1))
                         > self.limits.partitions
                     {
-                        return Err(ExecutionError::Budget);
+                        let error = self.usage.note_fan_out_refusal();
+                        return Err(self.refuse_fan_out(index, &stream, error));
                     }
                     combined_len = combined_len.saturating_mul(lazy.values.len());
                     routers.push(lazy);
                     continue;
                 }
-                let (values, field) = self.router_values(router)?;
+                let (values, field) = self
+                    .router_values(router)
+                    .map_err(|error| self.refuse_fan_out(index, &stream, error))?;
                 let values = if stream.cursor.is_some()
                     && matches!(router, Partition::Parent { .. } | Partition::List { .. })
                 {
@@ -830,7 +835,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     values
                 };
                 if combined_len.saturating_mul(values.len().max(1)) > self.limits.partitions {
-                    return Err(ExecutionError::Budget);
+                    let error = self.usage.note_fan_out_refusal();
+                    return Err(self.refuse_fan_out(index, &stream, error));
                 }
                 combined_len = combined_len.saturating_mul(values.len());
                 routers.push(RouterValues {
@@ -933,6 +939,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         collected: &mut ParentRows,
     ) -> Result<bool> {
         const ACCEPTED_BATCH: usize = 64;
+        // A stream that asks for a pool reads its partitions in batches, taken in partition order.
+        let pool = self.partition_pool_size(stream, index, reads, owed.is_some());
+        if pool > 1 && product.len() > 1 {
+            self.read_partitions_in_parallel(stream, index, product, pool)?;
+            return Ok(false);
+        }
         let delay = owed
             .as_ref()
             .and_then(|_| self.accepted_reprobe_delay(index));
@@ -1060,7 +1072,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         Ok((stop, false))
     }
 
-    fn read_partition_windows(
+    pub(super) fn read_partition_windows(
         &mut self,
         stream: &Stream,
         index: usize,

@@ -38,6 +38,8 @@ mod parallel_delivery;
 mod parent_rows;
 #[path = "tests/partition_composition_selection.rs"]
 mod partition_composition_selection;
+#[path = "tests/partition_concurrency.rs"]
+mod partition_concurrency;
 #[path = "tests/preparation.rs"]
 mod preparation;
 #[path = "tests/repair_run.rs"]

@@ -93,7 +93,7 @@ record is larger than `resources.record_bytes`, or a page passed the record or r
 raises it. The event also carries `page_size` (the provider page size the manifest sets, or `null`),
 `memory_limit_bytes`, `memory_held_bytes`, `memory_peak_bytes`, `batch_bytes`, `record_bytes` and what the run had read
 (`records`, `pages`, `requests`). The figures are estimates of retained heap, not process memory. Only a
-stream read one window at a time reports it; a stream read by parallel windows fails with the generic outcome.
+stream read one window at a time reports it, and so does a fan-out refused at `limits.max_partitions` before its first partition is read; a stream read by parallel windows or by a pool of partitions fails with the generic outcome.
 A run whose budget cannot hold the destination's writer buffer and the 2 x (`resources.batch_bytes` + `resources.record_bytes`)
 kept free for the reader stops before its first request with the same event and `limit: "destination_buffer"`:
 it has no `stream_sha256` or `stream_index`, and carries `destination_buffer_bytes`, `head_reserve_bytes` and
