@@ -13,9 +13,12 @@
 
 use std::sync::Arc;
 
-use arrow::array::{ArrayRef, AsArray, RecordBatch};
+use arrow::array::{ArrayRef, ArrowPrimitiveType, AsArray, PrimitiveArray, RecordBatch};
 use arrow::compute::CastOptions;
-use arrow::datatypes::{DataType, Field, Schema, SchemaRef, TimeUnit, TimestampMicrosecondType};
+use arrow::datatypes::{
+    DataType, Field, Int8Type, Int16Type, Int32Type, Int64Type, Schema, SchemaRef, TimeUnit,
+    TimestampMicrosecondType, UInt8Type, UInt16Type, UInt32Type, UInt64Type,
+};
 use parquet::arrow::ProjectionMask;
 use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
@@ -269,6 +272,35 @@ fn cast_column(
     arrow::compute::cast_with_options(column, to, options)
 }
 
+/// The integers a binary64 holds exactly: those of magnitude 2^53 and below.
+const EXACT_INTEGER_LIMIT: i128 = 1 << 53;
+
+/// Whether `column` is an integer column with a value a binary64 cannot hold exactly. A widening
+/// to `number` must not round, so a value past the limit stops the object, as a timestamp past the
+/// range of microseconds does; it is never turned into a nearby number.
+fn integer_beyond_exact(column: &ArrayRef) -> bool {
+    fn beyond<T: ArrowPrimitiveType>(array: &PrimitiveArray<T>) -> bool
+    where
+        T::Native: Into<i128>,
+    {
+        array.iter().flatten().any(|value| {
+            let value: i128 = value.into();
+            !(-EXACT_INTEGER_LIMIT..=EXACT_INTEGER_LIMIT).contains(&value)
+        })
+    }
+    match column.data_type() {
+        DataType::Int8 => beyond(column.as_primitive::<Int8Type>()),
+        DataType::Int16 => beyond(column.as_primitive::<Int16Type>()),
+        DataType::Int32 => beyond(column.as_primitive::<Int32Type>()),
+        DataType::Int64 => beyond(column.as_primitive::<Int64Type>()),
+        DataType::UInt8 => beyond(column.as_primitive::<UInt8Type>()),
+        DataType::UInt16 => beyond(column.as_primitive::<UInt16Type>()),
+        DataType::UInt32 => beyond(column.as_primitive::<UInt32Type>()),
+        DataType::UInt64 => beyond(column.as_primitive::<UInt64Type>()),
+        _ => false,
+    }
+}
+
 /// `batch` with the columns of `schema`, in its order, each cast to its plain type. A null in a
 /// column `schema` requires is a mismatch that says `required` is why.
 fn conform(
@@ -287,6 +319,13 @@ fn conform(
             if !field.is_nullable() && column.null_count() > 0 {
                 return Err(DecodeError::Mismatch(format!(
                     "column {} holds a null where {required}",
+                    field.name()
+                )));
+            }
+            if field.data_type() == &DataType::Float64 && integer_beyond_exact(column) {
+                return Err(DecodeError::Mismatch(format!(
+                    "column {} holds an integer beyond 2^53 where the declared type is number, \
+                     which a number cannot hold without rounding",
                     field.name()
                 )));
             }
