@@ -733,10 +733,39 @@ pub fn print_run_error_with_history(
     details: Option<ValidationFailure>,
     history_error: Option<&HistoryReadDiagnostic>,
 ) {
+    print_run_error_in_chain(
+        console,
+        json,
+        run_id,
+        idempotency_key,
+        code,
+        details,
+        history_error,
+        &[],
+    );
+}
+
+/// [`print_run_error_with_history`] for the last run of a chain (`--max-runs`): with `json` and
+/// more than one id in `run_ids`, the error object also lists every run of the chain, so the runs
+/// before the failed one are not hidden.
+#[allow(clippy::too_many_arguments)]
+pub fn print_run_error_in_chain(
+    console: &mut dyn Console,
+    json: bool,
+    run_id: Option<&str>,
+    idempotency_key: Option<&str>,
+    code: &str,
+    details: Option<ValidationFailure>,
+    history_error: Option<&HistoryReadDiagnostic>,
+    run_ids: &[String],
+) {
     // The text form is written from this copy: the JSON object takes the failure itself.
     let details_text = details.as_ref().map(ToString::to_string);
     if json {
-        let value = run_error_value(run_id, idempotency_key, code, details, history_error);
+        let mut value = run_error_value(run_id, idempotency_key, code, details, history_error);
+        if run_ids.len() > 1 {
+            value["run_ids"] = serde_json::json!(run_ids);
+        }
         console.out(&value.to_string());
     }
     if let Some(id) = run_id {

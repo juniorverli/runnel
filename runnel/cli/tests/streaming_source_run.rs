@@ -569,6 +569,11 @@ fn an_event_stream_is_committed_in_batches_over_time() {
         result["runs"].as_u64().unwrap_or(1) >= 2,
         "events spread over time must commit in several batches: {result}"
     );
+    assert_eq!(
+        result["run_ids"].as_array().map(Vec::len),
+        result["runs"].as_u64().map(|runs| runs as usize),
+        "the chain names every run it made: {result}"
+    );
     assert!(started.elapsed() < Duration::from_secs(30));
     assert_eq!(local_committed_values(&bundle.store), [1, 2, 3, 4, 5, 6]);
     assert_eq!(local_committed_token(&bundle.store).as_deref(), Some("6"));

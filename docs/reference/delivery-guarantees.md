@@ -529,8 +529,10 @@ call with the registry's not-compiled diagnostic (`RNL-TYPE-NOT-COMPILED`), nami
   `min_age_seconds`, see [automatic maintenance](../operations/automatic-maintenance.md)); a local directory has the
   same collector. S3 and Azure Blob Storage have none: the command is refused
   with `RNL-DESTINATION-OPERATION-UNSUPPORTED`, so there the operator deletes
-  the unreferenced parts by hand or with a lifecycle rule of the bucket or
-  container.
+  the unreferenced parts by hand. An age-based lifecycle rule on
+  `_runnel/staging/` is not safe, because committed views reference those
+  objects in place; see [S3](destinations/s3.md#leftover-staged-parts) and
+  [Azure Blob](destinations/azure_blob.md#leftover-staged-parts).
 - **Amazon S3 and S3-compatible stores.** The `s3` destination is built and tested against one emulator, but it is not verified against Amazon S3 or any other S3-compatible store in this release. See [Amazon S3 destination](#amazon-s3-destination).
 - **BigQuery control state trails the tables.** When the BigQuery job succeeds,
   its table changes are visible before Runnel publishes its control state. A

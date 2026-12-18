@@ -217,6 +217,10 @@ windows it read in full, ends that stream at the end of the last of them and suc
 the window being read when the soft stop is passed is read to its end. See
 [delivery guarantees](delivery-guarantees.md#exit-codes-and-windows_remaining).
 
+With `--max-runs` above 1 and `--json`, one object is printed for the whole chain: the result of the
+last run, with `runs` (how many ran) and `run_ids` (the id of each, in order). A chain that fails
+prints the error object of the failing run with the same `run_ids`, so the runs before it are named.
+
 `--idempotency-key <key>` names a run: a run started again with the same key returns the outcome of
 the first instead of running twice. The key has 1 to 128 ASCII letters, digits, `.`, `_`, `:` or `-`.
 

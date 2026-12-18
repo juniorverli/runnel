@@ -56,6 +56,11 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 ### Fixed
 
 - **The output contract page matches the validation.** The page said a stream's own schema column with the prefix `_runnel_` is refused when the document is validated; only the payload column and the five control columns are (`RNL-DESTINATION-PAYLOAD-RESERVED`, `RNL-DESTINATION-METADATA-COLLISION`), so a column such as `_runnel_scope_interval_start` stays allowed. The schema drift page said four control columns where the contract has five, the destination pages of BigQuery and DuckDB no longer list `jsonl` as a format (no key chooses it; the manifests list none, as for the other table destinations), and an obsolete comment on the stream schema in the plan compiler is corrected.
+- **`--max-runs` with `--json` names every run.** The one JSON object of a chain adds `run_ids`, the id of each run in order, beside `runs`; a chain that fails prints the error object of the failing run with the same `run_ids`, so the earlier runs are not hidden. A single run prints what it printed before. Written without a build or a test run.
+
+### Documentation
+
+- **Leftover staged parts on S3 and Azure Blob.** The destination pages say what a crash between publish and pointer leaves, that `runnel-ops gc` does not collect it there, and that an age-based lifecycle rule on `_runnel/staging/` is not safe because committed views reference those objects in place (only incomplete multipart uploads can be aborted by rule, and Azure discards uncommitted blocks itself).
 
 ## [0.1.5] - 2026-12-17
 
