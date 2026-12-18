@@ -35,14 +35,20 @@ a reader takes both from the stream's schema.
 | `_runnel_generation_id` | always | integer | The generation counter of the stream. |
 | `_runnel_metadata_json` | always | JSON | The object described in [The metadata object](#the-metadata-object). |
 | `_runnel_file_path`, `_runnel_file_generation`, `_runnel_file_bytes`, `_runnel_file_sha256`, `_runnel_file_content_type`, `_runnel_file_status`, `_runnel_file_reason`, `_runnel_file_http_status` | file landing | text, integer | The file a record owns. Present only on a stream whose pipeline declares `files`. |
-| `_runnel_files` | file landing | text | The files of a record that lists several (`list_path`): a JSON array as text, in place of the eight single-file columns. A schema column cannot take the name. |
+| `_runnel_files` | file landing | text | The files of a record that lists several (`list_path`): a JSON array as text, in place of the eight single-file columns. Runnel writes it; do not declare a schema column with this name. |
 | `_runnel_cdc_op`, `_runnel_cdc_cursor`, `_runnel_cdc_deleted_at` | change capture streams | text | The change fields of a record from a `replication_method: cdc` stream. See [Change capture fields](#change-capture-fields). |
-| `_runnel_cdc_` prefix | reserved | | A schema column cannot take the prefix. |
+| `_runnel_cdc_` prefix | reserved | | Reserved for Runnel: do not declare a schema column with this prefix. |
 
-Every contract column has the prefix `_runnel_`, with no exception. A column of a stream's own
-schema that takes the prefix is refused when the document is validated. The one exception is the
-row columns of [Runnel Enrich](../operations/enrich.md), named `_runnel_enrich_*`, which the output
-table of an enrich stage declares itself; no contract column has that prefix. A source field named
+Every contract column has the prefix `_runnel_`, with no exception. What a stream's own schema may
+declare is narrower than the prefix: the validation refuses a schema column named like `_runnel_data_json`
+(`RNL-DESTINATION-PAYLOAD-RESERVED`) or like one of the five control columns `_runnel_raw_id`,
+`_runnel_extracted_at`, `_runnel_loaded_at`, `_runnel_generation_id` and `_runnel_metadata_json`
+(`RNL-DESTINATION-METADATA-COLLISION`). Any other name that starts with `_runnel_` is an ordinary
+column of the schema, so a stream can declare the window labels `_runnel_scope_interval_start` and
+`_runnel_scope_interval_end` that a transformation adds, and the row columns of
+[Runnel Enrich](../operations/enrich.md), named `_runnel_enrich_*`, which the output table of an
+enrich stage declares itself. The prefix stays Runnel's: a name a later contract version adds under it
+is reserved then. A source field named
 `payload_json` or `_runnel_meta`, the names of version 1, is an ordinary field now: declared, it is
 its own column; undeclared, it is inside `_runnel_data_json` like any other field. A source record
 that carries a field named like a contract column (`_runnel_data_json` and the others above) is

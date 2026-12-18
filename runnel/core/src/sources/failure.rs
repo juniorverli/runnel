@@ -9,7 +9,8 @@
 //! or its registered diagnostic code, never a record, path, URL or provider text. A raw-file landing
 //! refusal adds its closed reason label and the key of its object below the stream directory (the
 //! name the pipeline's own filename template gave it), and the key only when it is short printable
-//! ASCII.
+//! ASCII. A record the mapper refused adds where it stopped: the stream's name, the field's JSON
+//! pointer and the record's ordinal in its stream, never the value.
 
 use std::cell::RefCell;
 
@@ -38,6 +39,18 @@ pub struct StepFailure {
     /// How many file workers of the page ended in an error, when a raw-file landing stopped the
     /// run: the note keeps the first error, this counts them all. `0` for every other failure.
     pub worker_errors: u32,
+    /// Where the mapper refused a record; see [`note_record`]. `None` for every other failure.
+    pub record: Option<RecordLocation>,
+}
+
+/// Where a record the mapper refused sits, with no value: the stream's name, the JSON pointer of
+/// the field the refusal names (schema property names and array indices; empty when the whole
+/// record is refused), and the record's zero-based ordinal in its stream.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordLocation {
+    pub stream: String,
+    pub field: String,
+    pub ordinal: usize,
 }
 
 impl std::fmt::Display for StepFailure {
@@ -46,7 +59,15 @@ impl std::fmt::Display for StepFailure {
             f,
             "Failure: {} step={} code={}",
             self.component, self.step, self.code
-        )
+        )?;
+        if let Some(record) = &self.record {
+            write!(f, " stream={}", record.stream)?;
+            if !record.field.is_empty() {
+                write!(f, " field={}", record.field)?;
+            }
+            write!(f, " record={}", record.ordinal)?;
+        }
+        Ok(())
     }
 }
 
@@ -155,6 +176,37 @@ fn note(
                 file_key,
                 storage_class,
                 worker_errors,
+                record: None,
+            });
+        }
+    });
+}
+
+/// Adds where `error` refused a record to the failure this run noted for it: the name of the
+/// stream, the pointer of the field and the record's ordinal. Nothing is added when `error` is not
+/// a mapping refusal, when nothing was noted, when the note names another failure, or when the
+/// stream's name or the pointer is not short printable ASCII (see [`is_forwardable_file_key`]);
+/// a pointer that is not is left out and the rest is kept. `stream` is the name of the stream the
+/// refusal's stream index selects.
+pub fn note_record(stream: &str, error: &ExecutionError) {
+    let ExecutionError::Mapping(mapping) = error.primary_error() else {
+        return;
+    };
+    if !is_forwardable_file_key(stream) {
+        return;
+    }
+    let field = Some(mapping.path())
+        .filter(|path| is_forwardable_file_key(path))
+        .unwrap_or_default();
+    NOTED.with(|noted| {
+        if let Some(failure) = noted.borrow_mut().as_mut()
+            && failure.code == mapping.code()
+            && failure.record.is_none()
+        {
+            failure.record = Some(RecordLocation {
+                stream: stream.to_owned(),
+                field: field.to_owned(),
+                ordinal: mapping.record_index(),
             });
         }
     });
@@ -213,6 +265,7 @@ pub fn unrecorded(error_code: Option<&str>) -> StepFailure {
         file_key: None,
         storage_class: None,
         worker_errors: 0,
+        record: None,
     }
 }
 

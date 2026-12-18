@@ -189,6 +189,8 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
                     | "max_attempts"
                     | "worker_errors"
                     | "windows_left"
+                    | "field"
+                    | "record_ordinal"
             ) || (eviction_event && EVICTION_EVENT_FIELDS.contains(&key.as_str()))
                 || (beyond_event && key == "action")
                 || (telemetry_event && TELEMETRY_EVENT_FIELDS.contains(&key.as_str()))
@@ -257,6 +259,13 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
     }) {
         fields.remove("limit");
     }
+    if fields.get("field").is_some_and(|value| {
+        !value
+            .as_str()
+            .is_some_and(|text| text.starts_with('/') && is_plain_name(text, POINTER_MAX_BYTES))
+    }) {
+        fields.remove("field");
+    }
     if fields.get("pointer").is_some_and(|value| {
         !value
             .as_str()
@@ -281,6 +290,7 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
         "max_attempts",
         "worker_errors",
         "windows_left",
+        "record_ordinal",
         "unresolved",
         "oldest",
         "state_bytes",

@@ -526,6 +526,7 @@ fn a_failed_lifecycle_line_carries_every_closed_field_as_a_top_level_key() {
         file_key: Some("c1/part-0001.csv".to_owned()),
         storage_class: None,
         worker_errors: 0,
+        record: None,
     };
     let mut event = crate::result::run_lifecycle_event(
         "orders-sync",

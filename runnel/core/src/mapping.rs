@@ -210,6 +210,30 @@ impl MappingError {
     pub fn path(&self) -> &str {
         &self.path
     }
+
+    /// The code a run reports and records for this refusal: its own `RNL-MAPPING-*` code, or
+    /// `None` for a code the run record's closed vocabulary does not hold (a partition date or a
+    /// missing deduplication key, which keep their own paths).
+    pub fn run_code(&self) -> Option<&'static str> {
+        is_run_code(self.code).then_some(self.code)
+    }
+}
+
+/// The `RNL-MAPPING-*` codes a failed run records as its outcome code instead of the generic
+/// `execution_failed`.
+pub const RUN_CODES: [&str; 7] = [
+    "RNL-MAPPING-INCOMPATIBLE",
+    "RNL-MAPPING-METADATA-COLLISION",
+    "RNL-MAPPING-METADATA-INVALID",
+    "RNL-MAPPING-PAYLOAD-COLLISION",
+    "RNL-MAPPING-PAYLOAD-INVALID",
+    "RNL-MAPPING-RECORD-INVALID",
+    "RNL-MAPPING-REQUIRED",
+];
+
+/// Whether `code` is one of [`RUN_CODES`].
+pub fn is_run_code(code: &str) -> bool {
+    RUN_CODES.contains(&code)
 }
 
 impl std::fmt::Display for MappingError {
