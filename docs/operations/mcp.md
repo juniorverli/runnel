@@ -335,4 +335,4 @@ A client that also has file tools reads and writes the working directory itself,
 - The server validates a document only through a pipeline: `runnel` has no command that validates one manifest alone.
 - The stdio transport is the only one. There is no HTTP transport and no OAuth authentication, so a client that connects to a remote server cannot reach it.
 - Some tests run the real `runnel-transform` and `runnel-enrich` executables, without a live Google Cloud service or model call: `transform_run` runs over a local directory, and `enrich_run` is refused by Runnel Enrich's own configuration check before any call. Other tests use stub executables that record their invocation. The test gate builds runnel, runnel-transform, runnel-enrich and runnel-ops in the same profile before running the MCP tests.
-- A batch pipeline (`enrich.mode: batch`) is run through `enrich_run` like any other; the server adds no separate tool for its jobs.
+- A batch pipeline (`mode: batch`) is run through `enrich_run` like any other; the server adds no separate tool for its jobs.

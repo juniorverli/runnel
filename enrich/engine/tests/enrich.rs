@@ -1068,15 +1068,15 @@ fn the_model_endpoint_does_not_change_an_operation_digest() {
 }
 
 #[test]
-fn legacy_exclusion_list_configuration_is_accepted() {
+fn a_skip_list_given_by_path_is_accepted() {
     let pipeline = edited(|c| {
         c["enrich"]["skip"] = json!({
-            "path": "legacy.csv",
+            "path": "analyzed.csv",
             "input_key": "memo_id",
             "list_key": "memo_id"
         });
     });
-    parse(&pipeline).expect("a legacy exclusion list is supported");
+    parse(&pipeline).expect("a skip list read from a file is supported");
 }
 
 #[test]

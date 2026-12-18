@@ -269,8 +269,9 @@ fn a_run_cap_is_a_positive_number_of_calls_and_counts_as_a_cap() {
 
 #[test]
 fn the_population_examples_parse_and_the_growth_cause_one_reads_its_memo_list() {
-    let sales = common::yaml_file("pipelines/pollination-check-analysis.yaml");
-    let block = parse_enrich(enrich_of(&sales), &sales, None).expect("the sales example is valid");
+    let pollination = common::rebuilt_file("pipelines/pollination-check-analysis.yaml");
+    let block = parse_enrich(enrich_of(&pollination), &pollination, None)
+        .expect("the pollination-check example is valid");
     assert!(block.only.is_none(), "every memo is in the population");
     assert_eq!(block.recency.as_ref().map(|r| r.max_age_days), Some(30));
     assert_eq!(block.audio.min_bytes, 51200);
@@ -279,8 +280,9 @@ fn the_population_examples_parse_and_the_growth_cause_one_reads_its_memo_list() 
         Some(200)
     );
 
-    let cx = common::yaml_file("pipelines/growth-cause-analysis.yaml");
-    let block = parse_enrich(enrich_of(&cx), &cx, None).expect("the cx example is valid");
+    let growth = common::rebuilt_file("pipelines/growth-cause-analysis.yaml");
+    let block =
+        parse_enrich(enrich_of(&growth), &growth, None).expect("the growth cause example is valid");
     let only = block.only.expect("the memo list");
     assert_eq!(only.stream.as_deref(), Some("listed_memos"));
     assert_eq!(only.input_key, "memo_id");

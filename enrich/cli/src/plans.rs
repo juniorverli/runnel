@@ -77,12 +77,12 @@ pub fn plan_output(block: &EnrichBlock, output: &OutputSpec, files: &Files) -> T
 /// The rows a window left out, counted by the first guard that left each one out. The guards run in
 /// this order, and a row is counted once:
 ///
-/// 1. `skip_list`: its key is in `enrich.skip` (a list of rows to leave out).
-/// 2. `not_in_population`: `enrich.only` is set and its key is not in that list.
+/// 1. `skip_list`: its key is in the stage's `skip` (a list of rows to leave out).
+/// 2. `not_in_population`: the stage's `only` is set and its key is not in that list.
 /// 3. `status`: the audio status is not one of `audio.status_in`. With `audio.list`, the guard is
 ///    `no_file` instead: no element of the row's list matches `audio.pick`, with a status in
 ///    `audio.status_in`.
-/// 4. `too_old`: its `enrich.recency` timestamp is older than `max_age_days`.
+/// 4. `too_old`: its `recency` timestamp is older than `max_age_days`.
 /// 5. `media_too_small`: its audio is under `audio.min_bytes`.
 /// 6. `media_too_large`: its audio is over `audio.max_bytes`.
 /// 7. `over_run_cap`: the rows of the window that wait for a later run under
@@ -660,14 +660,14 @@ mod tests {
         )
     }
 
-    /// A population list of survey_memos, a legacy skip list, a 30-day recency guard and a media floor
+    /// A population list of survey_memos, a skip list, a 30-day recency guard and a media floor
     /// of 1000 bytes, with a cap of 2000 bytes.
     fn guarded() -> (EnrichBlock, Value) {
         block(|c| {
             c["enrich"]["only"] =
                 json!({"path": "listed_memos.csv", "input_key": "memo_id", "list_key": "memo_id"});
             c["enrich"]["skip"] =
-                json!({"path": "legacy.csv", "input_key": "memo_id", "list_key": "memo_id"});
+                json!({"path": "skip.csv", "input_key": "memo_id", "list_key": "memo_id"});
             c["enrich"]["recency"] = json!({"column": "started_at", "max_age_days": 30});
             c["enrich"]["audio"]["min_bytes"] = json!(1000);
             c["enrich"]["audio"]["max_bytes"] = json!(2000);
@@ -677,16 +677,16 @@ mod tests {
     #[test]
     fn each_row_is_left_out_under_the_first_guard_it_fails_and_the_rest_are_kept() {
         let dir = dir_with(&[
-            ("legacy.csv", "memo_id\nr-legacy\nr-both\n"),
+            ("skip.csv", "memo_id\nr-listed\nr-both\n"),
             (
                 "listed_memos.csv",
-                "memo_id\nr-legacy\nr-both\nr-failed\nr-old\nr-small\nr-big\nr-ok\n",
+                "memo_id\nr-listed\nr-both\nr-failed\nr-old\nr-small\nr-big\nr-ok\n",
             ),
         ]);
         let (block, _) = guarded();
         let rows = vec![
-            // In the legacy list and in the population: the skip list wins.
-            row("r-legacy", "stored", Some("2026-11-20T10:00:00Z"), 5000),
+            // In the skip list and in the population: the skip list wins.
+            row("r-listed", "stored", Some("2026-11-20T10:00:00Z"), 5000),
             // Not in the population.
             row("r-out", "stored", Some("2026-11-20T10:00:00Z"), 5000),
             // Failed, and also too small: the status is the reason.
@@ -891,7 +891,7 @@ mod tests {
             row("r-cap", "stored", Some("2026-11-20T10:00:00Z"), 2000),
         ];
         let dir = dir_with(&[
-            ("legacy.csv", "memo_id\n"),
+            ("skip.csv", "memo_id\n"),
             ("listed_memos.csv", "memo_id\nr-floor\nr-cap\n"),
         ]);
         let found = window_of(&block, &rows, &dir).unwrap();
@@ -941,16 +941,16 @@ mod tests {
     }
 
     #[test]
-    fn legacy_filter_reloads_and_rejects_bad_lists() {
+    fn skip_filter_reloads_and_rejects_bad_lists() {
         let text =
             include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-enriched.yaml");
         let mut pipeline: Value = serde_saphyr::from_str(text).unwrap();
         pipeline["enrich"]["skip"] =
-            json!({"path":"legacy.csv", "input_key":"memo_id", "list_key":"id"});
+            json!({"path":"skip.csv", "input_key":"memo_id", "list_key":"id"});
         let block = runnel_enrich::parse_enrich(&pipeline["enrich"], &pipeline, None).unwrap();
         let dir = std::env::temp_dir().join(format!("enrich-skip-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
-        let path = dir.join("legacy.csv");
+        let path = dir.join("skip.csv");
         let rows = vec![
             json!({"survey_id":"c", "memo_id":"r1"}),
             json!({"survey_id":"c", "memo_id":"r2"}),
@@ -996,7 +996,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_filter_reads_stream_with_prod_columns() {
+    fn skip_filter_reads_stream_with_prod_columns() {
         use arrow::array::{Date32Array, StringArray};
         use arrow::datatypes::{DataType, Field, Schema};
         use arrow::record_batch::RecordBatch;
@@ -1075,14 +1075,14 @@ mod tests {
     }
 
     #[test]
-    fn legacy_filter_reads_raw_survey_memos_columns() {
+    fn skip_filter_reads_raw_survey_memos_columns() {
         use arrow::array::{Date32Array, StringArray};
         use arrow::datatypes::{DataType, Field, Schema};
         use arrow::record_batch::RecordBatch;
         use std::sync::Arc;
 
         // The example reads the raw survey_memos stream (raw/herbarium/survey_memos), which names the
-        // memo `id` and the survey `surveyId`. The legacy list names the same
+        // memo `id` and the survey `surveyId`. The skip list names the same
         // memo `memo_id`, so the skip input key is `id`.
         let text =
             include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-memo-skip.yaml");
@@ -1116,7 +1116,7 @@ mod tests {
         let mut relations = Relations::new();
         relations.insert("memo_skip".to_owned(), vec![batch]);
 
-        // Rows with the real raw column names: the first is in the legacy list, the second is new
+        // Rows with the real raw column names: the first is in the skip list, the second is new
         // and stored, the third is new but its audio is deferred.
         let audio = |status: &str| {
             json!({
@@ -1131,13 +1131,13 @@ mod tests {
                 "_runnel_file_status": status
             })
         };
-        let mut legacy = audio("stored");
-        legacy["id"] = json!("11111111-1111-4111-8111-111111111111");
+        let mut listed = audio("stored");
+        listed["id"] = json!("11111111-1111-4111-8111-111111111111");
         let mut new = audio("stored");
         new["id"] = json!("22222222-2222-4222-8222-222222222222");
         let mut deferred = audio("deferred");
         deferred["id"] = json!("33333333-3333-4333-8333-333333333333");
-        let rows = vec![legacy, new, deferred];
+        let rows = vec![listed, new, deferred];
 
         let found = window(
             &block,

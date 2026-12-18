@@ -1,4 +1,4 @@
-//! `enrich.mode: batch` through the binary, offline: the model is a fake Vertex on loopback that
+//! `mode: batch` through the binary, offline: the model is a fake Vertex on loopback that
 //! learned the batch job endpoints (create, list by name, get, and the output file of a job). The
 //! batch input and output are local files, as the loopback fake reads them.
 //!
@@ -459,23 +459,21 @@ streams:
   - name: memo_enrichment
     sync_mode: incremental
 transform:
-  outputs:
-    survey_facts:
-      sql: survey_facts.sql
-      primary_key: [survey_id, memo_id]
-      order_by: _runnel_enrich_enriched_at
-output:
-  write_mode: append_deduped
-  schema: {{type: object}}
-  stream_schemas:
-    survey_facts:
-      type: object
-      required: [survey_id, memo_id]
-      properties:
-        survey_id: {{type: string}}
-        memo_id: {{type: string}}
-        transcript: {{type: string}}
-        _runnel_enrich_enriched_at: {{type: string, format: date-time}}
+  survey-facts:
+    inputs: [{{stream: memo_enrichment}}]
+    outputs:
+      survey_facts:
+        sql: survey_facts.sql
+        primary_key: [survey_id, memo_id]
+        order_by: _runnel_enrich_enriched_at
+        schema:
+          type: object
+          required: [survey_id, memo_id]
+          properties:
+            survey_id: {{type: string}}
+            memo_id: {{type: string}}
+            transcript: {{type: string}}
+            _runnel_enrich_enriched_at: {{type: string, format: date-time}}
 ",
             enriched_dir.display()
         ),
@@ -503,18 +501,18 @@ output:
 }
 
 #[test]
-fn legacy_list_prevents_batch_submission() {
+fn skip_list_prevents_batch_submission() {
     let world = World::new("batch-memo-skip");
     world.publish_origin("origin-1", &[Memo::stored("r1")]);
     let (fake, _) = responder::start(Script::default());
-    let pipeline = world.write_pipeline(&batch_settings("batch-legacy", &fake.endpoint));
+    let pipeline = world.write_pipeline(&batch_settings("batch-skip", &fake.endpoint));
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  stream: survey_memos\n",
-        "  stream: survey_memos\n  skip:\n    path: legacy.csv\n    input_key: memo_id\n    list_key: memo_id\n",
+        "    input: {stream: survey_memos}\n",
+        "    input: {stream: survey_memos}\n    skip:\n      path: skip.csv\n      input_key: memo_id\n      list_key: memo_id\n",
     );
     std::fs::write(&pipeline, text).unwrap();
-    std::fs::write(world.dir.join("legacy.csv"), "memo_id\nr1\n").unwrap();
-    let (code, result, stderr) = world.run(&pipeline, "batch-legacy");
+    std::fs::write(world.dir.join("skip.csv"), "memo_id\nr1\n").unwrap();
+    let (code, result, stderr) = world.run(&pipeline, "batch-skip");
     assert_eq!(code, Some(0), "{result} {stderr}");
     assert_eq!(result["skipped_reasons"]["skip_list"], 1);
     assert_eq!(job_calls(&fake, "POST"), 0);
@@ -527,8 +525,8 @@ fn a_run_cap_puts_at_most_that_many_calls_in_a_job_and_the_rest_wait_for_the_nex
     let (fake, generated) = responder::start(script(0));
     let pipeline = world.write_pipeline(&batch_settings("surveys-batch-capped", &fake.endpoint));
     let text = std::fs::read_to_string(&pipeline).unwrap().replace(
-        "  outputs:\n",
-        "  limits:\n    max_calls_per_run: 2\n  outputs:\n",
+        "    outputs:\n",
+        "    limits:\n      max_calls_per_run: 2\n    outputs:\n",
     );
     std::fs::write(&pipeline, text).unwrap();
 

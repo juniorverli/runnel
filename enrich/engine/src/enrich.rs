@@ -598,7 +598,7 @@ fn read_audio_list(
     }
 }
 
-/// The longest `enrich.model.endpoint`, in bytes.
+/// The longest `model.endpoint`, in bytes.
 const MAX_ENDPOINT_BYTES: usize = 256;
 
 fn read_model(reader: &mut Reader, value: Option<&Value>) -> Option<ModelConfig> {
