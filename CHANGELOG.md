@@ -7,6 +7,14 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Fixed
+
+- **Count pagination with `expand` no longer ends early or skips records.** `offset` and `page_number` pagination measured a page by the records an `expand` made of its items, so a page of 100 parents of which 60 had no children counted 40, looked short, and ended the read on its first page with no error; an `offset` also advanced by the children, not by the items the API counted. The page size test, the empty-page test and the offset now use the items the response held before `expand`. `last_page_size` in expressions and record filters keeps its meaning (the records read). A stream without `expand` reads as before. Written without a build or a test run.
+
+### Added
+
+- **`stop_condition` on `offset` and `page_number` pagination.** The same page expression a cursor takes ends the pagination after the page it holds for (for example `{{ response.page >= response.page_count }}`), so an API that reports its total or repeats its last page stops without a short page; the empty and short page rules still apply. Written without a build or a test run.
+
 ### Added
 
 - **`incremental.start_offset` for an `incrementing_count` cursor.** `0` (the default, as before) sends the committed value as `start_param`; `1` sends the value after it, for an API whose filter excludes the value sent. The configured `start` is sent as written. The key enters the definition of the cursor, so changing it needs a state reset (`RNL-STATE-IDENTITY-MISMATCH`); a manifest that spells `0` keeps the identity of one that does not.

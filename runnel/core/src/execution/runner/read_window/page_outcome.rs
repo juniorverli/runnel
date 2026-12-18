@@ -139,6 +139,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         headers: page.headers,
                         last_record: page.last_record,
                         records: page.records,
+                        items: page.items,
                         base: &base,
                     };
                     if p.next_page(page_state, &context, response, true)? {
@@ -181,6 +182,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             // Count strategies inspect the extractor, before the record filter and client-side
             // filtering. A full raw page must continue even when every record is dropped.
             records: page.records,
+            items: page.items,
             base: &base,
         };
         // At the reset boundary, ask whether another page exists without validating a token

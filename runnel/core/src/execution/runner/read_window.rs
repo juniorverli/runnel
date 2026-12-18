@@ -266,6 +266,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         headers: &page.headers,
                         last_record: &page.last_record,
                         records: page.response_record_count,
+                        items: page.response_item_count,
                     },
                 )? {
                     PageFlow::Reread => {
@@ -596,7 +597,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         crate::sources::failure::set_step("extract");
-        let extracted_records = stream.extraction.extract(
+        let (extracted_records, response_item_count) = stream.extraction.extract_counted(
             &json,
             self.limits.records.saturating_sub(self.usage.records()),
         )?;
@@ -645,6 +646,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 headers: &response.headers,
                 last_record: &last_record,
                 records: response_record_count,
+                items: response_item_count,
             },
         )?;
         if matches!(flow, PageFlow::Done)

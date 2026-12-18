@@ -248,12 +248,18 @@ fn audit_value(
                 if kind == Some("RecordFilter") && key == "$parameters" {
                     continue;
                 }
-                if kind == Some("CursorPagination") {
-                    if key == "$parameters" {
+                if matches!(
+                    kind,
+                    Some("CursorPagination" | "PageIncrement" | "OffsetIncrement")
+                ) {
+                    if key == "$parameters" && kind == Some("CursorPagination") {
                         // Propagation already validated these scalar values.
                         continue;
                     }
-                    if PAGE_TEMPLATE_FIELDS.contains(&key.as_str()) {
+                    // A count strategy takes the cursor's `stop_condition` and nothing else of it.
+                    if PAGE_TEMPLATE_FIELDS.contains(&key.as_str())
+                        && (kind == Some("CursorPagination") || key == "stop_condition")
+                    {
                         let parse = if key == "cursor_value" {
                             crate::expression::Template::parse_page_value
                         } else {

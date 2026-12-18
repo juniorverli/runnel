@@ -234,4 +234,6 @@ pub(in super::super) struct PageEnd<'a> {
     pub(in super::super) headers: &'a BTreeMap<String, String>,
     pub(in super::super) last_record: &'a Value,
     pub(in super::super) records: usize,
+    /// The response's items before an expander (see `PageResponse::items`).
+    pub(in super::super) items: usize,
 }

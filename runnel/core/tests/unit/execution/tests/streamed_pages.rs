@@ -641,6 +641,35 @@ fn an_expander_hands_children_on_one_at_a_time() {
 }
 
 #[test]
+fn a_streamed_page_is_counted_in_items_before_the_expander() {
+    let plan = plan_with(json!({"type":"JsonlDecoder"}), json!([]), |source| {
+        let retriever = &mut source["streams"][0]["retriever"];
+        retriever["record_selector"]["extractor"]["record_expander"] = json!({
+            "type":"RecordExpander","expand_records_from_field":["children"],
+            "remain_original_record":false,"merge_parent":false
+        });
+        retriever["paginator"] = json!({
+            "type":"DefaultPaginator",
+            "pagination_strategy":{"type":"PageIncrement","page_size":2,"start_from_page":1,
+                "inject_on_first_request":true},
+            "page_token_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"page"}
+        });
+    });
+    let page = |text: &'static str| -> Parts {
+        Box::new(move |part| (part == 0).then(|| text.as_bytes().to_vec()))
+    };
+    // The first page holds two items and yields one record: it is still a full page.
+    let mut http = Lazy::new(vec![
+        page("{\"id\":1,\"children\":[]}\n{\"id\":2,\"children\":[{\"id\":10}]}\n"),
+        page("{\"id\":3,\"children\":[{\"id\":11},{\"id\":12}]}\n"),
+    ]);
+    let mut sink = Batches::default();
+    run_lazy(&plan, &mut http, &mut sink).unwrap();
+    assert_eq!(http.requests, 2);
+    assert_eq!(sink.ids, vec![10, 11, 12]);
+}
+
+#[test]
 fn a_record_too_large_to_divide_fails_explicitly_and_is_never_delivered() {
     let mut plan = jsonl_plan();
     plan.set_resources(ResourceLimits {

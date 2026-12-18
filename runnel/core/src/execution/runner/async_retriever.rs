@@ -882,7 +882,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             )?;
             drop(body);
             drop(body_permit);
-            let records = downloader.extraction.extract(
+            let (records, items) = downloader.extraction.extract_counted(
                 &json,
                 self.limits
                     .records
@@ -907,6 +907,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         headers: &headers,
                         last_record: records.last().unwrap_or(&Value::Null),
                         records: records.len(),
+                        items,
                         base: &base,
                     },
                     true,

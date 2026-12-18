@@ -16,6 +16,8 @@ mod conditional_get;
 mod continuation;
 #[path = "tests/control_metadata.rs"]
 mod control_metadata;
+#[path = "tests/count_pagination_items.rs"]
+mod count_pagination_items;
 #[path = "tests/freshness.rs"]
 mod freshness;
 #[path = "tests/hidden_parent_reuse.rs"]

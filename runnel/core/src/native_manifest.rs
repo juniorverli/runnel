@@ -889,6 +889,7 @@ fn lower_pagination(
                 "inject_into",
                 "stop_on_empty",
                 "inject_on_first_request",
+                "stop_condition",
             ];
             fields.extend(["reduce_page_size", "reset"]);
             if !offset {
@@ -918,7 +919,14 @@ fn lower_pagination(
                 Some(Value::Null) => {}
                 Some(setting) => count["inject_on_first_request"] = setting.clone(),
             }
-            copy_fields(pagination, &mut count, &[("start_page", "start_from_page")]);
+            copy_fields(
+                pagination,
+                &mut count,
+                &[
+                    ("start_page", "start_from_page"),
+                    ("stop_condition", "stop_condition"),
+                ],
+            );
             count
         }
         "cursor" | "next_url" | "link_header" => {
