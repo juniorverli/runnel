@@ -111,7 +111,7 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
         };
         let file = PlanFile {
             version: 2,
-            run_id: "maintenance".into(),
+            run_id: uuid::Uuid::new_v4().to_string(),
             limits,
             evidence: plan,
         };
@@ -126,7 +126,7 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
         let result = run_repartition_resumable(
             &mut store,
             &file.evidence,
-            "maintenance",
+            &file.run_id,
             "rewrite",
             "worker",
             &chrono::Utc::now,
@@ -145,7 +145,7 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
                     mapping,
                     output_store,
                     &file.limits,
-                    "maintenance",
+                    &file.run_id,
                     "rewrite",
                     started,
                 )?;
@@ -178,7 +178,7 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
             repartition_completed_resumable(
                 &mut store,
                 &file.evidence,
-                "maintenance",
+                &file.run_id,
                 &binding,
                 TIMEOUT
             )
