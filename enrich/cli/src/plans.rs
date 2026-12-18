@@ -611,11 +611,44 @@ mod tests {
         Utc.with_ymd_and_hms(2026, 11, 22, 12, 0, 0).unwrap()
     }
 
+    /// The Pipeline a companion reads, rebuilt from the one stage of the example `text`: `enrich` is the
+    /// tool's own block (the stage without `input` and `output`, with `stream` and its tables without
+    /// `schema`), and `output.stream_schemas` holds the schema of each table.
+    fn rebuilt(text: &str) -> Value {
+        let mut pipeline = rebuilt(text);
+        let id = pipeline["enrich"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        let mut stage = pipeline["enrich"][&id].take();
+        let stream = stage["input"]["stream"].clone();
+        let placement = stage.as_object_mut().unwrap().remove("output");
+        stage.as_object_mut().unwrap().remove("input");
+        stage["stream"] = stream;
+        let mut schemas = serde_json::Map::new();
+        for (table, output) in stage["outputs"].as_object_mut().unwrap() {
+            schemas.insert(
+                table.clone(),
+                output.as_object_mut().unwrap().remove("schema").unwrap(),
+            );
+        }
+        let mut output = placement.unwrap_or_else(|| json!({}));
+        output["write_mode"] = json!("append_deduped");
+        output["schema"] = json!({"type": "object"});
+        output["stream_schemas"] = Value::Object(schemas);
+        pipeline["enrich"] = stage;
+        pipeline["output"] = output;
+        pipeline
+    }
+
     /// The example pipeline with `edit` applied, parsed into its enrich block.
     fn block(edit: impl FnOnce(&mut Value)) -> (EnrichBlock, Value) {
         let text =
             include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-enriched.yaml");
-        let mut pipeline: Value = serde_saphyr::from_str(text).unwrap();
+        let mut pipeline = rebuilt(text);
         edit(&mut pipeline);
         let block = runnel_enrich::parse_enrich(&pipeline["enrich"], &pipeline, None).unwrap();
         (block, pipeline)
@@ -944,7 +977,7 @@ mod tests {
     fn skip_filter_reloads_and_rejects_bad_lists() {
         let text =
             include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-enriched.yaml");
-        let mut pipeline: Value = serde_saphyr::from_str(text).unwrap();
+        let mut pipeline = rebuilt(text);
         pipeline["enrich"]["skip"] =
             json!({"path":"skip.csv", "input_key":"memo_id", "list_key":"id"});
         let block = runnel_enrich::parse_enrich(&pipeline["enrich"], &pipeline, None).unwrap();
@@ -1004,7 +1037,7 @@ mod tests {
 
         let text =
             include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-enriched.yaml");
-        let mut pipeline: Value = serde_saphyr::from_str(text).unwrap();
+        let mut pipeline = rebuilt(text);
         pipeline["streams"] = json!([
             {"name": "survey_memos", "sync_mode": "incremental"},
             {"name": "memo_skip", "sync_mode": "full_refresh"}
@@ -1086,7 +1119,7 @@ mod tests {
         // memo `memo_id`, so the skip input key is `id`.
         let text =
             include_str!("../../examples/herbarium-memos/pipelines/herbarium-memos-memo-skip.yaml");
-        let pipeline: Value = serde_saphyr::from_str(text).unwrap();
+        let pipeline = rebuilt(text);
         let block = runnel_enrich::parse_enrich(&pipeline["enrich"], &pipeline, None).unwrap();
 
         let schema = Arc::new(Schema::new(vec![

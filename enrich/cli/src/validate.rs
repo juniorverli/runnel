@@ -171,19 +171,34 @@ pub(crate) fn at_stage(stage: &str, pointer: &str) -> String {
     runnel_core::transform::shown_in(runnel_core::transform::Tool::Enrich, stage, pointer)
 }
 
+fn stage_required() -> Diagnostic {
+    Diagnostic::new(
+        "ENR-STAGE-REQUIRED",
+        "pipeline",
+        "/enrich",
+        "This pipeline holds no enrich stage, so there is nothing for Runnel Enrich to run. Run it with `runnel run` or `runnel-transform run`.",
+    )
+}
+
 fn read_block(
     pipeline: Option<&Path>,
     stage: Option<&str>,
 ) -> Result<(Valid, Option<BTreeSet<String>>), Failure> {
+    // A Pipeline document that holds no enrich stage is no document of this tool: it is reported as
+    // that before the loader checks it as the extraction it is, whose refusals name nothing the person
+    // asked this tool about.
+    if let Some(document) = pipeline
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|bytes| runnel_core::transform::pipeline_document(&bytes))
+        && runnel_core::transform::stages(&document, runnel_core::transform::Tool::Enrich)
+            .is_empty()
+    {
+        return Err(Failure(vec![stage_required()]));
+    }
     let loaded = load_documents_offline(pipeline, stage).map_err(Failure::of)?;
     let pipeline = pipeline_value(&loaded);
     let Some(block_value) = pipeline.get("enrich") else {
-        return Err(Failure(vec![Diagnostic::new(
-            "ENR-STAGE-REQUIRED",
-            "pipeline",
-            "/enrich",
-            "This pipeline holds no enrich stage, so there is nothing for Runnel Enrich to run. Run it with `runnel run` or `runnel-transform run`.",
-        )]));
+        return Err(Failure(vec![stage_required()]));
     };
     if !runnel_core::destinations::runtime(&loaded.destination_type)
         .is_some_and(|runtime| runtime.opens_store())
