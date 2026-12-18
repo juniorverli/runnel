@@ -1,6 +1,6 @@
 # Repair state contract
 
-Status: implemented for `runnel repair` (experimental). The design and its
+Status: implemented for `runnel repair`. The design and its
 reasons are in [the repair design note](../architecture/repair-design-2026-12-05.md); the commands are in
 [Repair a stream's history](repair.md).
 
@@ -24,7 +24,7 @@ A repair keeps its state in two places and nowhere else.
 | The commit pointer, field `repair_id` of each `history` entry | The repair that committed that entry, if any. Archived entries keep it. | The commit of a repair window. |
 | `pipelines/<pipeline_id>/repair-yield.json` | A request from a live run that found a repair holding the lease. | A live run (`runnel run`, a `runnel serve` tick). Read by repair runs. |
 
-On a table destination (`duckdb`, `postgres`, `mysql`, `mssql`; experimental) the commit pointer is a row of the
+On a table destination (`duckdb`, `postgres`, `mysql`, `mssql`) the commit pointer is a row of the
 control table the destination already keeps for its cursor and its lease (`runnel_control_objects`, in the database
 file, the target schema or the database), and a window's rows are committed in the same transaction as the compare-and-swap of that row. Nothing
 else changes in this contract: the fields, the rules and the pointer version are the ones above. A table destination

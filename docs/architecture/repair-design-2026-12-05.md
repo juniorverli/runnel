@@ -1,6 +1,6 @@
 # Repair: design (2026-12-05)
 
-Status: units 0 to 8 and the MCP mirror are implemented (experimental); units 9, 10, 12, 13 (BigLake), and 14 remain planned. The user's page is
+Status: units 0 to 8 and the MCP mirror are implemented; units 9, 10, 12, 13 (BigLake), and 14 remain planned. The user's page is
 [Repair a stream's history](../reference/repair.md); the state is
 [Repair state contract](../reference/repair-state.md). This note answers how the capability fits the commit
 protocol, what each failure leaves, which alternatives were rejected, and in which units it is built. The

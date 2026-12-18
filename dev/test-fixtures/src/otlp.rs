@@ -110,6 +110,60 @@ impl Receiver {
             .collect()
     }
 
+    /// The name of every metric exported for `service`, in any request, each once and sorted.
+    #[allow(dead_code)]
+    pub fn metric_names(&self, service: &str) -> Vec<String> {
+        let requests = self.requests.lock().unwrap();
+        let mut names: Vec<String> = requests
+            .iter()
+            .filter(|(path, _)| path == "/v1/metrics")
+            .flat_map(|(_, body)| {
+                ExportMetricsServiceRequest::decode(body.as_slice())
+                    .unwrap()
+                    .resource_metrics
+            })
+            .filter(|signal| {
+                signal
+                    .resource
+                    .as_ref()
+                    .is_some_and(|r| service_matches(&r.attributes, service))
+            })
+            .flat_map(|signal| signal.scope_metrics)
+            .flat_map(|scope| scope.metrics)
+            .map(|metric| metric.name)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The name of every span exported for `service`, each once and sorted.
+    #[allow(dead_code)]
+    pub fn span_names(&self, service: &str) -> Vec<String> {
+        let requests = self.requests.lock().unwrap();
+        let mut names: Vec<String> = requests
+            .iter()
+            .filter(|(path, _)| path == "/v1/traces")
+            .flat_map(|(_, body)| {
+                ExportTraceServiceRequest::decode(body.as_slice())
+                    .unwrap()
+                    .resource_spans
+            })
+            .filter(|signal| {
+                signal
+                    .resource
+                    .as_ref()
+                    .is_some_and(|r| service_matches(&r.attributes, service))
+            })
+            .flat_map(|signal| signal.scope_spans)
+            .flat_map(|scope| scope.spans)
+            .map(|span| span.name)
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     fn collect(&self, service: &str, span_name: &str, all_signals: bool) -> Span {
         let requests = self.requests.lock().unwrap();
         let mut spans = Vec::new();

@@ -102,7 +102,7 @@ Data API batch, which the service runs as one transaction: the control table is 
 pipeline moves by the window's progress, the rows of the window replace or join the table's as `--dedup` says,
 and the stream's staging table is emptied. The cursor column must be declared as a date, a `date-time` or a
 `date-time-local` for `--dedup none`; a primary key of top-level, declared columns is needed for `skip_existing`
-and `when_changed`. See [Repair on table destinations](../repair.md#repair-on-table-destinations-experimental).
+and `when_changed`. See [Repair on table destinations](../repair.md#repair-on-table-destinations).
 This path was exercised only against a recording transport inside this repository, never against a cluster: the
 tests cover the statements and how a window is composed, not how Redshift answers them.
 

@@ -73,7 +73,9 @@ Run these when your change touches them:
 The PostgreSQL container gate and the Linux memory gate run only in
 GitHub Actions, in `.github/workflows/gate.yml` and `memory-gate.yml`.
 The Gate workflow reports the checks `gate`, `feature-matrix` (one check that joins the parallel
-`feature-group` jobs), `postgres` and `mysql`; `gcs-emulator` reports and does not gate yet. A release
+`feature-group` jobs), `postgres` and `mysql`; `gcs-emulator` reports and does not gate yet. The jobs
+`mssql` and `repair-emulators` also run on every pull request: they are the repair proof of SQL Server and
+of the object stores (see [repair](docs/reference/repair.md#evidence-per-destination)). A release
 tag is accepted only when those four checks succeeded for the tagged commit, see
 [Release](docs/operations/release.md).
 The release sweep (every package with all features, the database and emulator suites, the memory gate)
