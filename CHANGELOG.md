@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **`runnel serve` announces the port it bound.** One `runnel_serve_listening` event with `address` and `port` once the listener is bound, in single-pipeline mode and for a serve project; with `--port 0` it holds the port the system chose. The serve tests (`serve_every_destination`, `serve_multi`, `serve_otlp`) start the child on port 0 and wait for this event instead of binding a port and releasing it, which another process could take in between. Written without a build or a test run.
+
 ## [0.1.6] - 2026-12-18
 
 ### Added

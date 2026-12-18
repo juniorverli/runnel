@@ -36,7 +36,7 @@ const RUN_SCOPED_EVENTS: [&str; 26] = [
 
 /// Process-scoped events, with the reason they carry no `run_id`. Retry summaries carry a run ID
 /// and belong to RUN_SCOPED_EVENTS; they need no process-scope exemption here.
-const PROCESS_SCOPED_EVENTS: [(&str, &str); 35] = [
+const PROCESS_SCOPED_EVENTS: [(&str, &str); 36] = [
     (
         "runnel_domain_event",
         "announces something a product did, such as a proposed taxonomy, outside any run's own progress",
@@ -81,6 +81,10 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 35] = [
     (
         "runnel_maintenance_unavailable",
         "describes a service that cannot run maintenance, before any run",
+    ),
+    (
+        "runnel_serve_listening",
+        "describes the serve listener accepting connections, before any run; it names the address and port only",
     ),
     (
         "runnel_serve_started",
@@ -178,7 +182,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 35] = [
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 54;
+const EMIT_SITES: usize = 55;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {

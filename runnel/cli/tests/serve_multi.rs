@@ -8,13 +8,16 @@
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+#[path = "support/serve_port.rs"]
+mod serve_port;
 
 struct Workspace(PathBuf);
 
@@ -223,35 +226,30 @@ fn first_code(output: &Output) -> String {
 
 /// A running serve project, killed when dropped.
 struct Service {
-    child: Child,
+    serve: serve_port::Serve,
     address: SocketAddr,
 }
 
 impl Service {
     fn start(project: &Path) -> Self {
-        let port = {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.local_addr().unwrap().port()
-        };
-        let child = runnel()
-            .args(["serve", "--bind", "127.0.0.1", "--port", &port.to_string()])
+        let mut command = runnel();
+        command
+            .args(["serve", "--bind", "127.0.0.1", "--port", "0"])
             .arg("--serve-project")
-            .arg(project)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        Self {
-            child,
-            address: SocketAddr::from(([127, 0, 0, 1], port)),
-        }
+            .arg(project);
+        let serve = serve_port::Serve::start(command);
+        let address = SocketAddr::from(([127, 0, 0, 1], serve.port()));
+        Self { serve, address }
     }
 
     fn request(&mut self, method: &str, path: &str) -> (u16, Value) {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
-            if let Some(status) = self.child.try_wait().unwrap() {
-                panic!("runnel serve exited early with {status}");
+            if let Some(status) = self.serve.exited() {
+                panic!(
+                    "runnel serve exited early with {status}: {}",
+                    self.serve.stderr_text()
+                );
             }
             if let Ok(mut stream) = TcpStream::connect(self.address) {
                 stream
@@ -274,26 +272,18 @@ impl Service {
     }
 
     /// SIGTERM, then the exit status and the events printed on stderr.
-    fn terminate(mut self) -> (Option<i32>, Vec<Value>) {
+    fn terminate(self) -> (Option<i32>, Vec<Value>) {
         let terminated = Command::new("kill")
-            .args(["-TERM", &self.child.id().to_string()])
+            .args(["-TERM", &self.serve.id().to_string()])
             .status()
             .unwrap();
         assert!(terminated.success());
-        let child = std::mem::replace(&mut self.child, Command::new("true").spawn().unwrap());
-        let output = child.wait_with_output().unwrap();
+        let output = self.serve.wait_with_output();
         let events = String::from_utf8_lossy(&output.stderr)
             .lines()
             .filter_map(|line| serde_json::from_str(line).ok())
             .collect();
         (output.status.code(), events)
-    }
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

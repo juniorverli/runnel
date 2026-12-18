@@ -299,6 +299,7 @@ like every other event. Before, each was written straight to stderr and never ex
 
 | Event | Severity | Fields | When |
 | --- | --- | --- | --- |
+| `runnel_serve_listening` | `NOTICE` | `address`, `port` | `runnel serve` bound its listener, once per process; with `--port 0` it holds the port the system chose |
 | `runnel_serve_unauthorized` | `WARNING` | `method`, `route`, `reason` (`token_rejected`), `suppressed` | a request failed the token check |
 | `runnel_store_etag_unreadable` | `ERROR` | `provider`, `operation`, `object`, `reason` | an object store client refused an ETag; the line goes to the process's event sink, the one the run index warnings use |
 | `runnel_panic` | `ERROR` | `event`, `level`, `message`, `panic_message`, `panic_payload`, `location`, `run_id`, `pipeline_id` | a panic; the stderr line is written first and always, then the event is exported when the log export is on |
