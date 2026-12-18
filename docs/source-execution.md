@@ -75,7 +75,7 @@ reads as unset. The run deadline bounds every wait whatever the budget says.
 The OAuth and session token endpoints wait like a source request: a
 `Retry-After` (seconds or an HTTP date, at most 300 seconds) when the response
 carries one, otherwise the same default backoff, within the same budgets.
-One request waits at most 300 seconds. Backoff,
+One request waits at most 300 seconds; a manifest may set a lower limit with `timeout_seconds`, or `timeout` (`connect_seconds`, `read_seconds`, `total_seconds`), and a timed-out attempt is retried like a request that got no answer. Backoff,
 request counts, response sizes, and waits are bounded by the run's configured
 limits. A decoded page reaches the sink only after the full response page has
 been decoded and validated.

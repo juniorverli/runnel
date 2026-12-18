@@ -209,7 +209,12 @@ pub fn run_lifecycle_event(
     // is not an error and carries no object.
     if is_failure_state(state) {
         let kind = http_error.map_or("other", SourceHttpDiagnostic::kind);
-        event["error"] = serde_json::json!({ "kind": kind });
+        let class = runnel_core::execution::retry_class(http_error, error_code);
+        event["error"] = serde_json::json!({
+            "kind": kind,
+            "retryable": runnel_core::execution::is_retryable(class),
+            "retry_class": class,
+        });
         let fallback;
         let failure = match step_failure {
             Some(failure) => failure,
@@ -359,7 +364,12 @@ pub fn run_terminal_event(
     }
     if is_failure_state(event.state) {
         let kind = event.http_error.map_or("other", SourceHttpDiagnostic::kind);
-        payload["error"] = serde_json::json!({ "kind": kind });
+        let class = runnel_core::execution::retry_class(event.http_error, event.error_code);
+        payload["error"] = serde_json::json!({
+            "kind": kind,
+            "retryable": runnel_core::execution::is_retryable(class),
+            "retry_class": class,
+        });
         let fallback;
         let failure = match event.step_failure {
             Some(failure) => failure,
@@ -503,6 +513,13 @@ pub fn run_result_value_with(
     }
     if let Some(diagnostic) = &manifest.http_error {
         result["http_error"] = serde_json::json!(diagnostic);
+    }
+    if manifest.status == TerminalStatus::Failed {
+        add_retry_class(
+            &mut result,
+            manifest.http_error.as_ref(),
+            manifest.safe_error_code.as_deref(),
+        );
     }
     if let Some(failure) = &manifest.execution_failure {
         result["execution_failure"] = serde_json::json!(failure);
@@ -676,6 +693,18 @@ fn commit_failure_outcome(code: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// Adds `retryable` and `retry_class` to a failed run's JSON, so a scheduler reads one field
+/// instead of inferring from the exit code. Output only: nothing is stored.
+fn add_retry_class(
+    value: &mut Value,
+    http_error: Option<&SourceHttpDiagnostic>,
+    error_code: Option<&str>,
+) {
+    let class = runnel_core::execution::retry_class(http_error, error_code);
+    value["retryable"] = serde_json::json!(runnel_core::execution::is_retryable(class));
+    value["retry_class"] = serde_json::json!(class);
+}
+
 /// Builds the structured JSON value for a run failure or startup error.
 pub fn run_error_value(
     run_id: Option<&str>,
@@ -695,12 +724,15 @@ pub fn run_error_value(
     if let Some(key) = idempotency_key {
         value["idempotency_key"] = serde_json::json!(key);
     }
+    let mut http_error = None;
     if let Some(details) = details {
         if let Some(diagnostic) = details.source_http_diagnostic() {
             value["http_error"] = serde_json::json!(diagnostic);
+            http_error = Some(diagnostic.clone());
         }
         value["diagnostics"] = serde_json::to_value(details.0).unwrap_or_default();
     }
+    add_retry_class(&mut value, http_error.as_ref(), Some(code));
     if let Some(diagnostic) = history_error {
         value["history_error"] = serde_json::json!(diagnostic);
     }

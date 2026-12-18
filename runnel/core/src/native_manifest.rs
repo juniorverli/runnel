@@ -17,6 +17,7 @@ mod partitions;
 mod records;
 mod retry;
 mod streaming;
+mod timeout;
 
 use auth::*;
 use incremental::lower_incremental;
@@ -423,6 +424,7 @@ fn lower_requester(document: &Value, stream: &Value, path: &str) -> Result<Value
         requester["error_handler"] =
             lower_retry(retry, &field_path(document, stream, path, "retry"))?;
     }
+    timeout::lower(document, stream, &mut requester);
     if let Some(qp) = stream.get("query_properties") {
         let mut node = json!({"type": "QueryProperties"});
         if let Some(props) = qp.get("properties") {
@@ -2794,6 +2796,60 @@ mod tests {
             lower(&manifest).unwrap_err().0[0].path,
             "/api_budget/reset_header"
         );
+    }
+
+    #[test]
+    fn an_empty_rate_limit_status_list_lowers_as_given() {
+        let mut manifest = golden(1);
+        manifest["api_budget"] = json!({
+            "max_requests": 10, "window_seconds": 60, "rate_limit_statuses": []
+        });
+        assert_eq!(
+            lower(&manifest).unwrap()["api_budget"]["status_codes_for_ratelimit_hit"],
+            json!([])
+        );
+    }
+
+    #[test]
+    fn request_time_limits_lower_to_the_requester_transport_fields() {
+        let requester = |manifest: &Value, index: usize| {
+            lower(manifest).unwrap()["streams"][index]["retriever"]["requester"].clone()
+        };
+        let mut manifest = golden(1);
+        // Short form at the top: the total of one attempt, inherited by the stream.
+        manifest["timeout_seconds"] = json!(60);
+        let inherited = requester(&manifest, 0);
+        assert_eq!(inherited["total_timeout_in_seconds"], 60);
+        assert!(inherited.get("connect_timeout_in_seconds").is_none());
+        // A stream's own extended form replaces the default, key by key of its own.
+        manifest["streams"][0]["timeout"] =
+            json!({"connect_seconds": 5, "read_seconds": 30, "total_seconds": 120});
+        let own = requester(&manifest, 0);
+        assert_eq!(own["connect_timeout_in_seconds"], 5);
+        assert_eq!(own["read_timeout_in_seconds"], 30);
+        assert_eq!(own["total_timeout_in_seconds"], 120);
+        // No key anywhere: the requester carries none, so the defaults stay.
+        let plain = golden(1);
+        let bare = requester(&plain, 0);
+        for key in [
+            "connect_timeout_in_seconds",
+            "read_timeout_in_seconds",
+            "total_timeout_in_seconds",
+        ] {
+            assert!(bare.get(key).is_none(), "{key}");
+        }
+        // The two forms never mix, at the top or in a stream, and the total stops at 300.
+        let mut both = golden(1);
+        both["timeout_seconds"] = json!(60);
+        both["timeout"] = json!({"read_seconds": 30});
+        assert!(lower(&both).is_err());
+        let mut both = golden(1);
+        both["streams"][0]["timeout_seconds"] = json!(60);
+        both["streams"][0]["timeout"] = json!({"read_seconds": 30});
+        assert!(lower(&both).is_err());
+        let mut above = golden(1);
+        above["timeout_seconds"] = json!(301);
+        assert!(lower(&above).is_err());
     }
 
     #[test]

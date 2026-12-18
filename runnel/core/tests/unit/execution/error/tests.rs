@@ -181,3 +181,64 @@ fn every_http_diagnostic_maps_to_one_stable_error_kind() {
         "auth"
     );
 }
+
+fn failure(status: Option<u16>, stop_reason: Option<SourceHttpStopReason>) -> SourceHttpDiagnostic {
+    SourceHttpDiagnostic {
+        status,
+        stop_reason,
+        ..rate_limit()
+    }
+}
+
+#[test]
+fn a_failure_names_whether_running_again_can_end_differently() {
+    use SourceHttpStopReason::*;
+    for (diagnostic, class) in [
+        (failure(None, None), "transient"),
+        (failure(Some(429), None), "transient"),
+        (failure(Some(503), None), "transient"),
+        (failure(Some(408), None), "transient"),
+        (failure(Some(200), Some(Budget)), "transient"),
+        (failure(Some(429), Some(WaitExceedsBudget)), "transient"),
+        (failure(Some(429), Some(WaitExceedsMaximum)), "transient"),
+        (failure(Some(503), Some(Deadline)), "transient"),
+        (failure(Some(401), None), "config"),
+        (failure(Some(403), None), "config"),
+        (failure(Some(200), Some(OAuthTokenMissing)), "config"),
+        (failure(Some(200), Some(SessionTokenMalformed)), "config"),
+        (failure(Some(401), Some(OAuthTokenEndpoint)), "config"),
+        (failure(Some(400), Some(SessionLoginEndpoint)), "config"),
+        // A token endpoint that stayed unavailable is the provider's state, not a bad credential.
+        (failure(Some(503), Some(OAuthTokenEndpoint)), "transient"),
+        (failure(Some(429), Some(SessionLoginEndpoint)), "transient"),
+        (failure(None, Some(OAuthTokenEndpoint)), "transient"),
+        (failure(Some(400), None), "input"),
+        (failure(Some(404), None), "input"),
+        (failure(Some(302), None), "input"),
+        (failure(Some(200), None), "unknown"),
+    ] {
+        assert_eq!(
+            diagnostic.retry_class(),
+            class,
+            "{:?} {:?}",
+            diagnostic.status,
+            diagnostic.stop_reason
+        );
+        assert_eq!(retry_class(Some(&diagnostic), Some("ignored")), class);
+        assert_eq!(is_retryable(class), class != "config" && class != "input");
+    }
+    // Without a response, the code of the failure names the class; an unlisted code stays
+    // retryable, as every failed run was before the class existed.
+    for (code, class) in [
+        ("configuration_invalid", "input"),
+        ("RNL-MANIFEST-INVALID", "input"),
+        ("RNL-EXECUTION-SECRET", "config"),
+        ("storage_failed", "transient"),
+        ("deadline_exceeded", "transient"),
+        ("execution_failed", "unknown"),
+    ] {
+        assert_eq!(retry_class(None, Some(code)), class, "{code}");
+    }
+    assert_eq!(retry_class(None, None), "unknown");
+    assert!(is_retryable("unknown"));
+}

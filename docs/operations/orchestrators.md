@@ -89,10 +89,12 @@ A streaming plan chains micro-batches for as long as its session lasts, so it is
 | `succeeded`, `idle`, `reused_success` | `0` | no | none |
 | `refused` | `2`, `64` | no | none |
 | `busy` (`pipeline_active`) | `75` (`3` from a build before the exit code existed) | yes | keep the key |
-| `failed` (including a stored failure, `reused: true`) | `3` | yes | a new key, `<key>-r<n>` |
+| `failed` (including a stored failure, `reused: true`) | `3` | yes, unless the run says `retryable: false` (`retry_class` `config` or `input`) | a new key, `<key>-r<n>`; none when not retryable |
 | `unknown_outcome` (`commit_outcome_unknown`, a killed process, exit `0` without a result) | `3`, a signal, other | yes, after `runnel status` | keep the key |
 | `cancelled` | `4` | yes | a new key |
 | `panic` | `101` | yes | a new key |
+
+A failed run's JSON carries `retryable` and `retry_class` ([Can this failure be retried](run-status-and-logs.md#can-this-failure-be-retried)); the outcome keeps `retry_class`, and a failure that carries neither field is retryable as before.
 
 A new key is safe for an incremental stream with a cursor and not for `full_refresh` with `append` ([Keys and retries](#keys-and-retries)). `next_idempotency_key` builds the key and refuses what `runnel` would refuse.
 

@@ -141,7 +141,7 @@ pub(super) fn bounded_send<H: HttpPort + ?Sized, C: Clock + ?Sized>(
                 http.send(
                     request,
                     request_limit,
-                    timeout.min(crate::execution::limits::REQUEST_TIMEOUT),
+                    timeout.min(request.transport.attempt_ceiling()),
                 )
             };
             #[cfg(feature = "otel")]

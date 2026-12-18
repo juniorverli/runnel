@@ -419,7 +419,7 @@ fn project_partition_retry_fields(fields: &mut serde_json::Map<String, serde_jso
 fn project_error_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
     for (key, keep) in [
         ("http_error", &HTTP_ERROR_FIELDS[..]),
-        ("error", &["kind"][..]),
+        ("error", &["kind", "retryable", "retry_class"][..]),
     ] {
         if let Some(serde_json::Value::Object(object)) = fields.remove(key) {
             let kept = object

@@ -190,7 +190,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> FeedLink
                 let timeout = runner
                     .remaining()
                     .map_err(host)?
-                    .min(execution::limits::REQUEST_TIMEOUT);
+                    .min(request.transport.attempt_ceiling());
                 runner
                     .usage
                     .reserve_request(runner.limits.requests)

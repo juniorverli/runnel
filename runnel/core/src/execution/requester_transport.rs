@@ -34,6 +34,7 @@ pub(crate) fn parse(object: &Map<String, Value>) -> Result<HttpTransportOptions>
         connect_timeout: seconds(object, "connect_timeout_in_seconds")?,
         read_timeout: seconds(object, "read_timeout_in_seconds")?,
         tcp_keepalive,
+        total_timeout: seconds(object, "total_timeout_in_seconds")?,
     })
 }
 

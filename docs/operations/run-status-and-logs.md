@@ -433,8 +433,24 @@ alerts by. It is derived from `stop_reason` when there is one, and otherwise fro
 | `deadline` | The run deadline stopped a request |
 | `other` | A failed run without HTTP evidence; its `error_code` says why |
 
+### Can this failure be retried
+
+The same `error` object, and the JSON a failed `runnel run --json` prints (its error object and the
+stored result of a failed key), also carry two fields for a scheduler that must decide whether to run
+again. They are written to the output only; nothing about them is stored in the run record.
+
+| Field | Values |
+| --- | --- |
+| `retry_class` | `transient`: no response, 408, 429, a 5xx, a retry-wait or run budget, the run deadline, a token endpoint that stayed unavailable. `config`: 401, 403, a refused or missing token, a secret that failed. `input`: another 4xx, a redirect, an invalid manifest or configuration. `unknown`: anything else. |
+| `retryable` | `false` for `config` and `input`, where running the same input again cannot succeed; `true` for `transient` and `unknown`. |
+
+Exit codes do not change: a failed run still exits `3`. A failure with no `retry_class` (a build before
+this field, or a stored failure that predates it) is read as `retryable`, as before. The
+[result classifier](orchestrators.md#the-result-classifier) reads the field, so a `config` or `input`
+failure is not retried with a new key.
+
 `runnel serve` forwards `http_error` with only its `status`, `category`, `action`,
-`attempts`, `retry_exhausted` and `stop_reason` fields, `error` with only `kind`, and
+`attempts`, `retry_exhausted` and `stop_reason` fields, `error` with only `kind`, `retryable` and `retry_class`, and
 `component`, `step`, `diagnostic`, `transport_kind` and `reason` when each is a closed identifier
 or code. It forwards `file_key` only when it is 1 to 256 bytes of printable ASCII (see
 [File landing failures](#file-landing-failures)). A failed Kafka, Pub/Sub or Sheets destination

@@ -69,6 +69,12 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 ### Changed
 
 - **A list of partition values that is empty, or has a value that is neither a string nor a number, is refused.** A `partitions.values` list (written or rendered from the config), or the list of a list partition router, with nothing in it read no partition and said nothing. The manifest is refused at load (`RNL-MANIFEST-INVALID` at `…/partitions/values`) when its list is empty, and the run is refused (`RNL-EXECUTION-CONFIGURATION`) when a list rendered from the config is empty or holds a boolean, null, list or object. Written without a build or a test run.
+- **A manifest sets the time limits of a request.** `timeout_seconds` (1 to 300) bounds one attempt, and `timeout` (`connect_seconds`, `read_seconds`, `total_seconds`) bounds its parts; give one of the two. Both are defaults at the top of the manifest and a stream, or a `create` or `poll` job request, replaces them. Without them nothing changes: the connection waits 10 seconds, a read has no limit of its own, and an attempt takes at most 300 seconds and what remains of the run. A timed-out attempt is retried like a request that got no answer. The limits do not apply to the download of a file a `files` block names. Written without a build or a test run.
+- **A failed run says whether running it again can help.** The `error` object of a failed lifecycle or terminal event, the error object of `runnel run --json` and the stored result of a failed key carry `retryable` and `retry_class` (`transient`, `config`, `input`, `unknown`). They are output only, nothing is stored, and exit codes are unchanged. The result classifier of `deploy/orchestrators` reads them: a failed run that says `retryable: false` is not retried with a new key. `runnel serve` forwards both fields. Written without a build or a test run.
+
+### Changed
+
+- **`api_budget.rate_limit_statuses` accepts an empty list.** `[]` means no status empties the window, and only the `Retry-After` of a response paces the next call; the engine already accepted it. The default (`[429]`) is unchanged. `max_requests` stays a whole number: a rate limit is not read from the configuration. Written without a build or a test run.
 
 ## [0.1.5] - 2026-12-17
 

@@ -143,6 +143,9 @@ fn a_stored_failure_answers_with_its_registered_code() {
     assert_eq!(value["reused"], true);
     assert_eq!(value["code"], "RNL-SOURCE-HTTP");
     assert_eq!(value["error_code"], "RNL-SOURCE-HTTP");
+    // A stored failure carries the same class a failure printed at run time carries.
+    assert_eq!(value["retry_class"], "unknown");
+    assert_eq!(value["retryable"], true);
 }
 
 #[test]
@@ -520,28 +523,38 @@ fn failed_lifecycle_events_name_their_stable_error_kind() {
             None,
         )
     };
-    for (status, kind) in [
-        (Some(401), "auth"),
-        (Some(403), "permission"),
-        (Some(404), "not_found"),
-        (Some(429), "rate_limited"),
-        (Some(503), "server"),
-        (Some(400), "rejected"),
-        (Some(302), "redirect"),
-        (None, "transport"),
+    for (status, kind, class) in [
+        (Some(401), "auth", "config"),
+        (Some(403), "permission", "config"),
+        (Some(404), "not_found", "input"),
+        (Some(429), "rate_limited", "transient"),
+        (Some(503), "server", "transient"),
+        (Some(400), "rejected", "input"),
+        (Some(302), "redirect", "input"),
+        (None, "transport", "transient"),
     ] {
         let diagnostic = evidence(status);
         let failed = event("failed", Some("execution_failed"), Some(&diagnostic));
         assert_eq!(
             failed["error"],
-            serde_json::json!({"kind": kind}),
+            serde_json::json!({
+                "kind": kind,
+                "retryable": class == "transient",
+                "retry_class": class,
+            }),
             "{status:?}"
         );
     }
     let without_evidence = event("failed", Some("execution_failed"), None);
     assert_eq!(
         without_evidence["error"],
-        serde_json::json!({"kind": "other"})
+        serde_json::json!({"kind": "other", "retryable": true, "retry_class": "unknown"})
+    );
+    // A code names the class when no response was received.
+    let invalid = event("failed", Some("configuration_invalid"), None);
+    assert_eq!(
+        invalid["error"],
+        serde_json::json!({"kind": "other", "retryable": false, "retry_class": "input"})
     );
     assert!(
         event("cancelled", Some("cancelled"), None)
@@ -1262,12 +1275,17 @@ fn history_failure_json_preserves_only_safe_progress_metadata() {
         serde_json::json!({
             "run_id":"run-1", "idempotency_key":"invocation-1", "code":"history_deadline_exceeded",
             "hint":"Narrow the history query or increase its timeout.",
+            "retryable":true, "retry_class":"unknown",
             "history_error":{"failure":"deadline_exceeded", "segment_sequence":4, "segments_verified":3, "elapsed_ms":60001}
         })
     );
     assert_eq!(
         run_error_value(None, None, "storage_failed", None, None),
-        serde_json::json!({"code":"storage_failed","hint":"Check storage availability and permissions before retrying."})
+        serde_json::json!({
+            "code":"storage_failed",
+            "hint":"Check storage availability and permissions before retrying.",
+            "retryable":true, "retry_class":"transient"
+        })
     );
 }
 
