@@ -621,7 +621,6 @@ pub(crate) fn validate_configs(
         ],
         &mut errors,
     );
-    crate::transform::check_pipeline(source, pipeline, &mut errors);
     let registered_destination = destination_kind.and_then(destinations::registered);
     if let Some(registration) = &registered_destination {
         reject_unknown_fields(

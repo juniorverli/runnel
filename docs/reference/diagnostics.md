@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-878 codes in 106 families.
+875 codes in 106 families.
 
 ## adapter
 
@@ -428,8 +428,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-ENRICH-NOT-IN-RUNNEL` | A runnel or runnel-transform command found an enrich block, which neither runs: runnel-enrich run runs the pipeline that carries it. | Run the pipeline with runnel-enrich run, after runnel run has committed the origin pipeline it reads. |
 | `RNL-ENRICH-SKIP-INVALID` | The exclusion list or an input key is missing or invalid. | Fix the list and its key columns before running Runnel Enrich. |
-| `RNL-ENRICH-SOURCE-UNSUPPORTED` | The enrich block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the pipeline, or remove the block. |
-| `RNL-ENRICH-WITH-TRANSFORM` | A pipeline holds both an enrich block and a transform block. | Put the enrich block in one pipeline and the transform block in a pipeline that reads its output. |
 
 ## eval
 
@@ -1367,7 +1365,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-TRANSFORM-PRIMARY-KEY-REQUIRED` | An output names no primary key, or an empty one, so a retry cannot deduplicate it. | Name the output's primary key in primary_key: a non-empty list of its columns. |
 | `RNL-TRANSFORM-RESERVED-COLUMN` | A transform output or destination table uses a reserved _runnel_ control column name, which the writer adds itself. | Rename the column; only the known _runnel_file_* and _runnel_enrich_* columns may pass through. |
 | `RNL-TRANSFORM-SCHEMA-MISMATCH` | A transform output does not match its destination table: a column is missing, extra, of another type, or null where the table requires a value. | Make the SQL output match the destination table schema, or change the schema. |
-| `RNL-TRANSFORM-SOURCE-UNSUPPORTED` | The transform block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the pipeline, or remove the block. |
 | `RNL-TRANSFORM-SQL-INVALID` | The output SQL does not parse, plan or run as one SELECT over the input streams. | Fix the SQL file of the output named in the path. |
 | `RNL-TRANSFORM-SQL-PATH-INVALID` | An output sql path is not a relative path to a .sql file without .. segments, backslashes or control characters. | Point sql at a relative .sql file inside the pipeline's directory. |
 | `RNL-TRANSFORM-SQL-PLAN` | The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error. | Fix the SQL file of the output named in the path; the detail line has the engine's message. |
