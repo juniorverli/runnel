@@ -2134,7 +2134,7 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
         Err(ExecutionError::Unsupported)
     ));
 }
-fn stream(name: &str) -> Value {
+pub(super) fn stream(name: &str) -> Value {
     json!({"type":"ManifestStream","name":name,"reader":{"type":"PageReader","request":{"type":"Request","url_base":"https://example.invalid/","path":name},"record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},"schema_source":{"type":"InlineSchema","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}})
 }
 pub(super) fn documents() -> (Value, Value) {
@@ -2562,7 +2562,7 @@ fn two_parent_source(parents: Value) -> (Value, Value) {
     (source, pipeline)
 }
 
-fn parent_config(name: &str, key: &str, field: &str) -> Value {
+pub(super) fn parent_config(name: &str, key: &str, field: &str) -> Value {
     json!({
         "type":"ParentLink","stream":stream(name),"parent_key":key,
         "partition_field":field,

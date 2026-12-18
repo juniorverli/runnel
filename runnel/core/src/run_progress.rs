@@ -19,8 +19,12 @@
 //!
 //! The run's commit path assesses the run before it publishes ([`note`]); `runnel run` takes the
 //! assessment once the run has ended ([`take`]) and reports it only for a run that succeeded.
+//! A commit also stores the assessment in the run record (`run_progress`), so `runnel inspect`,
+//! `runnel status` and a stored outcome returned for the same key show it later. A run that stores
+//! no record (an idle run, by design) leaves none; a record written before the field has none, and
+//! that means unknown, not `false`.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::cell::RefCell;
 
@@ -28,7 +32,7 @@ use std::cell::RefCell;
 pub const CODE: &str = "RNL-RUN-NO-PROGRESS";
 
 /// Why a stream made no progress in a run, as a closed name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     /// The source had nothing new since the stream's cursor: the normal idle run. Never warns.
@@ -70,7 +74,7 @@ impl Reason {
 }
 
 /// What the run did for one incremental stream that made no progress.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StreamProgress {
     /// The stream's name, as the pipeline selects it.
     pub stream: String,
@@ -81,15 +85,22 @@ pub struct StreamProgress {
     pub reason: Reason,
 }
 
-/// The assessment of one run.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The assessment of one run. A run record that commits stores it as `run_progress`: a record
+/// without the field was written before it existed, and its progress is unknown, never `false`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunProgress {
     /// `false` when the run wrote no record and advanced no cursor of its incremental streams
     /// (and has at least one).
     pub progress: bool,
     /// Every incremental stream of a run without progress, in selection order; empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub streams: Vec<StreamProgress>,
     /// The full-refresh streams that read no row, when the run wrote no record at all.
+    #[serde(
+        default,
+        rename = "empty_streams",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub empty: Vec<String>,
 }
 

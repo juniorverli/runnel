@@ -222,8 +222,17 @@ such stream, counts them in `runnel.run.no_progress` and marks its span `runnel.
 (see [observability](../operations/observability.md#a-run-that-moved-nothing)). A run with progress adds
 nothing. A full-refresh stream that read no row is not a run without progress: when the run wrote no record
 at all, `--json` lists such streams in `empty_streams` and the text output prints
-`Empty at the source: <stream>`. The assessment is part of the result of the run that did the work: the
-stored run record and a stored outcome returned for the same idempotency key do not carry it.
+`Empty at the source: <stream>`. A run that commits also stores the assessment in its run record as
+`run_progress` (`progress`, `streams` and `empty_streams`, the same fields). `runnel inspect --file <run
+record>` shows it, `runnel status --run` adds the same `progress` fields to its result, and a stored
+outcome returned for the same idempotency key reports it. A record without `run_progress` was written
+before the field existed, or by a destination whose record does not keep it, and its progress is
+unknown: nothing is reported, never `progress: false`. A run that stores no record (an idle run, by
+design: see [the idle run](../architecture/idle-run-note.md)) leaves nothing to read later, so the
+result, the event and the counter of the run itself are the only places its signal appears. Only the
+object-store destinations store it so far: a destination that keeps a record of its own (a table, a
+topic or a sheet) does not, and `runnel run` still reports it for the run itself. A merge or compaction rewrite
+of an `append_deduped` view reads no new row, so it is not progress either.
 
 A run that has used `limits.soft_stop` of its deadline (0.8 unless the Pipeline sets it, from 0.1 to 1;
 1 turns it off) opens no new request window of a stream that reads datetime windows. It keeps the

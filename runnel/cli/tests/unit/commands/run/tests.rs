@@ -87,6 +87,7 @@ fn a_run_chain_continues_only_while_each_run_succeeds_leaving_windows() {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -131,6 +132,7 @@ fn a_stored_failure_answers_with_its_registered_code() {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -179,6 +181,7 @@ fn an_idle_run_answers_succeeded_and_idle_with_no_manifest() {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: Some(Default::default()),
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -255,6 +258,7 @@ fn a_run_names_the_streams_that_answered_not_modified_and_an_idle_one_still_does
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: Some(Default::default()),
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -314,6 +318,7 @@ fn succeeded_idle_manifest() -> runnel_core::commit::RunManifest {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: Some(Default::default()),
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -384,6 +389,30 @@ fn progress_is_reported_only_for_a_run_that_succeeded() {
     let mut value = run_result_value(&manifest, true, None);
     mark_progress(&mut value, &manifest, None);
     assert!(value.get("progress").is_none());
+}
+
+#[test]
+fn a_stored_outcome_reports_what_its_record_kept_and_an_old_record_says_nothing() {
+    let progress = no_progress(runnel_core::run_progress::Reason::ParentWindow);
+    // The run that did the work stored its assessment; the same key returns that run's outcome.
+    let mut stored = succeeded_idle_manifest();
+    stored.run_progress = Some(progress.clone());
+    let mut value = run_result_value(&stored, true, None);
+    mark_progress(&mut value, &stored, None);
+    assert_eq!(value["progress"], serde_json::json!(false));
+    assert_eq!(value["progress_streams"][0]["reason"], "parent_window");
+    assert_eq!(value["warning"]["code"], "RNL-RUN-NO-PROGRESS");
+    // A record written before the field has no assessment: unknown, not `progress: false`.
+    let old = succeeded_idle_manifest();
+    assert_eq!(old.run_progress, None);
+    let mut value = run_result_value(&old, true, None);
+    mark_progress(&mut value, &old, None);
+    assert!(value.get("progress").is_none());
+    // The assessment of the run in hand wins over a stored one.
+    let mut value = run_result_value(&stored, false, None);
+    let current = no_progress(runnel_core::run_progress::Reason::SteppedWindow);
+    mark_progress(&mut value, &stored, Some(&current));
+    assert_eq!(value["progress_streams"][0]["reason"], "stepped_window");
 }
 
 #[test]
@@ -459,6 +488,7 @@ fn cli_failure_projection_never_advertises_partial_outputs() {
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -5489,6 +5519,7 @@ fn succeeded_external_manifest(destination_type: &str) -> runnel_core::commit::R
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
         repair_stop: None,
@@ -5609,6 +5640,7 @@ fn succeeded_object_manifest(
         partition_states_evicted: 0,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),

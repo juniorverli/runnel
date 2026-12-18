@@ -212,7 +212,7 @@ pub use publish::{
     CommitReceipt, commit_full_refresh, commit_incremental, commit_selected_streams,
     commit_selected_streams_cancellable, commit_selected_streams_or_release_idle,
     commit_selected_streams_supervised, commit_selected_streams_supervised_with_buffer_peak,
-    commit_selected_streams_supervised_with_metrics,
+    commit_selected_streams_supervised_with_metrics, commit_selected_streams_with_progress,
 };
 pub use recovery::{
     MAX_EXPIRED_ATTEMPTS, finish_failed_run, finish_failed_run_with_diagnostic,

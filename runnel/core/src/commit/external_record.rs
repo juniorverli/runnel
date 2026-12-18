@@ -169,6 +169,7 @@ pub fn external_run_manifest(
         partition_states_evicted: extras.partition_states_evicted,
         checkpoint_outputs: Vec::new(),
         dedup_deltas: false,
+        run_progress: None,
         idle: None,
         publication_warnings: Vec::new(),
         partition_retries: Default::default(),
@@ -193,6 +194,7 @@ impl RunManifest {
             safe_error_code: None,
             http_error: None,
             memory_estimate: self.memory_estimate,
+            run_progress: None,
         }
     }
 }

@@ -16,7 +16,8 @@ impl ExecutionPlan {
     /// Assess a run that wrote `records` records before it publishes: each selected stream's
     /// cursor against the checkpoint it began from (`prior`, by source index) and the one the
     /// run observed (`observed`), and, for a stream that moved nothing, whether it was caught up.
-    pub(super) fn assess_progress(
+    /// The commit path of the core calls it; so does a destination that runs its own commit.
+    pub fn assess_progress(
         &self,
         records: u64,
         prior: &BTreeMap<usize, &CursorCheckpoint>,

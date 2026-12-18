@@ -619,8 +619,10 @@ fn mark_progress(
     manifest: &runnel_core::commit::RunManifest,
     progress: Option<&runnel_core::run_progress::RunProgress>,
 ) {
+    // A run that did the work reports what it assessed; a stored outcome returned for the same key
+    // reports what its record kept, and says nothing when the record predates the field.
     if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
-        && let Some(progress) = progress
+        && let Some(progress) = progress.or(manifest.run_progress.as_ref())
     {
         progress.mark_result(value);
     }

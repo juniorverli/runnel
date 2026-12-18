@@ -520,6 +520,10 @@ fn status_value(
             if let Some(memory) = status.memory_estimate {
                 value["memory_estimate"] = serde_json::json!(memory);
             }
+            // What the run's record says it moved; a record without it says nothing.
+            if let Some(progress) = &status.run_progress {
+                progress.mark_result(&mut value);
+            }
             value
         }
     }

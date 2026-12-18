@@ -846,20 +846,27 @@ impl ExecutionPlan {
         };
         // Whether the run moved anything: judged here, where the checkpoint each stream began from
         // and the one the run observed are both at hand, and noted for `runnel run` to report.
-        if repair_hold.is_none() {
+        // The commit stores the same assessment in the run record.
+        let run_progress = if repair_hold.is_none() {
             let prior: BTreeMap<usize, &crate::commit::CursorCheckpoint> = preflights
                 .iter()
                 .filter_map(|(index, _, _, checkpoint, _, _)| {
                     checkpoint.as_ref().map(|checkpoint| (*index, checkpoint))
                 })
                 .collect();
-            crate::run_progress::note(self.assess_progress(
+            let progress = self.assess_progress(
                 u64::try_from(outcome.report.records).unwrap_or(u64::MAX),
                 &prior,
                 &observed_checkpoints,
                 clock.now(),
-            ));
-        }
+            );
+            crate::run_progress::note(progress.clone());
+            Some(progress)
+        } else {
+            // A repair says nothing about the live cursors, and a stale note is not its own.
+            let _ = crate::run_progress::take();
+            None
+        };
         let mut prepared = Vec::with_capacity(preflights.len());
         for (
             position,
@@ -1089,33 +1096,20 @@ impl ExecutionPlan {
             };
             let buffer_peak = (outcome.report.destination_buffer_peak_bytes > 0)
                 .then_some(outcome.report.destination_buffer_peak_bytes as u64);
-            if allow_idle && !checkpoints_published {
-                crate::commit::commit_selected_streams_or_release_idle(
-                    &mut control,
-                    prepared,
-                    owner,
-                    fence,
-                    &|| clock.now(),
-                    lease_policy.renewal_timeout,
-                    || cancellation.is_cancelled(),
-                    buffer_peak,
-                    Some(outcome.report.memory),
-                    outcome.continuation.streams.clone(),
-                )
-            } else {
-                crate::commit::commit_selected_streams_supervised_with_metrics(
-                    &mut control,
-                    prepared,
-                    owner,
-                    fence,
-                    &|| clock.now(),
-                    lease_policy.renewal_timeout,
-                    || cancellation.is_cancelled(),
-                    buffer_peak,
-                    Some(outcome.report.memory),
-                    outcome.continuation.streams.clone(),
-                )
-            }
+            crate::commit::commit_selected_streams_with_progress(
+                &mut control,
+                prepared,
+                owner,
+                fence,
+                &|| clock.now(),
+                lease_policy.renewal_timeout,
+                || cancellation.is_cancelled(),
+                buffer_peak,
+                Some(outcome.report.memory),
+                outcome.continuation.streams.clone(),
+                run_progress,
+                allow_idle && !checkpoints_published,
+            )
         };
         #[cfg(feature = "otel")]
         match &commit_result {

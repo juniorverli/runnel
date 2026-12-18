@@ -451,6 +451,7 @@ fn manifest_rejects_output_refs_from_another_attempt() {
         destination_buffer_peak_bytes: None,
         memory_estimate: None,
         continuation: BTreeMap::new(),
+        run_progress: None,
         schema_version: POINTER_SCHEMA_VERSION,
         pipeline_id: "conn".into(),
         run_id: "r1".into(),
@@ -716,6 +717,87 @@ fn the_memory_estimate_survives_the_prepared_record_manifest_and_status_and_old_
         (partial.limit_bytes, partial.peak_bytes, partial.waits),
         (7, 3, 0)
     );
+}
+
+#[test]
+fn the_run_progress_survives_the_prepared_record_manifest_and_status_and_old_records_have_none() {
+    use crate::run_progress::{Reason, RunProgress, StreamProgress};
+    let timeout = std::time::Duration::from_secs(1);
+    let stalled = RunProgress {
+        progress: false,
+        streams: vec![StreamProgress {
+            stream: "items".into(),
+            progress: false,
+            cursor_advanced: false,
+            reason: Reason::SteppedWindow,
+        }],
+        empty: vec!["countries".into()],
+    };
+    for progress in [None, Some(stalled)] {
+        let mut store = MemoryStore::default();
+        let mut stream = prepared(
+            "progress-run",
+            "items",
+            WriteMode::Append,
+            "staging/conn/progress-run/attempt/part.avro",
+        );
+        stream.objects.clear();
+        let (generation, fence) = claim_run_with_manifest_inputs(
+            &mut store,
+            "conn",
+            "progress-run",
+            "attempt",
+            "test-owner",
+            now(),
+            lease_policy(),
+            timeout,
+            test_manifest_inputs(vec!["items".into()]),
+        )
+        .unwrap();
+        stream.expected_pointer_generation = Some(generation);
+        let receipt = commit_selected_streams_with_progress(
+            &mut store,
+            vec![stream],
+            "test-owner",
+            fence,
+            &now,
+            timeout,
+            || false,
+            None,
+            None,
+            BTreeMap::new(),
+            progress.clone(),
+            false,
+        )
+        .unwrap();
+        let record: serde_json::Value =
+            serde_json::from_slice(&store.objects[&receipt.prepared_path].bytes).unwrap();
+        assert_eq!(record.get("run_progress").is_some(), progress.is_some());
+        let manifest =
+            materialize_run_manifest(&mut store, "conn", "progress-run", timeout).unwrap();
+        assert_eq!(manifest.run_progress, progress);
+        let encoded = serde_json::to_value(&manifest).unwrap();
+        assert_eq!(encoded.get("run_progress").is_some(), progress.is_some());
+        if progress.is_some() {
+            assert_eq!(encoded["run_progress"]["progress"], false);
+            assert_eq!(
+                encoded["run_progress"]["streams"][0]["reason"],
+                "stepped_window"
+            );
+            assert_eq!(encoded["run_progress"]["empty_streams"][0], "countries");
+        }
+        let Some(RunInspection::Terminal(status)) =
+            inspect_run_status(&mut store, "conn", "progress-run", timeout).unwrap()
+        else {
+            panic!("the run is terminal");
+        };
+        assert_eq!(status.run_progress, progress);
+        // A record written before the field existed reads back as unknown, not as `false`.
+        let mut older = record.clone();
+        older.as_object_mut().unwrap().remove("run_progress");
+        let older: PreparedCommitRecord = serde_json::from_value(older).unwrap();
+        assert_eq!(older.run_progress, None);
+    }
 }
 
 #[test]

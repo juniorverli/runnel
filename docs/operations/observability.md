@@ -800,6 +800,11 @@ when a stream could have moved, in one event and one counter. The run still exit
   of the clock counts as caught up.
 - `runnel status` lists, for each stream, the run that last committed it and when that run finished
   (`streams[].last_progress_at`). A stream whose time stays old while runs succeed moves nothing.
+- A run that commits stores its assessment in its run record as `run_progress`; `runnel inspect --file`,
+  `runnel status --run` and a stored outcome returned for the same key show it. An idle run stores no
+  record, and a record written before the field has none: that is unknown, never `progress: false`. The
+  event, the counter and the span attributes above are written by the run itself, so they cover the runs
+  that store nothing. Only the object-store destinations store it so far; a destination that keeps a record of its own (a table, a topic or a sheet) does not.
 
 No cursor value, window bound or record is in the event or on a label.
 

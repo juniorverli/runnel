@@ -177,3 +177,31 @@ fn the_code_has_a_registry_row_with_a_hint() {
     assert_eq!(entry.krate, "runnel-core");
     assert!(!entry.action.is_empty());
 }
+
+#[test]
+fn the_stored_form_names_the_empty_streams_and_reads_back_whole() {
+    let progress = assess(
+        0,
+        &[
+            facts("items", true, false, Reason::SteppedWindow),
+            facts("countries", false, false, Reason::CaughtUp),
+        ],
+    );
+    let stored = serde_json::to_value(&progress).unwrap();
+    assert_eq!(stored["progress"], false);
+    assert_eq!(stored["streams"][0]["stream"], "items");
+    assert_eq!(stored["streams"][0]["reason"], "stepped_window");
+    assert_eq!(stored["empty_streams"][0], "countries");
+    assert!(stored.get("empty").is_none(), "{stored}");
+    let read: RunProgress = serde_json::from_value(stored).unwrap();
+    assert_eq!(read, progress);
+}
+
+#[test]
+fn a_run_with_progress_stores_only_the_flag() {
+    let stored =
+        serde_json::to_value(assess(2, &[facts("items", true, true, Reason::CaughtUp)])).unwrap();
+    assert_eq!(stored, serde_json::json!({"progress": true}));
+    let read: RunProgress = serde_json::from_value(stored).unwrap();
+    assert!(read.progress && read.streams.is_empty() && read.empty.is_empty());
+}

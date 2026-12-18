@@ -384,6 +384,18 @@ impl ClickHouseRuntime {
                     "{}",
                 )
                 .map_err(RunFailure::Execution)?;
+            // Whether the run moved anything, noted for `runnel run` to report: the cursor each
+            // stream began from against the one this run proposed, and the rows it published.
+            let prior: BTreeMap<usize, &runnel_core::commit::CursorCheckpoint> = stored_cursors
+                .iter()
+                .map(|(index, checkpoint)| (*index, checkpoint))
+                .collect();
+            runnel_core::run_progress::note(loaded.plan.assess_progress(
+                published.iter().map(|stream| stream.records).sum::<u64>(),
+                &prior,
+                &checkpoints,
+                clock.now(),
+            ));
             Ok(published)
         })();
         // A transport failure leaves the outcome of the last statement unknown: the claim then
@@ -459,6 +471,7 @@ impl ClickHouseRuntime {
             partition_states_evicted: 0,
             checkpoint_outputs: Vec::new(),
             dedup_deltas: false,
+            run_progress: None,
             idle: None,
             publication_warnings: Vec::new(),
             partition_retries: BTreeMap::new(),

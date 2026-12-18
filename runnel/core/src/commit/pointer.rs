@@ -422,6 +422,9 @@ pub struct PreparedCommitRecord {
     /// Per stream, what its continuation did in this run; present only for a run that opted in.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub continuation: BTreeMap<String, super::ContinuationSummary>,
+    /// Whether the run moved anything (see `RunManifest::run_progress`); old records have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_progress: Option<crate::run_progress::RunProgress>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
