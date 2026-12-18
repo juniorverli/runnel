@@ -23,7 +23,7 @@ pub const REPAIR_ENTRY_SCHEMA_VERSION: u32 = 1;
 /// The most entries `repairs.entries` holds, open and complete together.
 pub const MAX_REPAIR_ENTRIES: usize = 64;
 /// The most serialized bytes one entry may take.
-pub const MAX_REPAIR_ENTRY_BYTES: usize = 2304;
+pub const MAX_REPAIR_ENTRY_BYTES: usize = 2048;
 /// The longest `live_cursor_at_creation` an entry keeps.
 pub const MAX_REPAIR_LIVE_CURSOR_BYTES: usize = 256;
 /// The most windows a range may have at the step of any run.
@@ -90,22 +90,6 @@ impl RepairCounts {
     }
 }
 
-/// Where a repair of a stream with partitions stands: the partition it is reading and how far that
-/// partition is done.
-///
-/// A repair reads the partitions of a stream in the order of their keys, one after another, each
-/// through the whole range. Every partition whose key sorts before `partition` is done, `partition`
-/// is done through `done_through`, and every partition after it has not begun. The key is the
-/// digest the stream's per-partition cursor state uses (`partition_state_key`), so the entry holds
-/// no value of a source record.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RepairPartitionProgress {
-    /// The partition's key: 64 lowercase hex digits.
-    pub partition: String,
-    /// Every window of this partition that ends at or before this instant is committed.
-    pub done_through: DateTime<Utc>,
-}
-
 /// One repair of the pipeline: its range, its identity and its progress.
 ///
 /// No field holds a value of a source record. `from`, `to` and `done_through` are instants the
@@ -137,11 +121,6 @@ pub struct RepairEntry {
     /// Every window that ends at or before this instant is committed. It equals `from` before the
     /// first window commits and `to` once the repair is complete.
     pub done_through: DateTime<Utc>,
-    /// For a stream with partitions: the partition the repair has reached, and how far it is done.
-    /// `done_through` then stays at `from` until the last partition is done, and equals `to` once
-    /// the repair is complete. Absent for a stream without partitions and once the repair is complete.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub partition_progress: Option<RepairPartitionProgress>,
     pub windows_committed: u64,
     /// The `--step` of the latest run, an ISO 8601 duration. Informational: not part of the key.
     pub last_step: String,
@@ -234,12 +213,6 @@ impl RepairEntry {
             && self.live_cursor_at_creation.len() <= MAX_REPAIR_LIVE_CURSOR_BYTES
             && self.last_step.starts_with('P')
             && self.runs >= 1
-            && self.partition_progress.as_ref().is_none_or(|progress| {
-                self.status == RepairStatus::Open
-                    && is_lowercase_sha256_hex(&progress.partition)
-                    && self.from <= progress.done_through
-                    && progress.done_through <= self.to
-            })
             && (self.status == RepairStatus::Complete) == (self.done_through == self.to)
             && (self.status == RepairStatus::Complete) == self.completed_at.is_some()
             && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_REPAIR_ENTRY_BYTES)

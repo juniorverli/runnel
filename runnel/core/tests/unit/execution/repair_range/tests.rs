@@ -166,7 +166,6 @@ fn entry_of(resolution: &RepairResolution, sequence: u64) -> RepairEntry {
         live_cursor_at_creation: resolution.live_cursor_text.clone(),
         status: RepairStatus::Open,
         done_through: resolution.from,
-        partition_progress: None,
         windows_committed: 0,
         last_step: resolution.step.clone(),
         counts: RepairCounts::default(),
@@ -542,6 +541,39 @@ fn an_append_deduped_stream_resolves_with_dedup_none_and_keeps_its_write_mode() 
         )
         .unwrap();
     assert_eq!(resolved.write_mode, WriteMode::Append);
+}
+
+#[test]
+fn the_reads_of_a_partition_end_one_granularity_after_its_cursor_or_at_the_ranges_end() {
+    let (plan, pointer) = day_plan_and_pointer();
+    let resolved = plan
+        .resolve_repair(&request("2026-03-01", "2026-03-04", "P1D"), Some(&pointer))
+        .unwrap();
+    // The rows dated at the cursor are read again, so a window that replaces its period replaces
+    // them with the rest.
+    assert_eq!(resolved.read_limit(at("2026-03-02")), at("2026-03-03"));
+    assert_eq!(resolved.read_limit(at("2026-03-03")), at("2026-03-04"));
+    assert_eq!(resolved.read_limit(at("2026-03-04")), at("2026-03-04"));
+    assert_eq!(resolved.read_limit(at("2026-05-01")), at("2026-03-04"));
+    let hourly = plan_with_hour_cursor();
+    let resolved = hourly
+        .resolve_repair(
+            &request("2026-03-01", "2026-03-04", "P1D"),
+            Some(&pointer_of_hour(&hourly)),
+        )
+        .unwrap();
+    assert_eq!(
+        resolved.read_limit(at("2026-03-02T10:00:05Z")),
+        at("2026-03-02T10:00:06Z")
+    );
+}
+
+fn plan_with_hour_cursor() -> ExecutionPlan {
+    plan(hour_cursor())
+}
+
+fn pointer_of_hour(plan: &ExecutionPlan) -> CommitPointer {
+    pointer(plan, "2026-05-01T00:00:00Z")
 }
 
 fn tenant_digest(tenant: &str) -> String {

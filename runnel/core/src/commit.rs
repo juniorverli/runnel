@@ -215,8 +215,8 @@ pub use recovery::{
 pub use repair::{
     MAX_REPAIR_ENTRIES, MAX_REPAIR_ENTRY_BYTES, MAX_REPAIR_LIVE_CURSOR_BYTES, MAX_REPAIR_WINDOWS,
     POINTER_SCHEMA_VERSION_REPAIRS, REPAIR_ENTRY_SCHEMA_VERSION, RepairCounts, RepairDedup,
-    RepairEntry, RepairKey, RepairPartitionProgress, RepairStatus, Repairs, repair_id,
-    repair_of_run_id, repair_run_id, repair_sequence,
+    RepairEntry, RepairKey, RepairStatus, Repairs, repair_id, repair_of_run_id, repair_run_id,
+    repair_sequence,
 };
 pub use repartition::{
     MAX_REPARTITION_OBJECTS, POINTER_SCHEMA_VERSION_MAINTENANCE,

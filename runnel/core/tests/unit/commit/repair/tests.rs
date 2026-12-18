@@ -54,7 +54,6 @@ fn entry(sequence: u64, stream: &str, from: &str, to: &str) -> RepairEntry {
         live_cursor_at_creation: "2026-11-27T05:58:41Z".into(),
         status: RepairStatus::Open,
         done_through: from + (to - from) / 2,
-        partition_progress: None,
         windows_committed: 1,
         last_step: "P1D".into(),
         counts: RepairCounts {

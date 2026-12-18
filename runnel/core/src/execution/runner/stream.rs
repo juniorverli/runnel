@@ -78,7 +78,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     }))
     }
 
-    fn state_for_partition(
+    pub(super) fn state_for_partition(
         &self,
         index: usize,
         stream: &Stream,
@@ -961,8 +961,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         collected: &mut ParentRows,
     ) -> Result<bool> {
         const ACCEPTED_BATCH: usize = 64;
-        // A repair of a stream with partitions reads them in the order of their keys, each through
-        // the whole range, so that a run that stops resumes at a partition and a window.
+        // A repair of a stream with partitions reads each window through every partition, in the
+        // order of their keys, and commits the window once: the window is the unit of resume.
         if !reads.0 && !reads.1 && !reads.2 && self.repair_of(index).is_some_and(|r| r.partitioned)
         {
             return self.read_repair_partitions(stream, index, product, projection, collected);
@@ -1109,6 +1109,19 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         projection: Option<&super::parent_rows::ParentProjection>,
         collected: &mut ParentRows,
     ) -> Result<bool> {
+        // A repair of a stream without partitions reads the range through its one partition.
+        if !parent
+            && !auxiliary
+            && let Some(to) = self.repair_of(index).map(|repair| repair.to)
+        {
+            return self.read_repair_windows(
+                stream,
+                index,
+                &super::repair::RepairTargets::One(partition, to),
+                projection,
+                collected,
+            );
+        }
         // A parent is read from its own start date on every run, as one is read
         // whose `incremental_dependency` is off: a committed cursor of its own, from
         // when it was selected itself, would hide the partitions the child still needs.
@@ -1126,10 +1139,6 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         } else {
             self.state_for_partition(index, stream, partition)?
         };
-        if !parent && !auxiliary && self.repair_of(index).is_some() {
-            return self
-                .read_repair_windows(stream, index, partition, &state, projection, collected);
-        }
         let checkpointed = !parent && !auxiliary && self.checkpoints(stream, partition);
         // The parent of a repair's child, read from the child's `incremental_dependency`, ends
         // with the repair's range: the partitions it yields are those of the range.

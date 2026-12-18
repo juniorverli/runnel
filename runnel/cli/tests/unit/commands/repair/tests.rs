@@ -54,7 +54,6 @@ fn entry(
         live_cursor_at_creation: "2026-03-05".into(),
         status,
         done_through,
-        partition_progress: None,
         windows_committed: windows,
         last_step: "P10D".into(),
         counts: RepairCounts {

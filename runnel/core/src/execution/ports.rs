@@ -609,10 +609,6 @@ pub struct RepairWindowCommit<'a> {
     pub end: chrono::DateTime<chrono::Utc>,
     /// The instant the repair is done through once this window commits (the window's end).
     pub done_through: chrono::DateTime<chrono::Utc>,
-    /// The key of the partition the window belongs to, for a stream with partitions.
-    pub partition: Option<String>,
-    /// The last partition is done: this commit completes the repair.
-    pub finished: bool,
     /// Windows read since the last commit, this one included, and the counts the runner holds for
     /// them: `rows_written` is the number of rows staged, the skipped counts are zero until the sink
     /// sets them.
@@ -917,10 +913,6 @@ pub struct RepairHold {
     pub run_id: String,
     /// The first window starts here.
     pub done_through: DateTime<Utc>,
-    /// For a stream with partitions: the partition the entry has reached and how far it is done.
-    /// The partitions are read in the order of their keys; those before this one are done, and the
-    /// ones after it start at the range's first window.
-    pub partition_progress: Option<crate::commit::RepairPartitionProgress>,
     /// Whether the stream is `append_deduped`: each window's commit replaces the view with the
     /// merge of the view and the window, under the stream's own dedup rule, instead of appending.
     pub merges_view: bool,

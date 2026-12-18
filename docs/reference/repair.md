@@ -305,35 +305,36 @@ it uses the same rule as a normal run of that stream, and it needs the stream's 
 A child of a parent stream, a stream with a partition router (a list, a range or a parent's records) and a stream
 whose partitions share one cursor are repaired through the partitions the live run would read.
 
-- **Order.** The partitions are read one after the other in the order of their keys (the digest the live cursor
-  state already uses for each partition), each through the whole range, window by window. The order does not
-  depend on the order the parents return their records in, so two runs of one repair agree on it. A parent that
-  the child reads incrementally (`incremental_dependency`) is read over the range, so the partitions are those
-  of the range.
-- **One cursor for each partition.** A partition is repaired only behind its own live cursor: the repair reads it
-  up to the lesser of `--to` and that cursor, because the live run reads everything from there on and a repair
-  that read it too would write those rows twice. The live cursor of the stream, for `--to` and for
-  `RNL-REPAIR-TO-AHEAD-OF-CURSOR`, is the greatest of the partitions' cursors. A partition the live run has not
-  read yet (it has no cursor) is left to the live run, and the plan counts it as skipped.
+- **The window is the unit.** A repair reads one window at a time. For each window it reads every partition the
+  live run would read, one after the other in the order of their keys (the digest the live cursor state already
+  uses for each partition, so two runs agree on the order whatever order the parents return their records in),
+  stages the rows of all of them, and commits them as one window, with the repair's progress, in one swap. A
+  parent that the child reads incrementally (`incremental_dependency`) is read over the range, so the partitions
+  are those of the range.
+- **One cursor for each partition.** A partition is read only as far as its own live cursor, one granularity on:
+  the live run reads everything after that, and a repair that read it too would write those rows twice. The
+  rows dated at the cursor itself are read again, so that a window that replaces its period replaces them with the
+  rest. The live cursor of the stream, for `--to` and for `RNL-REPAIR-TO-AHEAD-OF-CURSOR`, is the greatest of the
+  partitions' cursors. A partition the live run has not read yet (it has no cursor) is left to the live run, and the
+  plan counts it as skipped.
 - **One cursor for all of them** (`partitions.resolve.scope: stream`, `global_substream_cursor`). The one cursor
-  bounds every partition, and each partition is read through the range.
-- **Progress.** A window's rows and its progress are one commit, as for any stream. The entry holds one
-  watermark, the partition the repair has reached and how far it is through the range
-  (`partition_progress`, see [the state contract](repair-state.md#a-repair-entry)): every partition that sorts
-  before it is done, and every one after it starts at the range's first window. A run that is lost inside a
-  partition continues at that partition and its first window that was not committed. A partition that appears
-  between two runs of one repair and sorts before the watermark is not read by that repair: run a plan of the
-  range again after it completes, or let the live run read it.
+  bounds every partition, and each partition is read through every window of the range.
+- **Resume.** The entry holds one position, `done_through`, as for any stream: the end of the last committed window.
+  A run that is lost inside a window commits nothing of it, and the next run reads that window again through every
+  partition. A partition that appears between two runs (the live run read it meanwhile, or a parent gained a
+  record) is read in every later window, and its rows of the earlier windows are the live run's.
+- **`replace`.** A window replaces its period once, after the rows of every partition of it are staged and
+  committed, on object stores and tables alike. The period is the same for every partition, so the rows a stream's
+  partitions hold in it are replaced together and none is deleted that is not read again.
 - **Live cursors.** A repair never writes one: every partition's cursor, and the one of a stream with a shared
   cursor, is what the live run left.
-- **Table destinations.** `--dedup none` replaces the rows a table holds in each window, which for a stream with
-  partitions would delete the rows of the other partitions in the window. It is refused with
-  `RNL-REPAIR-DESTINATION-UNSUPPORTED`; use `skip_existing` or `when_changed`, which compare the primary key, or
-  an object destination.
+- **Limits.** The limits of a window (`--max-requests`, `--max-pages`, `--max-records`) count the window's
+  requests, pages and rows over all of its partitions: a window of many partitions needs a shorter `--step`.
+  A window that exceeds one fails and commits nothing.
 - **The plan.** It prints the partitions it knows before any request (the lists of the manifest), the parents
-  the others come from, whether each partition has its own cursor, the windows for each partition, and the fewest
-  requests the repair takes (`partitions.requests_at_least`). It cannot bound the pages a window pages through,
-  nor the requests that read the parents, so `partitions.requests_bounded` is `false`.
+  the others come from, whether each partition has its own cursor, the windows, and the fewest requests the
+  repair takes (`partitions.requests_at_least`). It cannot bound the pages a window pages through, nor the
+  requests that read the parents, so `partitions.requests_bounded` is `false`.
 
 ## Asynchronous job streams
 
@@ -605,7 +606,7 @@ inbox; remove them yourself after the adoption.
 - Supported destinations: object-store destinations that commit through a commit pointer (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, and `azure_blob`), and, as an experiment, `duckdb`, `postgres`, `mysql`, `mssql`, `snowflake` and `redshift`. Every other destination refuses at preflight with `RNL-REPAIR-DESTINATION-UNSUPPORTED` naming its destination type.
 - `write_mode: append`, and `append_deduped` on the destinations that repair `append` and list it as a write mode, with `--dedup none` only (`overwrite` and `overwrite_deduped` are not repaired in this release).
 - Datetime cursors only. The API takes both window bounds, or `--client-side-range` reads each partition to the present.
-- A stream with partitions: the partitions the live run has read, in the order of their keys; a partition that first appears after the repair's watermark is not read by that repair. On a table destination, only `--dedup skip_existing` and `--dedup when_changed`.
+- A stream with partitions: the partitions the live run has read, in the order of their keys, through every window; the limits of a window count all of its partitions.
 - Asynchronous job streams whose creation request sends the window.
 - `skip_existing` and `when_changed` on Parquet output only (an object store); a table destination takes them whatever its columns, with a primary key of top-level columns.
 - Windows are read one after the other, never in parallel.

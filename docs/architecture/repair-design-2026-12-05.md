@@ -253,23 +253,24 @@ takes part, because the plan does not know the destination's layout.
 
 Decision of 0.1.7 (owner, 2026-12-18): every stream with a datetime range can be repaired, partitioned or not.
 
-- **The partitions.** The runner reads the partitions with the live run's own code, so the parents, their
-  `incremental_dependency` floors (read here from `from`, not from the child's state) and the substreams are the
-  live ones. It sorts them by `partition_state_key` and reads each through the range. A repair cannot rely on the
-  order the parents return their records in; the key's order is the one thing two runs share.
-- **Where a partition ends.** With a cursor for each partition, a partition is read up to the lesser of `to` and
-  its own live cursor: the live run reads everything from its cursor on, and a repair that read it too would write
-  those rows twice. A partition with no cursor is the live run's. With one shared cursor (`scope: stream`) every
-  partition is read to `to`, bounded by the one live cursor like any stream.
-- **Resume.** One watermark in the entry, `partition_progress`: the key of the partition reached and its position.
-  Partitions before it are done, those after it begin at `from`. Per-(partition, window) progress for every
-  partition would not fit the 2 KiB entry (`MAX_REPAIR_ENTRY_BYTES` is 2304 with the watermark) and a long list of
-  partitions would not fit the pointer. The price is that a partition that appears after the repair has passed its
-  key is missed by that repair; the live run reads such a partition in full, because it has no cursor.
+- **Window-major.** The unit of a repair is the window. For each window the runner reads every partition the
+  live run would read (the live code builds the partitions, so the parents, their `incremental_dependency` floors,
+  read here from `from`, and the substreams are the live ones), in the order of `partition_state_key`, stages
+  all of them, and commits them as one window. An earlier design read each partition through the whole range and
+  kept a watermark (partition, position) in the entry; it needed a second field, could not resume per
+  (partition, window) inside the entry's size, missed a partition that appeared behind the watermark, and could
+  not replace a period without deleting the rows of the partitions not yet read. With the window as the unit the
+  entry holds one `done_through`, a new partition is read in every later window, and a replacement deletes the
+  period once, after all partitions of the window are staged (write, commit, then delete).
+- **Where a partition ends.** With a cursor for each partition, a partition is read up to one granularity after its
+  own live cursor (or `to`): the live run reads everything after it, and the rows dated at the cursor are read again
+  so that a replacement of the window's period replaces them too. A window that begins at or after that end has
+  nothing of the partition in it. A partition with no cursor is the live run's; with one shared cursor every
+  partition is read through the range.
 - **The claim.** `live_cursor_at_creation` of a per-partition cursor is the digest of the map, so the claim's
   byte-for-byte comparison (R2) still catches a live run that moved a partition between the check and the claim.
-- **Table destinations.** `--dedup none` replaces the rows a table holds in the window, which would delete the
-  rows of the other partitions: refused with `RNL-REPAIR-DESTINATION-UNSUPPORTED`; the key-based modes are allowed.
+- **Cost.** The window's requests, pages and rows add up over its partitions, so the limits of a window bound all
+  of them; a stream with many partitions takes a shorter `--step`.
 - **Never written.** `cursor_states`, the parent floors and the owed-partition ledger stay as the live run left
   them (R1). The retry ledger of partitions that failed is not used by a repair: a failed window fails the run.
 - **The plan.** It reports the partitions the manifest lists, the parents the rest come from, and the fewest

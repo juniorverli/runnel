@@ -1873,8 +1873,9 @@ fn dates_of_tenant<'a>(rows: &'a [Value], tenant: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// Moves one partition's live cursor, as a live run that stopped earlier on it would have.
-fn set_partition_cursor(store: &mut CommitStore, tenant: &str, value: &str) {
+/// Moves, adds (`Some`) or removes (`None`) one partition's live cursor, as a live run that stopped
+/// earlier on it, or has not read it, would have.
+fn put_partition_cursor(store: &mut CommitStore, tenant: &str, value: Option<&str>) {
     let mut pointer = pointer_of(store);
     let key = pointer_key(&pointer);
     let states = pointer
@@ -1884,21 +1885,38 @@ fn set_partition_cursor(store: &mut CommitStore, tenant: &str, value: &str) {
         .value
         .as_object_mut()
         .unwrap();
-    assert!(
-        states.contains_key(&tenant_key(tenant)),
-        "the live run keeps one cursor for each partition"
-    );
-    states.insert(tenant_key(tenant), json!(value));
+    match value {
+        Some(value) => {
+            states.insert(tenant_key(tenant), json!(value));
+        }
+        None => {
+            assert!(
+                states.remove(&tenant_key(tenant)).is_some(),
+                "the live run keeps one cursor for each partition"
+            );
+        }
+    }
     store.objects.get_mut(POINTER_PATH).unwrap().bytes = serde_json::to_vec(&pointer).unwrap();
 }
 
+/// The windows of the fixture's range, as the requests carry them.
+const WINDOWS: [(&str, &str); 3] = [
+    ("2026-09-03", "2026-09-04"),
+    ("2026-09-05", "2026-09-06"),
+    ("2026-09-07", "2026-09-08"),
+];
+
+fn request_of(tenant: &str, window: (&str, &str)) -> (String, String, String) {
+    (tenant.to_owned(), window.0.to_owned(), window.1.to_owned())
+}
+
 #[test]
-fn a_stream_with_partitions_is_repaired_one_partition_after_the_other_behind_each_live_cursor() {
+fn a_stream_with_partitions_is_repaired_one_window_at_a_time_through_every_partition() {
     let mut plan = partitioned_plan(false);
     let staged = Staged::default();
     let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
     // The live run stopped on tenant b three days before it did on tenant a.
-    set_partition_cursor(&mut store, "b", "2026-09-06");
+    put_partition_cursor(&mut store, "b", Some("2026-09-06"));
     let before = pointer_of(&store);
     let key = pointer_key(&before);
     let mut http = TenantHttp::new(1);
@@ -1908,34 +1926,23 @@ fn a_stream_with_partitions_is_repaired_one_partition_after_the_other_behind_eac
     let RepairRunOutcome::Ran(done) = result.unwrap() else {
         panic!("a run")
     };
+    // A window is read through every partition, in the order of their keys, before the next window.
+    // Tenant b is read as far as its own cursor, one day on (the rows dated at the cursor are read
+    // again), so it takes no part in the last window.
     let [first, second] = tenants_in_key_order();
-    // Each partition is read whole before the next, in the order of the keys.
-    let order: Vec<&str> = http
-        .requested
+    let expected: Vec<_> = WINDOWS
         .iter()
-        .map(|request| request.0.as_str())
+        .flat_map(|window| {
+            [first, second]
+                .into_iter()
+                .filter(move |tenant| !(*tenant == "b" && window.0 == "2026-09-07"))
+                .map(move |tenant| request_of(tenant, *window))
+        })
         .collect();
-    let mut grouped = order.clone();
-    grouped.dedup();
-    assert_eq!(grouped, [first, second]);
-    // Tenant a is read through the range; tenant b only up to where its own cursor stands.
-    assert_eq!(
-        http.windows_of("a"),
-        [
-            ("2026-09-03".to_owned(), "2026-09-04".to_owned()),
-            ("2026-09-05".to_owned(), "2026-09-06".to_owned()),
-            ("2026-09-07".to_owned(), "2026-09-08".to_owned()),
-        ]
-    );
-    assert_eq!(
-        http.windows_of("b"),
-        [
-            ("2026-09-03".to_owned(), "2026-09-04".to_owned()),
-            ("2026-09-05".to_owned(), "2026-09-05".to_owned()),
-        ]
-    );
+    assert_eq!(http.requested, expected);
     let report = done.outcome.report.repair.clone().unwrap();
-    assert_eq!((report.windows, report.counts.rows_written), (5, 9));
+    // One commit unit for each window, whatever the number of partitions; b's four rows, a's six.
+    assert_eq!((report.windows, report.counts.rows_written), (3, 10));
     let after = pointer_of(&store);
     let rows = rows_of(&after, &staged, true);
     assert_eq!(
@@ -1951,7 +1958,7 @@ fn a_stream_with_partitions_is_repaired_one_partition_after_the_other_behind_eac
     );
     assert_eq!(
         dates_of_tenant(&rows, "b"),
-        ["2026-09-03", "2026-09-04", "2026-09-05"]
+        ["2026-09-03", "2026-09-04", "2026-09-05", "2026-09-06"]
     );
     // R1: no live cursor moved, and the entry is complete through the range.
     assert_eq!(
@@ -1959,11 +1966,15 @@ fn a_stream_with_partitions_is_repaired_one_partition_after_the_other_behind_eac
         serde_json::to_vec(&before.cursor_states).unwrap()
     );
     assert_eq!(after.streams[&key].identity, before.streams[&key].identity);
+    // Three windows, each one object set of both partitions, in one swap.
+    assert_eq!(
+        after.streams[&key].objects.len(),
+        before.streams[&key].objects.len() + 3
+    );
     let entry = &after.repairs.as_ref().unwrap().entries["r1"];
     assert_eq!(entry.status, RepairStatus::Complete);
-    assert_eq!(entry.windows_committed, 5);
+    assert_eq!(entry.windows_committed, 3);
     assert_eq!(entry.done_through, entry.to);
-    assert!(entry.partition_progress.is_none());
 }
 
 #[test]
@@ -1971,17 +1982,7 @@ fn a_partition_the_live_run_has_not_read_is_left_to_the_live_run() {
     let mut plan = partitioned_plan(false);
     let staged = Staged::default();
     let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
-    let mut pointer = pointer_of(&store);
-    let key = pointer_key(&pointer);
-    pointer
-        .cursor_states
-        .get_mut(&key)
-        .unwrap()
-        .value
-        .as_object_mut()
-        .unwrap()
-        .remove(&tenant_key("b"));
-    store.objects.get_mut(POINTER_PATH).unwrap().bytes = serde_json::to_vec(&pointer).unwrap();
+    put_partition_cursor(&mut store, "b", None);
     let mut http = TenantHttp::new(1);
     let (result, _, _) = run_repair(
         &mut plan, &mut store, &mut http, &staged, "a1", NOW, RANGE, true,
@@ -2015,7 +2016,7 @@ fn a_stream_with_one_cursor_for_every_partition_is_repaired_through_the_range_in
         assert_eq!(http.windows_of(tenant).len(), 3, "{tenant}");
     }
     let report = done.outcome.report.repair.clone().unwrap();
-    assert_eq!((report.windows, report.counts.rows_written), (6, 12));
+    assert_eq!((report.windows, report.counts.rows_written), (3, 12));
     let after = pointer_of(&store);
     let rows = rows_of(&after, &staged, true);
     for tenant in ["a", "b"] {
@@ -2040,7 +2041,7 @@ fn a_stream_with_one_cursor_for_every_partition_is_repaired_through_the_range_in
 }
 
 #[test]
-fn a_process_lost_inside_a_partition_resumes_at_that_partition_and_its_first_uncommitted_window() {
+fn a_process_lost_inside_a_window_resumes_at_that_window_for_every_partition() {
     let mut plan = partitioned_plan(true);
     let staged = Staged::default();
     let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
@@ -2055,18 +2056,14 @@ fn a_process_lost_inside_a_partition_resumes_at_that_partition_and_its_first_unc
     }));
     assert!(
         crash.is_err(),
-        "the fixture stops the runner in the second partition"
+        "the fixture stops the runner in the third window"
     );
     let crashed = pointer_of(&store);
+    // The first partition's rows of the third window were staged, and nothing of the window was
+    // committed: the entry stands at the end of the second window.
     let entry = &crashed.repairs.as_ref().unwrap().entries["r1"];
-    // The first partition is done, and the second is done through its second window.
-    assert_eq!(entry.windows_committed, 5);
-    let progress = entry
-        .partition_progress
-        .as_ref()
-        .expect("the watermark is kept");
-    assert_eq!(progress.partition, tenant_key(second));
-    assert_eq!(progress.done_through, parse_datetime("2026-09-07").unwrap());
+    assert_eq!(entry.windows_committed, 2);
+    assert_eq!(entry.done_through, parse_datetime("2026-09-07").unwrap());
     let retry_at = "2026-09-27T00:01:01Z";
     let expired = crate::commit::recover_expired_run(
         &mut store,
@@ -2084,12 +2081,11 @@ fn a_process_lost_inside_a_partition_resumes_at_that_partition_and_its_first_unc
     result.unwrap();
     assert_eq!(
         http.requested,
-        [(
-            second.to_owned(),
-            "2026-09-07".to_owned(),
-            "2026-09-08".to_owned()
-        )],
-        "only the window that was not committed is read again, and not the first partition"
+        [
+            request_of(first, WINDOWS[2]),
+            request_of(second, WINDOWS[2])
+        ],
+        "only the window that was not committed is read again, through every partition"
     );
     let after = pointer_of(&store);
     let rows = rows_of(&after, &staged, true);
@@ -2111,7 +2107,65 @@ fn a_process_lost_inside_a_partition_resumes_at_that_partition_and_its_first_unc
     assert_eq!(after.cursor_states[&key], before.cursor_states[&key]);
     let entry = &after.repairs.as_ref().unwrap().entries["r1"];
     assert_eq!((entry.runs, entry.status), (2, RepairStatus::Complete));
-    assert!(entry.partition_progress.is_none());
+}
+
+#[test]
+fn a_partition_that_appears_between_two_runs_is_read_in_every_later_window() {
+    let mut plan = partitioned_plan(false);
+    let staged = Staged::default();
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
+    // Tenant b has no cursor when the repair starts: the live run has not read it.
+    put_partition_cursor(&mut store, "b", None);
+    let mut lost = TenantHttp::new(1);
+    lost.panic_at = Some(("a", "2026-09-05"));
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_repair(
+            &mut plan, &mut store, &mut lost, &staged, "a1", NOW, RANGE, true,
+        )
+    }));
+    assert!(
+        crash.is_err(),
+        "the fixture stops the runner in the second window"
+    );
+    assert_eq!(
+        pointer_of(&store).repairs.as_ref().unwrap().entries["r1"].windows_committed,
+        1
+    );
+    // The live run reads tenant b meanwhile, and its cursor appears.
+    put_partition_cursor(&mut store, "b", Some("2026-09-10"));
+    let retry_at = "2026-09-27T00:01:01Z";
+    crate::commit::recover_expired_run(
+        &mut store,
+        "test",
+        parse_datetime(retry_at).unwrap(),
+        Duration::from_secs(1),
+    )
+    .unwrap()
+    .unwrap();
+    let mut http = TenantHttp::new(1);
+    let (result, _, _) = run_repair(
+        &mut plan, &mut store, &mut http, &staged, "a2", retry_at, RANGE, true,
+    );
+    result.unwrap();
+    // Not in the first window, which was committed without it, but in every one after it.
+    assert_eq!(
+        http.windows_of("b"),
+        [
+            (WINDOWS[1].0.to_owned(), WINDOWS[1].1.to_owned()),
+            (WINDOWS[2].0.to_owned(), WINDOWS[2].1.to_owned())
+        ]
+    );
+    assert_eq!(http.windows_of("a").len(), 2);
+    let after = pointer_of(&store);
+    let rows = rows_of(&after, &staged, true);
+    assert_eq!(
+        dates_of_tenant(&rows, "b"),
+        ["2026-09-05", "2026-09-06", "2026-09-07", "2026-09-08"]
+    );
+    assert_eq!(
+        after.repairs.as_ref().unwrap().entries["r1"].status,
+        RepairStatus::Complete
+    );
 }
 
 /// The source of an asynchronous job stream: a request creates a job for the window it carries, a

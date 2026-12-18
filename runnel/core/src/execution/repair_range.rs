@@ -197,7 +197,7 @@ pub struct RepairResolution {
     pub output_identity: OutputIdentity,
     pub disposition: RepairDisposition,
     /// The stream has partitions (a child of a parent stream, a list, partition routers): the
-    /// repair reads the whole range once for each partition the live run would read.
+    /// repair reads each window through every partition the live run would read.
     pub partitioned: bool,
     /// The range is read in one window per partition, whatever the step: the stream was resolved
     /// with [`RepairOptions::client_side_range`].
@@ -221,7 +221,7 @@ impl RepairResolution {
 
     /// The window that starts at `begin`, cut where the range ends or at `limit` if that comes
     /// first, or `None` when nothing is left before it. A partition whose live cursor lies inside
-    /// the range is read up to that cursor: the live run reads everything from there on. A last
+    /// the range is read up to where [`Self::read_limit`] says: the live run reads everything after. A last
     /// window shorter than the cursor's granularity holds nothing the cursor could name, so it is
     /// not read.
     ///
@@ -237,6 +237,17 @@ impl RepairResolution {
             Err(_) if end < self.to => Ok(None),
             result => result,
         }
+    }
+
+    /// Where the reads of a partition whose live cursor stands at `live` end: one granularity after
+    /// it, so that the rows dated at the cursor, which the live run reads again, are read too, or
+    /// the range's end when that comes first. A partition read to here holds every row the live
+    /// run committed for it inside the range, so a window that replaces its period replaces them
+    /// all.
+    pub fn read_limit(&self, live: DateTime<Utc>) -> DateTime<Utc> {
+        live.checked_add_months(Months::new(self.cursor.granularity_months))
+            .and_then(|at| at.checked_add_signed(self.cursor.granularity))
+            .map_or(self.to, |at| at.min(self.to))
     }
 
     /// Every window from `done_through` to the end of the range, in order.

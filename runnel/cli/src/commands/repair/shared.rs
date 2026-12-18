@@ -234,19 +234,7 @@ pub(super) fn bounds_supported(
         return Ok(());
     }
     match runtime.repair_cursor_column(loaded, resolution.cursor_field()) {
-        Some(column) => {
-            // A table destination replaces the rows the table holds in a window: for a stream with
-            // partitions that would delete the rows of every other partition in the window.
-            if resolution.partitioned
-                && resolution.write_mode == runnel_core::commit::WriteMode::Append
-            {
-                return Err(runnel_core::execution::RepairRefusal::new(
-                    runnel_core::execution::RepairRefusalCode::DestinationUnsupported,
-                    "--dedup none replaces the rows a table holds in each window, which for a stream with partitions would delete the rows of the other partitions in the window; use --dedup skip_existing or --dedup when_changed, which compare the primary key, or an object destination",
-                ));
-            }
-            resolution.check_bounds_representable(&column)
-        }
+        Some(column) => resolution.check_bounds_representable(&column),
         None => Ok(()),
     }
 }

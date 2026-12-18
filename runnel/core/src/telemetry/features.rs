@@ -51,7 +51,7 @@ impl FeatureMetrics {
                 .u64_counter("runnel.repair.partitions")
                 .with_unit("{partition}")
                 .with_description(
-                    "Partitions a repair run passed, by what it did with each: read to the end of what lies behind the live cursor, stopped between two windows, done by an earlier run, or skipped",
+                    "Partitions a repair run passed, by what it did with each: read in every window it took, stopped before the windows that were left, or skipped (it has no live cursor, or its cursor lies before the range)",
                 )
                 .build(),
             quality: counter("runnel.quality.checks", "{check}"),
@@ -185,13 +185,12 @@ pub(crate) fn repair_commit(windows: u64, rows: u64) {
 }
 
 /// Counts one partition a repair run passed. `outcome` is one of the closed names `read`,
-/// `stopped`, `done`, `no_live_cursor`, `before_range`; any other value counts nothing. No
+/// `stopped`, `no_live_cursor`, `before_range`; any other value counts nothing. No
 /// partition key or value of the source is a label.
 pub(crate) fn repair_partition(outcome: &str) {
     let outcome = match outcome {
         "read" => "read",
         "stopped" => "stopped",
-        "done" => "done",
         "no_live_cursor" => "no_live_cursor",
         "before_range" => "before_range",
         _ => return,
