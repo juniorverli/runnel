@@ -398,6 +398,8 @@ impl PostgresRecordSink {
         let progress = runnel_core::commit::RepairProgress {
             repair_id: window.repair_id.to_owned(),
             done_through: window.done_through,
+            partition: window.partition.clone(),
+            finished: window.finished,
             windows: window.windows,
             counts,
         };

@@ -765,6 +765,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             && !auxiliary
             && matches!(self.mode, Mode::Extract)
             && self.sink.wants_checkpoints()
+            && self.plan.repair.is_none()
             && let Some(parent_index) = self.incremental_parent(index, &stream)
             && self.plan.checkpoint_parent(&stream) == Some(parent_index)
         {
@@ -803,6 +804,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         .is_some_and(|cursor| parse_cursor_datetime(cursor, value).is_ok())
                 })
                 .cloned();
+            // A repair reads the parents of its range: from the range's first instant, in the
+            // parent's own format, up to its end (`read_partition_windows`), whatever the child
+            // last committed for the parent.
+            let floor = match (self.plan.repair.as_ref(), parent_cursor.as_ref()) {
+                (Some(repair), Some(cursor)) => Some(Value::String(
+                    execution::cursor::write_cursor_datetime(cursor, repair.from),
+                )),
+                _ => floor,
+            };
             self.incremental_parents.insert(parent_index, (floor, None));
         }
         if let Some(p) = &stream.partition {
@@ -889,6 +899,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         if let Some(parent_index) = incremental_parent
             && let Some((floor, seen)) = self.incremental_parents.remove(&parent_index)
             && let Some(value) = seen.or(floor)
+            && self.plan.repair.is_none()
         {
             let mut states = self
                 .cursor_candidates
@@ -950,6 +961,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         collected: &mut ParentRows,
     ) -> Result<bool> {
         const ACCEPTED_BATCH: usize = 64;
+        // A repair of a stream with partitions reads them in the order of their keys, each through
+        // the whole range, so that a run that stops resumes at a partition and a window.
+        if !reads.0 && !reads.1 && !reads.2 && self.repair_of(index).is_some_and(|r| r.partitioned)
+        {
+            return self.read_repair_partitions(stream, index, product, projection, collected);
+        }
         // A stream that asks for a pool reads its partitions in batches, taken in partition order.
         let pool = self.partition_pool_size(stream, index, reads, owed.is_some());
         if pool > 1 && product.len() > 1 {
@@ -1043,7 +1060,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     /// all it needs (a sample, a check). With `owed`, what the partition gave is recorded in the
     /// stream's owed set.
     #[allow(clippy::too_many_arguments)]
-    fn read_partition(
+    pub(super) fn read_partition(
         &mut self,
         stream: &Stream,
         index: usize,
@@ -1114,8 +1131,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .read_repair_windows(stream, index, partition, &state, projection, collected);
         }
         let checkpointed = !parent && !auxiliary && self.checkpoints(stream, partition);
+        // The parent of a repair's child, read from the child's `incremental_dependency`, ends
+        // with the repair's range: the partitions it yields are those of the range.
+        let end_limit = (parent && self.incremental_parents.contains_key(&index))
+            .then(|| self.plan.repair.as_ref().map(|repair| repair.to))
+            .flatten();
         let (intervals, more_windows) =
-            self.cursor_intervals(stream, partition, &state, checkpointed)?;
+            self.cursor_intervals(stream, partition, &state, checkpointed, end_limit)?;
         let last_end = intervals
             .last()
             .and_then(|interval| interval.get("end_time"))

@@ -21,6 +21,12 @@ fn feature_metrics_export_bounded_values() {
     streaming_commit(6, Duration::from_secs(2), Duration::from_secs(4));
     streaming_reconnect();
     repair_commit(2, 19);
+    // Two partitions read, one with no live cursor: counted by outcome. A word outside the closed
+    // set (a partition's own value, say) counts nothing.
+    repair_partition("read");
+    repair_partition("read");
+    repair_partition("no_live_cursor");
+    repair_partition("a partition value");
     for (name, status) in [
         ("not_null", CheckStatus::Pass),
         ("min_records", CheckStatus::Warn),
@@ -63,6 +69,7 @@ fn feature_metrics_export_bounded_values() {
         ("runnel.streaming.reconnects", 1, 1),
         ("runnel.repair.windows", 2, 1),
         ("runnel.repair.rows", 19, 1),
+        ("runnel.repair.partitions", 3, 2),
         ("runnel.quality.checks", 4, 4),
         ("runnel.schema.drift", 2, 2),
         ("runnel.schema.records", 9, 2),
@@ -234,6 +241,7 @@ fn feature_metrics_carry_the_pipeline_of_the_run_and_stay_apart_between_pipeline
         }
         streaming_reconnect();
         repair_commit(1, 4);
+        repair_partition("read");
         quality_check("not_null", CheckStatus::Pass);
         schema_drift(&Decision {
             applied: vec![],
@@ -309,6 +317,7 @@ fn feature_metrics_carry_the_pipeline_of_the_run_and_stay_apart_between_pipeline
         ("runnel.streaming.reconnects", 0),
         ("runnel.repair.windows", 0),
         ("runnel.repair.rows", 0),
+        ("runnel.repair.partitions", 1),
         ("runnel.quality.checks", 2),
         ("runnel.schema.drift", 2),
         ("runnel.cdc.records", 1),

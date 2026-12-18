@@ -139,12 +139,15 @@ pub(super) struct RunArguments {
     pub dedup: RepairDedup,
     pub step: String,
     pub allow_before_start_date: bool,
+    /// The API sends no window bound the repair could rely on: each partition is read to the
+    /// present in one window and keeps the rows of the range.
+    pub client_side_range: bool,
 }
 
 impl RunArguments {
     /// The `run_arguments` object of the JSON output.
     pub(super) fn value(&self) -> Value {
-        json!({
+        let mut value = json!({
             "pipeline": self.pipeline,
             "stream": self.stream,
             "from": rfc(self.from),
@@ -152,7 +155,12 @@ impl RunArguments {
             "dedup": self.dedup.as_str(),
             "step": self.step,
             "allow_before_start_date": self.allow_before_start_date,
-        })
+        });
+        // Named only when the repair needs it, so a plan that does not is unchanged.
+        if self.client_side_range {
+            value["client_side_range"] = json!(true);
+        }
+        value
     }
 
     /// The command that runs this repair, ready to copy.
@@ -168,6 +176,9 @@ impl RunArguments {
         );
         if self.allow_before_start_date {
             line.push_str(" --allow-before-start-date");
+        }
+        if self.client_side_range {
+            line.push_str(" --client-side-range");
         }
         line
     }
@@ -223,7 +234,19 @@ pub(super) fn bounds_supported(
         return Ok(());
     }
     match runtime.repair_cursor_column(loaded, resolution.cursor_field()) {
-        Some(column) => resolution.check_bounds_representable(&column),
+        Some(column) => {
+            // A table destination replaces the rows the table holds in a window: for a stream with
+            // partitions that would delete the rows of every other partition in the window.
+            if resolution.partitioned
+                && resolution.write_mode == runnel_core::commit::WriteMode::Append
+            {
+                return Err(runnel_core::execution::RepairRefusal::new(
+                    runnel_core::execution::RepairRefusalCode::DestinationUnsupported,
+                    "--dedup none replaces the rows a table holds in each window, which for a stream with partitions would delete the rows of the other partitions in the window; use --dedup skip_existing or --dedup when_changed, which compare the primary key, or an object destination",
+                ));
+            }
+            resolution.check_bounds_representable(&column)
+        }
         None => Ok(()),
     }
 }

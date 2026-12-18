@@ -170,6 +170,7 @@ pub(super) fn claim_repair<S: CommitControlPort>(
             run_id,
             repair_id,
             done_through,
+            partition_progress,
             ..
         } => Ok((
             SelectedClaim {
@@ -184,6 +185,7 @@ pub(super) fn claim_repair<S: CommitControlPort>(
                 repair_id,
                 run_id,
                 done_through,
+                partition_progress,
                 merges_view: resolution.write_mode == WriteMode::AppendDeduped,
             },
         )),

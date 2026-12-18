@@ -23,6 +23,7 @@ fn arguments() -> RunArguments {
         dedup: RepairDedup::None,
         step: "P10D".into(),
         allow_before_start_date: false,
+        client_side_range: false,
     }
 }
 
@@ -53,6 +54,7 @@ fn entry(
         live_cursor_at_creation: "2026-03-05".into(),
         status,
         done_through,
+        partition_progress: None,
         windows_committed: windows,
         last_step: "P10D".into(),
         counts: RepairCounts {
@@ -375,6 +377,8 @@ fn plan_with<'a>(
         step: "P10D".into(),
         step_basis: "manifest",
         windows: 3,
+        whole_range: false,
+        partitions: None,
         dedup: "none",
         dedup_basis: "no_primary_key",
         primary_key: None,

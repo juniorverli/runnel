@@ -90,7 +90,7 @@ mod repair_yield;
 pub use repair_commit::{
     RepairClaim, RepairClaimRequest, RepairClaimTarget, RepairProgress, abandon_repair,
     advance_external_repair_window, claim_repair_run, commit_repair_window,
-    external_repair_window_pointer, read_pointer_snapshot,
+    external_repair_window_pointer, live_cursor_text, read_pointer_snapshot,
 };
 pub use repair_yield::{
     REPAIR_YIELD_SCHEMA_VERSION, YieldRequest, read_yield_request, repair_yield_path,
@@ -215,8 +215,8 @@ pub use recovery::{
 pub use repair::{
     MAX_REPAIR_ENTRIES, MAX_REPAIR_ENTRY_BYTES, MAX_REPAIR_LIVE_CURSOR_BYTES, MAX_REPAIR_WINDOWS,
     POINTER_SCHEMA_VERSION_REPAIRS, REPAIR_ENTRY_SCHEMA_VERSION, RepairCounts, RepairDedup,
-    RepairEntry, RepairKey, RepairStatus, Repairs, repair_id, repair_of_run_id, repair_run_id,
-    repair_sequence,
+    RepairEntry, RepairKey, RepairPartitionProgress, RepairStatus, Repairs, repair_id,
+    repair_of_run_id, repair_run_id, repair_sequence,
 };
 pub use repartition::{
     MAX_REPARTITION_OBJECTS, POINTER_SCHEMA_VERSION_MAINTENANCE,

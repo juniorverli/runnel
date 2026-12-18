@@ -14,6 +14,7 @@ pub struct FeatureMetrics {
     streaming_reconnects: Counter<u64>,
     repair_windows: Counter<u64>,
     repair_rows: Counter<u64>,
+    repair_partitions: Counter<u64>,
     quality: Counter<u64>,
     drift: Counter<u64>,
     definition_changes: Counter<u64>,
@@ -46,6 +47,13 @@ impl FeatureMetrics {
             streaming_reconnects: counter("runnel.streaming.reconnects", "{reconnect}"),
             repair_windows: counter("runnel.repair.windows", "{window}"),
             repair_rows: counter("runnel.repair.rows", "{row}"),
+            repair_partitions: meter
+                .u64_counter("runnel.repair.partitions")
+                .with_unit("{partition}")
+                .with_description(
+                    "Partitions a repair run passed, by what it did with each: read to the end of what lies behind the live cursor, stopped between two windows, done by an earlier run, or skipped",
+                )
+                .build(),
             quality: counter("runnel.quality.checks", "{check}"),
             drift: counter("runnel.schema.drift", "{change}"),
             definition_changes: meter
@@ -173,6 +181,24 @@ pub(crate) fn repair_commit(windows: u64, rows: u64) {
     observe(|m, run| {
         m.repair_windows.add(windows, run);
         m.repair_rows.add(rows, run);
+    });
+}
+
+/// Counts one partition a repair run passed. `outcome` is one of the closed names `read`,
+/// `stopped`, `done`, `no_live_cursor`, `before_range`; any other value counts nothing. No
+/// partition key or value of the source is a label.
+pub(crate) fn repair_partition(outcome: &str) {
+    let outcome = match outcome {
+        "read" => "read",
+        "stopped" => "stopped",
+        "done" => "done",
+        "no_live_cursor" => "no_live_cursor",
+        "before_range" => "before_range",
+        _ => return,
+    };
+    observe(|m, run| {
+        m.repair_partitions
+            .add(1, &labelled(run, [KeyValue::new("outcome", outcome)]))
     });
 }
 

@@ -85,12 +85,12 @@ pub(crate) mod quality_sink;
 pub use quality_plan::quality_failure;
 mod repair_defaults;
 mod repair_range;
-pub use repair_defaults::{DEFAULT_REPAIR_STEP, RepairDefaults};
+pub use repair_defaults::{DEFAULT_REPAIR_STEP, RepairDefaults, RepairPartitions};
 mod request;
 pub use repair_range::{
-    RangePosition, RecordVerdict, RepairDataCountError, RepairDisposition, RepairRefusal,
-    RepairRefusalCode, RepairRequest, RepairResolution, RepairSourceCount, RepairSourceDayCount,
-    RepairWindow, count_view_by_data, parse_instant,
+    RangePosition, RecordVerdict, RepairDataCountError, RepairDisposition, RepairOptions,
+    RepairRefusal, RepairRefusalCode, RepairRequest, RepairResolution, RepairSourceCount,
+    RepairSourceDayCount, RepairWindow, count_view_by_data, parse_instant,
 };
 mod request_observer;
 mod requester_transport;

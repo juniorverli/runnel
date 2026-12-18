@@ -76,9 +76,10 @@ every binary that runs, inspects or collects that pipeline must know version 11.
 | `dedup` | string | `none`, `skip_existing` or `when_changed`. |
 | `cursor_identity` | object | The stream's cursor identity when the repair was created: `manifest_version`, `manifest_sha256`, `cursor_definition_sha256`, the same object as a cursor checkpoint's `identity`, with the optional `cursor_meaning` the digest was computed from. |
 | `output_identity` | object | The output identity the repair appends under: `schema` and `format`, the same object as a stream view's `identity`. |
-| `live_cursor_at_creation` | string | The value of `cursor_states[<stream>].value` that the first claim read, as stored. It bounds `to` and is kept for audit. |
+| `live_cursor_at_creation` | string | The value of `cursor_states[<stream>].value` that the first claim read, as stored. It bounds `to` and is kept for audit. A cursor kept for each partition is a map of values: the entry then holds the SHA-256 of the map's canonical JSON, 64 lowercase hex digits, so no partition's value is in the entry. |
 | `status` | string | `open` while windows remain, `complete` once every window of the range is committed. |
-| `done_through` | string | RFC 3339 in UTC. Every window that ends at or before this instant is committed. It equals `from` before the first window commits and `to` when the repair is complete. |
+| `done_through` | string | RFC 3339 in UTC. Every window that ends at or before this instant is committed. It equals `from` before the first window commits and `to` when the repair is complete. For a stream with partitions it stays at `from` until the last partition is done, and `partition_progress` says where the repair is. |
+| `partition_progress` | object, optional | Only for a stream with partitions, and only while the repair is open: `partition` (the key of the partition the repair has reached, 64 lowercase hex digits, the digest the stream's per-partition cursor state uses) and `done_through` (RFC 3339: every window of that partition that ends at or before it is committed). The partitions are read in the order of their keys, so every partition that sorts before `partition` is done and every one after it has not begun. The field is left out when it has no value, so an entry of a stream without partitions is what it was. |
 | `windows_committed` | integer | Windows committed so far, in all runs. |
 | `last_step` | string | The `--step` of the latest run, an ISO 8601 duration such as `P1D`. Informational: the step is not part of the identity. |
 | `counts` | object | Totals over all runs: `rows_written`, `rows_skipped_existing`, `rows_skipped_unchanged`, `rows_outside_range`, `existing_rows_without_key`. Each a non-negative integer. |
@@ -220,6 +221,15 @@ defines:
     "live_cursor_at_creation": { "type": "string", "maxLength": 256 },
     "status": { "enum": ["open", "complete"] },
     "done_through": { "type": "string", "format": "date-time" },
+    "partition_progress": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["partition", "done_through"],
+      "properties": {
+        "partition": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "done_through": { "type": "string", "format": "date-time" }
+      }
+    },
     "windows_committed": { "type": "integer", "minimum": 0 },
     "last_step": { "type": "string", "pattern": "^P" },
     "counts": {
@@ -244,7 +254,7 @@ defines:
 ```
 
 A reader also checks what a schema cannot say: `from < to`; `from ≤ done_through ≤ to`; `status` is `complete`
-exactly when `done_through = to`; `completed_at` is set exactly when `status` is `complete`; `id` is below
+exactly when `done_through = to`; `partition_progress`, when present, belongs to an `open` entry and holds an instant between `from` and `to`; `completed_at` is set exactly when `status` is `complete`; `id` is below
 `r<next_sequence>`; the map key equals `id`; no two entries share a `key`; no two `open` entries of one stream have
 overlapping ranges. For the pointer as a whole it checks that `active_run.repair_id` names an entry and that the run
 ID is `repair-<id>-<runs>` of that entry, that the `repair_id` of a history entry is spelled as an ID, and that the
@@ -296,7 +306,8 @@ No code path may break these rules. Each has a test in the design note's plan.
   are equal, so a repair never starts under a cursor nobody judged; the first claim records it in
   `live_cursor_at_creation`. Nothing else reads it: the windows are cut from `from`, `to`, `--step` and
   `done_through` alone. A stream with no committed cursor has no live position, and its repair is refused
-  (`RNL-REPAIR-NO-LIVE-CURSOR`).
+  (`RNL-REPAIR-NO-LIVE-CURSOR`). For a stream whose cursor is kept for each partition, a run also reads each
+  partition's own value, to read that partition only up to it, and never writes one.
 - **R3. Progress and rows commit together.** A window's objects join the stream's view in the same
   compare-and-swap that moves `done_through` past the window. There is no second write that could be lost
   between them.
@@ -309,7 +320,10 @@ No code path may break these rules. Each has a test in the design note's plan.
   claim to its terminal record, like any run.
 - **R6. No overlap.** Two `open` entries of one stream never have overlapping ranges.
 - **R7. Monotonic progress.** `done_through` never goes back, and `complete` is final until the entry is
-  abandoned.
+  abandoned. For a stream with partitions the same holds for `partition_progress`: its `partition` never sorts
+  before the one the entry holds, and for the same partition its `done_through` never goes back. The swap that
+  ends the last partition sets `done_through` to `to` and removes `partition_progress` with the status change.
+  A partition that first appears after the repair has passed its key is not read by that repair.
 - **R8. No configuration is changed.** No repair writes a Pipeline, and
   the window bounds never pass through `config`: they are given to the runner directly, so the stream's output
   identity is the live one.
@@ -335,5 +349,5 @@ the view lists, so it exports the rows a repair added like any other; it never r
 
 - At most 64 entries in `repairs.entries`. A claim that would add a 65th is refused
   (`RNL-REPAIR-LIMIT`). Abandon a complete repair to make room.
-- An entry is at most 2 KiB of JSON. It shares the pointer's 1 MiB bound with everything else.
+- An entry is at most 2.25 KiB of JSON (2 KiB before `partition_progress`). It shares the pointer's 1 MiB bound with everything else.
 - A range has at most 100,000 windows at the step of any run.

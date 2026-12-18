@@ -166,6 +166,13 @@ fn list_lines(
             entry.last_step,
             entry.counts.rows_written,
         ));
+        if let Some(progress) = &entry.partition_progress {
+            lines.push(format!(
+                "      partitions: at {}, through {}",
+                progress.partition.get(..12).unwrap_or(&progress.partition),
+                rfc(progress.done_through),
+            ));
+        }
     }
     lines
 }

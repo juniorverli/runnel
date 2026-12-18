@@ -10,6 +10,7 @@ use super::super as execution;
 use super::Runner;
 use super::parent_rows::ParentRows;
 use super::read_window::Window;
+use super::repair_partitions::PartitionPlan;
 use chrono::{DateTime, Utc};
 use execution::{
     CancellationPort, Clock, ExecutionError, HttpPort, Mode, RecordSink, RecordVerdict,
@@ -48,6 +49,15 @@ struct Carried {
     counts: crate::commit::RepairCounts,
 }
 
+/// Where a commit's progress lands in the entry of a stream with partitions: the partition the
+/// windows belong to, or, with `finished`, the end of the repair. A stream without partitions
+/// carries neither.
+#[derive(Clone, Default)]
+pub(super) struct PartitionMark {
+    pub(super) partition: Option<String>,
+    pub(super) finished: bool,
+}
+
 impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
     /// The repair this run performs on stream `index`, when it is that stream's.
     pub(super) fn repair_of(&self, index: usize) -> Option<&RepairResolution> {
@@ -75,9 +85,31 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .cloned()
             .ok_or(ExecutionError::Configuration)?;
         let resolution = &resolution;
+        let (begin, limit, key) =
+            match self.repair_partition_plan(stream, index, resolution, partition)? {
+                PartitionPlan::Read { begin, limit, key } => (begin, limit, key),
+                PartitionPlan::Done => {
+                    #[cfg(feature = "otel")]
+                    crate::telemetry::repair_partition("done");
+                    return Ok(false);
+                }
+                PartitionPlan::Skip(reason) => {
+                    #[cfg(feature = "otel")]
+                    crate::telemetry::repair_partition(reason);
+                    #[cfg(not(feature = "otel"))]
+                    let _ = reason;
+                    return Ok(false);
+                }
+            };
         if self.repair_source_count.is_some() {
             return self.count_repair_windows(
-                stream, index, resolution, partition, state, projection, collected,
+                stream,
+                index,
+                resolution,
+                (begin, limit),
+                (partition, state),
+                projection,
+                collected,
             );
         }
         // A repair commits through the run's control store, one object set per window. An
@@ -87,19 +119,20 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         {
             return Err(ExecutionError::Configuration);
         }
-        let mut position = self
-            .lease_supervisor
-            .as_deref()
-            .and_then(|supervisor| supervisor.repair_hold())
-            .map(|hold| hold.done_through)
-            .ok_or(ExecutionError::Configuration)?;
+        #[cfg(feature = "otel")]
+        let mut partition_phase = key.is_some().then(crate::telemetry::RepairPartition::start);
+        let mark = PartitionMark {
+            partition: key,
+            finished: false,
+        };
+        let mut position = begin;
         self.report.repair.get_or_insert_with(Default::default);
         let mut carried = Carried::default();
         let mut stopped = None;
-        let mut windows_read = 0u32;
         let mut committed_through = self.report.repair.as_ref().and_then(|r| r.done_through);
+        let mut last_committed = begin;
         while let Some(window) = resolution
-            .window_from(position)
+            .window_before(position, limit)
             .map_err(|_| ExecutionError::Configuration)?
         {
             self.before_effect()?;
@@ -116,17 +149,21 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             // A live run that asked for the pipeline is served at the next boundary. The first
             // window of a run is always read, so a repair that is asked again and again still
             // advances.
-            let yield_now = windows_read > 0 && {
-                let now = self.clock.now();
-                self.lease_supervisor
-                    .as_deref_mut()
-                    .is_some_and(|supervisor| supervisor.repair_yield_requested(now))
-            };
+            let yield_now = self
+                .report
+                .repair
+                .as_ref()
+                .is_some_and(|report| report.windows > 0)
+                && {
+                    let now = self.clock.now();
+                    self.lease_supervisor
+                        .as_deref_mut()
+                        .is_some_and(|supervisor| supervisor.repair_yield_requested(now))
+                };
             if yield_now {
                 stopped = Some(RepairStop::Yield);
                 break;
             }
-            windows_read += 1;
             #[cfg(feature = "otel")]
             let mut phase = crate::telemetry::RepairWindow::start();
             let interval = Map::from_iter([
@@ -173,7 +210,10 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             if let Some(report) = self.report.repair.as_mut() {
                 report.windows += 1;
                 report.counts.rows_written += written;
-                report.done_through = Some(position);
+                // A stream with partitions is done through the range only when its last partition is.
+                if mark.partition.is_none() {
+                    report.done_through = Some(position);
+                }
             }
             if self.sink.repair_commits_in_destination() {
                 // A table sink commits the window's rows and progress in one transaction of its own.
@@ -183,9 +223,11 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         index,
                         (window.begin, window.end),
                         written,
+                        &mark,
                         &mut carried,
                     )?;
                     committed_through = Some(position);
+                    last_committed = position;
                 }
                 #[cfg(feature = "otel")]
                 phase.complete();
@@ -206,8 +248,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     .ok_or(ExecutionError::Configuration)?
             };
             if !objects.is_empty() {
-                self.commit_repair_progress(index, objects, position, &mut carried)?;
+                self.commit_repair_progress(index, objects, position, &mark, &mut carried)?;
                 committed_through = Some(position);
+                last_committed = position;
             }
             // What the window committed is in the view now: the next window reads its folders again.
             if let Some(state) = self.repair_dedup.as_mut() {
@@ -216,6 +259,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             #[cfg(feature = "otel")]
             phase.complete();
         }
+        // A partition read to the end of what is behind its live cursor is done through the whole
+        // range, so that a later run, with the live cursor further on, does not read it again.
+        let target = if mark.partition.is_some() && stopped.is_none() {
+            resolution.to
+        } else {
+            position
+        };
         if carried.windows > 0 && stopped == Some(RepairStop::Deadline) {
             // No work time is left to commit with: the quiet windows are read again by the next
             // run, and this run reports only what it committed.
@@ -225,13 +275,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 report.counts.rows_skipped_existing -= carried.counts.rows_skipped_existing;
                 report.counts.rows_skipped_unchanged -= carried.counts.rows_skipped_unchanged;
                 report.counts.existing_rows_without_key -= carried.counts.existing_rows_without_key;
-                report.done_through = committed_through;
+                if mark.partition.is_none() {
+                    report.done_through = committed_through;
+                }
             }
-        } else if carried.windows > 0 {
+        } else if carried.windows > 0 || target > last_committed {
             if self.sink.repair_commits_in_destination() {
-                self.commit_repair_quiet_in_destination(index, position, &mut carried)?;
+                self.commit_repair_quiet_in_destination(index, target, &mark, &mut carried)?;
             } else {
-                self.commit_repair_progress(index, Vec::new(), position, &mut carried)?;
+                self.commit_repair_progress(index, Vec::new(), target, &mark, &mut carried)?;
             }
         }
         if let Some(stop) = stopped {
@@ -240,7 +292,31 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 report.stopped = Some(stop);
             }
         }
+        #[cfg(feature = "otel")]
+        if let Some(phase) = partition_phase.as_mut() {
+            phase.complete();
+            crate::telemetry::repair_partition(if stopped.is_some() { "stopped" } else { "read" });
+        }
         Ok(false)
+    }
+
+    /// End the repair of a stream with partitions: the last partition is done, so the entry is
+    /// complete through `to`. A run that read nothing of any partition still ends it.
+    pub(super) fn finish_repair(&mut self, index: usize, to: DateTime<Utc>) -> Result<()> {
+        let mark = PartitionMark {
+            partition: None,
+            finished: true,
+        };
+        let mut carried = Carried::default();
+        if self.sink.repair_commits_in_destination() {
+            self.commit_repair_quiet_in_destination(index, to, &mark, &mut carried)?;
+        } else {
+            self.commit_repair_progress(index, Vec::new(), to, &mark, &mut carried)?;
+        }
+        if let Some(report) = self.report.repair.as_mut() {
+            report.done_through = Some(to);
+        }
+        Ok(())
     }
 
     /// Merge the window just read into the stream's committed view, by the stream's own dedup rule,
@@ -336,15 +412,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         stream: &Stream,
         index: usize,
         resolution: &RepairResolution,
-        partition: &Map<String, Value>,
-        state: &Map<String, Value>,
+        (begin, limit): (DateTime<Utc>, DateTime<Utc>),
+        (partition, state): (&Map<String, Value>, &Map<String, Value>),
         projection: Option<&super::parent_rows::ParentProjection>,
         collected: &mut ParentRows,
     ) -> Result<bool> {
-        let mut position = resolution.from;
+        let mut position = begin;
         let mut partial = false;
         while let Some(window) = resolution
-            .window_from(position)
+            .window_before(position, limit)
             .map_err(|_| ExecutionError::Configuration)?
         {
             self.before_effect()?;
@@ -375,7 +451,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             match self.read_window_group(&read_window, interval, 0, collected, true) {
                 Ok(false) => {
                     position = window.end;
-                    if let Some(count) = self.repair_source_count.as_mut() {
+                    if let Some(count) = self.repair_source_count.as_mut()
+                        && !resolution.partitioned
+                    {
                         count.counted_through = Some(position);
                     }
                 }
@@ -388,8 +466,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
         }
         if let Some(count) = self.repair_source_count.as_mut() {
-            count.partial = partial;
-            if !partial {
+            count.partial |= partial;
+            // A stream with partitions is counted through the range once its last partition is.
+            if !partial && !resolution.partitioned {
                 count.counted_through = Some(resolution.to);
             }
         }
@@ -411,12 +490,13 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         index: usize,
         (begin, end): (DateTime<Utc>, DateTime<Utc>),
         written: u64,
+        mark: &PartitionMark,
         carried: &mut Carried,
     ) -> Result<()> {
         crate::sources::failure::set_step("checkpoint");
         self.before_effect()?;
         self.work_remaining()?;
-        let committed = self.sink_commit_repair(index, begin, end, end, carried)?;
+        let committed = self.sink_commit_repair(index, begin, end, end, mark, carried)?;
         // The report counted the staged rows as written: the sink says how many were.
         if let Some(report) = self.report.repair.as_mut() {
             report.counts.rows_written =
@@ -434,12 +514,20 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         &mut self,
         index: usize,
         done_through: DateTime<Utc>,
+        mark: &PartitionMark,
         carried: &mut Carried,
     ) -> Result<()> {
         crate::sources::failure::set_step("checkpoint");
         self.before_effect()?;
         self.work_remaining()?;
-        self.sink_commit_repair(index, done_through, done_through, done_through, carried)?;
+        self.sink_commit_repair(
+            index,
+            done_through,
+            done_through,
+            done_through,
+            mark,
+            carried,
+        )?;
         *carried = Carried::default();
         Ok(())
     }
@@ -450,6 +538,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         begin: DateTime<Utc>,
         end: DateTime<Utc>,
         done_through: DateTime<Utc>,
+        mark: &PartitionMark,
         carried: &Carried,
     ) -> Result<execution::RepairWindowCommitted> {
         let Some(repair_id) = self
@@ -476,6 +565,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             begin,
             end,
             done_through,
+            partition: mark.partition.clone(),
+            finished: mark.finished,
             windows: carried.windows,
             counts: carried.counts,
         };
@@ -505,6 +596,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         index: usize,
         objects: Vec<crate::commit::ObjectRef>,
         done_through: DateTime<Utc>,
+        mark: &PartitionMark,
         carried: &mut Carried,
     ) -> Result<()> {
         crate::sources::failure::set_step("checkpoint");
@@ -528,6 +620,8 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let progress = crate::commit::RepairProgress {
             repair_id,
             done_through,
+            partition: mark.partition.clone(),
+            finished: mark.finished,
             windows: carried.windows,
             counts: carried.counts,
         };

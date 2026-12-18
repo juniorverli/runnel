@@ -147,6 +147,8 @@ fn progress(id: &str, done_through: DateTime<Utc>, windows: u64, rows: u64) -> R
     RepairProgress {
         repair_id: id.into(),
         done_through,
+        partition: None,
+        finished: false,
         windows,
         counts: RepairCounts {
             rows_written: rows,
@@ -454,6 +456,7 @@ fn entry_at(world: &World, id: &str, key: &str) -> RepairEntry {
         live_cursor_at_creation: LIVE_CURSOR.into(),
         status: RepairStatus::Open,
         done_through: world.from + Days::days(1),
+        partition_progress: None,
         windows_committed: 1,
         last_step: "P1D".into(),
         counts: RepairCounts::default(),
@@ -577,6 +580,171 @@ fn the_last_window_completes_the_entry_in_its_own_swap() {
     assert!(ended.active_run.is_none());
     assert_eq!(entry(&ended, "r1"), done);
     assert_eq!(view_windows(&ended), [3]);
+}
+
+/// The progress of a window of a stream with partitions: the partition's own position.
+fn partition_progress(
+    id: &str,
+    partition: &str,
+    done_through: DateTime<Utc>,
+    windows: u64,
+    rows: u64,
+) -> RepairProgress {
+    RepairProgress {
+        partition: Some(partition.into()),
+        ..progress(id, done_through, windows, rows)
+    }
+}
+
+fn finished(id: &str, done_through: DateTime<Utc>) -> RepairProgress {
+    RepairProgress {
+        finished: true,
+        ..progress(id, done_through, 0, 0)
+    }
+}
+
+#[test]
+fn the_progress_of_partitions_moves_a_watermark_and_the_last_partition_completes_the_entry() {
+    let mut store = seeded();
+    let world = World::new();
+    let (run, fence, id, _) = claimed(&world, &mut store);
+    let (first, second) = ("a".repeat(64), "b".repeat(64));
+    commit(
+        &mut store,
+        window(&run, 1, 2),
+        &partition_progress(&id, &first, day(2), 1, 2),
+        fence,
+    )
+    .unwrap();
+    let held = entry(&pointer(&store), "r1");
+    // The entry is done through nothing until its last partition is: only the watermark moved.
+    assert_eq!(
+        (held.done_through, held.status),
+        (day(0), RepairStatus::Open)
+    );
+    let mark = held.partition_progress.clone().unwrap();
+    assert_eq!(
+        (mark.partition.as_str(), mark.done_through),
+        (first.as_str(), day(2))
+    );
+    // A partition that sorts later, then a window of it further on.
+    commit(
+        &mut store,
+        window(&run, 2, 1),
+        &partition_progress(&id, &second, day(1), 1, 1),
+        fence,
+    )
+    .unwrap();
+    commit(
+        &mut store,
+        window(&run, 3, 1),
+        &partition_progress(&id, &second, day(3), 1, 1),
+        fence,
+    )
+    .unwrap();
+    let held = entry(&pointer(&store), "r1");
+    assert_eq!(
+        held.status,
+        RepairStatus::Open,
+        "the last window of a partition is not the end"
+    );
+    assert_eq!(held.windows_committed, 3);
+    // The end of the range of a partition is not the end of the repair: `finished` is.
+    let mut quiet = window(&run, 4, 0);
+    quiet.objects.clear();
+    assert_eq!(
+        commit(&mut store, quiet.clone(), &finished(&id, day(2)), fence),
+        Err(CommitError::InvalidPreparedOutput)
+    );
+    commit(&mut store, quiet, &finished(&id, day(3)), fence)
+        .unwrap()
+        .unwrap();
+    let done = entry(&pointer(&store), "r1");
+    assert_eq!(done.status, RepairStatus::Complete);
+    assert_eq!(
+        (done.done_through, done.completed_at),
+        (day(3), Some(now()))
+    );
+    assert!(done.partition_progress.is_none());
+    assert_eq!(done.windows_committed, 3);
+    end_run(&mut store, &run, fence);
+    assert_eq!(view_windows(&pointer(&store)), [1, 2, 3]);
+}
+
+#[test]
+fn the_progress_of_partitions_never_moves_back_and_never_mixes_with_a_stream_without_them() {
+    let mut store = seeded();
+    let world = World::new();
+    let (run, fence, id, _) = claimed(&world, &mut store);
+    let (first, second) = ("a".repeat(64), "b".repeat(64));
+    commit(
+        &mut store,
+        window(&run, 1, 1),
+        &partition_progress(&id, &second, day(2), 1, 1),
+        fence,
+    )
+    .unwrap();
+    let held = store.objects[POINTER].clone();
+    for refused in [
+        // An earlier partition, and an earlier position in the same one.
+        partition_progress(&id, &first, day(3), 1, 1),
+        partition_progress(&id, &second, day(1), 1, 1),
+        // A position outside the range, and a key that is not a partition's digest.
+        partition_progress(&id, &second, day(4), 1, 1),
+        partition_progress(&id, "not-a-digest", day(3), 1, 1),
+        partition_progress(&id, &"A".repeat(64), day(3), 1, 1),
+        // An entry that holds a partition's position is not one of a stream without partitions.
+        progress(&id, day(3), 1, 1),
+    ] {
+        assert_eq!(
+            commit(&mut store, window(&run, 2, 1), &refused, fence),
+            Err(CommitError::InvalidPreparedOutput),
+            "{refused:?}"
+        );
+        assert_eq!(store.objects[POINTER], held, "a refusal writes nothing");
+    }
+}
+
+#[test]
+fn the_next_run_continues_a_repair_of_partitions_at_its_watermark() {
+    let mut store = seeded();
+    let world = World::new();
+    let (run, fence, id, _) = claimed(&world, &mut store);
+    let partition = "c".repeat(64);
+    commit(
+        &mut store,
+        window(&run, 1, 2),
+        &partition_progress(&id, &partition, day(2), 1, 2),
+        fence,
+    )
+    .unwrap();
+    let before = pointer(&store);
+    end_run(&mut store, &run, fence);
+    let RepairClaim::Claimed {
+        partition_progress: held_mark,
+        done_through,
+        created,
+        ..
+    } = world.claim(&mut store).unwrap()
+    else {
+        panic!("claimed")
+    };
+    let mark = held_mark.expect("the watermark is handed to the run");
+    assert_eq!((mark.partition, mark.done_through), (partition, day(2)));
+    assert_eq!((done_through, created), (day(0), false));
+    assert_eq!(cursor_bytes(&pointer(&store)), cursor_bytes(&before));
+}
+
+#[test]
+fn the_live_cursor_a_claim_records_is_a_text_as_it_is_and_a_map_as_its_digest() {
+    use serde_json::json;
+    assert_eq!(live_cursor_text(&json!("2026-05-01")), "2026-05-01");
+    let one = live_cursor_text(&json!({"x": "2026-05-01", "y": "2026-04-01"}));
+    let same = live_cursor_text(&json!({"y": "2026-04-01", "x": "2026-05-01"}));
+    let moved = live_cursor_text(&json!({"x": "2026-05-02", "y": "2026-04-01"}));
+    assert_eq!(one.len(), 64);
+    assert_eq!(one, same, "the order of the keys is not the cursor's");
+    assert_ne!(one, moved, "a partition that moved is a cursor that moved");
 }
 
 #[test]

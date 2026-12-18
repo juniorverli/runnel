@@ -552,6 +552,7 @@ fn repair_pointer_with_an_open_repair_is_pinned() {
         live_cursor_at_creation: "2026-11-27T05:58:41Z".into(),
         status: RepairStatus::Open,
         done_through: at("2026-03-04T00:00:00Z"),
+        partition_progress: None,
         windows_committed: 3,
         last_step: "P1D".into(),
         counts: RepairCounts {

@@ -41,7 +41,7 @@ fn plan() -> ExecutionPlan {
 }
 
 fn plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
-    let (mut source, mut pipeline) = documents();
+    let (mut source, pipeline) = documents();
     source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
         "cursor_granularity":"P1D","step":"P2D","start_datetime":"2026-09-01",
@@ -51,6 +51,11 @@ fn plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
     });
     source["streams"][0]["primary_key"] = json!("id");
     mutate(&mut source);
+    plan_over(source, pipeline)
+}
+
+/// The plan of `source` read incrementally into Avro objects, with the identities a live run gives.
+fn plan_over(source: Value, mut pipeline: Value) -> ExecutionPlan {
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
     let schema =
         json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}});
@@ -277,8 +282,11 @@ fn pointer_of(store: &CommitStore) -> CommitPointer {
 
 /// The live run that gives the stream its cursor and its view: the days 1 to 10 of September.
 fn seeded(plan: &ExecutionPlan, staged: &Staged) -> CommitStore {
+    seeded_from(plan, staged, &mut RepairHttp::new(0))
+}
+
+fn seeded_from(plan: &ExecutionPlan, staged: &Staged, http: &mut impl HttpPort) -> CommitStore {
     let mut store = CommitStore::default();
-    let mut http = RepairHttp::new(0);
     plan.execute_and_commit_selected_streams(
         &mut store,
         "test",
@@ -287,7 +295,7 @@ fn seeded(plan: &ExecutionPlan, staged: &Staged) -> CommitStore {
         "live-worker",
         policy(),
         &NeverCancelled,
-        &mut http,
+        http,
         &mut Secrets::default(),
         &mut clock_at("2026-09-27T00:00:00Z"),
         RepairSink::new("live-1", "live-1", staged),
@@ -304,10 +312,20 @@ fn resolve(
     from: &str,
     to: &str,
 ) -> crate::execution::RepairResolution {
+    resolve_stream(plan, store, "items", from, to)
+}
+
+fn resolve_stream(
+    plan: &ExecutionPlan,
+    store: &CommitStore,
+    stream: &str,
+    from: &str,
+    to: &str,
+) -> crate::execution::RepairResolution {
     plan.resolve_repair(
         &RepairRequest {
             pipeline_id: "test",
-            stream: "items",
+            stream,
             from,
             to,
             step: "P2D",
@@ -329,14 +347,39 @@ type RepairResult =
 fn run_repair(
     plan: &mut ExecutionPlan,
     store: &mut CommitStore,
-    http: &mut RepairHttp,
+    http: &mut impl HttpPort,
+    staged: &Staged,
+    attempt: &str,
+    at: &str,
+    range: (&str, &str),
+    checkpoints: bool,
+) -> (RepairResult, Rc<Cell<usize>>, Rc<Cell<usize>>) {
+    run_repair_of(
+        plan,
+        store,
+        "items",
+        http,
+        staged,
+        attempt,
+        at,
+        range,
+        checkpoints,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_repair_of(
+    plan: &mut ExecutionPlan,
+    store: &mut CommitStore,
+    stream: &str,
+    http: &mut impl HttpPort,
     staged: &Staged,
     attempt: &str,
     at: &str,
     (from, to): (&str, &str),
     checkpoints: bool,
 ) -> (RepairResult, Rc<Cell<usize>>, Rc<Cell<usize>>) {
-    let resolution = resolve(plan, store, from, to);
+    let resolution = resolve_stream(plan, store, stream, from, to);
     let run_id = resolution.run_id.clone().unwrap_or_default();
     plan.set_repair(resolution);
     let mut sink = RepairSink::new(&run_id, attempt, staged);
@@ -1737,4 +1780,442 @@ fn a_live_run_and_a_repair_interleave_through_the_yield_request_without_losing_a
     live_dates.dedup();
     assert!(live_dates.contains(&"2026-09-11"));
     assert!(live_dates.contains(&"2026-09-12"));
+}
+
+// ---- Streams with partitions and asynchronous jobs --------------------------------------------
+
+fn tenant_key(tenant: &str) -> String {
+    super::super::cursor::partition_state_key(json!({"tenant":tenant}).as_object().unwrap())
+        .unwrap()
+}
+
+/// The two tenants in the order a repair reads them: the order of their keys.
+fn tenants_in_key_order() -> [&'static str; 2] {
+    let mut tenants = ["a", "b"];
+    tenants.sort_by_key(|tenant| tenant_key(tenant));
+    tenants
+}
+
+fn tenant_code(tenant: &str) -> i64 {
+    if tenant == "a" { 1 } else { 2 }
+}
+
+/// The source of a stream with two partitions: one row per day of the window it is asked for and
+/// of the tenant it is asked for, the tenant in the id (`day * 100 + tenant * 10 + variant`).
+struct TenantHttp {
+    /// (tenant, start, end) of each request, in order.
+    requested: Vec<(String, String, String)>,
+    variant: i64,
+    /// The request at which the process is lost: a tenant and a window start.
+    panic_at: Option<(&'static str, &'static str)>,
+}
+impl TenantHttp {
+    fn new(variant: i64) -> Self {
+        Self {
+            requested: Vec::new(),
+            variant,
+            panic_at: None,
+        }
+    }
+
+    fn windows_of(&self, tenant: &str) -> Vec<(String, String)> {
+        self.requested
+            .iter()
+            .filter(|request| request.0 == tenant)
+            .map(|request| (request.1.clone(), request.2.clone()))
+            .collect()
+    }
+}
+impl HttpPort for TenantHttp {
+    fn send(&mut self, request: &HttpRequest, _: usize, _: Duration) -> Result<HttpResponse> {
+        let url = url::Url::parse(&request.url).unwrap();
+        let query = url.query_pairs().collect::<BTreeMap<_, _>>();
+        let tenant = query["tenant"].to_string();
+        let (start, end) = (query["start"].to_string(), query["end"].to_string());
+        self.requested
+            .push((tenant.clone(), start.clone(), end.clone()));
+        if self.panic_at == Some((tenant.as_str(), start.as_str())) {
+            panic!("simulated process loss at the request of {tenant} from {start}");
+        }
+        let items: Vec<Value> = (day_number(&start)..=day_number(&end))
+            .map(|day| {
+                json!({
+                    "id": day * 100 + tenant_code(&tenant) * 10 + self.variant,
+                    "date": format!("2026-09-{day:02}")
+                })
+            })
+            .collect();
+        Ok(HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: serde_json::to_vec(&json!({ "items": items })).unwrap(),
+        })
+    }
+}
+
+fn partitioned_plan(shared_cursor: bool) -> ExecutionPlan {
+    plan_with(|source| {
+        source["streams"][0]["reader"]["partition_by"] = json!({
+            "type":"ListPartitions","values":["a","b"],"cursor_field":"tenant",
+            "request_option":{"type":"RequestOption","inject_into":"request_parameter","field_name":"tenant"}
+        });
+        if shared_cursor {
+            source["streams"][0]["cursor_sync"]["global_substream_cursor"] = json!(true);
+        }
+    })
+}
+
+/// The dates of the rows written for `tenant`.
+fn dates_of_tenant<'a>(rows: &'a [Value], tenant: &str) -> Vec<&'a str> {
+    rows.iter()
+        .filter(|row| (row["id"].as_i64().unwrap() / 10) % 10 == tenant_code(tenant))
+        .map(|row| row["date"].as_str().unwrap())
+        .collect()
+}
+
+/// Moves one partition's live cursor, as a live run that stopped earlier on it would have.
+fn set_partition_cursor(store: &mut CommitStore, tenant: &str, value: &str) {
+    let mut pointer = pointer_of(store);
+    let key = pointer_key(&pointer);
+    let states = pointer
+        .cursor_states
+        .get_mut(&key)
+        .unwrap()
+        .value
+        .as_object_mut()
+        .unwrap();
+    assert!(
+        states.contains_key(&tenant_key(tenant)),
+        "the live run keeps one cursor for each partition"
+    );
+    states.insert(tenant_key(tenant), json!(value));
+    store.objects.get_mut(POINTER_PATH).unwrap().bytes = serde_json::to_vec(&pointer).unwrap();
+}
+
+#[test]
+fn a_stream_with_partitions_is_repaired_one_partition_after_the_other_behind_each_live_cursor() {
+    let mut plan = partitioned_plan(false);
+    let staged = Staged::default();
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
+    // The live run stopped on tenant b three days before it did on tenant a.
+    set_partition_cursor(&mut store, "b", "2026-09-06");
+    let before = pointer_of(&store);
+    let key = pointer_key(&before);
+    let mut http = TenantHttp::new(1);
+    let (result, _, _) = run_repair(
+        &mut plan, &mut store, &mut http, &staged, "a1", NOW, RANGE, true,
+    );
+    let RepairRunOutcome::Ran(done) = result.unwrap() else {
+        panic!("a run")
+    };
+    let [first, second] = tenants_in_key_order();
+    // Each partition is read whole before the next, in the order of the keys.
+    let order: Vec<&str> = http
+        .requested
+        .iter()
+        .map(|request| request.0.as_str())
+        .collect();
+    let mut grouped = order.clone();
+    grouped.dedup();
+    assert_eq!(grouped, [first, second]);
+    // Tenant a is read through the range; tenant b only up to where its own cursor stands.
+    assert_eq!(
+        http.windows_of("a"),
+        [
+            ("2026-09-03".to_owned(), "2026-09-04".to_owned()),
+            ("2026-09-05".to_owned(), "2026-09-06".to_owned()),
+            ("2026-09-07".to_owned(), "2026-09-08".to_owned()),
+        ]
+    );
+    assert_eq!(
+        http.windows_of("b"),
+        [
+            ("2026-09-03".to_owned(), "2026-09-04".to_owned()),
+            ("2026-09-05".to_owned(), "2026-09-05".to_owned()),
+        ]
+    );
+    let report = done.outcome.report.repair.clone().unwrap();
+    assert_eq!((report.windows, report.counts.rows_written), (5, 9));
+    let after = pointer_of(&store);
+    let rows = rows_of(&after, &staged, true);
+    assert_eq!(
+        dates_of_tenant(&rows, "a"),
+        [
+            "2026-09-03",
+            "2026-09-04",
+            "2026-09-05",
+            "2026-09-06",
+            "2026-09-07",
+            "2026-09-08"
+        ]
+    );
+    assert_eq!(
+        dates_of_tenant(&rows, "b"),
+        ["2026-09-03", "2026-09-04", "2026-09-05"]
+    );
+    // R1: no live cursor moved, and the entry is complete through the range.
+    assert_eq!(
+        serde_json::to_vec(&after.cursor_states).unwrap(),
+        serde_json::to_vec(&before.cursor_states).unwrap()
+    );
+    assert_eq!(after.streams[&key].identity, before.streams[&key].identity);
+    let entry = &after.repairs.as_ref().unwrap().entries["r1"];
+    assert_eq!(entry.status, RepairStatus::Complete);
+    assert_eq!(entry.windows_committed, 5);
+    assert_eq!(entry.done_through, entry.to);
+    assert!(entry.partition_progress.is_none());
+}
+
+#[test]
+fn a_partition_the_live_run_has_not_read_is_left_to_the_live_run() {
+    let mut plan = partitioned_plan(false);
+    let staged = Staged::default();
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
+    let mut pointer = pointer_of(&store);
+    let key = pointer_key(&pointer);
+    pointer
+        .cursor_states
+        .get_mut(&key)
+        .unwrap()
+        .value
+        .as_object_mut()
+        .unwrap()
+        .remove(&tenant_key("b"));
+    store.objects.get_mut(POINTER_PATH).unwrap().bytes = serde_json::to_vec(&pointer).unwrap();
+    let mut http = TenantHttp::new(1);
+    let (result, _, _) = run_repair(
+        &mut plan, &mut store, &mut http, &staged, "a1", NOW, RANGE, true,
+    );
+    result.unwrap();
+    assert!(http.windows_of("b").is_empty());
+    assert_eq!(http.windows_of("a").len(), 3);
+    let after = pointer_of(&store);
+    assert_eq!(
+        after.repairs.as_ref().unwrap().entries["r1"].status,
+        RepairStatus::Complete
+    );
+}
+
+#[test]
+fn a_stream_with_one_cursor_for_every_partition_is_repaired_through_the_range_in_each() {
+    let mut plan = partitioned_plan(true);
+    let staged = Staged::default();
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
+    let before = pointer_of(&store);
+    let key = pointer_key(&before);
+    assert_eq!(before.cursor_states[&key].value, json!("2026-09-10"));
+    let mut http = TenantHttp::new(1);
+    let (result, _, _) = run_repair(
+        &mut plan, &mut store, &mut http, &staged, "a1", NOW, RANGE, true,
+    );
+    let RepairRunOutcome::Ran(done) = result.unwrap() else {
+        panic!("a run")
+    };
+    for tenant in ["a", "b"] {
+        assert_eq!(http.windows_of(tenant).len(), 3, "{tenant}");
+    }
+    let report = done.outcome.report.repair.clone().unwrap();
+    assert_eq!((report.windows, report.counts.rows_written), (6, 12));
+    let after = pointer_of(&store);
+    let rows = rows_of(&after, &staged, true);
+    for tenant in ["a", "b"] {
+        assert_eq!(
+            dates_of_tenant(&rows, tenant),
+            [
+                "2026-09-03",
+                "2026-09-04",
+                "2026-09-05",
+                "2026-09-06",
+                "2026-09-07",
+                "2026-09-08"
+            ],
+            "{tenant}"
+        );
+    }
+    assert_eq!(after.cursor_states[&key], before.cursor_states[&key]);
+    assert_eq!(
+        after.repairs.as_ref().unwrap().entries["r1"].status,
+        RepairStatus::Complete
+    );
+}
+
+#[test]
+fn a_process_lost_inside_a_partition_resumes_at_that_partition_and_its_first_uncommitted_window() {
+    let mut plan = partitioned_plan(true);
+    let staged = Staged::default();
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
+    let before = pointer_of(&store);
+    let [first, second] = tenants_in_key_order();
+    let mut lost = TenantHttp::new(1);
+    lost.panic_at = Some((second, "2026-09-07"));
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_repair(
+            &mut plan, &mut store, &mut lost, &staged, "a1", NOW, RANGE, true,
+        )
+    }));
+    assert!(
+        crash.is_err(),
+        "the fixture stops the runner in the second partition"
+    );
+    let crashed = pointer_of(&store);
+    let entry = &crashed.repairs.as_ref().unwrap().entries["r1"];
+    // The first partition is done, and the second is done through its second window.
+    assert_eq!(entry.windows_committed, 5);
+    let progress = entry
+        .partition_progress
+        .as_ref()
+        .expect("the watermark is kept");
+    assert_eq!(progress.partition, tenant_key(second));
+    assert_eq!(progress.done_through, parse_datetime("2026-09-07").unwrap());
+    let retry_at = "2026-09-27T00:01:01Z";
+    let expired = crate::commit::recover_expired_run(
+        &mut store,
+        "test",
+        parse_datetime(retry_at).unwrap(),
+        Duration::from_secs(1),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(expired.ended_by_expiry);
+    let mut http = TenantHttp::new(1);
+    let (result, _, _) = run_repair(
+        &mut plan, &mut store, &mut http, &staged, "a2", retry_at, RANGE, true,
+    );
+    result.unwrap();
+    assert_eq!(
+        http.requested,
+        [(
+            second.to_owned(),
+            "2026-09-07".to_owned(),
+            "2026-09-08".to_owned()
+        )],
+        "only the window that was not committed is read again, and not the first partition"
+    );
+    let after = pointer_of(&store);
+    let rows = rows_of(&after, &staged, true);
+    for tenant in [first, second] {
+        assert_eq!(
+            dates_of_tenant(&rows, tenant),
+            [
+                "2026-09-03",
+                "2026-09-04",
+                "2026-09-05",
+                "2026-09-06",
+                "2026-09-07",
+                "2026-09-08"
+            ],
+            "{tenant}: each row of each window is in the view once"
+        );
+    }
+    let key = pointer_key(&after);
+    assert_eq!(after.cursor_states[&key], before.cursor_states[&key]);
+    let entry = &after.repairs.as_ref().unwrap().entries["r1"];
+    assert_eq!((entry.runs, entry.status), (2, RepairStatus::Complete));
+    assert!(entry.partition_progress.is_none());
+}
+
+/// The source of an asynchronous job stream: a request creates a job for the window it carries, a
+/// poll finds it done and the download holds one row per day of that window.
+struct JobHttp {
+    /// The `since` and `until` of each job created, in order.
+    created: Vec<(String, String)>,
+    variant: i64,
+}
+impl HttpPort for JobHttp {
+    fn send(&mut self, request: &HttpRequest, _: usize, _: Duration) -> Result<HttpResponse> {
+        let reply = |body: Value| HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: serde_json::to_vec(&body).unwrap(),
+        };
+        if request.method == HttpMethod::Post {
+            let body: Value = serde_json::from_slice(request.body.as_ref().unwrap()).unwrap();
+            self.created.push((
+                body["since"].as_str().unwrap().to_owned(),
+                body["until"].as_str().unwrap().to_owned(),
+            ));
+            return Ok(reply(json!({"id": format!("job-{}", self.created.len())})));
+        }
+        if request
+            .url
+            .starts_with("https://api.example.invalid/exports/")
+        {
+            return Ok(reply(
+                json!({"status":"DONE","download_url":"https://files.example.invalid/export.json"}),
+            ));
+        }
+        let (since, until) = self.created.last().expect("a job was created").clone();
+        let records: Vec<Value> = (day_number(&since)..=day_number(&until))
+            .map(|day| json!({"id": day * 10 + self.variant, "date": format!("2026-09-{day:02}")}))
+            .collect();
+        Ok(reply(json!({ "records": records })))
+    }
+}
+
+fn job_plan() -> ExecutionPlan {
+    let (mut source, pipeline) = async_documents();
+    source["streams"][0]["cursor_sync"] = json!({
+        "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
+        "cursor_granularity":"P1D","step":"P2D","start_datetime":"2026-09-01",
+        "end_datetime":"2026-09-10"
+    });
+    source["streams"][0]["primary_key"] = json!("id");
+    source["streams"][0]["reader"]["creation_request"]["request_body_json"] = json!({
+        "since":"{{ stream_interval.start_time }}","until":"{{ stream_interval.end_time }}"
+    });
+    plan_over(source, pipeline)
+}
+
+#[test]
+fn an_asynchronous_job_stream_is_repaired_with_one_job_per_window_and_its_cursor_stays() {
+    let mut plan = job_plan();
+    let staged = Staged::default();
+    let mut store = seeded_from(
+        &plan,
+        &staged,
+        &mut JobHttp {
+            created: Vec::new(),
+            variant: 0,
+        },
+    );
+    let before = pointer_of(&store);
+    let key = pointer_key(&before);
+    let mut http = JobHttp {
+        created: Vec::new(),
+        variant: 1,
+    };
+    let (result, _, _) = run_repair_of(
+        &mut plan, &mut store, "exports", &mut http, &staged, "a1", NOW, RANGE, true,
+    );
+    let RepairRunOutcome::Ran(done) = result.unwrap() else {
+        panic!("a run")
+    };
+    // Each window is one job, created with the window's own bounds.
+    assert_eq!(
+        http.created,
+        [
+            ("2026-09-03".to_owned(), "2026-09-04".to_owned()),
+            ("2026-09-05".to_owned(), "2026-09-06".to_owned()),
+            ("2026-09-07".to_owned(), "2026-09-08".to_owned()),
+        ]
+    );
+    let report = done.outcome.report.repair.clone().unwrap();
+    assert_eq!((report.windows, report.counts.rows_written), (3, 6));
+    let after = pointer_of(&store);
+    assert_eq!(after.cursor_states[&key], before.cursor_states[&key]);
+    assert_eq!(
+        dates(&rows_of(&after, &staged, true)),
+        [
+            "2026-09-03",
+            "2026-09-04",
+            "2026-09-05",
+            "2026-09-06",
+            "2026-09-07",
+            "2026-09-08"
+        ]
+    );
+    assert_eq!(
+        after.repairs.as_ref().unwrap().entries["r1"].status,
+        RepairStatus::Complete
+    );
 }

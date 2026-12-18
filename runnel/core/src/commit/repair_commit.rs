@@ -12,8 +12,8 @@ use super::{
     CasResult, CommitControlPort, CommitError, CommitPointer, CursorIdentity, LeasePolicy,
     MAX_POINTER_BYTES, MAX_REPAIR_ENTRIES, ManifestInputs, POINTER_SCHEMA_VERSION_REPAIRS,
     PreparedStream, REPAIR_ENTRY_SCHEMA_VERSION, RepairCounts, RepairDedup, RepairEntry,
-    RepairStatus, Repairs, SourceSyncMode, WriteMode, check_pointer_object, pointer_path,
-    repair_id, repair_run_id, valid_segment,
+    RepairPartitionProgress, RepairStatus, Repairs, SourceSyncMode, WriteMode,
+    check_pointer_object, pointer_path, repair_id, repair_run_id, valid_segment,
 };
 use crate::mapping::OutputIdentity;
 use chrono::{DateTime, Utc};
@@ -41,6 +41,22 @@ pub struct RepairClaimTarget<'a> {
     pub live_cursor: &'a str,
     /// The `--step` of this run: an ISO 8601 duration.
     pub step: &'a str,
+}
+
+/// A stream's live cursor as a repair entry keeps it: the stored text of a single value, and for a
+/// stream whose cursor is kept per partition (an object of values) the SHA-256 of the object's
+/// canonical JSON, 64 lowercase hex digits, so that the entry stays small and holds no partition
+/// value. The resolution and the claim read the pointer through this one function, so a live run
+/// that moved any partition's cursor between the two makes the claim fail and the caller resolve
+/// again.
+pub fn live_cursor_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Object(_) => {
+            crate::digest::canonical_sha256_hex(value).unwrap_or_else(|_| value.to_string())
+        }
+        other => other.to_string(),
+    }
 }
 
 /// Where the key stands on a pointer.
@@ -105,10 +121,7 @@ impl RepairClaimTarget<'_> {
             return Err(CommitError::ConcurrentModification);
         }
         let live = pointer.cursor_states.get(self.stream);
-        let live_text = live.map(|checkpoint| match &checkpoint.value {
-            serde_json::Value::String(text) => text.clone(),
-            other => other.to_string(),
-        });
+        let live_text = live.map(|checkpoint| live_cursor_text(&checkpoint.value));
         if live.is_none_or(|checkpoint| &checkpoint.identity != self.cursor_identity)
             || live_text.as_deref() != Some(self.live_cursor)
         {
@@ -150,6 +163,7 @@ impl RepairClaimTarget<'_> {
                         live_cursor_at_creation: self.live_cursor.to_owned(),
                         status: RepairStatus::Open,
                         done_through: self.from,
+                        partition_progress: None,
                         windows_committed: 0,
                         last_step: self.step.to_owned(),
                         counts: RepairCounts::default(),
@@ -200,6 +214,8 @@ pub enum RepairClaim {
         repair_id: String,
         /// The first window starts here.
         done_through: DateTime<Utc>,
+        /// For a stream with partitions, where the entry's partitions stand.
+        partition_progress: Option<RepairPartitionProgress>,
         /// Whether this claim created the entry.
         created: bool,
     },
@@ -250,13 +266,11 @@ fn claim_repair_run_with_history(
                 (id, run, created)
             }
         };
-        let done_through = pointer
-            .repairs
-            .as_ref()
-            .and_then(|repairs| {
-                repairs.entry_by_key_or(request.target.key, request.target.replaces)
-            })
-            .map_or(request.target.from, |entry| entry.done_through);
+        let located = pointer.repairs.as_ref().and_then(|repairs| {
+            repairs.entry_by_key_or(request.target.key, request.target.replaces)
+        });
+        let done_through = located.map_or(request.target.from, |entry| entry.done_through);
+        let partition_progress = located.and_then(|entry| entry.partition_progress.clone());
         let run_id = repair_run_id(&id, run);
         if request
             .expected_run_id
@@ -292,6 +306,7 @@ fn claim_repair_run_with_history(
                     run_id,
                     repair_id: id,
                     done_through,
+                    partition_progress,
                     created,
                 });
             }
@@ -306,8 +321,15 @@ fn claim_repair_run_with_history(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RepairProgress {
     pub repair_id: String,
-    /// Every window that ends at or before this instant is committed once the swap lands.
+    /// Every window that ends at or before this instant is committed once the swap lands. For a
+    /// stream with partitions (`partition` is set) it is the partition's own position.
     pub done_through: DateTime<Utc>,
+    /// The key of the partition `done_through` belongs to, for a stream with partitions: 64
+    /// lowercase hex digits. Partitions are read in the order of their keys, so it never sorts
+    /// before the key the entry already holds.
+    pub partition: Option<String>,
+    /// The last partition is done: the repair is complete. Only for a stream with partitions.
+    pub finished: bool,
     /// The windows this swap adds to `windows_committed`.
     pub windows: u64,
     /// The counts this swap adds.
@@ -334,18 +356,60 @@ fn apply_progress(
         .and_then(|repairs| repairs.entries.get_mut(&progress.repair_id))
         .ok_or(CommitError::InvalidPointer)?;
     if entry.status != RepairStatus::Open
-        || progress.done_through < entry.done_through
+        || progress.done_through < entry.from
         || progress.done_through > entry.to
     {
         return Err(CommitError::InvalidPreparedOutput);
     }
-    if progress.done_through == entry.done_through
-        && progress.windows == 0
-        && progress.counts == RepairCounts::default()
-    {
+    let partition_progress = match (&progress.partition, progress.finished) {
+        // The last partition is done: the entry is complete through the range, at the end of it.
+        (_, true) => {
+            if progress.done_through != entry.to {
+                return Err(CommitError::InvalidPreparedOutput);
+            }
+            None
+        }
+        // A stream without partitions: the entry's own position never moves back, and a repair
+        // that holds a partition's position is not one.
+        (None, false) => {
+            if progress.done_through < entry.done_through || entry.partition_progress.is_some() {
+                return Err(CommitError::InvalidPreparedOutput);
+            }
+            None
+        }
+        (Some(partition), false) => {
+            if !crate::digest::is_lowercase_sha256_hex(partition) {
+                return Err(CommitError::InvalidPreparedOutput);
+            }
+            // Partitions are read in the order of their keys, each through the range.
+            if let Some(held) = &entry.partition_progress
+                && (partition.as_str() < held.partition.as_str()
+                    || (*partition == held.partition && progress.done_through < held.done_through))
+            {
+                return Err(CommitError::InvalidPreparedOutput);
+            }
+            Some(RepairPartitionProgress {
+                partition: partition.clone(),
+                done_through: progress.done_through,
+            })
+        }
+    };
+    let nothing_moved = match (&progress.partition, progress.finished) {
+        (_, true) => false,
+        (None, false) => progress.done_through == entry.done_through,
+        (Some(_), false) => partition_progress == entry.partition_progress,
+    };
+    if nothing_moved && progress.windows == 0 && progress.counts == RepairCounts::default() {
         return Ok(false);
     }
-    entry.done_through = progress.done_through;
+    match (&progress.partition, progress.finished) {
+        (_, true) => {
+            entry.done_through = entry.to;
+            entry.partition_progress = None;
+        }
+        (None, false) => entry.done_through = progress.done_through,
+        (Some(_), false) => entry.partition_progress = partition_progress,
+    }
     entry.windows_committed = entry
         .windows_committed
         .checked_add(progress.windows)
