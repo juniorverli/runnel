@@ -11,6 +11,8 @@ fn golden_checkpoint(value: serde_json::Value) -> CursorCheckpoint {
             manifest_version: "v1".into(),
             manifest_sha256: "b".repeat(64),
             cursor_definition_sha256: "c".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         value,

@@ -292,6 +292,7 @@ pub(super) fn build_stream_cursor_identities(
             &descriptor,
             pipeline,
             manifest_version,
+            plan.cursor_meaning_of(selected.source_index),
         )
         .map_err(|error| ValidationFailure(vec![error]))?;
         identities.insert(selected.source_index, identity);

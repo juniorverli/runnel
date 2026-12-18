@@ -112,6 +112,11 @@ fn golden_declarations_sha256_is_fixed_for_record_and_scope_composition() {
         "partition-scope-composition-v3"
     );
     let got = [declarations(&record_plan), declarations(&scope_plan)];
+    // re-record after the Gate: both digests hash the transformation declarations and the
+    // stream's resolved definition, which carry the component names. Those were renamed to Runnel's
+    // own (0.1.6), so these two values are stale until a build records them again. The test
+    // pins a digest on purpose: a change of what the digest covers must be seen, so it is not
+    // computed from the document here.
     assert_eq!(
         got,
         [

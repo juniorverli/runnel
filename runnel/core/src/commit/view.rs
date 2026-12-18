@@ -208,6 +208,7 @@ pub fn preflight_incremental(
             checkpoint.schema_version = CURSOR_STATE_SCHEMA_VERSION;
         }
         if checkpoint.identity != *cursor_identity {
+            super::identity_change::note_refusal(stream, &checkpoint.identity, cursor_identity);
             return Err(CommitError::CursorIdentityMismatch);
         }
         super::cursor_state::validate_checkpoint(checkpoint)?;

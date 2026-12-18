@@ -79,6 +79,8 @@ fn checkpoint() -> CursorCheckpoint {
             manifest_version: "7.28.0".into(),
             manifest_sha256: "3".repeat(64),
             cursor_definition_sha256: "4".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         kind: runnel_core::commit::CursorStateKind::Datetime,
@@ -541,6 +543,8 @@ fn repair_pointer_with_an_open_repair_is_pinned() {
             manifest_version: "1.4.0".into(),
             manifest_sha256: "5".repeat(64),
             cursor_definition_sha256: "a".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         },
         output_identity: OutputIdentity {
             schema: "7".repeat(64),

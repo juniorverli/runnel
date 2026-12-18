@@ -47,6 +47,7 @@ pub use conditional_get::take_not_modified;
 mod continuation;
 mod cursor;
 mod cursor_boundary;
+pub(crate) mod cursor_meaning;
 mod decode;
 pub(crate) mod destination_secret;
 mod download_origin;

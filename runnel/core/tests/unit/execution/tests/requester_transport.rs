@@ -363,6 +363,8 @@ fn read_failure_does_not_publish_new_sync_token_or_output() {
         manifest_version: "7.45.0".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     let mut control = CommitStore::default();
     let run = |control: &mut CommitStore, name: &str, http: &mut RecordingPort| {

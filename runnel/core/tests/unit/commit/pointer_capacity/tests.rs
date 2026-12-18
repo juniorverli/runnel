@@ -13,6 +13,8 @@ fn checkpoint(value_bytes: usize) -> CursorCheckpoint {
             manifest_version: "1".to_owned(),
             manifest_sha256: "a".repeat(64),
             cursor_definition_sha256: "b".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         value: serde_json::Value::String("x".repeat(value_bytes)),

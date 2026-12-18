@@ -14,7 +14,7 @@ use crate::fixture_pipeline;
 use sha2::Digest;
 use std::sync::atomic::AtomicBool;
 
-const POINTER: &str = "pipelines/test/commit-pointer.json";
+pub(super) const POINTER: &str = "pipelines/test/commit-pointer.json";
 
 /// Control operations, as a provider bills them: object reads, object writes (creates and
 /// conditional replaces) and reads of staged output objects.
@@ -28,8 +28,8 @@ struct Ops {
 /// An in-memory control store that counts operations. A generation advances only on a write
 /// that lands, as on an object store: a refused create leaves no generation behind.
 #[derive(Default)]
-struct Counting {
-    objects: HashMap<String, VersionedObject>,
+pub(super) struct Counting {
+    pub(super) objects: HashMap<String, VersionedObject>,
     next_generation: u64,
     ops: Ops,
 }
@@ -39,7 +39,7 @@ impl Counting {
         std::mem::take(&mut self.ops)
     }
 
-    fn pointer(&self) -> crate::commit::CommitPointer {
+    pub(super) fn pointer(&self) -> crate::commit::CommitPointer {
         crate::commit::decode_pointer(&self.objects[POINTER].bytes).unwrap()
     }
 
@@ -221,7 +221,7 @@ impl CompletingRecordSink for ObjectSink {
 }
 
 /// A clock fixed at one instant.
-struct At(DateTime<Utc>);
+pub(super) struct At(pub(super) DateTime<Utc>);
 impl Clock for At {
     fn now(&self) -> DateTime<Utc> {
         self.0
@@ -232,7 +232,7 @@ impl Clock for At {
     fn sleep(&mut self, _: Duration) {}
 }
 
-fn start() -> DateTime<Utc> {
+pub(super) fn start() -> DateTime<Utc> {
     parse_datetime("2026-09-27T00:00:00Z").unwrap()
 }
 
@@ -346,7 +346,7 @@ fn load_bundle(name: &str, source: Value, pipeline: Value) -> crate::ValidatedCo
 
 /// As [`load_bundle`]. A single stream maps the declared columns alone, so its run reserves no
 /// record metadata; several streams keep the mapping the loader compiled for each.
-fn load_documents(
+pub(super) fn load_documents(
     name: &str,
     source: Value,
     pipeline: Value,
@@ -368,9 +368,10 @@ fn load_documents(
     loaded
 }
 
-type Outcome = std::result::Result<(crate::commit::RunManifest, bool), crate::commit::RunFailure>;
+pub(super) type Outcome =
+    std::result::Result<(crate::commit::RunManifest, bool), crate::commit::RunFailure>;
 
-fn run_with(
+pub(super) fn run_with(
     loaded: &crate::ValidatedConfiguration,
     store: &mut impl CommitControlPort,
     run_id: &str,
@@ -580,6 +581,10 @@ fn a_run_with_data_writes_what_it_wrote_before_the_idle_path() {
             output_reads: 2
         }
     );
+    // re-record after the Gate: the commit, run and pointer records changed with 0.1.6 (the
+    // cursor identity of a checkpoint now holds the meaning of its cursor, `cursor_meaning`, and
+    // its digest and `manifest_sha256` follow the renamed components), so the digests below are
+    // stale until a build records them again.
     assert_eq!(digests, golden_digests());
 }
 

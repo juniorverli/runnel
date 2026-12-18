@@ -120,7 +120,7 @@ fn decide_committed(
     let digest_changed = !rebaseline
         && matches!(
             (committed.cursor.as_ref(), current.cursor),
-            (Some(before), Some(now)) if before.cursor_definition_sha256 != now.cursor_definition_sha256
+            (Some(before), Some(now)) if !before.same_cursor(now)
         );
     if digest_changed && !changes.iter().any(|change| change.field == CURSOR_FIELD) {
         // The digest moved without a named difference: say what the committed state still holds.

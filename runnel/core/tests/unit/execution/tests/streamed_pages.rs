@@ -265,6 +265,8 @@ fn data_feed_streamed_pages_continue_through_future_records_to_the_clock_bound()
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     let page = |rows: &[(u64, &str)]| -> Parts {
         let body = rows
@@ -783,6 +785,8 @@ fn incremental_checkpoint_plan_of(decoder: Option<Value>, path: Value) -> Execut
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan.set_resources(ResourceLimits {
         batch_records: 10,

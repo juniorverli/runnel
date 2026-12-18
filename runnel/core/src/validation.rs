@@ -819,6 +819,8 @@ pub(crate) fn validate_configs(
     errors
 }
 
+/// The digest of the selected streams' incremental declarations, for the validation report only.
+/// It follows the internal graph, so no resume is decided by it (see `stream_cursor_identity`).
 fn cursor_map_digest(
     source: &Value,
     descriptors: impl IntoIterator<Item = StreamDescriptor>,
@@ -839,11 +841,16 @@ pub(crate) fn cursor_identity(source: &Value, selected: &[Value]) -> Result<Stri
     cursor_map_digest(source, selected.iter().filter_map(stream_descriptor))
 }
 
+/// The cursor identity of one selected stream. The digest is that of `meaning`, the canonical
+/// description of what the stream's stored cursor value means (see `execution::cursor_meaning`):
+/// editing anything else about the stream never changes it. `manifest_sha256` is the digest of
+/// the stream's whole resolved definition; it is recorded for the operator and never blocks a run.
 pub(crate) fn stream_cursor_identity(
     source: &Value,
     descriptor: &StreamDescriptor,
     pipeline: &Value,
     manifest_version: &str,
+    meaning: Option<Value>,
 ) -> Result<crate::commit::CursorIdentity, Diagnostic> {
     let declaration = declared_stream(source, descriptor).ok_or_else(|| {
         diagnostic(
@@ -854,11 +861,19 @@ pub(crate) fn stream_cursor_identity(
         )
     })?;
     let resolved = crate::source_identity::stream_resolved_definition(source, declaration);
-    let cursor_digest = cursor_map_digest(source, std::iter::once(descriptor.clone()))?;
+    let meaning = meaning.unwrap_or_else(|| {
+        serde_json::json!({
+            "version": 1,
+            "stream": descriptor.name,
+        })
+    });
+    let cursor_digest = semantic_sha256(&meaning)?;
     Ok(crate::commit::CursorIdentity {
         manifest_version: manifest_version.to_owned(),
         manifest_sha256: semantic_sha256(&resolved)?,
         cursor_definition_sha256: bind_source_identity(pipeline, cursor_digest)?,
+        cursor_meaning: Some(meaning),
+        accepts: crate::state_identity_legacy::accepted_digest(source, descriptor, pipeline),
     })
 }
 

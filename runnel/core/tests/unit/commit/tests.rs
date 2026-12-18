@@ -448,6 +448,8 @@ pub(super) fn checkpoint(version: &str) -> CursorCheckpoint {
             manifest_version: "v1".into(),
             manifest_sha256: "b".repeat(64),
             cursor_definition_sha256: version.into(),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         value: serde_json::json!("2026-09-27"),

@@ -80,6 +80,8 @@ fn soft_stop_plan(limits: Option<Value>) -> ExecutionPlan {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     if let Some(limits) = limits {
         plan.set_interval_policy(&json!({ "limits": limits }));

@@ -147,6 +147,8 @@ fn overlapping_window_plan(has_end_option: bool) -> ExecutionPlan {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan
 }
@@ -297,6 +299,8 @@ fn overlap_checkpoint_compares_datetime_instants_instead_of_offset_text() {
             manifest_version: "test".into(),
             manifest_sha256: "a".repeat(64),
             cursor_definition_sha256: "b".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         });
         let progress = Arc::new((Mutex::new(Progress::default()), Condvar::new()));
         let mut sink = CheckpointSink {
@@ -382,6 +386,8 @@ fn checkpoint_plan_with_options(
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan
 }
@@ -457,6 +463,8 @@ fn coarse_window_plan(step: &str) -> ExecutionPlan {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan
 }
@@ -875,6 +883,8 @@ fn a_split_base_window_checkpoints_only_after_both_halves_are_complete() {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     for fail in [false, true] {
         let progress = Arc::new((Mutex::new(Progress::default()), Condvar::new()));
@@ -976,6 +986,8 @@ fn a_refused_split_leaves_the_checkpoints_of_the_windows_read_before_it() {
         manifest_version: "test".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     let progress = Arc::new((Mutex::new(Progress::default()), Condvar::new()));
     let mut sink = CheckpointSink {

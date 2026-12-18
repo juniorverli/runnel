@@ -26,6 +26,8 @@ fn committed_plan(source: &Value, pipeline: &Value) -> ExecutionPlan {
         manifest_version: "7.45.0".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan
 }

@@ -79,6 +79,8 @@ fn plan_for(source: &Value, pipeline: &Value, destination: DestinationConfig) ->
         manifest_version: "0.1.0".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan
 }

@@ -71,6 +71,8 @@ fn fixed_record() -> DuckDbCommitRecord {
             manifest_version: "1".into(),
             manifest_sha256: digest('8'),
             cursor_definition_sha256: digest('9'),
+            cursor_meaning: None,
+            accepts: None,
         },
         sync_mode: SourceSyncMode::Incremental,
         value: serde_json::json!("2026-11-01T10:00:00Z"),

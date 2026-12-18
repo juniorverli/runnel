@@ -24,6 +24,8 @@ mod cursor_ceiling;
 mod freshness;
 #[path = "tests/hidden_parent_reuse.rs"]
 mod hidden_parent_reuse;
+#[path = "tests/identity_edits.rs"]
+mod identity_edits;
 #[path = "tests/idle_runs.rs"]
 mod idle_runs;
 #[path = "tests/ignored_responses.rs"]
@@ -3418,6 +3420,8 @@ fn selected_cursor_checkpoints_use_plan_identity_and_reject_wrong_streams() {
         manifest_version: "0.1.0".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     let value = json!({"date":"2026-09-29"});
     let mut outcome = ExecutionOutcome::new();
@@ -7503,6 +7507,8 @@ fn family_neutral_source_plan_uses_the_shared_fenced_commit_and_cursor_path() {
         manifest_version: "test-family:1".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan.set_source_type("test-family-commit".into());
     let inputs = crate::commit::ManifestInputs {
@@ -7822,6 +7828,8 @@ fn incremental_commit_uses_generation_after_secret_version_pin() {
         manifest_version: "original-version".into(),
         manifest_sha256: "d".repeat(64),
         cursor_definition_sha256: "e".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
 
     let mut control = CommitStore::default();
@@ -8530,6 +8538,8 @@ fn later_page_retry_exhaustion_never_publishes_prior_pages_or_cursor() {
         manifest_version: "original-version".into(),
         manifest_sha256: "d".repeat(64),
         cursor_definition_sha256: "e".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     };
     plan.set_cursor_identity(cursor_identity.clone());
     let stream_key = serde_json::to_string(&(None::<String>, &"items".to_owned())).unwrap();
@@ -14106,6 +14116,8 @@ fn resumed_plan(source: &Value, pipeline: &Value) -> ExecutionPlan {
         manifest_version: "0.1.0".into(),
         manifest_sha256: "a".repeat(64),
         cursor_definition_sha256: "b".repeat(64),
+        cursor_meaning: None,
+        accepts: None,
     });
     plan
 }

@@ -57,6 +57,7 @@ mod gc;
 pub mod hidden_area;
 mod history_audit;
 mod history_read;
+pub mod identity_change;
 mod inspection;
 mod lease;
 mod metadata;

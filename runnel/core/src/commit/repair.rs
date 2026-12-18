@@ -300,6 +300,10 @@ pub fn repair_of_run_id(run_id: &str) -> Option<&str> {
 
 /// What makes two invocations one repair: the explicit range, the deduplication, the stream's
 /// cursor identity and its output identity. `--step`, limits and resources are not part of it.
+///
+/// Of the cursor identity only the digest of the cursor meaning is in the key: an edit of the
+/// manifest that leaves what the stored cursor means alone (authentication, requests, pagination,
+/// the manifest version) gives the same key, so an open repair goes on after it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RepairKey<'a> {
     pub pipeline_id: &'a str,
@@ -307,8 +311,22 @@ pub struct RepairKey<'a> {
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,
     pub dedup: RepairDedup,
+    #[serde(serialize_with = "cursor_meaning_only")]
     pub cursor_identity: &'a CursorIdentity,
     pub output_identity: &'a OutputIdentity,
+}
+
+fn cursor_meaning_only<S: serde::Serializer>(
+    identity: &&CursorIdentity,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeStruct;
+    let mut state = serializer.serialize_struct("CursorIdentity", 1)?;
+    state.serialize_field(
+        "cursor_definition_sha256",
+        &identity.cursor_definition_sha256,
+    )?;
+    state.end()
 }
 
 impl RepairKey<'_> {

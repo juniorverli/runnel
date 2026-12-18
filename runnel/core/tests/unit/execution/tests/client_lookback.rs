@@ -498,6 +498,8 @@ fn client_lookback_failure_keeps_the_published_cursor_and_retry_recovers_late_da
             manifest_version: "7.45.0".into(),
             manifest_sha256: "a".repeat(64),
             cursor_definition_sha256: "b".repeat(64),
+            cursor_meaning: None,
+            accepts: None,
         });
         let mut control = CommitStore::default();
         let execute = |control: &mut CommitStore, name: &str, replies| {

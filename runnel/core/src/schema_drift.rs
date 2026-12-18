@@ -994,6 +994,12 @@ pub fn note(stream: &str, decision: &Decision) {
     });
 }
 
+/// Note a refusal that is not a schema change (a cursor identity that no longer matches), for the
+/// tool that started the run, on this thread. It prints with the others.
+pub fn note_diagnostic(diagnostic: DriftDiagnostic) {
+    NOTED.with(|noted| noted.borrow_mut().refused.push(diagnostic));
+}
+
 /// The changes this thread noted as applied since the last take, taken.
 pub fn take_applied() -> Vec<DriftDiagnostic> {
     NOTED.with(|noted| std::mem::take(&mut noted.borrow_mut().applied))

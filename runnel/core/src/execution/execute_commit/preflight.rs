@@ -242,6 +242,9 @@ impl ExecutionPlan {
                     }) {
                         return Err(crate::commit::CommitError::CursorIdentityMismatch);
                     }
+                    if let Some(checkpoint) = &preflight.checkpoint {
+                        self.continue_from(index, stream_key, checkpoint, cursor_identity)?;
+                    }
                     let previous_objects = if mode == crate::commit::WriteMode::AppendDeduped
                         && !crate::destinations::skips_previous_reads(&self.manifest_inputs)
                     {
