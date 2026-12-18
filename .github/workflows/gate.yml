@@ -297,7 +297,8 @@ jobs:
   mssql:
     # The repair proof on SQL Server: the table_repair cells of the `mssql` destination against a
     # disposable server of the hosted service container. The image is the amd64 manifest that
-    # `2022-latest` named when this job was written; update the digest deliberately, never by tag.
+    # `2022-latest` named when this job was written (the OCI manifest digest; the registry also
+    # answers a converted digest that cannot be pulled); update it deliberately, never by tag.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -305,7 +306,7 @@ jobs:
       RUNNEL_TEST_MSSQL_PASSWORD: Runnel-Test-1
     services:
       mssql:
-        image: mcr.microsoft.com/mssql/server@sha256:f30bcdd9ede0bc9edcea5423ce88a9aa1d67dd9ff91d0fd69b137a902b27acbb
+        image: mcr.microsoft.com/mssql/server@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
         env:
           ACCEPT_EULA: 'Y'
           MSSQL_SA_PASSWORD: Runnel-Test-1
