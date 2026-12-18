@@ -404,6 +404,7 @@ Meter `runnel`.
 | `runnel.process.rss.peak` | histogram | `By` | `destination`, `pipeline_id` |
 | `runnel.destination.buffer.peak` | histogram | `By` | `destination`, `pipeline_id` |
 | `runnel.http.requests` | counter | `{request}` | `pipeline_id`, `stream`, `status_class`; `purpose` on a file download or token call (see below) |
+| `runnel.pages` | counter | `{page}` | `pipeline_id`, `stream`; one for each page a stream's windows and partitions read, whatever its records became (a parent stream's pages count under the parent's name) |
 | `runnel.http.retries` | counter | `{request}` | `pipeline_id`, `stream`, `reason` |
 | `runnel.http.backoff.seconds` | histogram | `s` | `pipeline_id`, `stream` |
 | `runnel.http.request.duration` | histogram | `s` | `pipeline_id`, `stream`, `status_class`; `purpose` on a file download or token call |
@@ -1286,7 +1287,7 @@ resource attributes and incoming vendor tracestate are exported as supplied; kee
 
 ## Not measured
 
-- Page counters and streaming response body read duration.
+- Streaming response body read duration.
 
 ## Collector verification
 

@@ -40,9 +40,14 @@ a reader takes both from the stream's schema.
 | `_runnel_cdc_` prefix | reserved | | A schema column cannot take the prefix. |
 
 Every contract column has the prefix `_runnel_`, with no exception. A column of a stream's own
-schema that takes the prefix is refused when the document is validated. The one exception is the
-row columns of [Runnel Enrich](../operations/enrich.md), named `_runnel_enrich_*`, which the output
-table of an enrich stage declares itself; no contract column has that prefix. A source field named
+schema that has the exact name of a contract column (`_runnel_data_json` and the control columns
+above) is refused when the document is validated, with `RNL-DESTINATION-PAYLOAD-RESERVED` or
+`RNL-DESTINATION-METADATA-COLLISION`. Validation does not refuse another name that merely starts
+with `_runnel_`: a stream may declare such a field, for example one that its own
+`transformations.add_fields` writes, and it is an ordinary column. A name with the prefix that a
+later contract version could take is a risk of the author, not a refusal of today. The row columns
+of [Runnel Enrich](../operations/enrich.md), named `_runnel_enrich_*`, are declared by the output
+table of an enrich stage itself; no contract column has that prefix. A source field named
 `payload_json` or `_runnel_meta`, the names of version 1, is an ordinary field now: declared, it is
 its own column; undeclared, it is inside `_runnel_data_json` like any other field. A source record
 that carries a field named like a contract column (`_runnel_data_json` and the others above) is

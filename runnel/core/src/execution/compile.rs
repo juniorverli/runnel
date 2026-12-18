@@ -748,9 +748,10 @@ pub(super) fn compile_with_declarations(
             })
             .transpose()?
             .flatten();
-        // A stream's schema is passed on as written and records are never validated against it, so
-        // a schema that is not valid JSON Schema (a provider writes `int` and
-        // `timestamp_without_timezone` as types) leaves the stream with no record validator.
+        // Each page is observed against the stream's schema (counts of matching and mismatching
+        // records; a record that does not match is still delivered), so a schema that is not valid
+        // JSON Schema (a provider writes `int` and `timestamp_without_timezone` as types) leaves
+        // the stream with no record validator and no observation.
         let schema = schema_document
             .as_ref()
             .and_then(|schema| jsonschema::validator_for(schema).ok().map(Arc::new));

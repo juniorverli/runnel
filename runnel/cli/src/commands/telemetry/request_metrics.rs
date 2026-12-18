@@ -77,6 +77,7 @@ pub(super) struct RequestMetrics {
     retries: Counter<u64>,
     backoff: Histogram<f64>,
     duration: Histogram<f64>,
+    pages: Counter<u64>,
     labels: Arc<Mutex<StreamRegistry>>,
     freshness: Gauge<f64>,
     files: Counter<u64>,
@@ -116,6 +117,11 @@ impl RequestMetrics {
                 .f64_histogram("runnel.http.request.duration")
                 .with_unit("s")
                 .with_description("Source HTTP transport send duration (s)")
+                .build(),
+            pages: meter
+                .u64_counter("runnel.pages")
+                .with_unit("{page}")
+                .with_description("Source pages read by a run ({page})")
                 .build(),
             freshness: meter
                 .f64_gauge("runnel.stream.freshness.lag")
@@ -346,6 +352,12 @@ impl RequestObserver for PipelineRequests {
                 ),
             ),
         }
+    }
+    fn pages_read(&self, stream: &str, count: u64) {
+        let metrics = &self.metrics;
+        metrics
+            .pages
+            .add(count, &metrics.series(&self.pipeline, stream, &[]));
     }
     fn partition_retries(&self, stream: &str, outcome: &'static str, count: u64) {
         let metrics = &self.metrics;

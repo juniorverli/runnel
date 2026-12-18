@@ -745,6 +745,21 @@ configuration value never sends them to another URL. A server that sends no vali
 Status: written without a compiler and not run; whether a publisher sends validators and answers
 `304` is unverified. The [design note](../architecture/conditional-get-note.md) has the details.
 
+### Pagination defaults and limits
+
+- `start_page` of a `page_number` pagination is `0` when it is left out. An API whose first page is
+  `1` needs `start_page: 1`; without it the first request asks for page `0`, and no warning says so.
+  An `offset` pagination always starts at `0`.
+- A cursor token read from a response is a string or a number. An object or an array is refused as
+  a bad response; build the token with an `expression` that writes the composite value as text.
+  A token longer than 16 KiB stops the run with `RNL-RUN-BUDGET`, and a token seen twice in one
+  read stops it with `RNL-EXECUTION-PAGE-TOKEN-REPEATED`.
+- A response header that appears more than once reaches `headers` joined with `, `, in the order it
+  arrived. A header whose own values hold a comma (a date, a quoted string) cannot be told from
+  two values; `Link` is parsed as a list and keeps each `rel`.
+- `runnel manifest detect-pagination` suggests a pagination from a sample of the API's responses.
+  It is a heuristic: read what it proposes and run a `dry-run` before relying on it.
+
 ### Pagination in the request body
 
 `offset_param`, `page_param`, `limit_param` and the cursor's `param` name the request option that

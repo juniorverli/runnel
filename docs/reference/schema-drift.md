@@ -77,6 +77,8 @@ A refused run writes nothing and does not move the cursor. The diagnostic names 
 - Reset the stream's state with a refresh: `runnel state reset --pipeline <file> --stream-key <key> --confirm <key>`. The stream starts a new generation under the new schema.
 - Or give the stream a new name, which writes a new table or folder and leaves the old one as it was.
 
+Neither choice reads the past again under the new type. A reset starts from the stream's initial cursor and reads what the API still returns, so for an API that keeps only a short history (a window of a few weeks) the older records stay in the old generation, as they were written. A breaking change has no `apply`, by design: the column keeps the type it was created with, and no policy key rewrites it. Runnel does not offer an automatic evolution of a breaking change.
+
 For an additive, removal or widening refusal the operator can also change the policy to `apply` (or `keep`) and run again. After a refusal, a run under the old schema, or under an allowed policy, continues normally.
 
 When any change in the run is refused, `runnel run` exits with a run failure. It prints the message and action on stderr, with one JSON line per refusal when `--json` is set. The failed run record stores the registered error code and the refused changes under `step_failure.schema_changes`. The JSON run result exposes those changes under `schema_changes` when it returns the stored record.
@@ -87,7 +89,7 @@ An applied change appears in the run's status output as a `schema_changes` array
 
 ## Typed columns
 
-A stream with a declared schema lands in one typed column for each top-level field in every destination that has columns: the SQL destinations and the columnar file formats. A nested value (object or array) is a JSON column in a database that has a JSON type, and a JSON string elsewhere. The four metadata columns of the [output contract](output-contract.md) are unchanged, and `_runnel_data_json` still holds the whole record.
+A stream with a declared schema lands in one typed column for each top-level field in every destination that has columns: the SQL destinations and the columnar file formats. A nested value (object or array) is a JSON column in a database that has a JSON type, and a JSON string elsewhere. The control columns and the payload column of the [output contract](output-contract.md) are unchanged, and `_runnel_data_json` still holds the whole record.
 
 A value that does not fit its column follows the existing rule for `field_changes` in `_runnel_metadata_json`. There is no new quarantine.
 
@@ -170,7 +172,6 @@ Notes:
 
 - On object stores a view carries more than one schema after a change. A reader must match columns by name and merge schemas. See [Adding a column to an append view](../compatibility/destination-output-contract.md#adding-a-column-to-an-append-view).
 - An Iceberg layout stays additive-only. A removal or a widening is refused with `RNL-ICEBERG-PUBLICATION-SCHEMA-CHANGE`.
-- The `jsonl` format has no columns. A change in the schema is recorded, and the file shape does not change.
 - Snowflake creates its transient staging table before the check, so a refused Snowflake run can leave a `runnel_stage_*` table behind, and records its control documents. Nothing is published and the cursor does not move.
 - Streaming-feed streams and discovered database sources are checked in the same preflight as other streams, before the first write of the run. One test runs a drift scenario through a streaming feed (a change of a gRPC stream's `position.field` on the local destination, refused as a cursor change before the feed subscribes); no test does so for a discovered database source, and the schema classes are not exercised through a streaming feed.
 
@@ -182,15 +183,15 @@ What each destination's tests show, and what they cannot.
 | --- | --- | --- |
 | `gcs`, `s3`, `azure_blob` | Every class through the `runnel` binary against the floci emulators. A refused run leaves the commit pointer's stream views and cursor states unchanged and sends the source no request. An applied run is read back: the new part holds the new column as null, a dropped field reads null, a widened id is stored as a number while the old parts keep their integers. | `drift::gcs`, `drift::s3`, `drift::azure` in `runnel/cli/tests/object_store_emulators.rs`, run by `dev/scripts/test-*-emulator.sh` |
 | `local` | The policies of the classes, decided in the core before the run writes. No test runs the binary against a directory. | `runnel/core/tests/unit/schema_drift/tests.rs` |
-| `postgres`, `mysql` | Every class the destination lists, against a throwaway server. The `ALTER` statements run for real and the columns are read back from `information_schema`. The MySQL widening tests were written after this page's first version and have not been run (unverified). | `adapters/postgres/tests/destination_db.rs`, `adapters/mysql/tests/destination.rs` (ignored by default; they need a disposable server) |
-| `duckdb` | Every class the destination lists, against a database file. A removed column is kept with nulls. The widening tests were written after this page's first version and have not been run (unverified). | `adapters/duckdb/tests/run.rs` |
+| `postgres`, `mysql` | Every class the destination lists, against a throwaway server. The `ALTER` statements run for real and the columns are read back from `information_schema`. The MySQL widening tests are in the suite that the hosted Gate's `mysql` job and the full sweep run against a `mysql:8.4` service container. This page records no result of a run, so treat the widening of MySQL as unverified until a run of that job shows it. | `adapters/postgres/tests/destination_db.rs`, `adapters/mysql/tests/destination.rs` (ignored by default; they need a disposable server) |
+| `duckdb` | Every class the destination lists, against a database file. A removed column is kept with nulls. The widening tests are in the DuckDB suite that the hosted Gate builds against the pinned DuckDB library. This page records no result of a run, so treat the widening of DuckDB as unverified until a run of the Gate shows it. | `adapters/duckdb/tests/run.rs` |
 | `snowflake`, `redshift`, `clickhouse`, `bigquery` | Run-level tests against statement-recording fakes. A fake records the text it receives and runs none of it. | The adapter's `tests` folder |
 | `databricks` | The planner only. No run-level fake exists. | `adapters/databricks/tests/unit/planner.rs` |
 | the external (table) path of the core check | Unit tests of the check with an in-memory store, in `overwrite` mode, including the key. | `runnel/core/tests/unit/execution/execute_commit/drift_tests.rs` |
 
 Not proven:
 
-- SQL Server: no test ran. The test image (`azure-sql-edge`) does not start on the aarch64 host used here, and no x86 host was available. The manifest and the planner tests are all there is.
+- SQL Server: no drift test exists in `adapters/mssql/tests`, and no test ran. No hosted job starts a SQL Server service, so the destination, which the manifest labels `stable`, has no proof of this feature; the feature itself is labelled experimental above. The test image (`azure-sql-edge`) does not start on the aarch64 host used here, and no x86 host was available. The manifest and the planner tests are all there is.
 - Snowflake, Redshift, ClickHouse, BigQuery: whether the real service accepts the statements the adapter sends. Databricks: the run path (refusal before any write, the `ALTER TABLE ... ADD COLUMNS` of the publication, the policy plumbing) is not exercised at all.
 - BigQuery in `overwrite` mode: only a breaking change is tested. A primary-key or cursor change at run level is tested on `local` and in the core unit tests only.
 - A streaming feed: only the change of the position field runs through it (gRPC, local destination). A discovered database source: no drift scenario runs through it.
