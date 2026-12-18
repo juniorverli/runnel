@@ -164,7 +164,7 @@ fn rows() -> Vec<Row> {
         Row {
             args: &["run", "--json"],
             code: 2,
-            stdout: "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n",
+            stdout: "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\",\"retry_class\":\"input\",\"retryable\":false}\n",
             stderr: "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n",
         },
         Row {
@@ -306,7 +306,7 @@ fn input_rows() -> Vec<InputRow> {
             ],
             env: &[],
             code: 2,
-            stdout: "{\"code\":\"RNL-RUN-MAX-RUNS-INVALID\",\"hint\":\"Pass a --max-runs from 1 to 1000.\"}\n",
+            stdout: "{\"code\":\"RNL-RUN-MAX-RUNS-INVALID\",\"hint\":\"Pass a --max-runs from 1 to 1000.\",\"retry_class\":\"unknown\",\"retryable\":true}\n",
             stderr: "RNL-RUN-MAX-RUNS-INVALID\n",
         },
         InputRow {

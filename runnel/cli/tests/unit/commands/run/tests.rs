@@ -940,7 +940,7 @@ fn bigquery_cli_composes_source_cursor_publication_and_terminal_manifest() {
     let fixture = FixtureDir::new();
     let source = fixture.write(
             "manifest.json",
-            r#"{"api_version":"runnel/v1","kind":"manifest","id":"run-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","records_path":["items"],"incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2020-01-01"},"schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}]}"#,
+            r#"{"api_version":"runnel/v1","kind":"manifest","id":"run-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","records_path":["items"],"incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2020-01-01","beyond":"allow"},"schema":{"type":"object","required":["id","date"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"}}}}]}"#,
         );
     let pipeline = fixture.write(
         "pipeline.yaml",
@@ -2989,7 +2989,7 @@ fn incremental_append_deduped_reads_exact_prior_view_and_advances_cursor_with_re
             let fixture = FixtureDir::new();
             let source = fixture.write(
             "manifest.json",
-            r#"{"api_version":"runnel/v1","kind":"manifest","id":"run-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","records_path":["items"],"primary_key":["id"],"incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2020-01-01"},"schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"},"value":{"type":"string"}}}}]}"#,
+            r#"{"api_version":"runnel/v1","kind":"manifest","id":"run-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","records_path":["items"],"primary_key":["id"],"incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2020-01-01","beyond":"allow"},"schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"},"value":{"type":"string"}}}}]}"#,
         );
             let destination_schema = "schema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n    value: {type: string}\n";
             let full_pipeline = fixture.write(
@@ -3528,7 +3528,7 @@ fn committed_read_lease_run(
     let fixture = FixtureDir::new();
     let source = fixture.write(
             "manifest.json",
-            r#"{"api_version":"runnel/v1","kind":"manifest","id":"run-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","records_path":["items"],"primary_key":["id"],"incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2020-01-01"},"schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"},"value":{"type":"string"}}}}]}"#,
+            r#"{"api_version":"runnel/v1","kind":"manifest","id":"run-source","version":"0.1.0","base_url":"https://example.invalid/","check":{"stream_names":["items"]},"streams":[{"name":"items","path":"items","records_path":["items"],"primary_key":["id"],"incremental":{"cursor_field":"date","format":"%Y-%m-%d","start":"2020-01-01","beyond":"allow"},"schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"},"date":{"type":"string","format":"date"},"value":{"type":"string"}}}}]}"#,
         );
     let destination_schema = "schema:\n  type: object\n  required: [id]\n  properties:\n    id: {type: integer}\n    date: {type: string, format: date}\n    value: {type: string}\n";
     let full_pipeline = fixture.write(
@@ -5633,7 +5633,9 @@ fn golden_result_value_of_a_duckdb_run_keeps_its_rows_whatever_the_status() {
                 {"stream": "items", "table": "items", "records": 3},
                 {"stream": "orders", "table": "orders", "records": 5}
             ],
-            "error_code": null
+            "error_code": null,
+            "retryable": true,
+            "retry_class": "unknown"
         })
     );
 }

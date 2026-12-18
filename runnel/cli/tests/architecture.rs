@@ -144,13 +144,19 @@ const RUNTIME_FORBIDDEN: &[&str] = &[
     "runnel-enrich-engine",
 ];
 
-/// Transport crate allowed on `runnel-transform-cli` and `runnel-runtime` ONLY behind opt-in publication
-/// features (`events` for Pub/Sub, and `iceberg-rest`, `biglake` and their union `iceberg` for Iceberg
-/// REST and BigLake catalogs).
+/// Transport crate allowed on `runnel-transform-cli` and `runnel-runtime` ONLY behind opt-in features
+/// (`events` for Pub/Sub, `iceberg-rest`, `biglake` and their union `iceberg` for Iceberg REST and
+/// BigLake catalogs, and, on `runnel-runtime`, `aws-secrets` for the `awssm:` secret backend).
 const HTTP_CRATE: &str = "runnel-http";
 
-/// Features of `runnel-transform-cli` and `runnel-runtime` permitted to pull [`HTTP_CRATE`].
-const HTTP_ALLOWED_FEATURES: &[&str] = &["events", "iceberg-rest", "biglake", "iceberg"];
+/// Features of `runnel-runtime` permitted to pull [`HTTP_CRATE`].
+const HTTP_ALLOWED_FEATURES: &[&str] = &[
+    "events",
+    "iceberg-rest",
+    "biglake",
+    "iceberg",
+    "aws-secrets",
+];
 
 /// Features of `runnel-transform-cli` permitted to pull [`HTTP_CRATE`]: the publication features, and each
 /// destination the one registration compiles in on request, whose client speaks HTTP.
@@ -4215,6 +4221,7 @@ const SPLIT_INTERPRETER: &[&str] = &[
     "execution::conditional_get",
     "execution::cursor",
     "execution::cursor_boundary",
+    "execution::cursor_meaning",
     "execution::decode",
     "execution::download_origin",
     "execution::extractor",
@@ -4243,6 +4250,7 @@ const SPLIT_INTERPRETER: &[&str] = &[
     "manifest",
     "partial",
     "runnel_template",
+    "state_identity_legacy",
     "stream_refusal",
     "streaming",
     "validation",
@@ -4280,6 +4288,8 @@ const CONTRACT_TO_INTERPRETER: &[(&str, &str, usize)] = &[
     ("execution::stream_outputs", "execution::cursor", 1),
     ("execution::stream_outputs", "execution::hidden_parents", 1),
     ("execution::stream_outputs", "execution::plan", 7),
+    // The one-time acceptance of the identity 0.1.5 wrote; removed in the release after 0.1.6.
+    ("execution::stream_outputs", "state_identity_legacy", 3),
     ("interval", "validation", 2),
     ("load::object_destination", "load", 1),
     ("load::source_family", "load", 3),

@@ -108,7 +108,7 @@ fn a_run_without_inputs_refuses_with_the_input_selection_code_and_exit_code_2() 
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output.stdout),
-        "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\"}\n"
+        "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\",\"retry_class\":\"input\",\"retryable\":false}\n"
     );
     assert_eq!(
         without_start_event(&text(&output.stderr)),
@@ -158,7 +158,7 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
                 "--json",
             ],
             vec![],
-            "{\"code\":\"RNL-RUN-MAX-RUNS-INVALID\",\"hint\":\"Pass a --max-runs from 1 to 1000.\"}\n",
+            "{\"code\":\"RNL-RUN-MAX-RUNS-INVALID\",\"hint\":\"Pass a --max-runs from 1 to 1000.\",\"retry_class\":\"unknown\",\"retryable\":true}\n",
             "RNL-RUN-MAX-RUNS-INVALID\n",
         ),
         (

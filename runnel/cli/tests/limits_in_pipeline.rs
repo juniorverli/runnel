@@ -127,6 +127,9 @@ fn memory_limit_bytes_flag_remains_accepted_on_run_and_serve() {
     }
 }
 
+// The pipeline names an `api` source and the local destination: a build without `http` or
+// `localfs` refuses them as not compiled before the resource limits are read.
+#[cfg(all(feature = "http", feature = "localfs"))]
 #[test]
 fn pipeline_memory_limit_bytes_is_refused_naming_cli_flag() {
     let ws = Workspace::new("conn-mem-refused");

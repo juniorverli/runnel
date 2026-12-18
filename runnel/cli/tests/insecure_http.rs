@@ -52,12 +52,17 @@ fn source(url_base: &str, with_auth: bool) -> String {
     } else {
         "{type: none}"
     };
+    let config_schema = if with_auth {
+        "config_schema: {type: object, additionalProperties: false, properties: {token: {type: string, secret: true}}}\n"
+    } else {
+        ""
+    };
     format!(
         "api_version: runnel/v1
 kind: manifest
 id: items-api
 version: 0.1.0
-base_url: {url_base}
+{config_schema}base_url: {url_base}
 auth: {auth}
 check: {{stream_names: [items]}}
 streams:

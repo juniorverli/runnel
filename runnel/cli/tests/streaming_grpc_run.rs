@@ -900,7 +900,10 @@ fn changing_a_grpc_position_field_warns_and_does_not_stop_the_stream() {
     )
     .unwrap();
     // A changed cursor is not drift and never stops the stream: the run warns, and goes on from
-    // the stored position when it still reads, or starts the feed again when it does not.
+    // the stored position when it still reads, or starts the feed again when it does not. The
+    // feed has one more message, and ends after it, so the run finishes either way.
+    server.push(2, "a", 2);
+    server.script.lock().unwrap().end_after_seq = Some(2);
     let output = bundle.run("grpc-position-change");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains("RNL-SCHEMA-DRIFT-BREAKING"), "{stderr}");

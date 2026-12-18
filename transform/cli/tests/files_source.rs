@@ -1265,12 +1265,12 @@ fn reset_orders_cursor(world: &World, reset_id: &str) {
     .unwrap();
 }
 
-/// Declaring `columns` on a stream that has a cursor, or changing them, changes the source document,
-/// and the cursor identity binds the document: the run is refused as it is for any other change of
-/// a source with a cursor, before any object is read. `runnel state reset` clears the cursor, and the
-/// next run reads the whole prefix again under the new declaration.
+/// Declaring `columns` on a stream that has a cursor, or changing them, edits the source document,
+/// but not what the stored cursor means, so it never stops the stream: the run goes on from the
+/// stored cursor. `runnel state reset` still clears the cursor, and the next run reads the whole
+/// prefix again under the declaration.
 #[test]
-fn declaring_or_changing_columns_on_a_stream_with_a_cursor_needs_a_reset_like_any_source_change() {
+fn declaring_or_changing_columns_on_a_stream_with_a_cursor_never_stops_the_stream() {
     let world = declaring_world("declared-change");
     write_files_document(&world, json!("parquet"), None);
     world.bucket.put(
@@ -1282,7 +1282,7 @@ fn declaring_or_changing_columns_on_a_stream_with_a_cursor_needs_a_reset_like_an
     succeeded(code, &result, &stderr);
     assert_eq!(world.bucket.reads(), 1);
 
-    // Adding `columns`: refused, nothing read, nothing committed.
+    // Adding `columns`: the run goes on and reads the new object.
     write_files_document(&world, json!("parquet"), Some(order_columns()));
     world.bucket.put(
         "exports/orders/b.parquet",
@@ -1290,12 +1290,10 @@ fn declaring_or_changing_columns_on_a_stream_with_a_cursor_needs_a_reset_like_an
         orders(&[(2, "bo", 20)]),
     );
     let (code, result, stderr) = transform_run(&world, "run-2");
-    assert_eq!(code, 3, "{result} {stderr}");
-    assert_eq!(result["error_code"], "commit_failed", "{result}");
-    assert_eq!(world.bucket.reads(), 1, "refused before reading");
-    assert_eq!(order_rows(&world), [(1, "ana".into(), 10)]);
+    succeeded(code, &result, &stderr);
+    assert_eq!(order_rows(&world).len(), 2);
 
-    // The document as it was keeps working: the identity is that of the document.
+    // The document as it was keeps working.
     write_files_document(&world, json!("parquet"), None);
     let (code, result, stderr) = transform_run(&world, "run-3");
     succeeded(code, &result, &stderr);
@@ -1313,7 +1311,7 @@ fn declaring_or_changing_columns_on_a_stream_with_a_cursor_needs_a_reset_like_an
         "the deduplicated output converges"
     );
 
-    // Changing the declared columns is refused the same way.
+    // Changing the declared columns goes on the same way.
     write_files_document(
         &world,
         json!("parquet"),
@@ -1328,9 +1326,7 @@ fn declaring_or_changing_columns_on_a_stream_with_a_cursor_needs_a_reset_like_an
         "2026-11-03T00:00:00Z",
         orders(&[(3, "cy", 30)]),
     );
-    let reads = world.bucket.reads();
-    let (code, result, _) = transform_run(&world, "run-5");
-    assert_eq!(code, 3, "{result}");
-    assert_eq!(result["error_code"], "commit_failed", "{result}");
-    assert_eq!(world.bucket.reads(), reads, "refused before reading");
+    let (code, result, stderr) = transform_run(&world, "run-5");
+    succeeded(code, &result, &stderr);
+    assert_eq!(order_rows(&world).len(), 3);
 }
