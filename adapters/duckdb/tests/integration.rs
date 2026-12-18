@@ -11,8 +11,6 @@
 // once per file; each file is its own module copy on purpose.
 #![allow(clippy::duplicate_mod)]
 
-#[path = "old_and_new_files.rs"]
-mod old_and_new_files;
 #[path = "repair_resume.rs"]
 mod repair_resume;
 #[path = "run.rs"]

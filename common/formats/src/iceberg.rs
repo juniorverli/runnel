@@ -286,9 +286,8 @@ pub const RUNNEL_FIELD_ID_BASE: i64 = 1_000_000_000;
 pub const RUNNEL_FIELD_ID_END: i64 = RUNNEL_FIELD_ID_BASE + 99;
 
 /// The contract columns, with their fixed field IDs. An ID, once given to a name, stays with it
-/// across versions, and an ID given up is never handed out again: `RUNNEL_FIELD_ID_BASE + 3` was
-/// `_runnel_meta` under contract version 1 and is unused since the column became
-/// `_runnel_metadata_json`, which takes a new one. The names are the contract's own.
+/// across versions, and an ID given up is never handed out again: `RUNNEL_FIELD_ID_BASE + 3` is
+/// unused and stays unused. The names are the contract's own.
 const RUNNEL_FIELD_IDS: [(&str, i64); 6] = [
     (
         runnel_core::output_contract::RAW_ID_COLUMN,

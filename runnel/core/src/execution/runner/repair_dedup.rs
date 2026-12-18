@@ -22,9 +22,7 @@ use crate::date_partitioning::PARTITION_COLUMN;
 use crate::execution::{
     Clock, CommittedObject, ExecutionError, HttpPort, MemoryPermit, RecordSink, Result,
 };
-use crate::output_contract::{
-    PAYLOAD_COLUMN, RETIRED_META_COLUMN, RETIRED_PAYLOAD_COLUMN, canonical_json, is_reserved_column,
-};
+use crate::output_contract::{PAYLOAD_COLUMN, canonical_json, is_reserved_column};
 
 /// A key or a content digest: the first 16 bytes of a SHA-256. A collision of two different keys
 /// would skip one row; the length is the price of the memory bound.
@@ -232,7 +230,6 @@ pub(in crate::execution) fn value_at_output_path(row: &Value, path: &[String]) -
         Some(value) => value.clone(),
         None => row
             .get(PAYLOAD_COLUMN)
-            .or_else(|| row.get(RETIRED_PAYLOAD_COLUMN))
             .and_then(Value::as_str)
             .and_then(|envelope| serde_json::from_str::<Value>(envelope).ok())
             .and_then(|parsed| parsed.get(first).cloned())?,
@@ -277,11 +274,7 @@ fn content_digest(row: &Value) -> Option<Digest> {
     let object = row.as_object()?;
     let own = object
         .iter()
-        .filter(|(name, _)| {
-            !is_reserved_column(name)
-                && name.as_str() != RETIRED_PAYLOAD_COLUMN
-                && name.as_str() != RETIRED_META_COLUMN
-        })
+        .filter(|(name, _)| !is_reserved_column(name))
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect::<serde_json::Map<_, _>>();
     canonical_json(&Value::Object(own))

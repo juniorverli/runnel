@@ -1176,14 +1176,13 @@ fn published_rows_digest(store: &MemoryStore, format: &str) -> (usize, String) {
         .expect("a published object decodes");
         for mut record in decoded {
             // The control columns name the run that wrote the row, so they differ between runs.
-            // The whole record (`_runnel_data_json`) does not: it stays in the digest, under the
-            // name it had in contract version 1, so the pinned values hold across the rename and
-            // show that version 2 changed no row.
+            // The whole record (`_runnel_data_json`) does not: it stays in the digest, under a
+            // neutral name.
             if let Some(fields) = record.as_object_mut() {
                 let data = fields.remove("_runnel_data_json");
                 fields.retain(|name, _| !name.starts_with("_runnel_"));
                 if let Some(data) = data {
-                    fields.insert("payload_json".to_owned(), data);
+                    fields.insert("record_json".to_owned(), data);
                 }
             }
             hasher.update(serde_json::to_string(&record).unwrap().as_bytes());

@@ -48,9 +48,7 @@ column of the schema, so a stream can declare the window labels `_runnel_scope_i
 `_runnel_scope_interval_end` that a transformation adds, and the row columns of
 [Runnel Enrich](../operations/enrich.md), named `_runnel_enrich_*`, which the output table of an
 enrich stage declares itself. The prefix stays Runnel's: a name a later contract version adds under it
-is reserved then. A source field named
-`payload_json` or `_runnel_meta`, the names of version 1, is an ordinary field now: declared, it is
-its own column; undeclared, it is inside `_runnel_data_json` like any other field. A source record
+is reserved then. A source record
 that carries a field named like a contract column (`_runnel_data_json` and the others above) is
 refused with `RNL-MAPPING-PAYLOAD-COLLISION` or `RNL-MAPPING-METADATA-COLLISION`, so that a reader
 cannot take source data for destination data.
@@ -310,77 +308,35 @@ These streams deliver at least once. See [delivery guarantees](delivery-guarante
 
 ## Existing data
 
-Version 2 renames two columns and changes the shape of the metadata object, which is a breaking
-change for a reader. The changelog says so under the entry "output contract version 2". The
-columns are named by the version of the file or table that holds them:
+The contract is version 2. Runnel does not read, continue or migrate data written under an earlier
+version: it does not recognise one. A folder or table that holds such data is not rewritten, and the
+destination refuses to append to it.
 
-| Version 1 | Version 2 |
-| --- | --- |
-| `payload_json` | `_runnel_data_json` |
-| `_runnel_meta` with `changes`, `origin`, `run_id` | `_runnel_metadata_json` with `field_changes`, `origin_type`, `run_id` |
-
-Version 2 also adds `_runnel_loaded_at`. A folder or table written under version 1 is not rewritten. Database tables are not migrated: the
-tables Runnel's destinations made before version 2 existed only in tests, and the destination
-refuses a table whose columns it cannot fill rather than changing it. A DuckDB table written by an
-earlier release (one `data` column and a row position) is refused the same way, with
+A database table whose columns Runnel's destination cannot fill is refused rather than changed. A
+DuckDB table written by an earlier release (one `data` column and a row position) is refused with
 `RNL-COMMIT-APPEND-IDENTITY-MISMATCH`, and is left as it was; drop the table, or use a new table
-prefix. The format identity of a MySQL, PostgreSQL or Databricks
-target includes the contract version, so an append onto a table an earlier release wrote is refused
-with the same code before any statement changes the table. A file destination does not
-continue a view written under version 1: the commit protocol compares the identity of the output
-(the schema document and the format) with the view's, the identity includes the control column
-names, and the check is not weakened. A stream that appended under version 1 needs a new
-generation: reset the stream's state (`runnel state reset`), or use a new pipeline or destination
-location. `runnel state reset` works on every destination type that has a commit control store, and
-the other types refuse it. For those types, and for the DuckDB table above, use a new pipeline id,
-a new destination location or a new table prefix.
-Old files stay in place and readable.
+prefix. The format identity of a MySQL, PostgreSQL or Databricks target includes the contract
+version, so an append onto a table written under another version is refused with the same code
+before any statement changes the table. A file destination does not continue a view written under
+another version: the commit protocol compares the identity of the output (the schema document and
+the format) with the view's, the identity includes the control column names, and the check is not
+weakened. A stream that wrote under another version needs a new generation: reset the stream's state
+(`runnel state reset`), or use a new pipeline or destination location. `runnel state reset` works on
+every destination type that has a commit control store, and the other types refuse it. For those
+types, and for the DuckDB table above, use a new pipeline id, a new destination location or a new
+table prefix. Old files stay in place and readable by tools that read the files themselves.
 
-### Reading old and new files together
-
-A folder that holds files of both versions has the old columns in the old files and the new columns
-in the new files. A reader that matches by name and merges schemas (DuckDB `union_by_name`, Spark
-`mergeSchema`, a BigQuery external table) sees all four names, each null in the files that lack it.
-This DuckDB view reads both versions as one version 2 table. The file's version is in its metadata,
-under the key `runnel.output_contract_version` (absent in a version 1 file).
-
-```sql
-SELECT
-  * EXCLUDE (payload_json, _runnel_meta, _runnel_data_json, _runnel_metadata_json),
-  COALESCE(_runnel_data_json, payload_json) AS _runnel_data_json,
-  COALESCE(
-    _runnel_metadata_json,
-    json_object(
-      'field_changes', COALESCE(
-        list_transform(
-          CAST(json_extract(_runnel_meta, '$.changes') AS JSON[]),
-          c -> json_object(
-            'change_type', lower(json_extract_string(c, '$.change')),
-            'field_name', json_extract_string(c, '$.field'),
-            'reason_type', CASE json_extract_string(c, '$.reason')
-              WHEN 'DESTINATION_SERIALIZATION_ERROR' THEN 'type_mismatch'
-              ELSE lower(json_extract_string(c, '$.reason')) END)),
-        []::JSON[]),
-      'origin_type', json_extract_string(_runnel_meta, '$.origin'),
-      'run_id', json_extract_string(_runnel_meta, '$.run_id'))::VARCHAR
-  ) AS _runnel_metadata_json
-FROM read_parquet('FOLDER/*.parquet', union_by_name = true)
-```
-
-Replace `FOLDER` with the folder. For Avro, use the same expression over `read_avro`. The
-`_runnel_extracted_at`, `_runnel_raw_id` and `_runnel_generation_id` columns have the same names
-and meanings in both versions. `_runnel_loaded_at` is new in version 2: it is null in a version 1
-file, and a reader that keeps the highest value it has seen treats a null as no value.
+From version 2 on, a change of the contract stays compatible or ships a supported migration; see
+[Promises across releases](#promises-across-releases).
 
 ### Iceberg
 
 An Iceberg table keeps a column's field id for its life, and the catalog path of this release
-evolves a schema only by appending columns. Version 1 named the metadata column `_runnel_meta` with
-the reserved field id `1000000003`. Version 2 gives `_runnel_metadata_json` the id `1000000004` and
-`_runnel_data_json` the id `1000000005`, `_runnel_loaded_at` the id `1000000006`, and leaves `1000000003` unused for good, because an id that
-was given up is never handed out again. A rename is not an appended column, so a table made under
-version 1 is refused with `RNL-ICEBERG-PUBLICATION-SCHEMA-CHANGE` rather than evolved. Publish the
-stream to a new table.
+evolves a schema only by appending columns. The contract gives `_runnel_metadata_json` the id
+`1000000004`, `_runnel_data_json` the id `1000000005` and `_runnel_loaded_at` the id `1000000006`, and
+leaves `1000000003` unused for good, because an id that was given up is never handed out again. A
+table made under another contract version is refused with `RNL-ICEBERG-PUBLICATION-SCHEMA-CHANGE`
+rather than evolved. Publish the stream to a new table.
 
 ## Destinations that do not conform
 
@@ -429,7 +385,7 @@ without a new version. A change of a name, a type or a meaning is a new contract
   version, every version has a golden file, and this page states the version and names every column,
   key and closed value.
 * `runnel/cli/tests/architecture.rs`: no destination crate spells a contract column name, the
-  names of version 1 included. A name comes from `runnel_core::output_contract`.
+  names. A name comes from `runnel_core::output_contract`.
 * The conformance test of every destination type calls `runnel_core::output_contract::conformance::verify`
   over the rows the destination wrote: the rows read back from its storage or service, or, in an
   offline test, the rows its runtime sent to a stand-in of that storage or service. The check judges

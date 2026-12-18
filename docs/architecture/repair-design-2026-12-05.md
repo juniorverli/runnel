@@ -285,10 +285,10 @@ cost is stated on the user page: a key that lives in another day is written agai
   view is consistent with the generation the commit swaps on, covers rows whose raw copy is still pending, and is
   unaffected by compaction, which leaves the view as it is (`flat_parts/compaction.rs:7`).
 - Each object is read by projection: the key columns only, plus the cursor column for nothing. A key path that is
-  not a column (inside `payload_json`) makes the read include `payload_json`, because the key is then extracted the
+  not a column (inside `_runnel_data_json`) makes the read include `_runnel_data_json`, because the key is then extracted the
   way the deduplicating merge extracts it (`common/formats/src/dedup.rs:503`, `value_at_output_path`).
 - `when_changed` reads every column of the stream's own schema and computes a SHA-256 over the canonical JSON of
-  those values, leaving out the `_runnel_…` columns and `payload_json`.
+  those values, leaving out the `_runnel_…` columns.
 - Keys compare as the deduplicating merge compares them: the canonical JSON of each key path's value, in key order,
   after decoding from the output column. A composite key is the tuple of its paths.
 - Rows the repair commits are added to the folder's set as they are written, so a key the source returns twice is

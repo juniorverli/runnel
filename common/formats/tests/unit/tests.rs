@@ -2401,7 +2401,7 @@ fn iceberg_single_stream_parquet_output_is_byte_identical() {
 /// for it must hold exactly the columns the table declares, under the same field IDs: the table is
 /// created from `iceberg_schema_with_ids` over the same destination schema the sink writes.
 #[test]
-fn a_view_row_with_payload_json_writes_exactly_the_declared_table_columns() {
+fn a_view_row_with_runnel_data_json_writes_exactly_the_declared_table_columns() {
     let store = Store::default();
     let stream = json!({
         "type": "object",
@@ -2463,7 +2463,7 @@ fn a_view_row_with_payload_json_writes_exactly_the_declared_table_columns() {
 /// does, and the rows go through an Iceberg sink whose table declares the view's schema. The data file must hold
 /// exactly the declared columns, under the declared IDs, and the origin's `_runnel_data_json` text must arrive unchanged.
 #[test]
-fn a_runnel_view_of_a_runnel_origin_keeps_payload_json_in_the_declared_column() {
+fn a_runnel_view_of_a_runnel_origin_keeps_runnel_data_json_in_the_declared_column() {
     use runnel_core::mapping::Mapper;
     let base = json!({
         "type": "object",

@@ -5294,8 +5294,6 @@ fn contract_names() -> Vec<&'static str> {
         contract::PAYLOAD_COLUMN,
         contract::FILES_COLUMN,
         contract::RETIRED_ORDINAL_COLUMN,
-        contract::RETIRED_PAYLOAD_COLUMN,
-        contract::RETIRED_META_COLUMN,
         "_runnel_payload",
     ];
     names.extend(contract::CONTROL_COLUMNS.iter().map(|column| column.name));
@@ -5360,13 +5358,13 @@ fn contract_name_scanner_flags_a_whole_name_in_code_not_in_a_comment() {
         vec!["_runnel_data_json"]
     );
     assert_eq!(
-        contract_name_hits("SELECT x AS \"payload_json\"", &names),
-        vec!["payload_json"]
+        contract_name_hits("SELECT x AS \"_runnel_raw_id\"", &names),
+        vec!["_runnel_raw_id"]
     );
     assert!(contract_name_hits("// _runnel_data_json holds the record", &names).is_empty());
     // A longer identifier that contains a name is another name.
     assert!(contract_name_hits("let c = \"_runnel_data_json_copy\";", &names).is_empty());
-    assert!(contract_name_hits("let c = \"my_payload_json\";", &names).is_empty());
+    assert!(contract_name_hits("let c = \"my_runnel_raw_id\";", &names).is_empty());
 }
 
 /// The destination types the binary registers, as the names `main.rs` gives to the registry: the

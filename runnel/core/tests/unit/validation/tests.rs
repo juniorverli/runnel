@@ -803,7 +803,7 @@ fn schedule_validation_is_reported_through_pipeline_config_validation() {
 }
 
 #[test]
-fn destination_mapping_policy_reserves_payload_json() {
+fn destination_mapping_policy_reserves_runnel_data_json() {
     let schema = json!({"type":"object","properties":{"_runnel_data_json":{"type":"string"}}});
     let error = match mapping::Mapper::compile(&schema, "avro") {
         Err(error) => error,
