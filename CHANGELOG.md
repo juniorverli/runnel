@@ -7,6 +7,10 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **OAuth: the client can go by HTTP Basic, and the token request takes extra headers.** `oauth2_client_credentials`, `oauth2_refresh_token` and `oauth2_password` take `client_auth` (`body`, the default and the behaviour until now, or `basic`) and `token_headers` (non-secret headers of the token request). `client_auth: basic` sends the client ID and secret as an `Authorization: Basic` header and keeps them out of the form; the client ID may be a plain config value, the secret stays a secret reference. An `Authorization` entry in `token_headers` beside `client_auth: basic` is `RNL-AUTH-OPTION-COLLISION`; either key on another `auth.type` is refused. The engine's `Authorization` token header accepts the plain config value the client ID names beside secret reads, and still needs one secret. Schema, `runnel-manifest.md`, `native-manifest-coverage.md`, the schema-coverage cases, unit tests of the lowering and of the token request, and an end-to-end case against a Basic-only token endpoint are in step. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

@@ -602,6 +602,22 @@ fn cases() -> BTreeMap<String, Value> {
             client(json!({"refresh_request_body": {"audience": "api"}})),
         ),
         (
+            format!("{AUTH}/client_auth"),
+            client(json!({"client_auth": "basic"})),
+        ),
+        (
+            format!("{AUTH}/client_auth=body"),
+            client(json!({"client_auth": "body"})),
+        ),
+        (
+            format!("{AUTH}/client_auth=basic"),
+            client(json!({"client_auth": "basic"})),
+        ),
+        (
+            format!("{AUTH}/token_headers"),
+            client(json!({"client_auth": "basic", "token_headers": {"X-Tenant": "acme"}})),
+        ),
+        (
             format!("{AUTH}/access_token_name"),
             client(json!({"access_token_name": "token"})),
         ),

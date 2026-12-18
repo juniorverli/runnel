@@ -565,6 +565,69 @@ fn oauth_authorization_refresh_header_replaces_form_client_credentials() {
     );
 }
 
+/// The Basic header the native manifest's `client_auth: basic` lowers to.
+fn basic_client_auth() -> Value {
+    json!({
+        "type":"OAuthAuthenticator",
+        "grant_type":"client_credentials",
+        "token_refresh_endpoint":"https://auth.example.invalid/token",
+        "client_id":"{{ config['client_id'] }}",
+        "client_secret":"{{ config['client_secret'] }}",
+        "refresh_request_headers":{
+            "Authorization":"Basic {{ [config['client_id'], config['client_secret']] | join(':') | base64encode }}"
+        }
+    })
+}
+
+#[test]
+fn oauth_basic_client_auth_joins_the_two_credentials_and_keeps_them_out_of_the_form() {
+    let plan = plan(basic_client_auth(), &["client_id", "client_secret"]);
+    let clock = TestClock::default();
+    let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-1", json!(60)), page(1)]);
+    run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
+    assert_eq!(
+        http.form(0),
+        [("grant_type".to_owned(), "client_credentials".to_owned())]
+    );
+    assert_eq!(
+        http.authorization(),
+        [
+            Some("Basic Q0FOQVJZLWNsaWVudF9pZDpDQU5BUlktY2xpZW50X3NlY3JldA=="),
+            Some("Bearer CANARY-ACCESS-1")
+        ]
+    );
+}
+
+#[test]
+fn oauth_basic_client_auth_accepts_a_plain_client_id_and_refuses_other_plain_reads() {
+    // The client ID names the application: a plain config value is a Basic user name.
+    let (source, mut pipeline) = documents(basic_client_auth(), &["client_secret"]);
+    pipeline["config"]["client_id"] = json!("plain-id");
+    let plan = compile(&source, &pipeline).unwrap();
+    let clock = TestClock::default();
+    let mut http = Http::new(&clock, vec![token("CANARY-ACCESS-1", json!(60)), page(1)]);
+    run(&plan, &mut http, &clock, &Limits::default()).0.unwrap();
+    assert_eq!(
+        http.authorization(),
+        [
+            Some("Basic cGxhaW4taWQ6Q0FOQVJZLWNsaWVudF9zZWNyZXQ="),
+            Some("Bearer CANARY-ACCESS-1")
+        ]
+    );
+    // The header may still read no plain value besides the client ID, and no header without a
+    // secret in it.
+    for header in [
+        "Basic {{ [config['client_id'], config['tenant']] | join(':') | base64encode }}",
+        "Basic {{ config['client_id'] | base64encode }}",
+    ] {
+        let mut changed = basic_client_auth();
+        changed["refresh_request_headers"]["Authorization"] = json!(header);
+        let (source, mut pipeline) = documents(changed, &["client_secret"]);
+        pipeline["config"]["client_id"] = json!("plain-id");
+        assert!(compile(&source, &pipeline).is_err(), "{header}");
+    }
+}
+
 #[test]
 fn oauth_supplied_access_token_is_sent_and_never_refreshed() {
     let auth =

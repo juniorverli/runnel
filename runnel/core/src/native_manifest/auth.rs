@@ -62,6 +62,8 @@ pub(super) fn lower_auth(
                     "access_token_name",
                     "expires_in_name",
                     "token_expiry_date_format",
+                    "client_auth",
+                    "token_headers",
                 ],
             )?;
             require_fields(auth, path, &["token_url", "username", "password"])?;
@@ -90,6 +92,7 @@ pub(super) fn lower_auth(
                     ("token_expiry_date_format", "token_expiry_date_format"),
                 ],
             );
+            lower_token_headers(auth, path, &mut lowered)?;
             return Ok(lowered);
         }
         "jwt" => {
@@ -244,6 +247,8 @@ pub(super) fn lower_auth(
                 "access_token_name",
                 "expires_in_name",
                 "token_expiry_date_format",
+                "client_auth",
+                "token_headers",
                 "refresh_token",
             ];
             let refresh = kind == "oauth2_refresh_token";
@@ -279,11 +284,69 @@ pub(super) fn lower_auth(
                     ("token_expiry_date_format", "token_expiry_date_format"),
                 ],
             );
+            lower_token_headers(auth, path, &mut oauth)?;
             oauth
         }
         _ => return Err(invalid(path, "Unknown authentication type.")),
     };
     Ok(lowered)
+}
+
+/// The headers of an OAuth token request: `client_auth: basic` sends the client as an HTTP Basic
+/// `Authorization` header (RFC 6749 section 2.3.1) and keeps it out of the form; `token_headers`
+/// adds the declared headers beside it. An `Authorization` header declared in `token_headers`
+/// collides with `client_auth: basic`.
+fn lower_token_headers(auth: &Value, path: &str, lowered: &mut Value) -> Result<(), Diagnostic> {
+    let mut headers = serde_json::Map::new();
+    if auth.get("client_auth").and_then(Value::as_str) == Some("basic") {
+        require_fields(auth, path, &["client_id", "client_secret"])?;
+        let client_id = sole_template_expression(&auth["client_id"], &format!("{path}/client_id"))?;
+        let client_secret =
+            sole_template_expression(&auth["client_secret"], &format!("{path}/client_secret"))?;
+        headers.insert(
+            "Authorization".into(),
+            json!(format!(
+                "Basic {{{{ [{client_id}, {client_secret}] | join(':') | base64encode }}}}"
+            )),
+        );
+    }
+    if let Some(extra) = auth.get("token_headers").and_then(Value::as_object) {
+        if !headers.is_empty()
+            && extra
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("authorization"))
+        {
+            return Err(diagnostic(
+                "RNL-AUTH-OPTION-COLLISION",
+                "source",
+                format!("{path}/token_headers"),
+                "Basic client authentication conflicts with an Authorization token header; remove the duplicate header.",
+            ));
+        }
+        for (name, value) in extra {
+            headers.insert(name.clone(), value.clone());
+        }
+    }
+    if !headers.is_empty() {
+        lowered["refresh_request_headers"] = Value::Object(headers);
+    }
+    Ok(())
+}
+
+/// The expression inside a template that is one `{{ ... }}` block, for `client_auth: basic` to
+/// join the client ID and secret.
+fn sole_template_expression<'a>(value: &'a Value, path: &str) -> Result<&'a str, Diagnostic> {
+    value
+        .as_str()
+        .and_then(|text| text.trim().strip_prefix("{{")?.strip_suffix("}}"))
+        .map(str::trim)
+        .filter(|inner| !inner.is_empty() && !inner.contains(['{', '}']))
+        .ok_or_else(|| {
+            invalid(
+                path,
+                "Basic client authentication needs this field to be one config reference.",
+            )
+        })
 }
 
 /// The request that returns a session token, in the graph's requester form.

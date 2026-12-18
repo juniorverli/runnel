@@ -596,15 +596,23 @@ pub(crate) fn oauth_templates(
 
 /// `refresh_request_headers`, lower-cased: sendable names, no duplicates, a
 /// literal form `Content-Type` only, and an `Authorization` value that reads
-/// only secret references.
+/// secret references and, as a Basic user name does, the plain config value
+/// the client ID names; at least one of what it reads is a secret.
 pub(crate) fn oauth_headers(
     a: &Value,
+    config: &Map<String, Value>,
     is_secret: &dyn Fn(&str) -> bool,
 ) -> std::result::Result<Vec<(String, Template)>, OAuthIssue> {
     let headers: Vec<(String, Template)> = oauth_templates(a, "refresh_request_headers")?
         .into_iter()
         .map(|(name, template)| (name.to_ascii_lowercase(), template))
         .collect();
+    let client_id = a
+        .get("client_id")
+        .and_then(Value::as_str)
+        .and_then(|s| Template::parse(s).ok())
+        .and_then(|t| t.sole_config_path())
+        .filter(|key| crate::secret_paths::lookup(config, key).is_some());
     let mut seen = BTreeSet::new();
     let empty = Map::new();
     for (name, template) in &headers {
@@ -624,7 +632,12 @@ pub(crate) fn oauth_headers(
         {
             return Err(OAuthIssue::Unsupported);
         }
-        if name == "authorization" && (keys.is_empty() || keys.iter().any(|k| !is_secret(k))) {
+        if name == "authorization"
+            && (!keys.iter().any(|k| is_secret(k))
+                || keys
+                    .iter()
+                    .any(|k| !is_secret(k) && client_id.as_deref() != Some(k.as_str())))
+        {
             return Err(OAuthIssue::Secret);
         }
     }
@@ -696,7 +709,7 @@ pub(in crate::execution) fn token_source(
             .map(|_| static_name(a, field))
             .unwrap_or_else(|| Ok(default.into()))
     };
-    let headers = oauth_headers(a, &is_secret)?;
+    let headers = oauth_headers(a, context.config, &is_secret)?;
     let required = oauth_credentials(a, form);
     for field in &required {
         credential(field)?;

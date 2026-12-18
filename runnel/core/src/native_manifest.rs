@@ -1509,6 +1509,56 @@ mod tests {
     }
 
     #[test]
+    fn oauth_client_auth_basic_lowers_to_an_authorization_token_header() {
+        let basic = |extra: Value| {
+            let mut manifest = golden(2);
+            manifest["auth"]["client_auth"] = json!("basic");
+            for (key, value) in extra.as_object().unwrap() {
+                manifest["auth"][key] = value.clone();
+            }
+            lower(&manifest)
+        };
+        let lowered = basic(json!({"token_headers": {"X-Tenant": "{{ config.tenant }}"}})).unwrap();
+        let auth = &lowered["streams"][0]["retriever"]["requester"]["authenticator"];
+        assert_eq!(
+            auth["refresh_request_headers"],
+            json!({
+                "Authorization": "Basic {{ [config.client_id, config.client_secret] | join(':') | base64encode }}",
+                "X-Tenant": "{{ config.tenant }}"
+            })
+        );
+        assert_eq!(auth["client_id"], "{{ config.client_id }}");
+        // The default sends the client in the form: no header is lowered.
+        let mut body = golden(2);
+        body["auth"]["client_auth"] = json!("body");
+        let lowered = lower(&body).unwrap();
+        assert!(
+            lowered["streams"][0]["retriever"]["requester"]["authenticator"]
+                .get("refresh_request_headers")
+                .is_none()
+        );
+        // An Authorization token header collides with Basic client authentication, in any case.
+        let collision = basic(json!({"token_headers": {"authorization": "x"}})).unwrap_err();
+        assert_eq!(collision.0[0].code, "RNL-AUTH-OPTION-COLLISION");
+        assert_eq!(collision.0[0].path, "/auth/token_headers");
+        // Basic needs the client ID and secret each to be one config reference.
+        let literal = basic(json!({"client_id": "literal"})).unwrap_err();
+        assert_eq!(literal.0[0].code, "RNL-MANIFEST-INVALID");
+        assert_eq!(literal.0[0].path, "/auth/client_id");
+        // Other authentication types take neither field.
+        for field in [
+            ("client_auth", json!("basic")),
+            ("token_headers", json!({})),
+        ] {
+            let mut manifest = golden(2);
+            manifest["auth"] = json!({"type": "bearer", "token": "{{ config.client_secret }}"});
+            manifest["auth"][field.0] = field.1;
+            let error = lower(&manifest).unwrap_err();
+            assert_eq!(error.0[0].path, format!("/auth/{}", field.0));
+        }
+    }
+
+    #[test]
     fn validates_native_fields_and_preserves_error_locations() {
         let mut manifest = golden(0);
         manifest["streams"][0]["pagination"]["page_size"] = json!({"unexpected": 1});
