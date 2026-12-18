@@ -6,7 +6,7 @@
 selected incremental stream. An unpartitioned stream checkpoints each completed
 datetime window. A child with per-partition datetime state checkpoints after
 processing all the partitions of one stepped datetime window from its single
-unpartitioned `SubstreamPartitionRouter` parent with `incremental_dependency: true`.
+unpartitioned `ParentPartitions` parent with `incremental_dependency: true`.
 The child's output parts, parent cursor and bounded `partition_retry` ledger are
 published together.
 

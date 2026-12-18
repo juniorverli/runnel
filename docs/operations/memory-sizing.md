@@ -332,9 +332,9 @@ A page is now read as it arrives, and never held whole, when the transport reads
 (the production HTTPS client does), nothing that judges the page reads the whole response,
 and either the decoder is incremental (`JsonlDecoder`, `JsonItemsDecoder`, `CsvDecoder`, an
 iterable decoder) with an empty extractor path, or the body is **ordinary JSON**
-(`JsonDecoder`, the default) read by a static `DpathExtractor` (a path of object keys and array
+(`JsonDecoder`, the default) read by a static `PathExtractor` (a path of object keys and array
 indexes, no `*`, no combined extractor), each optionally under `GzipDecoder`. The manifest does
-not change: manifests that use `JsonDecoder` + `DpathExtractor` stream as they are.
+not change: manifests that use `JsonDecoder` + `PathExtractor` stream as they are.
 Anything outside the static path is still parsed under the strict rules (a repeated key or bad
 syntax anywhere fails the page) and then dropped.
 
@@ -1037,7 +1037,7 @@ as well, and then needs headroom for the report downloaded and again decoded, ab
 
 | Mode | Predicted peak heap | Smallest size with headroom |
 | --- | --- | --- |
-| `append`, `overwrite` (either format) | about 8 MiB at 1,000-row pages of the measured shape. It scales with page size and JSON shape, not run length. A page the runtime reads as it arrives (static `DpathExtractor` over ordinary JSON, JSON lines, CSV) adds only its batches; a page it must hold whole (a cursor that reads an index or the whole response, ZIP, XML, an async report) costs about its decoded tree, up to the 256 MiB budget (see [One response, many bytes](#one-response-many-bytes)). | **512 MiB** for streamed pages (gate: 27 to 49 MiB of cgroup memory); a pipeline that buffers up to the default budget reaches 280 MiB of cgroup memory before it is refused, so give it 1 GiB or lower `--memory-limit-bytes` |
+| `append`, `overwrite` (either format) | about 8 MiB at 1,000-row pages of the measured shape. It scales with page size and JSON shape, not run length. A page the runtime reads as it arrives (static `PathExtractor` over ordinary JSON, JSON lines, CSV) adds only its batches; a page it must hold whole (a cursor that reads an index or the whole response, ZIP, XML, an async report) costs about its decoded tree, up to the 256 MiB budget (see [One response, many bytes](#one-response-many-bytes)). | **512 MiB** for streamed pages (gate: 27 to 49 MiB of cgroup memory); a pipeline that buffers up to the default budget reaches 280 MiB of cgroup memory before it is refused, so give it 1 GiB or lower `--memory-limit-bytes` |
 | Dedup modes, default 64 MiB byte budget | Planning estimate with the test's 16x factor: 16 x 64 MiB + 16 MiB fixed overhead = 1.02 GiB, plus committed input bytes for `append_deduped`. Measured ratios are 6.6 to 7.5x. | **2 GiB** |
 | Same, rows capped by 100,000 records at 380 B or less of JSON per row | Same estimate: 16 x 36.2 MiB + 16 MiB ≈ 596 MiB | 1 GiB |
 | Dedup modes at the validated maximum byte budget (256 MiB) | Same estimate: 16 x 256 MiB + 16 MiB ≈ 4.02 GiB, plus committed input bytes | **8 GiB** (2 vCPU) |

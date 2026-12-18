@@ -75,18 +75,18 @@ The native manifest has no field for these components of the engine's model.
 
 | Component | Native manifest boundary |
 |---|---|
-| `CheckDynamicStream` | Checks cannot select generated streams. |
 | `CombineMode` | Record selection cannot combine several extractors with a union or first-match policy. |
-| `CombinedExtractor` | Record selection cannot combine several extractors with a union or first-match policy. |
+| `CombinedRecords` | Record selection cannot combine several extractors with a union or first-match policy. |
 | `ConfigMigration` | Stored configuration migrations are outside the manifest contract. |
 | `DpathValidator` | Declare configuration constraints in config_schema. |
+| `DynamicStreamCheck` | Checks cannot select generated streams. |
 | `JsonSchemaPropertySelector` | Query properties cannot be selected by catalog columns. |
 | `PredicateValidator` | Configuration validation does not evaluate arbitrary values before applying constraints. |
 | `QuotaStatusSource` | A native `token_pool` rests a credential on its rate-limit response; it does not query a quota endpoint. |
-| `RateLimitedMultipleTokenAuthenticator` | A native `token_pool` rotates secret references and rests a rate-limited one; it does not read quota from an endpoint. |
+| `RateLimitedMultipleTokenAuth` | A native `token_pool` rotates secret references and rests a rate-limited one; it does not read quota from an endpoint. |
 | `StateDelegatingStream` | A stream cannot switch request definitions based on committed state. |
 | `TokenQuota` | Authentication cannot track per-token quota pools. |
-| `UnionPartitionRouter` | A stream cannot combine partitions from several routers. |
+| `UnionPartitions` | A stream cannot combine partitions from several routers. |
 | `ValidateAdheresToSchema` | Configuration validation cannot take its schema from an expression or apply a schema as a normalization step. |
 
 ## Never offered
@@ -98,7 +98,7 @@ The native manifest has no field for these components of the engine's model.
 
 ## Direction
 
-The native manifest is Runnel's contract. It has one raw component: `auth.type: custom` with `raw`, which carries an authenticator object of the engine's component model that the engine implements. This page states the present only and makes no promise of dates.
+The native manifest is Runnel's contract. It has one raw component: `auth.type: custom` with `raw`, which carries an auth object of the engine's component model that the engine implements; its `type` is a Runnel component name (`BearerAuth`, `OAuth2Auth`, `JwtAuth` and the others listed in the manifest reference). This page states the present only and makes no promise of dates.
 
 ## Authoring tools
 

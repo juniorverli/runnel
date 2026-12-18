@@ -319,7 +319,7 @@
             }
           },
           "partition_retry": {
-            "description": "Read again, on later runs, the partitions of a child stream that were not ready: a parent record whose child answered 202 or nothing, or whose file ended deferred, failed, expired or skipped with no_url. The owed set rides in the stream's committed state, so it advances only with committed data. Only for an incremental stream read once per record of one parent (SubstreamPartitionRouter with incremental_dependency, no extra_fields) with a datetime cursor and no step. See docs/architecture/survey-memos-retry-2026-11-21.md.",
+            "description": "Read again, on later runs, the partitions of a child stream that were not ready: a parent record whose child answered 202 or nothing, or whose file ended deferred, failed, expired or skipped with no_url. The owed set rides in the stream's committed state, so it advances only with committed data. Only for an incremental stream read once per record of one parent (ParentPartitions with incremental_dependency, no extra_fields) with a datetime cursor and no step. See docs/architecture/survey-memos-retry-2026-11-21.md.",
             "type": "object",
             "additionalProperties": false,
             "properties": {

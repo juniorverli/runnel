@@ -1,6 +1,6 @@
 # Retrying unready child partitions (`partition_retry`)
 
-An incremental child stream driven by a parent stream (`SubstreamPartitionRouter` with `incremental_dependency`) advances the parent cursor floor once a parent window has been read. If the child endpoint answers HTTP `202` (still preparing), returns no rows for a newly created parent record, or produces a file download ending in `deferred`, `failed`, `expired`, or `skipped`/`no_url`, a narrow lookback window would never ask for that partition again.
+An incremental child stream driven by a parent stream (`ParentPartitions` with `incremental_dependency`) advances the parent cursor floor once a parent window has been read. If the child endpoint answers HTTP `202` (still preparing), returns no rows for a newly created parent record, or produces a file download ending in `deferred`, `failed`, `expired`, or `skipped`/`no_url`, a narrow lookback window would never ask for that partition again.
 
 `partition_retry` keeps those unsettled child partitions in an **owed set** inside the stream's committed cursor state so later runs re-read only the partitions that are still pending, with exponential backoff and hard bounds.
 
@@ -23,7 +23,7 @@ streams:
       accepted_reprobe: PT10S  # optional, PT1S..=PT1M
 ```
 
-Validation rejects `partition_retry` with `RNL-PARTITION-RETRY-UNSUPPORTED` unless the stream is incremental, uses a single `SubstreamPartitionRouter` parent with `incremental_dependency`, declares no `extra_fields`, and uses a datetime cursor with no `step`. Invalid parameter values or ranges fail with `RNL-PARTITION-RETRY-CONFIG-INVALID`.
+Validation rejects `partition_retry` with `RNL-PARTITION-RETRY-UNSUPPORTED` unless the stream is incremental, uses a single `ParentPartitions` parent with `incremental_dependency`, declares no `extra_fields`, and uses a datetime cursor with no `step`. Invalid parameter values or ranges fail with `RNL-PARTITION-RETRY-CONFIG-INVALID`.
 
 | Field | Default | Bounds | Meaning |
 | --- | --- | --- | --- |

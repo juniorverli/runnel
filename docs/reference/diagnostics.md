@@ -89,8 +89,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-AUTH-LEGACY-SESSION-UNSUPPORTED` | A session token authenticator of the older form lacks a required field, or sets a field it does not allow. | Set a sendable header name, a static session_token_response_key, and session_token or a username and password, and no other field. |
 | `RNL-AUTH-OAUTH-ENDPOINT-CONFIG-UNSAFE` | A config value in the OAuth token_refresh_endpoint has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-OAUTH-ENDPOINT-UNSAFE` | The OAuth token_refresh_endpoint is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set token_refresh_endpoint to an https URL without query, userinfo, or fragment, built from non-secret config only. |
-| `RNL-AUTH-OAUTH-PROFILE-ASSERTION` | An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuthenticator`. |  |
-| `RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER` | An OAuth refresh_token_updater is malformed, or its refresh_token_config_path is not the grant's refresh_token secret. | Set refresh_token_name and the config paths to strings on a refresh_token grant, naming the grant's refresh_token secret. |
+| `RNL-AUTH-OAUTH-PROFILE-ASSERTION` | An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuth`. |  |
+| `RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER` | An OAuth token_rotation is malformed, or its refresh_token_config_path is not the grant's refresh_token secret. | Set refresh_token_name and the config paths to strings on a refresh_token grant, naming the grant's refresh_token secret. |
 | `RNL-AUTH-OAUTH-UNSUPPORTED` | An OAuth authenticator uses a field, header, or template outside the supported refresh-token, client-credentials, and access-token forms. | Use a supported OAuth form, refresh-token, client-credentials, or access-token, with only its supported fields. |
 | `RNL-AUTH-OPTION-COLLISION` | Token authentication conflicts with a request option; remove one of the duplicate fields. |  |
 | `RNL-AUTH-SELECTIVE-CHILD-UNSUPPORTED` | The authenticator a selective authenticator selects is one Runnel does not run, such as a custom or rate-limited one. | Select an authenticator Runnel runs; custom and rate-limited multiple-token authenticators are rejected. |
@@ -913,7 +913,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-PARTITION-DATE-INVALID` | A record cannot be placed in a daily partition: its partition date is null or invalid, or it already has the partition column. | Fix the source date value, or set fallback_invalid to true to use the extraction day for null or invalid values. |
 | `RNL-PARTITION-RETRY-CONFIG-INVALID` | The partition_retry block of a stream is malformed: unknown field, duration or count out of range, or initial_backoff above max_backoff. | Correct the partition_retry block to match schemas/runnel-pipeline.schema.json; each diagnostic path names the field. |
-| `RNL-PARTITION-RETRY-UNSUPPORTED` | A stream declares partition_retry but is not an incremental child read once per parent record with a datetime cursor and no step. | Remove partition_retry, or declare it on a child with one SubstreamPartitionRouter parent, incremental_dependency and no extra_fields. |
+| `RNL-PARTITION-RETRY-UNSUPPORTED` | A stream declares partition_retry but is not an incremental child read once per parent record with a datetime cursor and no step. | Remove partition_retry, or declare it on a child with one ParentPartitions parent, incremental_dependency and no extra_fields. |
 
 ## pipeline
 
