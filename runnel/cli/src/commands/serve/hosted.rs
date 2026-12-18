@@ -136,6 +136,12 @@ impl RequestObserver for ServeObserver {
         }
     }
 
+    fn pages_read(&self, stream: &str, count: u64) {
+        if let Some(inner) = &self.inner {
+            inner.pages_read(stream, count);
+        }
+    }
+
     fn file_bytes_stored(&self, stream: &str, bytes: u64) {
         if let Some(inner) = &self.inner {
             inner.file_bytes_stored(stream, bytes);

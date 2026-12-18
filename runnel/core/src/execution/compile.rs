@@ -748,11 +748,12 @@ pub(super) fn compile_with_declarations(
             })
             .transpose()?
             .flatten();
-        // The stream's schema document is passed on as written; the destination's mapper checks
-        // each record against it and refuses one that does not fit (`RNL-MAPPING-*`). Here the
-        // document compiles to a validator only when it is valid JSON Schema, so a schema that is
-        // not (a provider writes `int` and `timestamp_without_timezone` as types) leaves the
-        // stream with no compiled validator.
+        // Each page is observed against the stream's schema (counts of matching and mismatching
+        // records; a record that does not match is still delivered here), and the destination's
+        // mapper checks each record against the document as written (`RNL-MAPPING-*`). The
+        // document compiles to a validator only when it is valid JSON Schema (a provider writes
+        // `int` and `timestamp_without_timezone` as types), so a schema that is not leaves the
+        // stream with no record validator and no observation.
         let schema = schema_document
             .as_ref()
             .and_then(|schema| jsonschema::validator_for(schema).ok().map(Arc::new));

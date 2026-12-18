@@ -558,6 +558,36 @@ fn metadata_column_names_cannot_collide_with_source_properties() {
 }
 
 #[test]
+fn a_declared_column_name_must_be_an_avro_name_in_avro_only() {
+    for name in ["Content-Type", "@odata.type", "1st", "with space"] {
+        let schema = json!({
+            "type":"object",
+            "properties":{ name: {"type":"string"} }
+        });
+        let error = match Mapper::compile_with_metadata(&schema, "avro") {
+            Ok(_) => panic!("{name:?} is not an Avro name and avro must refuse it"),
+            Err(error) => error,
+        };
+        assert_eq!(
+            error.code(),
+            "RNL-DESTINATION-MAPPING-UNSUPPORTED",
+            "{name:?}"
+        );
+        for format in ["parquet", "csv", "orc"] {
+            assert!(
+                Mapper::compile_with_metadata(&schema, format).is_ok(),
+                "{name:?} is a column of {format}"
+            );
+        }
+    }
+    let schema = json!({
+        "type":"object",
+        "properties":{"_a1":{"type":"string"}, "Camel_Case9":{"type":"integer"}}
+    });
+    assert!(Mapper::compile_with_metadata(&schema, "avro").is_ok());
+}
+
+#[test]
 fn a_value_an_optional_column_cannot_hold_is_nulled_and_recorded_in_the_meta() {
     let schema = json!({
         "type": "object",

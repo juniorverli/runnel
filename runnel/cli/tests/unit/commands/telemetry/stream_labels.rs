@@ -218,6 +218,62 @@ fn budget_group_metrics_count_requests_waits_and_wait_seconds_by_group_only() {
 }
 
 #[test]
+fn page_metrics_count_the_pages_of_each_stream() {
+    let exporter = InMemoryMetricExporter::default();
+    let metrics = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let observer = metrics_over(&metrics, registry(64, 512)).scoped("example-pipeline");
+    observer.pages_read("memos", 1);
+    observer.pages_read("memos", 2);
+    observer.pages_read("notes", 1);
+    metrics.force_flush().unwrap();
+    let exported = exporter.get_finished_metrics().unwrap();
+    let metric = exported
+        .last()
+        .unwrap()
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .find(|metric| metric.name() == "runnel.pages")
+        .expect("runnel.pages is exported");
+    assert_eq!(metric.unit(), "{page}");
+    let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
+        panic!("counter")
+    };
+    let mut points = sum
+        .data_points()
+        .map(|point| {
+            let mut attributes = point
+                .attributes()
+                .map(|attribute| format!("{}={}", attribute.key.as_str(), attribute.value.as_str()))
+                .collect::<Vec<_>>();
+            attributes.sort();
+            (attributes, point.value())
+        })
+        .collect::<Vec<_>>();
+    points.sort();
+    assert_eq!(
+        points,
+        [
+            (
+                vec![
+                    "pipeline_id=example-pipeline".to_owned(),
+                    "stream=memos".to_owned()
+                ],
+                3
+            ),
+            (
+                vec![
+                    "pipeline_id=example-pipeline".to_owned(),
+                    "stream=notes".to_owned()
+                ],
+                1
+            ),
+        ]
+    );
+}
+
+#[test]
 fn partition_retry_metrics_count_each_outcome_by_stream() {
     let exporter = InMemoryMetricExporter::default();
     let metrics = SdkMeterProvider::builder()

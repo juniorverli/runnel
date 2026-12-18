@@ -75,6 +75,16 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 ### Changed
 
 - **`api_budget.rate_limit_statuses` accepts an empty list.** `[]` means no status empties the window, and only the `Retry-After` of a response paces the next call; the engine already accepted it. The default (`[429]`) is unchanged. `max_requests` stays a whole number: a rate limit is not read from the configuration. Written without a build or a test run.
+- **A page counter per stream.** `runnel.pages` (`{page}`; `pipeline_id`, `stream`) counts the pages a stream's windows and partitions read; the observability page listed page counters as not measured. `RequestObserver::pages_read` carries the stream name and the count, and the serve and credential-log observers forward it. Written without a build or a test run.
+- **A test of the Avro field name rule.** `a_declared_column_name_must_be_an_avro_name_in_avro_only` holds that a declared column such as `Content-Type` or `@odata.type` is refused for `avro` with `RNL-DESTINATION-MAPPING-UNSUPPORTED` and accepted for `parquet`, `csv` and `orc`. Written without a build or a test run.
+
+### Changed
+
+- **`formats` of the BigQuery and DuckDB destinations is empty.** Their manifests listed `jsonl` (and `parquet`, `avro`) as formats, but no key selects a format for them and neither destination writes a `jsonl` file; the destination pages and the index now say `none`, as for the other table destinations.
+
+### Fixed
+
+- **Documentation that disagreed with the code.** The output contract page said any `_runnel_`-prefixed column of a stream's own schema is refused at validation; only the exact names of the contract columns are, and the page now says so. The schema drift page counted four metadata columns, still mentioned a `jsonl` format, and said the MySQL and DuckDB widening tests "have not been run"; it now says where those tests run, that no SQL Server drift test exists, and that a breaking change has no `apply` and a reset does not read an API's older history again. The manifest page lists the defaults and limits of pagination (`start_page` is 0 when left out, the token types and size, repeated headers, the heuristic `detect-pagination`), and the run status page states the default budget of a pipeline with no `limits` block and what a trimmed partition state does. A stale comment of the schema validator in `execution/compile.rs` no longer says records are never validated against the schema.
 
 ## [0.1.5] - 2026-12-17
 

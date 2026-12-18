@@ -127,6 +127,9 @@ pub trait RequestObserver: Send + Sync {
     /// `count` owed partitions of `stream` had `outcome` (`partition_retry`): `retried`,
     /// `landed_late`, `owed`, `postponed` or `dropped_<reason>`. Never a partition value.
     fn partition_retries(&self, _stream: &str, _outcome: &'static str, _count: u64) {}
+    /// `count` pages of `stream` were read, whatever their records became. Only the stream name
+    /// and a number cross this port.
+    fn pages_read(&self, _stream: &str, _count: u64) {}
     /// A request of a run in `group` (its source's `budget_group`) took a call from the group's
     /// shared window. Only the group name the configuration chose crosses this port.
     fn budget_group_request(&self, _group: &str) {}

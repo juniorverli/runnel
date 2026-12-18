@@ -88,6 +88,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         !window.parent && matches!(self.mode, Mode::Extract | Mode::Read)
     }
 
+    /// One page of `stream` was read: it counts in the run's report and, with an observer, in the
+    /// per-stream page counter. Only the stream name crosses the observer port.
+    fn note_page(&mut self, stream: &Stream) {
+        self.report.pages += 1;
+        if let Some(observer) = &self.plan.request_observer {
+            observer.pages_read(&stream.metric_stream, 1);
+        }
+    }
+
     /// Read one window to its last page. A window split by the source queues its two halves
     /// at the front of `intervals`; a parent's records are collected into `collected`.
     pub(super) fn read_window_pages(
@@ -199,7 +208,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                             }
                             ignored |= window.parent && body.status == 202;
                             if self.note_partition_accepted(window.index, body.status) {
-                                self.report.pages += 1;
+                                self.note_page(stream);
                                 break None;
                             }
                             self.note_validators(
@@ -251,7 +260,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 records_since_reset = records_since_reset
                     .checked_add(page.page_records)
                     .ok_or(ExecutionError::Budget)?;
-                self.report.pages += 1;
+                self.note_page(stream);
                 match self.after_page(
                     window,
                     interval,
@@ -351,7 +360,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         stream.request(&context, &page_state, Some(chunk_index))?
                     };
                     let response = self.send_stream_request(stream, request)?;
-                    self.report.pages += 1;
+                    self.note_page(stream);
                     let mut expanded_bytes = 0;
                     let json = stream.decoder.decode(
                         &response.body,
@@ -455,7 +464,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         Ok(Sent::Buffered(response)) => {
                             ignored |= window.parent && response.status == 202;
                             if self.note_partition_accepted(window.index, response.status) {
-                                self.report.pages += 1;
+                                self.note_page(stream);
                                 break 'pages;
                             }
                             self.note_validators(
@@ -632,7 +641,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .property_chunks()
                 .is_some_and(|(chunks, _)| chunks.len() > 1)
         {
-            self.report.pages += 1;
+            self.note_page(stream);
         }
         let _ = record_count;
         let flow = self.after_page(
