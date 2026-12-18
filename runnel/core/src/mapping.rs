@@ -868,7 +868,7 @@ impl Mapper {
                 })?);
             }
         }
-        Ok(mapped)
+        Ok((mapped, nulled))
     }
 }
 

@@ -590,6 +590,7 @@ impl Pagination {
                 offset,
                 first,
                 token,
+                ..
             } => {
                 if let Some(token) = token
                     && (state.page > 0 || *first)

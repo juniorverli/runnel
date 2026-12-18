@@ -34,6 +34,7 @@ fn a_paginator_probes_the_response_paths_its_cursor_reads() {
             offset: false,
             first: false,
             token: None,
+            stop: None,
         },
         reduction: None,
     };

@@ -452,7 +452,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let mut last_failure: Option<SourceHttpDiagnostic> = None;
         // The answer that sent the loop round again, so the wait can read its `Retry-After`; none
         // after a transport failure.
-        let mut last_response: Option<HttpResponse> = None;
+        let mut last_response: Option<HttpResponse>;
         loop {
             crate::execution::requester_transport::ensure_supported(self.http, &request.transport)?;
             let contextualize = |error: ExecutionError| match &last_failure {
