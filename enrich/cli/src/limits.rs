@@ -40,8 +40,8 @@ pub fn stage_usage<C: runnel_core::commit::CommitControlPort>(
 /// The limits of one stage, and the use of each total when it was read.
 pub struct View<'a> {
     pub block: &'a EnrichBlock,
-    /// The key of the stage's total, as the person writes it: `enrich.budget.max_tokens` today, with the
-    /// stage id in it once the block moves under one.
+    /// The key of the stage's total as the tools print it: `enrich.budget.max_tokens`. The Pipeline
+    /// document holds it at `enrich.<stage>.budget.max_tokens`.
     pub key: String,
     pub stage_usage: Option<StageUsage>,
     pub global: Option<&'a GlobalConfig>,

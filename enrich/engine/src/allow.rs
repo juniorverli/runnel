@@ -1,4 +1,4 @@
-//! The allow-list of input fields (`enrich.allow_input`): which columns of an input row, and which
+//! The allow-list of input fields (`allow_input`): which columns of an input row, and which
 //! paths into a JSON column, may reach the model.
 //!
 //! An entry is a column name (`body`) or a path of names joined by dots (`payload.customer.note`):

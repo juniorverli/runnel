@@ -93,7 +93,7 @@ version (the output is `append_deduped` by key, and the greatest `enriched_at` w
 from the cache.
 
 `runnel-enrich plan --backfill <field>` estimates the same visit before any spend: the rows it affects, one call for each
-row that lacks a field, the input tokens and an upper bound in USD, with the budget caps and `enrich.skip` honoured.
+row that lacks a field, the input tokens and an upper bound in USD, with the budget caps and the stage's `skip` honoured.
 A backfill that would pass `max_usd_per_day` or `max_tokens_per_day` stops with the existing budget diagnostic. The
 finished rows are in the cache, so the next run resumes and pays for the rest only.
 

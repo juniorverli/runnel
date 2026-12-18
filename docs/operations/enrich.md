@@ -2,14 +2,14 @@
 
 Runnel Enrich is the enrichment tool. It reads the committed rows of a Runnel pipeline (a `view` source) or
 Parquet under a storage prefix (a `files` source), calls a model for each row, and writes each output table to a GCS
-or local destination. The `enrich` block of a Pipeline document says what runs and which columns come out; see
+or local destination. The `enrich` stages of a Pipeline document say what runs and which columns come out; see
 `enrich/examples/herbarium-memos` for a complete project and `runnel-enrich validate` for the offline check.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `runnel-enrich validate` | Checks the documents, the `enrich` block, the prompt and taxonomy files and the output table schemas. Exit code 0 or 2. |
+| `runnel-enrich validate` | Checks the documents, the `enrich` stages, the prompt and taxonomy files and the output table schemas. Exit code 0 or 2. |
 | `runnel-enrich plan` | Prints what the next run would call and cost: items, model calls, results already in the cache, input tokens, an upper bound in tokens and the USD figure of the price list, and for each operation the model it calls and its cost line (see [The model](#the-model)). Nothing is paid and nothing is written. |
 | `runnel-enrich status` | Read only. Lists the batch jobs of a stage and their phase, the holds of the installation ledger (one for each open batch job and one for each running invocation) and the tokens used in the period at each level. No model is called and nothing is written or released. Exit code 0 or 2. See [Token limits](#token-limits). |
 | `runnel-enrich eval` | Runs one operation over a small labelled set for two or more models and prints each model's agreement with the labels and its cost. It calls the models. Unverified: see [Evaluating models on a labelled set](#evaluating-models-on-a-labelled-set). |
@@ -103,7 +103,7 @@ greatest `order_by` wins; `_runnel_enrich_enriched_at` by default). The origin c
 
 ## Run size
 
-`limits.max_items_per_run` caps the captured rows of `enrich.stream` before guards, cache checks, or provider calls. The
+`limits.max_items_per_run` caps the captured rows of the stage's input stream before guards, cache checks, or provider calls. The
 default is one row per 64 KiB of instance memory (4,096 rows for a 256 MiB instance), rounded down. The
 runtime takes the instance limit from `RUNNEL_INSTANCE_MEMORY_BYTES` or Linux cgroups and assumes 256 MiB
 when it has neither. The limit counts each input row once, even when it feeds multiple output tables.
@@ -129,7 +129,7 @@ or taxonomy changes the digest. `runnel-enrich plan` shows the effect before a r
 `[<prefix>/]_runnel/control/enrich/<pipeline>/taxonomies/<name>/v<N>.lock.json` before the run, and a version whose labels
 changed is refused with `ENR-TAXONOMY-EDITED-WITHOUT-VERSION` (exit code 2).
 
-## Batch mode: `enrich.mode: batch`
+## Batch mode: `mode: batch`
 
 With `mode: batch` the model is asked in Vertex batch prediction jobs (`batchPredictionJobs`, REST, the same
 Application Default Credentials and hardened client as `generateContent`): cheaper, and the answers come later. The
@@ -178,7 +178,7 @@ cursor where it was, so the next run reads the same window. It skips the calls a
 twice. The JSON result adds `batch` with `open_jobs`, `queued_calls` and `submitted_job` (the job this run submitted,
 or null).
 
-**Prices and caps.** Set `enrich.model.pricing` to the batch prices for a batch pipeline. Each
+**Prices and caps.** Set `enrich.<stage>.model.pricing` to the batch prices for a batch pipeline. Each
 answer is priced from it, and `_runnel_enrich_input_tokens`, `_runnel_enrich_output_tokens` (thoughts included), `_runnel_enrich_cost_usd` and
 `_runnel_enrich_model_version` are per row as online. The spend of the jobs a run collected is counted as that run's spend: in
 its `provider_calls`, `cost_usd` and token totals, in its OpenTelemetry totals and in its stats objects. The daily
@@ -216,26 +216,26 @@ non-JSON output line leaves that call unanswered, recorded as `invalid_output`.
 ## The model
 
 Runnel Enrich calls Vertex AI with the caller's Application Default Credentials. Each operation's `model` overrides
-`enrich.model.name` for generation, token counting, and batch submission. If you include `_runnel_enrich_model` in the
+`enrich.<stage>.model.name` for generation, token counting, and batch submission. If you include `_runnel_enrich_model` in the
 output schema, it contains the distinct model names that produced the row's results, including cache hits.
 Multiple names appear in alphabetical order separated by commas. The column is null when no operation produced
 a result. `_runnel_enrich_model_version` holds the first reported version in operation order.
 
-By default, an HTTPS `enrich.model.endpoint` must use `aiplatform.googleapis.com` or
-`<region>-aiplatform.googleapis.com` on port 443. Set `enrich.model.allow_custom_endpoint: true` to send the
+By default, an HTTPS `enrich.<stage>.model.endpoint` must use `aiplatform.googleapis.com` or
+`<region>-aiplatform.googleapis.com` on port 443. Set `enrich.<stage>.model.allow_custom_endpoint: true` to send the
 Google bearer token to a trusted HTTPS proxy. A loopback HTTP endpoint with an explicit port receives a
 placeholder token. Runnel Enrich sends a `file://` audio path inline only to a loopback endpoint or with
 `allow_inline_audio: true`.
 
-The price list in `enrich.model.pricing` applies to all models in the block. It feeds the USD figures of reports and
+The price list in `enrich.<stage>.model.pricing` applies to all models in the stage. It feeds the USD figures of reports and
 plans only: no limit is stated in USD. Runnel Enrich warns with `ENR-PRICING-MISSING` and reports zero USD when prices are
 absent.
 **Cost per operation.** `runnel-enrich plan` and `runnel-enrich describe` print, for every operation, the model it will
 call and its cost line, and `--json` carries the same as `model` and `cost` (`model`, `model_overridden`, `mode`,
-`online`, `batch`, `price_source`). The only price data is `enrich.model.pricing`: no price is stored anywhere else and
+`online`, `batch`, `price_source`). The only price data is `enrich.<stage>.model.pricing`: no price is stored anywhere else and
 none is invented. The list belongs to the mode of the block, so an online block has an online rate and a batch block has a
-batch rate, and the rate of the other mode reads `no price declared`. A block without a list reads `<model>, online price unknown;
-batch no price declared`. An operation with a `model` of its own is marked as overridden, because the block's list is then
+batch rate, and the rate of the other mode reads `no price declared`. A stage without a list reads `<model>, online price unknown;
+batch no price declared`. An operation with a `model` of its own is marked as overridden, because the stage's list is then
 applied to a model it may not have been written for. For example:
 `gemini-2.5-flash, online USD 0.3 text in, 1 audio in, 2.5 out per million tokens; batch no price declared`.
 
@@ -244,11 +244,11 @@ Separate invocations have independent buckets. `limits.max_calls_per_run` counts
 across all tables, including retries. Cache hits and token-counting requests use no generation slots.
 
 A Gemini 3 model takes a thinking level. `thinking_budget: 0` sends `thinkingLevel: MINIMAL`, and a budget above
-zero is refused. Set `enrich.model.location: global` for a model that requires the global endpoint.
+zero is refused. Set `enrich.<stage>.model.location: global` for a model that requires the global endpoint.
 
 ### One model per task
 
-A stage names one model in `enrich.model.name`. An operation that sets `model:` uses that name instead, for generation, token counting and batch submission; an operation that sets none uses the stage's. The name is a Vertex model name of up to 128 letters, digits, `.`, `-` and `_`. The project, location, endpoint and credentials stay those of the block, so every model of a stage must be served there. A single explicit model remains the right default for a small job: add an override only when two tasks of one stage justify two models.
+A stage names one model in `enrich.<stage>.model.name`. An operation that sets `model:` uses that name instead, for generation, token counting and batch submission; an operation that sets none uses the stage's. The name is a Vertex model name of up to 128 letters, digits, `.`, `-` and `_`. The project, location, endpoint and credentials stay those of the stage, so every model of a stage must be served there. A single explicit model remains the right default for a small job: add an override only when two tasks of one stage justify two models.
 
 The names below are examples of operator-chosen pins, not a statement about the quality or the price of any model. Check that each is offered in your project and location before a run. This recipe has not been run.
 
@@ -338,14 +338,14 @@ Plan for <pipeline id>:
 
 `plan --json` carries the same per operation as `calls`, `cache_hits`, `input_tokens`, `audio_tokens`, `max_output_tokens` and `usd`, under `tables[].operations[]`, and no model field either.
 
-**Prices with two models.** `enrich.model.pricing` is one list for the whole block ([above](#the-model)), so the USD figures of `plan` and of the reports price every operation with the same three rates, whichever model it ran. With two models they are therefore not the cost of either. The token counts are what the model reported and are not affected. To keep the dollar figure an upper bound, put in `pricing` the highest of the rates of the models you use for each of the three prices, and take the real bill from your provider's invoice. A separate price per model is not yet a feature.
+**Prices with two models.** `enrich.<stage>.model.pricing` is one list for the whole stage ([above](#the-model)), so the USD figures of `plan` and of the reports price every operation with the same three rates, whichever model it ran. With two models they are therefore not the cost of either. The token counts are what the model reported and are not affected. To keep the dollar figure an upper bound, put in `pricing` the highest of the rates of the models you use for each of the three prices, and take the real bill from your provider's invoice. A separate price per model is not yet a feature.
 
 The column `_runnel_enrich_model` of each row lists the distinct model names that produced its results, in alphabetical order separated by commas (here `gemini-2.5-flash,gemini-2.5-flash-lite`); `_runnel_enrich_model_version` holds only the first reported version.
 
 ## Sending less to the model: `allow_input`
 
 By default an operation sees every column of the input row through its `metadata` template and the instruction.
-`enrich.allow_input` (in the block, or in a stage) is a list that narrows that to what the model needs:
+`enrich.<stage>.allow_input` is a list that narrows that to what the model needs:
 
 ```yaml
 enrich:
@@ -404,7 +404,7 @@ what the Runnel Transform stage committed. This recipe is documentation: no test
 
 `runnel-enrich eval --pipeline FILE [--stage ID] --operation NAME --set FILE --models A,B[,C...] [--table T] [--column C] [--json]`
 runs one operation of a stage over a small labelled set once for each model and prints, for each model, how many items it
-answered and agreed with the labels, how many failed, the agreement, the calls and tokens, and the cost at the block's price list
+answered and agreed with the labels, how many failed, the agreement, the calls and tokens, and the cost at the stage's price list
 (`unknown`, never zero, without one). It makes no judgement between models; it prints the figures.
 
 The set is a JSON Lines file, at most 10 000 lines and 16 MiB. Each line has exactly these keys:
@@ -418,7 +418,7 @@ The set is a JSON Lines file, at most 10 000 lines and 16 MiB. Each line has exa
 - `label`: the answer a person judged right, any JSON value but `null`, compared with the operation's column by JSON equality: for a
   classification the label id, for a sentiment its `sentiment` text.
 
-The stage's block is used as it is; only the model changes. Each model replaces the model of the operation and of the operations
+The stage is used as it is; only the model changes. Each model replaces the model of the operation and of the operations
 it reads, and runs with an empty cache of its own, so each is really asked. Every call counts against the three token limits and
 its usage joins the stage's spend records, as a run's does, and `allow_input` applies to the set's input. Nothing is committed and no
 output table is written. An operation that reads audio is refused. Exit codes: `0` a report, `2` it could not start (`ENR-EVAL-SET-INVALID`,
@@ -498,7 +498,7 @@ runnel-enrich taxonomy propose --pipeline enrich/pipelines/herbarium-memos-enric
    packed by an estimate and each is measured with `countTokens`; one over the limit is split, and one text alone
    over it is cut. Each chunk is mapped to candidate labels by one `generateContent` call, and one reduce call merges
    the candidates of all chunks. A sample that fits one chunk needs no reduce call. A text is cut to 8000
-   characters. The model is the one of the `enrich` block (or the operation's own).
+   characters. The model is the one of the enrich stage (or the operation's own).
 4. The draft is made valid before it is written: label ids are normalized to lower-case identifiers, made unique,
    `other` is dropped, texts are cut to their schema limits, and the result is parsed as a taxonomy.
 5. The draft is written create-only to
@@ -533,7 +533,7 @@ backfill pipeline stub beside the pipeline document, create-only (a file that is
 `<pipeline>-reclassify-<operation>-v<N>.yaml`, and the view manifest it names, `manifests/<pipeline>-reclassify-<operation>-v<N>/manifest.yaml`. The stub reads the committed
 view of `<pipeline>--<table>` (a `view` source over the same destination) and runs only that classification
 over the same text (`from: input.<column>`), keyed by the input key and `<operation>_taxonomy_version`, into the table
-`<operation>_v<N>`. The main table is never rewritten. A `since:` date is recorded as a comment: the enrich block has
+`<operation>_v<N>`. The main table is never rewritten. A `since:` date is recorded as a comment: the enrich stage has
 no row filter yet. The stub passes `runnel-enrich validate`; run it once with its own idempotency key.
 
 ## Token limits
@@ -617,8 +617,10 @@ it measures the input, reserves the call's worst case, and refuses the call with
 spend records, so the next run counts it. `runnel-enrich taxonomy drift` drafts the next version from the recorded run stats and
 calls no model, so it spends no tokens and no limit stops it.
 
-**The stage total.** A stage's total has one limit key, `enrich.budget.max_tokens`, shown at the pointer
-`/enrich/<stage>/budget/max_tokens` in a refusal. The spend records and the ledger records are keyed by the stage id.
+**The stage total.** A stage sets its total at `enrich.<stage>.budget.max_tokens` in the Pipeline document, and a
+refusal names it at the pointer `/enrich/<stage>/budget/max_tokens`. A run, `plan`, `describe` and `status` print the
+key as `enrich.budget.max_tokens`, without the stage id. The spend records and the ledger records are keyed by the
+stage id.
 
 ## Run stats, the spend records and the drift check
 

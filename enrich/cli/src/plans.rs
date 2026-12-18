@@ -77,12 +77,12 @@ pub fn plan_output(block: &EnrichBlock, output: &OutputSpec, files: &Files) -> T
 /// The rows a window left out, counted by the first guard that left each one out. The guards run in
 /// this order, and a row is counted once:
 ///
-/// 1. `skip_list`: its key is in `enrich.skip` (a list of rows to leave out).
-/// 2. `not_in_population`: `enrich.only` is set and its key is not in that list.
+/// 1. `skip_list`: its key is in the stage's `skip` (a list of rows to leave out).
+/// 2. `not_in_population`: the stage's `only` is set and its key is not in that list.
 /// 3. `status`: the audio status is not one of `audio.status_in`. With `audio.list`, the guard is
 ///    `no_file` instead: no element of the row's list matches `audio.pick`, with a status in
 ///    `audio.status_in`.
-/// 4. `too_old`: its `enrich.recency` timestamp is older than `max_age_days`.
+/// 4. `too_old`: its `recency` timestamp is older than `max_age_days`.
 /// 5. `media_too_small`: its audio is under `audio.min_bytes`.
 /// 6. `media_too_large`: its audio is over `audio.max_bytes`.
 /// 7. `over_run_cap`: the rows of the window that wait for a later run under

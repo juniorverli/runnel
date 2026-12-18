@@ -1,7 +1,7 @@
 //! The cost line of one operation: the model it will call and the prices that apply to it, with
 //! the online and the batch rate kept apart.
 //!
-//! No price is stored here and none is invented. The only price data is `enrich.model.pricing`,
+//! No price is stored here and none is invented. The only price data is the stage's `model.pricing`,
 //! the block's one price list (USD per million tokens), which the document says applies to every
 //! model of the block. The list belongs to the mode of the block: an online block's list is the
 //! online rate, and a batch block's list is the batch rate (see "Prices and caps" of

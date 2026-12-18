@@ -526,7 +526,7 @@
                           "pattern": "^(?!/)(?!.*\\\\)(?!.*//)(?!.*(^|/)$)[^\\x00-\\x1f\\x7f]+\\.j2$"
                         },
                         "model": {
-                          "description": "Optional. Vertex model used for this operation. Defaults to enrich.model.name.",
+                          "description": "Optional. Vertex model used for this operation. Defaults to the stage's model.name.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 128,
@@ -575,7 +575,7 @@
                           "pattern": "^(?!/)(?!.*\\\\)(?!.*//)(?!.*(^|/)$)[^\\x00-\\x1f\\x7f]+\\.j2$"
                         },
                         "model": {
-                          "description": "Optional. Vertex model used for this operation. Defaults to enrich.model.name.",
+                          "description": "Optional. Vertex model used for this operation. Defaults to the stage's model.name.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 128,
@@ -613,7 +613,7 @@
                           "pattern": "^(?!/)(?!.*\\\\)(?!.*//)(?!.*(^|/)$)[^\\x00-\\x1f\\x7f]+\\.j2$"
                         },
                         "model": {
-                          "description": "Optional. Vertex model used for this operation. Defaults to enrich.model.name.",
+                          "description": "Optional. Vertex model used for this operation. Defaults to the stage's model.name.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 128,
@@ -651,7 +651,7 @@
                           "pattern": "^(?!/)(?!.*\\\\)(?!.*//)(?!.*(^|/)$)[^\\x00-\\x1f\\x7f]+\\.j2$"
                         },
                         "model": {
-                          "description": "Optional. Vertex model used for this operation. Defaults to enrich.model.name.",
+                          "description": "Optional. Vertex model used for this operation. Defaults to the stage's model.name.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 128,
@@ -882,7 +882,7 @@
                           "maxLength": 96
                         },
                         "model": {
-                          "description": "Optional. Vertex model used for this operation. Defaults to enrich.model.name.",
+                          "description": "Optional. Vertex model used for this operation. Defaults to the stage's model.name.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 128,
@@ -957,7 +957,7 @@
                           "maxLength": 96
                         },
                         "model": {
-                          "description": "Optional. Vertex model used for this operation. Defaults to enrich.model.name.",
+                          "description": "Optional. Vertex model used for this operation. Defaults to the stage's model.name.",
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 128,
