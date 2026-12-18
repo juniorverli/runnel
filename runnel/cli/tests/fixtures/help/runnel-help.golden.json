@@ -1176,6 +1176,13 @@
           "help": "Allow a range that starts before the stream's start date"
         },
         {
+          "long": "--client-side-range",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "For an API that takes no window start or end: read each partition to the present in one window and keep only the rows of the range. The plan cannot bound that read's requests"
+        },
+        {
           "long": "--count",
           "value_name": "COUNT",
           "value_type": "string",
@@ -1288,6 +1295,13 @@
           "required": false,
           "repeatable": false,
           "help": "Allow a range that starts before the stream's start date"
+        },
+        {
+          "long": "--client-side-range",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "For an API that takes no window start or end: read each partition to the present in one window and keep only the rows of the range"
         },
         {
           "long": "--max-runs",
