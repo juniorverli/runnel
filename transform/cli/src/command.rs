@@ -327,12 +327,12 @@ pub fn refuse_unsupported(loaded: &ValidatedConfiguration) -> Result<(), Validat
     Ok(())
 }
 
-/// The refusal of a pipeline without a `transform` block.
+/// The refusal of a pipeline without a `transform` stage.
 pub(crate) fn block_required() -> ValidationFailure {
     refuse(
         BLOCK_REQUIRED,
         "/transform",
-        "This pipeline has no transform block, so there is nothing for Runnel Transform to run. Run it with `runnel run`: `runnel-transform run` runs only a pipeline with a transform block.",
+        "This pipeline has no transform stage, so there is nothing for Runnel Transform to run. Run it with `runnel run`: `runnel-transform run` runs only a pipeline with a transform stage.",
     )
 }
 
@@ -345,7 +345,7 @@ pub fn check_pipeline(loaded: &ValidatedConfiguration) -> Result<(), ValidationF
         return Err(refuse(
             ENRICH_NOT_IN_RUNNEL,
             "/enrich",
-            "Runnel Transform does not enrich. A pipeline with an enrich block is run by `runnel-enrich run`, and the origin pipeline it reads is run by `runnel run`.",
+            "Runnel Transform does not enrich. A pipeline with an enrich stage is run by `runnel-enrich run --stage`, and the origin pipeline it reads is run by `runnel run`.",
         ));
     }
     if !has_block(loaded) {

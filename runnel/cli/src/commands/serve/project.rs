@@ -15,8 +15,8 @@
 //!     class: backfill
 //! ```
 //!
-//! A listed document with a `transform` block is a Runnel Transform pipeline: Runnel reads only its
-//! `pipeline_id` and its cadence, and each run is a `runnel-transform run` child (see `runnel-transform`). An entry
+//! A listed entry with a `stage` is a Runnel Transform stage: Runnel reads only its
+//! stage id and its cadence, and each run is a `runnel-transform run --stage` child (see `runnel-transform`). An entry
 //! with `after` has no timer: it runs once after each run of the named pipeline that committed a
 //! new generation.
 //!
@@ -75,7 +75,7 @@ pub(crate) struct ProcessLimits {
 pub(crate) enum EntryRunner {
     /// A Runnel pipeline, loaded and validated offline. Its runs execute in this process.
     InProcess(Box<ValidatedConfiguration>),
-    /// A pipeline with a `transform` block. Each run is a `runnel-transform run` child, and `runnel-transform
+    /// An entry with a transform stage. Each run is a `runnel-transform run --stage` child, and `runnel-transform
     /// validate` is its offline check: Runnel reads only its ID and its cadence.
     Transform(TransformEntry),
 }
@@ -491,7 +491,7 @@ fn load_entry(
 
 /// The code of a Runnel Transform pipeline Runnel cannot name, or `runnel-transform validate` refused.
 pub(crate) const TRANSFORM_INVALID: &str = "RNL-SERVE-TRANSFORM-INVALID";
-pub(crate) const TRANSFORM_INVALID_MESSAGE: &str = "A pipeline with a transform block must name a valid pipeline_id, and runnel-transform validate must accept it.";
+pub(crate) const TRANSFORM_INVALID_MESSAGE: &str = "A serve entry with a stage names a Pipeline document that can be read and holds that stage in its transform key, and runnel-transform validate must accept it.";
 
 /// The Pipeline document at `path` and its bytes. An unreadable or oversize document is left
 /// to the loader, whose diagnostics name it.

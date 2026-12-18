@@ -172,7 +172,7 @@ mod not_in_runnel {
 
     const NOT_IN_RUNNEL: &str = "RNL-TRANSFORM-NOT-IN-RUNNEL";
 
-    const MESSAGE: &str = "Runnel does not transform. A pipeline with a transform block is run by `runnel-transform run`, and the origin pipeline it reads is run by `runnel run`.";
+    const MESSAGE: &str = "Runnel does not transform. A pipeline with a transform stage on a view or files source is run by `runnel-transform run --stage`, and the origin pipeline it reads is run by `runnel run`.";
 
     /// A project whose pipeline holds a valid `transform` stage on a `runnel-view` source.
     fn project(name: &str) -> PathBuf {
@@ -273,7 +273,7 @@ mod enrich_not_in_runnel {
 
     const NOT_IN_RUNNEL: &str = "RNL-ENRICH-NOT-IN-RUNNEL";
 
-    const MESSAGE: &str = "Runnel does not enrich. A pipeline with an enrich block is run by `runnel-enrich run`, and the origin pipeline it reads is run by `runnel run`.";
+    const MESSAGE: &str = "Runnel does not enrich. A pipeline with an enrich stage on a view or files source is run by `runnel-enrich run --stage`, and the origin pipeline it reads is run by `runnel run`.";
 
     fn project(name: &str) -> PathBuf {
         let bundle =

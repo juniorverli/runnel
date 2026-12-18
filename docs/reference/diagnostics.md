@@ -426,7 +426,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-ENRICH-NOT-IN-RUNNEL` | A runnel or runnel-transform command found an enrich block, which neither runs: runnel-enrich run runs the pipeline that carries it. | Run the pipeline with runnel-enrich run, after runnel run has committed the origin pipeline it reads. |
+| `RNL-ENRICH-NOT-IN-RUNNEL` | A runnel or runnel-transform command found an enrich stage, which neither runs: runnel-enrich run --stage runs it. | Run the stage with runnel-enrich run --stage, after runnel run has committed the origin pipeline it reads. |
 | `RNL-ENRICH-SKIP-INVALID` | The exclusion list or an input key is missing or invalid. | Fix the list and its key columns before running Runnel Enrich. |
 | `RNL-ENRICH-SOURCE-UNSUPPORTED` | The enrich block reads a source other than runnel-view or files. | Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the pipeline, or remove the block. |
 | `RNL-ENRICH-WITH-TRANSFORM` | A pipeline holds both an enrich block and a transform block. | Put the enrich block in one pipeline and the transform block in a pipeline that reads its output. |
@@ -1198,8 +1198,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-SERVE-PIPELINE-DUPLICATE` | Two entries of a serve project name the same pipeline id. | List each pipeline once. |
 | `RNL-SERVE-PIPELINE-PIN-MISMATCH` | A pipeline document's SHA-256 differs from the sha256 its serve project entry pins. | Update the entry's sha256 after editing the document, or restore the pinned document. |
 | `RNL-SERVE-PROJECT-INVALID` | A serve project is not a mapping with api_version runnel/v1, kind serve, limits and pipelines, or holds another key. | Fix the field at the reported path; see schemas/runnel-serve.schema.json. |
-| `RNL-SERVE-TRANSFORM-INVALID` | A pipeline of a serve project with a transform block names no valid id, or runnel-transform validate refused it. | Fix the pipeline's id, or the diagnostics of runnel-transform validate that follow, which carry the entry's place in their path. |
-| `RNL-SERVE-TRANSFORM-MISSING` | A serve project lists a pipeline with a transform block, and runnel-transform was not found (RUNNEL_TRANSFORM_BIN, or beside runnel; not PATH). | Install Runnel Transform beside runnel, or set RUNNEL_TRANSFORM_BIN to its absolute path; runnel validate only warns, runnel serve refuses to start. |
+| `RNL-SERVE-TRANSFORM-INVALID` | A serve entry with a stage names a Pipeline document that cannot be read or lacks that stage in its transform key, or runnel-transform validate refused it. | Fix the entry's pipeline and stage, or the diagnostics of runnel-transform validate that follow, which carry the entry's place in their path. |
+| `RNL-SERVE-TRANSFORM-MISSING` | A serve project lists an entry with a transform stage, and runnel-transform was not found (RUNNEL_TRANSFORM_BIN, or beside runnel; not PATH). | Install Runnel Transform beside runnel, or set RUNNEL_TRANSFORM_BIN to its absolute path; runnel validate only warns, runnel serve refuses to start. |
 | `RNL-SERVE-WEBHOOK-ACTIVE-RUNS` | runnel serve was started with a webhook stream and --max-active-runs above 1, so it did not start: another run would bind the listener's port. | Start the service with --max-active-runs 1, which is the default. |
 | `RNL-SERVE-WEBHOOK-PORT-REQUIRED` | runnel serve was started with a webhook stream and no --webhook-port, or port 0, so it did not start: the port must stay the same across restarts. | Pass --webhook-port with a fixed port, and --webhook-bind only if the listener must not stay on loopback. |
 | `RNL-SERVE-WEBHOOK-STOPPED` | The run holding the webhook listener of runnel serve could not start, or kept failing, so the service stopped instead of restarting it for ever. | Read the diagnostic code in the service log, fix the cause (the secret, the port or the bind address, the configuration), and start the service again. |
@@ -1341,7 +1341,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `ENR-TRANSFORM-BLOCK-PRESENT` | A pipeline holds both a transform block and an enrich block. | Split them: enrich in one pipeline, transform in a pipeline that reads its output. |
-| `RNL-TRANSFORM-BLOCK-REQUIRED` | runnel-transform run was given a pipeline without a transform block, so it has nothing to run. | Run the pipeline with runnel run, or add a transform block. |
+| `RNL-TRANSFORM-BLOCK-REQUIRED` | runnel-transform run was given a pipeline without a transform stage, so it has nothing to run. | Run the pipeline with runnel run, or add a transform stage. |
 | `RNL-TRANSFORM-CANCELLED` | A transform query was cancelled before any output committed. | Retry the run once the cancellation reason (such as shutdown) clears. |
 | `RNL-TRANSFORM-DEADLINE-EXCEEDED` | The run deadline left too little time for the next output table, so the run stopped without committing it. | Raise the run deadline. Outputs already committed stay committed, and the next run reads the same window and skips them. |
 | `RNL-TRANSFORM-ENGINE-FAILED` | The SQL engine failed for a reason that is not the SQL or the input, so no output was written. | Retry the run; if it repeats, report the code with the pipeline document. |
@@ -1353,7 +1353,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-TRANSFORM-INVALID` | The transform block is not a mapping of outputs, or names no output, more than 16 outputs, or an unknown field. | Keep only outputs, a mapping of 1 to 16 output tables, each with a sql, a primary_key and an optional order_by field. |
 | `RNL-TRANSFORM-LIMIT-EXCEEDED` | The transform input or one output query exceeded its row or memory limit, so it stopped without output. | Reduce the input rows or simplify the SQL. |
 | `RNL-TRANSFORM-NON-FINITE-NUMBER` | An output column holds NaN or an infinity, which the destination cannot store; the row would silently lose the value, so the run stopped before any commit. | Make the SQL give a finite number or NULL, for example CASE WHEN isnan(x) THEN NULL ELSE x END. |
-| `RNL-TRANSFORM-NOT-IN-RUNNEL` | A runnel command found a transform block, which Runnel does not run: runnel-transform run runs the pipeline that carries it. | Run the pipeline with runnel-transform run, after runnel run has committed the origin pipeline it reads. |
+| `RNL-TRANSFORM-NOT-IN-RUNNEL` | A runnel command found a transform stage on a view or files source, which Runnel does not run: runnel-transform run --stage runs it. | Run the stage with runnel-transform run --stage, after runnel run has committed the origin pipeline it reads. |
 | `RNL-TRANSFORM-ORDER-INVALID` | An output's order_by is not one column that its stream schema declares as an integer or a date-time string. | Name one column of the output that its stream schema types as integer, or as string with format date-time, or remove order_by. |
 | `RNL-TRANSFORM-ORDER-NOT-IN-OUTPUT` | order_by names a column that the output's SQL result does not have. | Select the order_by column in the output's SQL, or change order_by. |
 | `RNL-TRANSFORM-ORDER-TYPE-INVALID` | order_by names an output column whose SQL type is neither an integer nor a timestamp. | Cast the order_by column in the output's SQL to an integer or a timestamp. |

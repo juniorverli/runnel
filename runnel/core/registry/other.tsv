@@ -227,7 +227,7 @@ RNL-SHEETS-DESTINATION-INVALID	sheets	runnel-sheets	The Destination document of 
 RNL-SNOWFLAKE-CONFIG	snowflake	runnel-snowflake	The Destination document of a Snowflake destination is invalid.	
 RNL-SNOWFLAKE-DESTINATION-MISMATCH	snowflake	runnel-snowflake	Snowflake destination output identity does not match the selected pipeline.	
 RNL-STAGE-NOT-FOUND	stage	runnel-transform-cli	--stage names a stage the pipeline does not hold.	Name a stage the pipeline holds, or leave --stage out when it holds one; describe prints the stage ids.
-RNL-TRANSFORM-BLOCK-REQUIRED	transform	runnel-transform-cli	runnel-transform run was given a pipeline without a transform block, so it has nothing to run.	Run the pipeline with runnel run, or add a transform block.
+RNL-TRANSFORM-BLOCK-REQUIRED	transform	runnel-transform-cli	runnel-transform run was given a pipeline without a transform stage, so it has nothing to run.	Run the pipeline with runnel run, or add a transform stage.
 RNL-TRANSFORM-CANCELLED	transform	runnel-transform-cli	A transform query was cancelled before any output committed.	Retry the run once the cancellation reason (such as shutdown) clears.
 RNL-TRANSFORM-DEADLINE-EXCEEDED	transform	runnel-transform-cli	The run deadline left too little time for the next output table, so the run stopped without committing it.	Raise the run deadline. Outputs already committed stay committed, and the next run reads the same window and skips them.
 RNL-TRANSFORM-ENGINE-FAILED	transform	runnel-transform-cli	The SQL engine failed for a reason that is not the SQL or the input, so no output was written.	Retry the run; if it repeats, report the code with the pipeline document.
