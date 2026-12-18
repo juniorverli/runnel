@@ -19,8 +19,9 @@ use serde::{Deserialize, Serialize};
 use super::checkpoint::swap_active_run;
 use super::repair_commit::apply_progress;
 use super::{
-    CasResult, CommitControlPort, CommitError, ObjectRef, PreparedStream, RepairProgress,
-    SourceSyncMode, WriteMode, read_pointer_snapshot, valid_segment, view_objects,
+    CasResult, CommitControlPort, CommitError, CommitPointer, ObjectRef, PreparedStream,
+    RepairDedup, RepairEntry, RepairProgress, SourceSyncMode, WriteMode, read_pointer_snapshot,
+    valid_segment, view_objects,
 };
 
 /// The schema version of the record.
@@ -191,6 +192,84 @@ pub fn settle_superseded(
         CasResult::Written { .. } => Ok(settled),
         CasResult::Conflict => Err(CommitError::ConcurrentModification),
     }
+}
+
+/// The most staged objects of one repair that `abandon` lists to find orphans.
+const MAX_ORPHAN_LISTING: usize = 20_000;
+
+/// What `abandon` did with the staged parts of a repair that no committed view holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OrphanParts {
+    /// Parts deleted.
+    pub deleted: u64,
+    /// Parts that could not be deleted, or a listing or a view that could not be read: nothing is
+    /// deleted for a view that cannot be read, because what it holds cannot be told.
+    pub failed: u64,
+}
+
+/// `<...>/staging/<pipeline>/` as the path of a staged object spells it, whatever its destination
+/// prefix.
+fn staging_root_of(path: &str, pipeline_id: &str) -> Option<String> {
+    let marker = format!("staging/{pipeline_id}/");
+    let mut from = 0;
+    while let Some(found) = path[from..].find(&marker) {
+        let at = from + found;
+        if at == 0 || path[..at].ends_with('/') {
+            return Some(path[..at + marker.len()].to_owned());
+        }
+        from = at + 1;
+    }
+    None
+}
+
+/// Delete the staged parts that runs of this repair wrote and that no stream's view holds: the
+/// parts of a window that failed or was cut off before its commit. The committed windows are in the
+/// view and stay. A repair of an `append_deduped` stream is left alone, because its merged views
+/// leave earlier parts out of the view while the history still names them. The cleanup is
+/// best effort: it never fails the abandon, and says what it could not do.
+pub(super) fn collect_orphan_parts(
+    store: &mut (impl CommitControlPort + ?Sized),
+    pipeline_id: &str,
+    entry: &RepairEntry,
+    pointer: &CommitPointer,
+    timeout: Duration,
+) -> OrphanParts {
+    let mut result = OrphanParts::default();
+    if entry.dedup == RepairDedup::Merge || !store.collects_objects() {
+        return result;
+    }
+    let mut held = HashSet::new();
+    for (stream, view) in &pointer.streams {
+        match view_objects(store, pipeline_id, stream, view, timeout) {
+            Ok(objects) => held.extend(objects.into_iter().map(|object| object.path)),
+            Err(_) => {
+                result.failed += 1;
+                return result;
+            }
+        }
+    }
+    let Some(root) = held
+        .iter()
+        .find_map(|path| staging_root_of(path, pipeline_id))
+    else {
+        return result;
+    };
+    let prefix = format!("{root}repair-{}-", entry.id);
+    let Ok(listed) = store.list_objects(&prefix, MAX_ORPHAN_LISTING, timeout) else {
+        result.failed += 1;
+        return result;
+    };
+    for object in listed {
+        if held.contains(&object.path) {
+            continue;
+        }
+        match store.delete_object_generation(&object.path, object.generation, timeout) {
+            Ok(true) => result.deleted += 1,
+            Ok(false) => {}
+            Err(_) => result.failed += 1,
+        }
+    }
+    result
 }
 
 /// Commit one window of the active repair run that replaces a period: `prepared.objects` (the

@@ -215,7 +215,7 @@ Exit 0, or 2 when the pipeline has no commit pointer (`pipeline_not_found`).
 runnel repair abandon --pipeline <file> <id> [--json]
 ```
 
-Ends a repair. Its committed windows stay committed: abandon removes no row and no file. Its range no longer
+Ends a repair. Its committed windows stay committed: abandon removes no row of the view and no committed file. It does delete what the repair left that no view holds: the objects a replacing window superseded and had not yet deleted (see [Replacing the period](#replacing-the-period)), and the staged parts of windows that failed or were cut off before their commit (for a repair of an `append_deduped` stream the staged parts are left, because its merged views leave earlier parts out of the view while the history names them). The cleanup is best effort for the staged parts: what it could not delete is counted in `cleanup_failed` and stays in the store until it is removed. Its range no longer
 blocks an overlapping repair, and the same `run` command starts a new repair. Abandon is one conditional write of
 the commit pointer. It starts no run and writes no run record, and it needs an idle pipeline.
 
@@ -321,6 +321,7 @@ What a failure leaves behind:
   period.
 - A stream whose `dt=` folders come from another field than the cursor prunes no folder: every object of the view
   is read.
+- The rows a `replace` window removed are counted in `rows.removed` of `repair run --json`, in the text line `Rows this run` and, as `rows_removed`, in the repair's totals (`repair list`).
 - `plan` warns `period_replaced` for a `replace` repair: the rows the source returns for each window replace what the
   destination holds for that period, so a row it no longer returns is removed.
 - On a table destination the rows of the period are deleted and the window's rows inserted in one transaction. The
@@ -768,7 +769,7 @@ Field names are stable. A field that has no value is `null`, never left out.
 | `step` | string | The step of this run. |
 | `done_through` | string | Every window ending at or before this instant is committed. |
 | `windows` | object | `committed_this_run`, `committed_total`, `total` and `remaining`. |
-| `rows` | object | This run's `written`, `skipped_existing`, `skipped_unchanged`, `outside_range` and `existing_without_key`. |
+| `rows` | object | This run's `written`, `skipped_existing`, `skipped_unchanged`, `outside_range`, `existing_without_key` and `removed` (the rows of a replaced period that the source no longer returned and the window's commit removed from the view; `0` unless `dedup` is `replace`). |
 | `checkpoint_outputs` | array | The objects this run committed, as `runnel run --json` lists them. |
 | `run_record` | string or null | The URI of the run record. |
 | `publication_warnings` | array | As for `runnel run --json`. |
@@ -784,7 +785,7 @@ lease now). `stream` is the stream label.
 
 ### `repair abandon --json`
 
-`{ "repair_id", "previous_status", "done_through", "windows_committed", "rows_written", "run_id" }`. `run_id` is
+`{ "repair_id", "previous_status", "done_through", "windows_committed", "rows_written", "superseded_deleted", "orphan_parts_deleted", "cleanup_failed", "run_id" }`. `superseded_deleted` counts the recorded superseded objects deleted, `orphan_parts_deleted` the staged parts of unfinished windows, and `cleanup_failed` what could not be cleaned up. `run_id` is
 always `null`: an abandon is not a run.
 
 ## MCP tools

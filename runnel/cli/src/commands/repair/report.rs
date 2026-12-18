@@ -88,6 +88,7 @@ impl Outcome<'_> {
                     after.counts.existing_rows_without_key,
                     counts.existing_rows_without_key,
                 ),
+                rows_removed: sub(after.counts.rows_removed, counts.rows_removed),
             },
         )
     }
@@ -155,6 +156,7 @@ impl Outcome<'_> {
                 "skipped_unchanged": counts.rows_skipped_unchanged,
                 "outside_range": counts.rows_outside_range,
                 "existing_without_key": counts.existing_rows_without_key,
+                "removed": counts.rows_removed,
             },
             "checkpoint_outputs": self.record_field("checkpoint_outputs", json!([])),
             "run_record": self.record_field("run_record", Value::Null),
@@ -219,6 +221,12 @@ impl Outcome<'_> {
             ));
         }
         row_parts.push(format!("{} outside the range", counts.rows_outside_range));
+        if counts.rows_removed > 0 {
+            row_parts.push(format!(
+                "{} removed from the replaced period",
+                counts.rows_removed
+            ));
+        }
         if counts.existing_rows_without_key > 0 {
             row_parts.push(format!(
                 "{} existing without key",

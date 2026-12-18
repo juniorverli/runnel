@@ -565,6 +565,17 @@ pub fn read_pointer_snapshot(
     super::decode_pointer(&observed.bytes).map(Some)
 }
 
+/// What [`abandon_repair_cleaning`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AbandonedRepair {
+    /// The generation of the pointer after the swap.
+    pub generation: u64,
+    /// The objects a replacing repair had superseded, deleted before the entry left.
+    pub superseded: super::SettledSuperseded,
+    /// The staged parts of the repair's unfinished windows, deleted.
+    pub orphans: super::OrphanParts,
+}
+
 /// Remove an open or complete repair from the pointer, in one swap on an idle pointer. The rows it
 /// committed stay in the view, and the counter that keeps identifiers unique stays in `repairs`.
 /// An abandoned range may be repaired again, as a new repair with a new ID.
@@ -578,6 +589,22 @@ pub fn abandon_repair(
     id: &str,
     timeout: std::time::Duration,
 ) -> Result<u64, CommitError> {
+    abandon_repair_cleaning(store, pipeline_id, id, timeout).map(|abandoned| abandoned.generation)
+}
+
+/// [`abandon_repair`], and what it deleted besides the entry: the objects the repair's windows
+/// superseded and had not deleted yet, and the staged parts of windows that never committed.
+/// Both are deleted before the entry leaves the pointer, and no row of the view is touched.
+///
+/// # Errors
+/// As [`abandon_repair`]; `StoreFailure` when recorded superseded objects cannot be deleted, so
+/// that the entry stays and a later abandon tries again.
+pub fn abandon_repair_cleaning(
+    store: &mut impl CommitControlPort,
+    pipeline_id: &str,
+    id: &str,
+    timeout: std::time::Duration,
+) -> Result<AbandonedRepair, CommitError> {
     if !valid_segment(pipeline_id) {
         return Err(CommitError::InvalidPipelineId);
     }
@@ -604,7 +631,21 @@ pub fn abandon_repair(
         }
         // The objects a window of a replacing repair superseded are deleted before the entry that
         // records them leaves the pointer. The rows they held are in the view's replacements.
-        super::repair_replace::settle_superseded(store, pipeline_id, timeout)?;
+        let superseded = super::repair_replace::settle_superseded(store, pipeline_id, timeout)?;
+        let entry = pointer
+            .repairs
+            .as_ref()
+            .and_then(|repairs| repairs.entries.get(id))
+            .cloned()
+            .ok_or(CommitError::RepairNotFound)?;
+        // The parts of a window that never committed are in no view: deleted before the entry goes.
+        let orphans = super::repair_replace::collect_orphan_parts(
+            store,
+            pipeline_id,
+            &entry,
+            &pointer,
+            timeout,
+        );
         if let Some(repairs) = pointer.repairs.as_mut() {
             repairs.entries.remove(id);
         }
@@ -613,11 +654,21 @@ pub fn abandon_repair(
             return Err(CommitError::PointerTooLarge);
         }
         match store.compare_and_swap(&path, Some(observed.generation), bytes.clone(), timeout) {
-            Ok(CasResult::Written { generation }) => return Ok(generation),
+            Ok(CasResult::Written { generation }) => {
+                return Ok(AbandonedRepair {
+                    generation,
+                    superseded,
+                    orphans,
+                });
+            }
             write @ (Ok(CasResult::Conflict) | Err(_)) => {
                 match super::publish::read_after_pointer_write(store, &path, timeout, write)? {
                     Some(current) if current.bytes == bytes && current.generation > 0 => {
-                        return Ok(current.generation);
+                        return Ok(AbandonedRepair {
+                            generation: current.generation,
+                            superseded,
+                            orphans,
+                        });
                     }
                     // Another writer moved the pointer: read it again once.
                     Some(current) if attempt == 0 && current.generation != observed.generation => {}

@@ -2181,8 +2181,8 @@ struct TenantHttp {
     variant: i64,
     /// The request at which the process is lost: a tenant and a window start.
     panic_at: Option<(&'static str, &'static str)>,
-    /// The days (first, last) the source holds no row for.
-    gap: Option<(i64, i64)>,
+    /// The last day the source holds a row of a tenant for, when it is not the end of the month.
+    through: BTreeMap<&'static str, i64>,
 }
 impl TenantHttp {
     fn new(variant: i64) -> Self {
@@ -2190,15 +2190,15 @@ impl TenantHttp {
             requested: Vec::new(),
             variant,
             panic_at: None,
-            gap: None,
+            through: BTreeMap::new(),
         }
     }
 
-    /// The source as the live run reads it: without the days the repairs of `RANGE` replace, so a
-    /// repair of them finds nothing in the view to replace and adds its windows as they are read.
-    fn seeding() -> Self {
+    /// The live run's source, which holds rows of `tenant` through `day` only (`0`: none), so the
+    /// view has no row of that tenant after the live run's cursor for it.
+    fn live_through(tenant: &'static str, day: i64) -> Self {
         let mut http = Self::new(0);
-        http.gap = Some((3, 8));
+        http.through.insert(tenant, day);
         http
     }
 
@@ -2223,9 +2223,9 @@ impl HttpPort for TenantHttp {
         }
         let items: Vec<Value> = (day_number(&start)..=day_number(&end))
             .filter(|day| {
-                !self
-                    .gap
-                    .is_some_and(|(first, last)| (first..=last).contains(day))
+                self.through
+                    .get(tenant.as_str())
+                    .is_none_or(|last| day <= last)
             })
             .map(|day| {
                 json!({
@@ -2254,14 +2254,6 @@ fn partitioned_plan(shared_cursor: bool) -> ExecutionPlan {
     })
 }
 
-/// The dates of the rows written for `tenant`.
-fn dates_of_tenant<'a>(rows: &'a [Value], tenant: &str) -> Vec<&'a str> {
-    rows.iter()
-        .filter(|row| (row["id"].as_i64().unwrap() / 10) % 10 == tenant_code(tenant))
-        .map(|row| row["date"].as_str().unwrap())
-        .collect()
-}
-
 /// Moves, adds (`Some`) or removes (`None`) one partition's live cursor, as a live run that stopped
 /// earlier on it, or has not read it, would have.
 fn put_partition_cursor(store: &mut CommitStore, tenant: &str, value: Option<&str>) {
@@ -2279,10 +2271,7 @@ fn put_partition_cursor(store: &mut CommitStore, tenant: &str, value: Option<&st
             states.insert(tenant_key(tenant), json!(value));
         }
         None => {
-            assert!(
-                states.remove(&tenant_key(tenant)).is_some(),
-                "the live run keeps one cursor for each partition"
-            );
+            states.remove(&tenant_key(tenant));
         }
     }
     store.objects.get_mut(POINTER_PATH).unwrap().bytes = serde_json::to_vec(&pointer).unwrap();
@@ -2299,13 +2288,44 @@ fn request_of(tenant: &str, window: (&str, &str)) -> (String, String, String) {
     (tenant.to_owned(), window.0.to_owned(), window.1.to_owned())
 }
 
+/// What the view holds of `tenant`: `(day, variant)` of each row, the variant being the last digit
+/// of the id (0 for the live run's rows, 1 for the repair's), sorted.
+fn view_of_tenant(rows: &[Value], tenant: &str) -> Vec<(i64, i64)> {
+    let mut view = rows
+        .iter()
+        .filter(|row| (row["id"].as_i64().unwrap() / 10) % 10 == tenant_code(tenant))
+        .map(|row| {
+            let id = row["id"].as_i64().unwrap();
+            assert_eq!(
+                row["date"].as_str().unwrap(),
+                format!("2026-09-{:02}", id / 100)
+            );
+            (id / 100, id % 10)
+        })
+        .collect::<Vec<_>>();
+    view.sort_unstable();
+    view
+}
+
+/// The view a replacing repair leaves of one tenant: the live run's rows of days 1 to `live`, and
+/// for each day of `repaired` the source's row in place of the live one (or alone, after `live`).
+fn replaced_tenant_view(live: i64, repaired: std::ops::RangeInclusive<i64>) -> Vec<(i64, i64)> {
+    let mut view: Vec<(i64, i64)> = (1..=live)
+        .filter(|day| !repaired.contains(day))
+        .map(|day| (day, 0))
+        .chain(repaired.map(|day| (day, 1)))
+        .collect();
+    view.sort_unstable();
+    view
+}
+
 #[test]
 fn a_stream_with_partitions_is_repaired_one_window_at_a_time_through_every_partition() {
     let mut plan = partitioned_plan(false);
     let staged = Staged::default();
-    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::seeding());
-    // The live run stopped on tenant b three days before it did on tenant a.
-    put_partition_cursor(&mut store, "b", Some("2026-09-06"));
+    // The live run stopped on tenant b four days before it did on tenant a: its rows end at the
+    // 6th, and so does its cursor.
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::live_through("b", 6));
     let before = pointer_of(&store);
     let key = pointer_key(&before);
     let mut http = TenantHttp::new(1);
@@ -2333,33 +2353,17 @@ fn a_stream_with_partitions_is_repaired_one_window_at_a_time_through_every_parti
     // One commit unit for each window, whatever the number of partitions; b's four rows, a's six.
     assert_eq!((report.windows, report.counts.rows_written), (3, 10));
     let after = pointer_of(&store);
-    let rows = rows_of(&after, &staged, true);
-    assert_eq!(
-        dates_of_tenant(&rows, "a"),
-        [
-            "2026-09-03",
-            "2026-09-04",
-            "2026-09-05",
-            "2026-09-06",
-            "2026-09-07",
-            "2026-09-08"
-        ]
-    );
-    assert_eq!(
-        dates_of_tenant(&rows, "b"),
-        ["2026-09-03", "2026-09-04", "2026-09-05", "2026-09-06"]
-    );
+    // The period ends with exactly the source's rows: one row a day of each partition, the live
+    // run's rows of those days gone, the rows outside the period as they were.
+    let rows = rows_of(&after, &staged, false);
+    assert_eq!(view_of_tenant(&rows, "a"), replaced_tenant_view(10, 3..=8));
+    assert_eq!(view_of_tenant(&rows, "b"), replaced_tenant_view(6, 3..=6));
     // R1: no live cursor moved, and the entry is complete through the range.
     assert_eq!(
         serde_json::to_vec(&after.cursor_states).unwrap(),
         serde_json::to_vec(&before.cursor_states).unwrap()
     );
     assert_eq!(after.streams[&key].identity, before.streams[&key].identity);
-    // Three windows, each one object set of both partitions, in one swap.
-    assert_eq!(
-        after.streams[&key].objects.len(),
-        before.streams[&key].objects.len() + 3
-    );
     let entry = &after.repairs.as_ref().unwrap().entries["r1"];
     assert_eq!(entry.status, RepairStatus::Complete);
     assert_eq!(entry.windows_committed, 3);
@@ -2370,7 +2374,8 @@ fn a_stream_with_partitions_is_repaired_one_window_at_a_time_through_every_parti
 fn a_partition_the_live_run_has_not_read_is_left_to_the_live_run() {
     let mut plan = partitioned_plan(false);
     let staged = Staged::default();
-    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::seeding());
+    // The live run has not read tenant b: the view holds no row of it, and it has no cursor.
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::live_through("b", 0));
     put_partition_cursor(&mut store, "b", None);
     let mut http = TenantHttp::new(1);
     let (result, _, _) = run_repair(
@@ -2380,6 +2385,12 @@ fn a_partition_the_live_run_has_not_read_is_left_to_the_live_run() {
     assert!(http.windows_of("b").is_empty());
     assert_eq!(http.windows_of("a").len(), 3);
     let after = pointer_of(&store);
+    let rows = rows_of(&after, &staged, false);
+    assert_eq!(view_of_tenant(&rows, "a"), replaced_tenant_view(10, 3..=8));
+    assert!(
+        view_of_tenant(&rows, "b").is_empty(),
+        "left to the live run"
+    );
     assert_eq!(
         after.repairs.as_ref().unwrap().entries["r1"].status,
         RepairStatus::Complete
@@ -2390,7 +2401,7 @@ fn a_partition_the_live_run_has_not_read_is_left_to_the_live_run() {
 fn a_stream_with_one_cursor_for_every_partition_is_repaired_through_the_range_in_each() {
     let mut plan = partitioned_plan(true);
     let staged = Staged::default();
-    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::seeding());
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
     let before = pointer_of(&store);
     let key = pointer_key(&before);
     assert_eq!(before.cursor_states[&key].value, json!("2026-09-10"));
@@ -2407,19 +2418,12 @@ fn a_stream_with_one_cursor_for_every_partition_is_repaired_through_the_range_in
     let report = done.outcome.report.repair.clone().unwrap();
     assert_eq!((report.windows, report.counts.rows_written), (3, 12));
     let after = pointer_of(&store);
-    let rows = rows_of(&after, &staged, true);
+    let rows = rows_of(&after, &staged, false);
     for tenant in ["a", "b"] {
         assert_eq!(
-            dates_of_tenant(&rows, tenant),
-            [
-                "2026-09-03",
-                "2026-09-04",
-                "2026-09-05",
-                "2026-09-06",
-                "2026-09-07",
-                "2026-09-08"
-            ],
-            "{tenant}"
+            view_of_tenant(&rows, tenant),
+            replaced_tenant_view(10, 3..=8),
+            "{tenant}: the period holds the source's rows and no other"
         );
     }
     assert_eq!(after.cursor_states[&key], before.cursor_states[&key]);
@@ -2433,7 +2437,7 @@ fn a_stream_with_one_cursor_for_every_partition_is_repaired_through_the_range_in
 fn a_process_lost_inside_a_window_resumes_at_that_window_for_every_partition() {
     let mut plan = partitioned_plan(true);
     let staged = Staged::default();
-    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::seeding());
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::new(0));
     let before = pointer_of(&store);
     let [first, second] = tenants_in_key_order();
     let mut lost = TenantHttp::new(1);
@@ -2477,19 +2481,12 @@ fn a_process_lost_inside_a_window_resumes_at_that_window_for_every_partition() {
         "only the window that was not committed is read again, through every partition"
     );
     let after = pointer_of(&store);
-    let rows = rows_of(&after, &staged, true);
+    let rows = rows_of(&after, &staged, false);
     for tenant in [first, second] {
         assert_eq!(
-            dates_of_tenant(&rows, tenant),
-            [
-                "2026-09-03",
-                "2026-09-04",
-                "2026-09-05",
-                "2026-09-06",
-                "2026-09-07",
-                "2026-09-08"
-            ],
-            "{tenant}: each row of each window is in the view once"
+            view_of_tenant(&rows, tenant),
+            replaced_tenant_view(10, 3..=8),
+            "{tenant}: each row of each window is in the view once, and the period holds only the source's"
         );
     }
     let key = pointer_key(&after);
@@ -2502,8 +2499,9 @@ fn a_process_lost_inside_a_window_resumes_at_that_window_for_every_partition() {
 fn a_partition_that_appears_between_two_runs_is_read_in_every_later_window() {
     let mut plan = partitioned_plan(false);
     let staged = Staged::default();
-    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::seeding());
-    // Tenant b has no cursor when the repair starts: the live run has not read it.
+    // Tenant b has no cursor when the repair starts: the live run has not read it, and the view
+    // holds no row of it.
+    let mut store = seeded_from(&plan, &staged, &mut TenantHttp::live_through("b", 0));
     put_partition_cursor(&mut store, "b", None);
     let mut lost = TenantHttp::new(1);
     lost.panic_at = Some(("a", "2026-09-05"));
@@ -2546,11 +2544,9 @@ fn a_partition_that_appears_between_two_runs_is_read_in_every_later_window() {
     );
     assert_eq!(http.windows_of("a").len(), 2);
     let after = pointer_of(&store);
-    let rows = rows_of(&after, &staged, true);
-    assert_eq!(
-        dates_of_tenant(&rows, "b"),
-        ["2026-09-05", "2026-09-06", "2026-09-07", "2026-09-08"]
-    );
+    let rows = rows_of(&after, &staged, false);
+    assert_eq!(view_of_tenant(&rows, "a"), replaced_tenant_view(10, 3..=8));
+    assert_eq!(view_of_tenant(&rows, "b"), replaced_tenant_view(0, 5..=8));
     assert_eq!(
         after.repairs.as_ref().unwrap().entries["r1"].status,
         RepairStatus::Complete
@@ -2563,8 +2559,6 @@ struct JobHttp {
     /// The `since` and `until` of each job created, in order.
     created: Vec<(String, String)>,
     variant: i64,
-    /// The days (first, last) the source holds no record for.
-    gap: Option<(i64, i64)>,
 }
 impl HttpPort for JobHttp {
     fn send(&mut self, request: &HttpRequest, _: usize, _: Duration) -> Result<HttpResponse> {
@@ -2591,11 +2585,6 @@ impl HttpPort for JobHttp {
         }
         let (since, until) = self.created.last().expect("a job was created").clone();
         let records: Vec<Value> = (day_number(&since)..=day_number(&until))
-            .filter(|day| {
-                !self
-                    .gap
-                    .is_some_and(|(first, last)| (first..=last).contains(day))
-            })
             .map(|day| json!({"id": day * 10 + self.variant, "date": format!("2026-09-{day:02}")}))
             .collect();
         Ok(reply(json!({ "records": records })))
@@ -2626,7 +2615,6 @@ fn an_asynchronous_job_stream_is_repaired_with_one_job_per_window_and_its_cursor
         &mut JobHttp {
             created: Vec::new(),
             variant: 0,
-            gap: Some((3, 8)),
         },
     );
     let before = pointer_of(&store);
@@ -2634,7 +2622,6 @@ fn an_asynchronous_job_stream_is_repaired_with_one_job_per_window_and_its_cursor
     let mut http = JobHttp {
         created: Vec::new(),
         variant: 1,
-        gap: None,
     };
     let (result, _, _) = run_repair_of(
         &mut plan, &mut store, "exports", &mut http, &staged, "a1", NOW, RANGE, true,
@@ -2655,17 +2642,18 @@ fn an_asynchronous_job_stream_is_repaired_with_one_job_per_window_and_its_cursor
     assert_eq!((report.windows, report.counts.rows_written), (3, 6));
     let after = pointer_of(&store);
     assert_eq!(after.cursor_states[&key], before.cursor_states[&key]);
-    assert_eq!(
-        dates(&rows_of(&after, &staged, true)),
-        [
-            "2026-09-03",
-            "2026-09-04",
-            "2026-09-05",
-            "2026-09-06",
-            "2026-09-07",
-            "2026-09-08"
-        ]
-    );
+    // The period ends with exactly the source's rows: one a day, the live run's of those days gone.
+    let mut view = rows_of(&after, &staged, false)
+        .iter()
+        .map(|row| {
+            (
+                row["id"].as_i64().unwrap() / 10,
+                row["id"].as_i64().unwrap() % 10,
+            )
+        })
+        .collect::<Vec<_>>();
+    view.sort_unstable();
+    assert_eq!(view, replaced_tenant_view(10, 3..=8));
     assert_eq!(
         after.repairs.as_ref().unwrap().entries["r1"].status,
         RepairStatus::Complete

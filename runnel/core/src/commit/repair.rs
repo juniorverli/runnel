@@ -78,6 +78,14 @@ pub struct RepairCounts {
     pub rows_skipped_unchanged: u64,
     pub rows_outside_range: u64,
     pub existing_rows_without_key: u64,
+    /// Rows of a replaced period that the destination held and the source no longer returned,
+    /// removed by `--dedup replace` windows. Left out of the entry while zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rows_removed: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl RepairCounts {
@@ -97,6 +105,7 @@ impl RepairCounts {
             existing_rows_without_key: self
                 .existing_rows_without_key
                 .checked_add(other.existing_rows_without_key)?,
+            rows_removed: self.rows_removed.checked_add(other.rows_removed)?,
         })
     }
 }

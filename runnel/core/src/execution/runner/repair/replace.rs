@@ -242,9 +242,11 @@ fn settled_event(
     })
 }
 
-/// Test only: `RUNNEL_TEST_ABORT_AT=repair_before_delete` stops the process after the commit that
-/// replaced a period and before the objects it superseded are deleted, as a crash does. What the
-/// process leaves is the record the next `repair run` or `repair abandon` settles.
+/// Test builds only (the `crash-points` feature): `RUNNEL_TEST_ABORT_AT=repair_before_delete`
+/// stops the process after the commit that replaced a period and before the objects it superseded
+/// are deleted, as a crash does. What the process leaves is the record the next `repair run` or
+/// `repair abandon` settles. A build without the feature has no such point and reads no variable.
+#[cfg(feature = "crash-points")]
 fn abort_before_delete() {
     if std::env::var("RUNNEL_TEST_ABORT_AT").is_ok_and(|point| point == "repair_before_delete") {
         eprintln!(
@@ -254,6 +256,9 @@ fn abort_before_delete() {
         std::process::abort();
     }
 }
+
+#[cfg(not(feature = "crash-points"))]
+fn abort_before_delete() {}
 
 fn say(event: &Value) {
     crate::commit::emit_process_event_line(&event.to_string());
@@ -344,6 +349,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             .map_err(|error| fail("record", error))?;
         let mut written = objects;
         written.extend(replacement.rewrites.iter().cloned());
+        // The rows of the period that the window removes are counted with the window's progress,
+        // in the same commit.
+        carried.counts.rows_removed = carried
+            .counts
+            .rows_removed
+            .saturating_add(replacement.rows_removed);
         self.commit_repair_objects(
             index,
             written,
@@ -352,6 +363,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             carried,
         )
         .map_err(|error| fail("commit", error))?;
+        if let Some(report) = self.report.repair.as_mut() {
+            report.counts.rows_removed = report
+                .counts
+                .rows_removed
+                .saturating_add(replacement.rows_removed);
+        }
         #[cfg(feature = "otel")]
         crate::telemetry::repair_rows_removed(replacement.rows_removed);
         abort_before_delete();

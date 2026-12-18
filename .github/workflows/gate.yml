@@ -388,7 +388,7 @@ jobs:
           docker inspect --format '{{.Image}}' ${{ job.services.floci-gcp.id }} ${{ job.services.floci-aws.id }} ${{ job.services.floci-az.id }} > target/ci/repair-emulators/image-ids.txt
       - name: Repair proof on the emulators and on a directory
         run: |
-          cargo test --locked -p runnel --features s3,azure --test emulator_repair -- --include-ignored --nocapture --test-threads=4 2>&1 | tee target/ci/repair-emulators/tests.log
+          cargo test --locked -p runnel --features s3,azure,crash-points --test emulator_repair -- --include-ignored --nocapture --test-threads=4 2>&1 | tee target/ci/repair-emulators/tests.log
           # A test that finds no emulator returns early and counts as passed, so a skip fails the job.
           if grep -q ': skipped, ' target/ci/repair-emulators/tests.log; then
             echo 'a repair proof test skipped itself' >&2

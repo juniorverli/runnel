@@ -29,7 +29,8 @@
 //! `partitioned` (a stream with two partitions is replaced as one period). `local` and `gcs`
 //! with `flat_parts` add `cell_9`, a crash between the commit and the delete; the other stores have
 //! `*_emulator_repair_replace_crash_before_delete`. The test-only hook that causes the crash is
-//! named in one place, `crash_before_delete`.
+//! named in one place, `crash_before_delete`, and exists only in a test build with
+//! `--features crash-points`; the crash cells are compiled only with it.
 #![cfg(all(
     feature = "localfs",
     any(feature = "gcs", feature = "s3", feature = "azure")
@@ -895,6 +896,7 @@ output:
     }
 
     /// `exec_json` with extra environment variables for the child.
+    #[cfg(feature = "crash-points")]
     fn exec_env_json(&self, env: &[(&str, &str)], args: &[&str]) -> (Option<i32>, Value, String) {
         let child = self
             .command()
@@ -947,6 +949,7 @@ output:
     }
 
     /// Gives the pipeline the shortest run deadline, so the lease of a killed run ends soon.
+    #[cfg(feature = "crash-points")]
     fn use_short_deadline(&self) {
         let path = self.dir.join("pipelines/emu-repair/pipeline.yaml");
         let text = fs::read_to_string(&path).expect("read pipeline");
@@ -1838,7 +1841,8 @@ fn run_replace_proof(kind: StoreKind, endpoint: &str, flat_parts: bool) {
 
 /// The one place that names the test-only hook which stops a repair after the commit that replaced
 /// a period and before the objects it superseded are deleted, as a crash does. It is an environment
-/// variable of the child today; when the hook moves, this function is the only one to change.
+/// variable that only a build with `--features crash-points` reads.
+#[cfg(feature = "crash-points")]
 fn crash_before_delete() -> [(&'static str, &'static str); 1] {
     [("RUNNEL_TEST_ABORT_AT", "repair_before_delete")]
 }
@@ -1846,6 +1850,7 @@ fn crash_before_delete() -> [(&'static str, &'static str); 1] {
 /// A process that dies after the commit that replaced a period and before the delete of what the
 /// commit superseded leaves the objects in the record, out of the view; the next run deletes them
 /// and the repair completes without a duplicate. `flat_parts` is the `gcs` layout of that name.
+#[cfg(feature = "crash-points")]
 fn run_replace_crash_proof(kind: StoreKind, endpoint: &str, flat_parts: bool) {
     const PIPELINE: &str = "pipelines/emu-repair/pipeline.yaml";
     let Proof { api, ws } = Proof::start(kind, endpoint, flat_parts, "replace-crash");
@@ -1950,6 +1955,7 @@ fn gcs_emulator_repair_replace_flat_parts() {
 }
 
 #[cfg(feature = "gcs")]
+#[cfg(feature = "crash-points")]
 #[test]
 #[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
 fn gcs_emulator_repair_replace_crash_before_delete() {
@@ -1968,6 +1974,7 @@ fn s3_emulator_repair_replace() {
 }
 
 #[cfg(feature = "s3")]
+#[cfg(feature = "crash-points")]
 #[test]
 #[ignore = "needs the floci AWS S3 emulator (RUNNEL_TEST_FLOCI_AWS=1)"]
 fn s3_emulator_repair_replace_crash_before_delete() {
@@ -1986,6 +1993,7 @@ fn azure_blob_emulator_repair_replace() {
 }
 
 #[cfg(feature = "azure")]
+#[cfg(feature = "crash-points")]
 #[test]
 #[ignore = "needs the floci-az Azure Blob emulator (RUNNEL_TEST_FLOCI_AZ=http://127.0.0.1:4577)"]
 fn azure_blob_emulator_repair_replace_crash_before_delete() {
@@ -2986,6 +2994,7 @@ mod local_repair_proof {
 
     /// A crash between the commit and the delete: the same proof the three emulators have
     /// (`*_emulator_repair_replace_crash_before_delete`), on a directory.
+    #[cfg(feature = "crash-points")]
     #[test]
     fn cell_9_a_crash_between_the_commit_and_the_delete_is_settled_by_the_next_run() {
         run_replace_crash_proof(StoreKind::Local, "", false);
@@ -3104,6 +3113,7 @@ mod gcs_emulator_repair_flat_parts_proof {
 
     /// A crash between the commit and the delete with `layout: flat_parts`: the staging layout has
     /// `gcs_emulator_repair_replace_crash_before_delete`.
+    #[cfg(feature = "crash-points")]
     #[test]
     #[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
     fn cell_9_a_crash_between_the_commit_and_the_delete_is_settled_by_the_next_run() {
