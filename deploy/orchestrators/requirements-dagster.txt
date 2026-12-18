@@ -1,4 +1,4 @@
 # Dagster for the example asset checks. Pins written from memory; unverified until the job runs.
 dagster==1.9.13
 google-auth==2.38.0
-requests==2.32.3
+requests==2.33.0
