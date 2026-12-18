@@ -918,6 +918,23 @@ fn the_definition_change_event_is_forwarded_with_its_closed_fields_only() {
     }))
     .expect("the event is forwarded");
     assert_eq!(event["cursor"], "compatible");
+    let changed = forwarded(&json!({
+        "message": "runnel_stream_definition_changed",
+        "cursor": "changed_restarted",
+        "changed_parts": "cursor field, cursor value format",
+    }))
+    .expect("the event is forwarded");
+    assert_eq!(changed["cursor"], "changed_restarted");
+    assert_eq!(
+        changed["changed_parts"],
+        "cursor field, cursor value format"
+    );
+    let named = forwarded(&json!({
+        "message": "runnel_stream_definition_changed",
+        "changed_parts": "a canary value",
+    }))
+    .expect("the event is forwarded");
+    assert!(named.get("changed_parts").is_none());
     assert_eq!(event["previous_manifest_sha256"], "0123456789ab");
     assert!(event.get("definition").is_none());
     let wrong = forwarded(&json!({

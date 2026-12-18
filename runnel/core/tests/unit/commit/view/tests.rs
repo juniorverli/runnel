@@ -29,17 +29,20 @@ fn incremental_preflight_rejects_cursor_identity_change_and_stale_generation() {
     commit_for_test(&mut store, next, std::time::Duration::from_secs(1)).unwrap();
     let mut changed = checkpoint.identity.clone();
     changed.cursor_definition_sha256 = "cursor-b".into();
-    assert_eq!(
-        preflight_incremental(
-            &mut store,
-            "conn",
-            "items",
-            &identity("schema", "avro"),
-            &changed,
-            std::time::Duration::from_secs(1)
-        ),
-        Err(CommitError::CursorIdentityMismatch)
-    );
+    // Another cursor identity is not refused by the commit layer: the stored checkpoint comes
+    // back as it was written, and the plan decides whether to continue from it.
+    let stored = preflight_incremental(
+        &mut store,
+        "conn",
+        "items",
+        &identity("schema", "avro"),
+        &changed,
+        std::time::Duration::from_secs(1),
+    )
+    .unwrap()
+    .checkpoint
+    .unwrap();
+    assert_eq!(stored.identity.cursor_definition_sha256, "cursor-a");
     let stale = incremental_prepared(
         "r2",
         "staging/conn/r2/attempt/part.avro",
@@ -54,7 +57,7 @@ fn incremental_preflight_rejects_cursor_identity_change_and_stale_generation() {
 }
 
 #[test]
-fn source_identity_adoption_requires_deliberate_reset_and_rejects_later_change() {
+fn a_stored_checkpoint_keeps_the_source_identity_it_was_written_with_until_a_reset_or_a_commit() {
     let mut store = MemoryStore::default();
     let old = checkpoint(&"a".repeat(64));
     commit_for_test(
@@ -86,10 +89,16 @@ fn source_identity_adoption_requires_deliberate_reset_and_rejects_later_change()
             std::time::Duration::from_secs(1),
         )
     };
-    // An existing unbound checkpoint must never silently become bound.
+    // An existing unbound checkpoint never silently becomes bound: the commit layer returns it
+    // unbound, and the plan refuses the run (`ExecutionPlan::continue_from`).
     assert_eq!(
-        preflight(&mut store, &bound),
-        Err(CommitError::CursorIdentityMismatch)
+        preflight(&mut store, &bound)
+            .unwrap()
+            .checkpoint
+            .unwrap()
+            .identity
+            .cursor_definition_sha256,
+        old.identity.cursor_definition_sha256
     );
     reset_stream_state(
         &mut store,
@@ -117,8 +126,13 @@ fn source_identity_adoption_requires_deliberate_reset_and_rejects_later_change()
     .unwrap();
     assert!(preflight(&mut store, &bound).unwrap().checkpoint.is_some());
     assert_eq!(
-        preflight(&mut store, &old.identity),
-        Err(CommitError::CursorIdentityMismatch)
+        preflight(&mut store, &old.identity)
+            .unwrap()
+            .checkpoint
+            .unwrap()
+            .identity
+            .cursor_definition_sha256,
+        bound.cursor_definition_sha256
     );
     let mut changed = bound.clone();
     changed.cursor_definition_sha256 = crate::validation::bind_source_identity(
@@ -127,8 +141,13 @@ fn source_identity_adoption_requires_deliberate_reset_and_rejects_later_change()
     )
     .unwrap();
     assert_eq!(
-        preflight(&mut store, &changed),
-        Err(CommitError::CursorIdentityMismatch)
+        preflight(&mut store, &changed)
+            .unwrap()
+            .checkpoint
+            .unwrap()
+            .identity
+            .cursor_definition_sha256,
+        bound.cursor_definition_sha256
     );
 }
 

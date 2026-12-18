@@ -1258,7 +1258,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-STATE-IDENTITY-MISMATCH` | The meaning of the committed cursor changed (its field, kind, format, partitions or start_offset), so the run does not resume from it. | The message names the change. Restore it, or set start, or run runnel state reset --pipeline <file> --stream-key <key> --confirm <key>. |
+| `RNL-STATE-IDENTITY-MISMATCH` | The meaning of a stream's committed cursor changed (its field, kind, format, partitions or start_offset). The run did not stop: it continued from the stored value when that still reads, and started the stream again from its start when it does not, and it removed nothing already written. A changed source_identity alone still refuses the run. | The message names the change and what the run did. To cover records that lie between the old and the new cursor, run runnel repair plan --pipeline <file> --stream <stream> --from <instant> --to <instant>, or set a lookback. To read the stream again from its start, run runnel state reset --pipeline <file> --stream-key <key> --confirm <key>, or restore the earlier setting. |
 | `RNL-STATE-RESET-CONFIRMATION-REQUIRED` | state reset was not confirmed: --confirm-stream is missing or does not equal --stream-key, so nothing was reset. | Repeat the stream key in --confirm-stream, exactly as --stream-key has it. |
 | `RNL-STATE-RESET-SCOPE-INVALID` | state reset was given an empty --pipeline or --stream-key, so it has no stream to reset. | Name the Pipeline document and the one stream to reset. |
 

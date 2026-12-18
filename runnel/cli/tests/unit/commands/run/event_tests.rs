@@ -109,6 +109,7 @@ fn every_run_scoped_event_carries_run_id() {
                 previous_digest: "aaaaaaaaaaaa".to_owned(),
                 current_digest: "bbbbbbbbbbbb".to_owned(),
                 cursor: "unchanged",
+                changed_parts: Vec::new(),
             },
         ),
         "runnel_stream_definition_changed",

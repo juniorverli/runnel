@@ -454,8 +454,9 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
     );
 
     // Changing stream_a's paginator or referenced shared definition must also cause commit preflight
-    // to refuse with CursorIdentityMismatch (or AppendIdentityMismatch for output changes), while
-    // changing an unrelated config key changes neither.
+    // to refuse an output change with AppendIdentityMismatch (a cursor change is not refused by
+    // the commit layer: the plan continues from the stored value or starts again), while changing
+    // an unrelated config key changes neither.
     let mut unref_conn = make_conn("PT1H");
     unref_conn["config"]["extra_unrelated"] = json!("ignored");
     let loaded_unref = write_set(
@@ -515,7 +516,8 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
         "changing stream_a paginator must change stream_a cursor identity"
     );
     // Because stream_a is scope-bound, changing its paginator changes both output and cursor identities;
-    // preflight checks output identity first and also refuses on cursor identity alone.
+    // preflight refuses the output identity, and returns the stored checkpoint for a cursor identity
+    // alone (the plan decides whether to continue from it).
     assert_eq!(
         preflight_incremental(
             &mut store,
@@ -527,7 +529,7 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
         ),
         Err(CommitError::AppendIdentityMismatch)
     );
-    assert_eq!(
+    assert!(
         preflight_incremental(
             &mut store,
             &loaded_a_paginated.pipeline_id,
@@ -535,8 +537,10 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
             base.plan.output_identity_of(0).unwrap(),
             loaded_a_paginated.plan.cursor_identity_of(0).unwrap(),
             TIMEOUT,
-        ),
-        Err(CommitError::CursorIdentityMismatch)
+        )
+        .unwrap()
+        .checkpoint
+        .is_some()
     );
 
     let mut a_source_id_conn = make_conn("PT1H");
@@ -546,7 +550,9 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
         make_source("/b", "updated_at", false, "PT1H"),
         a_source_id_conn,
     );
-    assert_eq!(
+    // The source identity is decided by the plan (`continue_from`), which refuses it; the commit
+    // layer returns the stored checkpoint.
+    assert!(
         preflight_incremental(
             &mut store,
             &loaded_a_sid.pipeline_id,
@@ -554,8 +560,8 @@ fn changing_unrelated_stream_does_not_change_cursor_or_output_identity() {
             loaded_a_sid.plan.output_identity_of(0).unwrap(),
             loaded_a_sid.plan.cursor_identity_of(0).unwrap(),
             TIMEOUT,
-        ),
-        Err(CommitError::CursorIdentityMismatch)
+        )
+        .is_ok()
     );
 
     let mut used_region_conn = make_conn("PT1H");

@@ -96,7 +96,12 @@ pub(crate) fn emit_state_identity_migrated(run_id: &str, pipeline_id: &str, stre
 /// retries, windows, schema, version) differs from the one its state was written under, and which
 /// went on from that state. Digest prefixes only: never a definition. `cursor` is `unchanged`
 /// when the stored cursor means what it did, `compatible` when its format changed and the new
-/// format still reads the stored value.
+/// format still reads the stored value, `changed_continued` when its meaning changed and the
+/// stored value still reads (the stream continued from it), and `changed_restarted` when its
+/// meaning changed and the stored value does not read (the stream started again from its start).
+/// `changed_parts` names what of the meaning changed (`cursor field`, `cursor kind`,
+/// `cursor value format`, `cursor scope`, `start_offset`, `partitions`, `stream`), joined with
+/// `, `; it is empty unless the meaning changed. Never a value.
 pub(crate) fn stream_definition_changed_event(
     run_id: &str,
     pipeline_id: &str,
@@ -113,6 +118,7 @@ pub(crate) fn stream_definition_changed_event(
         "previous_manifest_sha256": change.previous_digest,
         "current_manifest_sha256": change.current_digest,
         "cursor": change.cursor,
+        "changed_parts": change.changed_parts.join(", "),
     })
 }
 

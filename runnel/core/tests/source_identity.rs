@@ -374,29 +374,23 @@ fn run_preflight_refuses_stored_cursor_when_source_identity_changes() {
     .unwrap();
     assert!(ok.checkpoint.is_some());
 
-    // Changed identity refuses with the same CursorIdentityMismatch used on cursor changes.
-    assert_eq!(
-        preflight_incremental(
+    // A changed or removed source_identity gives another cursor identity. The commit layer returns
+    // the stored checkpoint, under the identity it was written with, and the plan refuses it
+    // (`ExecutionPlan::continue_from`, tested in `identity_edits`).
+    for other in [&b_id, &unbound_id] {
+        let preflight = preflight_incremental(
             &mut store,
             "source-identity-test",
             stream_key,
             &output_id,
-            &b_id,
+            other,
             timeout,
-        ),
-        Err(CommitError::CursorIdentityMismatch)
-    );
-
-    // Removing source_identity also refuses with CursorIdentityMismatch.
-    assert_eq!(
-        preflight_incremental(
-            &mut store,
-            "source-identity-test",
-            stream_key,
-            &output_id,
-            &unbound_id,
-            timeout,
-        ),
-        Err(CommitError::CursorIdentityMismatch)
-    );
+        )
+        .unwrap();
+        assert_eq!(
+            preflight.checkpoint.map(|checkpoint| checkpoint.identity),
+            Some(a_id.clone())
+        );
+        assert_ne!(a_id, *other);
+    }
 }

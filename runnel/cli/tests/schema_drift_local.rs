@@ -554,24 +554,46 @@ fn a_primary_key_change_is_breaking_where_the_key_decides_what_is_stored() {
 }
 
 #[test]
-fn a_cursor_change_names_the_old_and_the_new_cursor() {
+fn a_cursor_change_is_not_drift_and_the_run_continues_and_names_the_change() {
     let mut flow = Flow::new("cursor-change");
     first_run(&mut flow);
-    let committed = flow.committed();
+    let before = flow.committed();
     flow.declare("[id]", "created_at");
     let output = flow.run(BASE, "", "");
-    let found = refusals(&output);
-    assert_eq!(found.len(), 1, "{}", rendered(&output));
-    assert_eq!(found[0]["code"], "RNL-SCHEMA-DRIFT-BREAKING");
-    assert_eq!(found[0]["field"], "cursor");
-    assert_eq!(found[0]["old_type"], "updated_at (datetime)");
-    assert_eq!(found[0]["new_type"], "created_at (datetime)");
-    let message = found[0]["message"].as_str().unwrap();
+    succeeded(&output);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains("RNL-SCHEMA-DRIFT-BREAKING"), "{stderr}");
+    let warned: Vec<Value> = stderr
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|value| value["code"] == "RNL-STATE-IDENTITY-MISMATCH")
+        .collect();
+    assert_eq!(warned.len(), 1, "{stderr}");
+    assert_eq!(warned[0]["outcome"], "continued");
+    assert_eq!(warned[0]["field"], "cursor_field");
+    assert_eq!(warned[0]["old_type"], "updated_at");
+    assert_eq!(warned[0]["new_type"], "created_at");
+    let message = warned[0]["message"].as_str().unwrap();
     assert!(
-        message.contains("the cursor changed from updated_at (datetime) to created_at (datetime)"),
+        message.contains("cursor field (updated_at -> created_at)"),
         "{message}"
     );
-    assert_eq!(flow.committed(), committed);
+    let action = warned[0]["action"].as_str().unwrap();
+    assert!(action.contains("runnel repair plan"), "{action}");
+    assert!(action.contains("runnel state reset"), "{action}");
+    // Every object the stream had committed is still in its view, in place.
+    let after = flow.committed();
+    let held = before["streams"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|view| view["objects"].as_array().unwrap().clone());
+    for (objects, view) in held.zip(after["streams"].as_object().unwrap().values()) {
+        assert!(
+            view["objects"].as_array().unwrap().starts_with(&objects),
+            "{view}"
+        );
+    }
 }
 
 // -----------------------------------------------------------------------------------------------

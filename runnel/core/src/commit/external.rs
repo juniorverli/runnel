@@ -204,8 +204,8 @@ pub(crate) fn terminal_record_reader(
 ///
 /// # Errors
 /// [`CommitError::FencedOwner`] without an active run,
-/// [`CommitError::AppendIdentityMismatch`] and
-/// [`CommitError::CursorIdentityMismatch`] as the final publication reports them.
+/// [`CommitError::AppendIdentityMismatch`] as the final publication reports it. A checkpoint of
+/// another cursor identity replaces the stored one.
 pub fn advance_external_checkpoint(
     pointer: &mut CommitPointer,
     output: &ExternalCommittedOutput,
@@ -236,11 +236,8 @@ pub fn advance_external_checkpoint(
     {
         return Err(CommitError::AppendIdentityMismatch);
     }
-    if pointer.cursor_states.get(stream).is_some_and(|previous| {
-        previous.identity != checkpoint.identity || previous.kind != checkpoint.kind
-    }) {
-        return Err(CommitError::CursorIdentityMismatch);
-    }
+    // A checkpoint of another cursor identity or kind replaces the stored one (see
+    // `prepare_incremental_inner`): the run holds the lease, and the rows stay.
     let run_id = pointer
         .active_run
         .as_ref()
@@ -388,11 +385,6 @@ pub fn compare_and_swap_external_publication_with_history<S: CommitControlPort +
             super::cursor_state::validate_checkpoint(checkpoint)?;
             if output.source_mode != SourceSyncMode::Incremental {
                 return Err(CommitError::InvalidPreparedOutput);
-            }
-            if pointer.cursor_states.get(stream).is_some_and(|previous| {
-                previous.identity != checkpoint.identity || previous.kind != checkpoint.kind
-            }) {
-                return Err(CommitError::CursorIdentityMismatch);
             }
             pointer
                 .cursor_states

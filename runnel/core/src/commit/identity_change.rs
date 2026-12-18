@@ -2,12 +2,14 @@
 //!
 //! A stored checkpoint carries the cursor meaning it was written under (see
 //! `execution::cursor_meaning`). Comparing it with the current meaning answers three questions:
-//! whether the stored value still means the same (the run resumes), whether only the format it is
-//! written in changed (the run resumes when the new format reads the stored value), and, when it
-//! does not, which part changed, so the refusal names it and the command that clears it.
+//! whether the stored value still means the same (the run resumes), which part of the meaning
+//! changed when it does not, and what the run did about it. A changed meaning never stops a
+//! stream: when the stored value reads under the current cursor the stream continues from it, and
+//! otherwise it starts again from its configured start. Either way the diagnostic names what
+//! changed and what the operator can do, and no row already written is touched.
 //!
 //! The notes below reach the tool that started the run on the thread that ran it, as the schema
-//! drift notes do: a refusal is a diagnostic printed with the others, and the two events
+//! drift notes do: the warning is a diagnostic printed with the others, and the two events
 //! (`runnel_stream_definition_changed`, `runnel_state_identity_migrated`) are written once the run
 //! ends.
 use super::CursorIdentity;
@@ -121,32 +123,79 @@ pub fn changes(stored: &Value, current: &Value) -> Vec<Change> {
     found
 }
 
-/// What the operator does about a refusal, by the part that changed.
-fn action(parts: &[Change]) -> String {
-    let reset = "Run runnel state reset --pipeline <pipeline.yaml> --stream-key <stream> --confirm <stream> to start the stream again, or restore the earlier setting.";
-    if parts
-        .iter()
-        .all(|change| change.part == "cursor value format")
-    {
-        return format!(
-            "Add the stored format to the cursor's read_formats so the stored value still reads, or set start to the date to read from. {reset}"
-        );
-    }
-    format!("Restore the earlier setting, or set start to the value to read from. {reset}")
+/// What a run did about a stored cursor whose meaning changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CursorOutcome {
+    /// The stored value reads under the current cursor: the stream goes on from it.
+    Continued,
+    /// The stored value does not read: the stream starts again from its configured start.
+    Restarted,
+    /// The stored cursor belongs to another source (`source_identity`): the run does not use it.
+    Refused,
 }
 
-/// Note that `stream` cannot resume from `stored`, for the tool that started the run, on this
-/// thread: a diagnostic that names what changed. Nothing about a value is in it.
-pub fn note_refusal(stream: &str, stored: &CursorIdentity, current: &CursorIdentity) {
-    let parts = match (&stored.cursor_meaning, &current.cursor_meaning) {
-        (Some(stored), Some(current)) => changes(stored, current),
-        _ => Vec::new(),
-    };
-    let (message, field) = if parts.is_empty() {
+impl CursorOutcome {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Continued => "continued",
+            Self::Restarted => "restarted",
+            Self::Refused => "refused",
+        }
+    }
+}
+
+/// What the operator can do after the cursor of a stream changed, by what the run did. Every
+/// command is written without a value.
+fn action(outcome: CursorOutcome) -> String {
+    let reset =
+        "runnel state reset --pipeline <pipeline.yaml> --stream-key <stream> --confirm <stream>";
+    match outcome {
+        CursorOutcome::Continued => format!(
+            "Records that lie before the stored position under the old setting and after it under the new one were not read under either. To cover that window, run runnel repair plan --pipeline <pipeline.yaml> --stream <stream> --from <instant> --to <instant> for the range just before the stored cursor, or set a lookback that covers it. To read the whole stream again, run {reset}. To go back, restore the earlier setting."
+        ),
+        CursorOutcome::Restarted => format!(
+            "Nothing written was removed. To go back to the earlier setting, restore it. To clear the stream's state by hand, run {reset}. To read from another date, set start."
+        ),
+        CursorOutcome::Refused => format!(
+            "Restore the earlier source_identity, or run {reset} to start the stream again."
+        ),
+    }
+}
+
+/// The names of the parts that changed, for the event: closed words, never a value.
+fn part_names(parts: &[Change]) -> Vec<&'static str> {
+    if parts.is_empty() {
+        vec!["cursor"]
+    } else {
+        parts.iter().map(|change| change.part).collect()
+    }
+}
+
+/// The parts of the cursor meaning that changed between the two identities, when both record one.
+pub fn changed_parts(stored: &CursorIdentity, current: &CursorIdentity) -> Option<Vec<Change>> {
+    match (&stored.cursor_meaning, &current.cursor_meaning) {
+        (Some(stored), Some(current)) => Some(changes(stored, current)),
+        _ => None,
+    }
+}
+
+/// Note what a run did about the cursor of `stream`, whose meaning changed since `stored` was
+/// written, for the tool that started the run, on this thread: a warning that names what changed
+/// and what the run did, and, unless the run was refused, the definition-change event. Nothing
+/// about a value is in it: the parts are field, kind and format names and a setting.
+/// `restarted_partitions` counts the stored partition values that did not read and start again
+/// while the others continue.
+pub fn note_cursor_change(
+    stream: &str,
+    stored: &CursorIdentity,
+    current: &CursorIdentity,
+    outcome: CursorOutcome,
+    restarted_partitions: usize,
+) {
+    let parts = changed_parts(stored, current).unwrap_or_default();
+    let (what, field) = if parts.is_empty() {
         (
-            format!(
-                "Stream {stream}: its committed state was written for another cursor definition, so the run does not resume from it. The state does not record which part changed."
-            ),
+            "its committed state was written for another cursor definition, and the state does not record which part changed".to_owned(),
             "cursor".to_owned(),
         )
     } else {
@@ -156,23 +205,40 @@ pub fn note_refusal(stream: &str, stored: &CursorIdentity, current: &CursorIdent
             .collect::<Vec<_>>()
             .join(", ");
         (
-            format!(
-                "Stream {stream}: the meaning of its stored cursor changed: {listed}. The stored value would now be read another way, so the run does not resume from it."
-            ),
+            format!("the meaning of its stored cursor changed: {listed}"),
             parts[0].part.replace(' ', "_"),
         )
+    };
+    let result = match outcome {
+        CursorOutcome::Continued => {
+            let mut text = "The stored value still reads under the new cursor, so the run continued from it. Nothing already written was changed.".to_owned();
+            if restarted_partitions > 0 {
+                text.push_str(&format!(
+                    " {restarted_partitions} partition(s) whose stored value does not read start again from the configured start."
+                ));
+            }
+            text
+        }
+        CursorOutcome::Restarted => "The stored value does not read under the new cursor, so the stream started again from its configured start. Rows already written stay as they are and may be written again.".to_owned(),
+        CursorOutcome::Refused => "The stored cursor belongs to another source_identity, so the run does not resume from it.".to_owned(),
     };
     crate::schema_drift::note_diagnostic(DriftDiagnostic {
         code: CODE.to_owned(),
         class: "cursor_identity".to_owned(),
         stream: stream.to_owned(),
         field,
-        old_type: None,
-        new_type: None,
-        outcome: "refused".to_owned(),
-        message,
-        action: action(&parts),
+        old_type: parts.first().map(|change| change.before.clone()),
+        new_type: parts.first().map(|change| change.after.clone()),
+        outcome: outcome.word().to_owned(),
+        message: format!("Stream {stream}: {what}. {result}"),
+        action: action(outcome),
     });
+    let cursor = match outcome {
+        CursorOutcome::Continued => "changed_continued",
+        CursorOutcome::Restarted => "changed_restarted",
+        CursorOutcome::Refused => return,
+    };
+    push_changed(stream, stored, current, cursor, part_names(&parts));
 }
 
 /// A stream whose definition differs from the one its state was written under, and which went on.
@@ -184,8 +250,15 @@ pub struct DefinitionChange {
     /// The first twelve hex digits of each manifest digest.
     pub previous_digest: String,
     pub current_digest: String,
-    /// `unchanged` or `compatible`.
+    /// `unchanged`, `compatible` (only the value format changed and the new format reads the
+    /// stored value), `changed_continued` (the cursor's meaning changed and the stored value
+    /// reads) or `changed_restarted` (it changed and the stored value does not read).
     pub cursor: &'static str,
+    /// What of the cursor's meaning changed, by the operator's names (`cursor field`,
+    /// `cursor kind`, `cursor value format`, `cursor scope`, `start_offset`, `partitions`,
+    /// `stream`, or `cursor` when the state does not record which part). Empty unless the cursor
+    /// is `changed_continued` or `changed_restarted`.
+    pub changed_parts: Vec<&'static str>,
 }
 
 thread_local! {
@@ -208,6 +281,16 @@ pub fn note_changed(stream: &str, stored: &CursorIdentity, current: &CursorIdent
     } else {
         "compatible"
     };
+    push_changed(stream, stored, current, cursor, Vec::new());
+}
+
+fn push_changed(
+    stream: &str,
+    stored: &CursorIdentity,
+    current: &CursorIdentity,
+    cursor: &'static str,
+    changed_parts: Vec<&'static str>,
+) {
     NOTED.with(|noted| {
         noted.borrow_mut().changed.push(DefinitionChange {
             stream: stream.to_owned(),
@@ -216,6 +299,7 @@ pub fn note_changed(stream: &str, stored: &CursorIdentity, current: &CursorIdent
             previous_digest: prefix(&stored.manifest_sha256),
             current_digest: prefix(&current.manifest_sha256),
             cursor,
+            changed_parts,
         });
     });
 }

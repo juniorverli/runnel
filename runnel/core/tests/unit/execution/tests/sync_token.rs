@@ -514,7 +514,8 @@ fn sync_and_pagination_options_cannot_collide() {
 }
 
 #[test]
-fn checkpoint_kind_mismatch_fails_before_http_and_secret_access() {
+fn checkpoint_kind_mismatch_starts_the_stream_again_and_says_so() {
+    let _ = crate::schema_drift::take_refused();
     let (mut source, mut pipeline) = fixture();
     pipeline["secrets"] = json!({"api_key":"projects/test/secrets/key/versions/latest"});
     source["streams"][0]["reader"]["request"]["request_auth"] = json!({
@@ -540,7 +541,7 @@ fn checkpoint_kind_mismatch_fails_before_http_and_secret_access() {
         .get_mut("pipelines/test/commit-pointer.json")
         .unwrap()
         .bytes = serde_json::to_vec(&corrupted).unwrap();
-    let mut http = Http::new(vec![(200, json!({"items":[]}))]);
+    let mut http = Http::new(vec![(200, json!({"items":[],"meta":{"sync":"again"}}))]);
     let mut secrets = Secrets::default();
     let result = plan.execute_and_commit_selected_streams(
         &mut store,
@@ -569,14 +570,15 @@ fn checkpoint_kind_mismatch_fails_before_http_and_secret_access() {
         &Limits::default(),
         &BTreeMap::new(),
     );
-    assert!(matches!(
-        result,
-        Err(CommittedExecutionError::Commit(
-            crate::commit::CommitError::CursorIdentityMismatch
-        ))
-    ));
-    assert!(http.requests.is_empty());
-    assert!(secrets.calls.is_empty());
+    // A stored value of another kind does not read: the stream starts again from its start, the
+    // run says so, and what the first run committed stays.
+    assert!(result.is_ok(), "{:?}", result.err());
+    assert_eq!(http.requests.len(), 1);
+    assert_eq!(query(&http.requests[0])["sync"], "*");
+    let warned = crate::schema_drift::take_refused();
+    assert_eq!(warned.len(), 1);
+    assert_eq!(warned[0].code, "RNL-STATE-IDENTITY-MISMATCH");
+    assert_eq!(warned[0].outcome, "restarted");
 }
 
 #[test]

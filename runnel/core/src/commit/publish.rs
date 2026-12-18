@@ -843,16 +843,11 @@ impl CommitPointer {
             return Err(CommitError::InvalidPreparedOutput);
         }
         if let Some(checkpoint) = &prepared.cursor_checkpoint {
+            // A checkpoint of another cursor identity or kind replaces the stored one: the run
+            // decided to continue from the stored value or to start again before it read
+            // anything (`ExecutionPlan::continue_from`), and it holds the pipeline's lease, so no
+            // other writer moved the stored state in between. The rows stay: the view only grows.
             super::cursor_state::validate_checkpoint(checkpoint)?;
-            if self
-                .cursor_states
-                .get(&prepared.stream)
-                .is_some_and(|previous| {
-                    previous.identity != checkpoint.identity || previous.kind != checkpoint.kind
-                })
-            {
-                return Err(CommitError::CursorIdentityMismatch);
-            }
         }
 
         let mut next = self.clone();

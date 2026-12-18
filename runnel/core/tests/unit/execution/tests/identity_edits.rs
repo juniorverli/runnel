@@ -26,7 +26,10 @@ fn documents(names: &[&str], edit: impl FnOnce(&mut Value)) -> (Value, Value) {
                 },
                 "schema": {
                     "type": "object", "required": ["id"],
-                    "properties": {"id": {"type": "integer"}, "date": {"type": "string"}}
+                    "properties": {
+                        "id": {"type": "integer"}, "date": {"type": "string"},
+                        "created": {"type": "string"}, "ymd": {"type": "string"}
+                    }
                 }
             }))
             .collect::<Vec<_>>()
@@ -93,17 +96,6 @@ fn run_on(
     (outcome, http)
 }
 
-/// The code of a refused run. A change of the cursor is refused either by the schema drift check
-/// (breaking, naming both definitions) or by the cursor identity of the commit; both say what
-/// changed.
-fn refused_for_the_cursor(outcome: Outcome) -> bool {
-    let failure = outcome.expect_err("another cursor is refused");
-    let result = Err(failure);
-    let code = crate::commit::run_outcome_state(&result).1;
-    code == Some("RNL-STATE-IDENTITY-MISMATCH")
-        || code == Some(crate::schema_drift::DriftClass::Breaking.code())
-}
-
 fn forget_notes() {
     let _ = crate::commit::identity_change::take_changed();
     let _ = crate::commit::identity_change::take_migrated();
@@ -112,6 +104,60 @@ fn forget_notes() {
 
 fn cursor_of(store: &Counting, stream: &str) -> Value {
     store.pointer().cursor_states[stream].value.clone()
+}
+
+/// One run whose source answers each stream with one record that carries the date in every field
+/// a cursor of these tests reads: `date` and `created` as `date`, `ymd` without the dashes.
+fn run_on_fields(
+    loaded: &crate::ValidatedConfiguration,
+    store: &mut Counting,
+    run_id: &str,
+    date: &str,
+) -> (Outcome, Http) {
+    let streams = loaded.plan.selected_stream_keys().len();
+    let record = json!({"id": 1, "date": date, "created": date, "ymd": date.replace('-', "")});
+    let mut http = Http::new(
+        (0..streams)
+            .map(|_| (200, json!({"items": [record.clone()]})))
+            .collect(),
+    );
+    let outcome = run_with(
+        loaded,
+        store,
+        run_id,
+        &mut http,
+        &mut At(start()),
+        &NeverCancelled,
+    );
+    (outcome, http)
+}
+
+/// What each stream's committed view holds: its objects, in order.
+fn view_objects(store: &Counting) -> BTreeMap<String, Vec<crate::commit::ObjectRef>> {
+    store
+        .pointer()
+        .streams
+        .into_iter()
+        .map(|(stream, view)| (stream, view.objects))
+        .collect()
+}
+
+/// Every object `written` holds is still in the same stream's view, in the same place, and the
+/// view was never released or given another history.
+fn assert_nothing_removed(
+    store: &Counting,
+    written: &BTreeMap<String, Vec<crate::commit::ObjectRef>>,
+) {
+    let pointer = store.pointer();
+    for (stream, objects) in written {
+        let view = &pointer.streams[stream];
+        assert!(
+            view.objects.starts_with(objects),
+            "{stream}: the view lost or reordered an object it held"
+        );
+        assert!(!view.identity_reset, "{stream}");
+        assert!(view.previous_identities.is_empty(), "{stream}");
+    }
 }
 
 /// The whole-manifest replacement of the owner's case: the API changed its authentication, its
@@ -250,50 +296,257 @@ fn a_new_value_format_that_reads_the_stored_value_resumes() {
 }
 
 #[test]
-fn a_new_value_format_that_cannot_read_the_stored_value_is_refused_by_name() {
+fn a_new_value_format_that_cannot_read_the_stored_value_starts_the_stream_again() {
     forget_notes();
     let mut store = Counting::default();
     let first = load("format-unread-1", &["a", "b"], |_| {});
     run_on(&first, &mut store, "run-1", "2026-09-05").0.unwrap();
+    let written = view_objects(&store);
     forget_notes();
     let second = load("format-unread-2", &["a", "b"], |manifest| {
         for stream in manifest["streams"].as_array_mut().unwrap() {
-            stream["incremental"]["format"] = json!("%s");
+            stream["incremental"]["format"] = json!("%Y%m%d");
         }
     });
-    let (outcome, _) = run_on(&second, &mut store, "run-2", "1789000000");
-    assert!(refused_for_the_cursor(outcome));
-    let refused = crate::schema_drift::take_refused();
+    let (outcome, http) = run_on(&second, &mut store, "run-2", "20260912");
+    let (manifest, _) = outcome.expect("a cursor that cannot be read is not refused");
+    assert_eq!(manifest.status, crate::commit::TerminalStatus::Succeeded);
+    // Both streams read from their configured start, not from the stored value.
     assert!(
-        refused
+        http.requests
             .iter()
-            .any(|refusal| refusal.message.contains("cursor value format")
-                || refusal.message.contains("cursor")),
-        "{refused:?}"
+            .all(|request| !request.url.contains("2026-09-05")),
+        "{:?}",
+        http.requests
     );
+    let warned = crate::schema_drift::take_refused();
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    for warning in &warned {
+        assert_eq!(warning.code, "RNL-STATE-IDENTITY-MISMATCH");
+        assert_eq!(warning.outcome, "restarted");
+        assert!(
+            warning.message.contains("cursor value format"),
+            "{}",
+            warning.message
+        );
+        assert!(warning.message.contains("may be written again"));
+    }
+    let changed = crate::commit::identity_change::take_changed();
+    assert_eq!(changed.len(), 2);
+    assert!(
+        changed
+            .iter()
+            .all(|change| change.cursor == "changed_restarted"
+                && change.changed_parts == ["cursor value format"])
+    );
+    assert_eq!(cursor_of(&store, STREAM_A), json!("20260912"));
+    assert_nothing_removed(&store, &written);
 }
 
 #[test]
-fn a_changed_cursor_field_is_refused_and_the_message_names_it() {
+fn a_changed_cursor_field_that_still_reads_the_stored_value_continues_and_says_so() {
     forget_notes();
     let mut store = Counting::default();
     let first = load("field-1", &["a", "b"], |_| {});
     run_on(&first, &mut store, "run-1", "2026-09-05").0.unwrap();
+    let written = view_objects(&store);
     forget_notes();
     let second = load("field-2", &["a", "b"], |manifest| {
         manifest["streams"][0]["incremental"]["cursor_field"] = json!("created");
     });
-    let (outcome, _) = run_on(&second, &mut store, "run-2", "2026-09-12");
-    assert!(refused_for_the_cursor(outcome));
-    let refused = crate::schema_drift::take_refused();
+    let (outcome, http) = run_on_fields(&second, &mut store, "run-2", "2026-09-12");
+    outcome.expect("a cursor that still reads is not refused");
+    // The changed stream continued from its stored value; nothing was read from the start.
     assert!(
-        refused
+        http.requests
             .iter()
-            .any(|refusal| refusal.message.contains("date") && refusal.message.contains("created")),
-        "{refused:?}"
+            .all(|request| !request.url.contains("start=2026-09-01")),
+        "{:?}",
+        http.requests
     );
-    // Nothing moved: the stored cursor is the one the first run committed.
+    let warned = crate::schema_drift::take_refused();
+    assert_eq!(warned.len(), 1, "{warned:?}");
+    assert_eq!(warned[0].outcome, "continued");
+    assert_eq!(warned[0].stream, STREAM_A);
+    assert!(
+        warned[0].message.contains("cursor field (date -> created)"),
+        "{}",
+        warned[0].message
+    );
+    assert!(warned[0].action.contains("runnel repair plan"));
+    let changed = crate::commit::identity_change::take_changed();
+    let changed_stream = changed
+        .iter()
+        .find(|change| change.stream == STREAM_A)
+        .expect("the changed stream is named");
+    assert_eq!(changed_stream.cursor, "changed_continued");
+    assert_eq!(changed_stream.changed_parts, ["cursor field"]);
+    assert_eq!(cursor_of(&store, STREAM_A), json!("2026-09-12"));
+    // The state now holds the cursor it continues under.
+    let stored = &store.pointer().cursor_states[STREAM_A].identity;
+    assert_eq!(
+        stored.cursor_meaning.as_ref().unwrap()["cursor"]["field"],
+        "created"
+    );
+    assert_nothing_removed(&store, &written);
+}
+
+#[test]
+fn a_changed_source_identity_is_still_refused() {
+    forget_notes();
+    let mut store = Counting::default();
+    let first = load("source-1", &["a", "b"], |_| {});
+    run_on(&first, &mut store, "run-1", "2026-09-05").0.unwrap();
+    forget_notes();
+    let (source, mut pipeline) = documents(&["a", "b"], |_| {});
+    pipeline["source_identity"] = json!("tenant-b");
+    let second = load_documents("source-2", source, pipeline, 2);
+    let (outcome, http) = run_on(&second, &mut store, "run-2", "2026-09-12");
+    let failure = outcome.expect_err("the cursor of another source is not used");
+    let result = Err(failure);
+    assert_eq!(
+        crate::commit::run_outcome_state(&result).1,
+        Some("RNL-STATE-IDENTITY-MISMATCH")
+    );
+    assert!(http.requests.is_empty());
+    assert!(
+        crate::schema_drift::take_refused()
+            .iter()
+            .any(|warning| warning.outcome == "refused")
+    );
     assert_eq!(cursor_of(&store, STREAM_A), json!("2026-09-05"));
+}
+
+/// The owner's case, end to end: the manifest is replaced (authentication, paging, retries,
+/// lookback, step and version, and a third stream), then the cursor of one stream changes to a
+/// field that still reads and the cursor of another to a format that does not. Nothing the
+/// streams committed is ever removed or hidden.
+#[test]
+fn replacing_a_manifest_and_then_changing_cursors_never_stops_a_stream_or_loses_a_row() {
+    forget_notes();
+    let mut store = Counting::default();
+    let first = load("owner-1", &["a", "b"], |_| {});
+    run_on(&first, &mut store, "run-1", "2026-09-05").0.unwrap();
+    let after_first = view_objects(&store);
+    forget_notes();
+
+    // 1. The manifest is replaced: the two old streams continue, the new one starts.
+    let second = load("owner-2", &["a", "b", "c"], |manifest| {
+        replacement(manifest);
+        for stream in manifest["streams"].as_array_mut().unwrap() {
+            stream["incremental"]["step"] = json!("P365D");
+        }
+    });
+    let (outcome, http) = run_on_fields(&second, &mut store, "run-2", "2026-09-12");
+    outcome.expect("a replaced manifest does not stop the run");
+    let urls: Vec<&str> = http
+        .requests
+        .iter()
+        .map(|request| request.url.as_str())
+        .collect();
+    assert_eq!(
+        urls.iter()
+            .filter(|url| url.contains("start=2026-09-04"))
+            .count(),
+        2,
+        "{urls:?}"
+    );
+    assert_eq!(
+        urls.iter()
+            .filter(|url| url.contains("start=2026-09-01"))
+            .count(),
+        1,
+        "{urls:?}"
+    );
+    assert!(crate::schema_drift::take_refused().is_empty());
+    assert_nothing_removed(&store, &after_first);
+    let after_second = view_objects(&store);
+    forget_notes();
+
+    // 2. One stream reads another field with the same format (the stored value still reads, the
+    //    stream continues); another reads a field in a format the stored value is not written in
+    //    (it starts again); the third is untouched.
+    let third = load("owner-3", &["a", "b", "c"], |manifest| {
+        replacement(manifest);
+        for stream in manifest["streams"].as_array_mut().unwrap() {
+            stream["incremental"]["step"] = json!("P365D");
+        }
+        manifest["streams"][0]["incremental"]["cursor_field"] = json!("created");
+        manifest["streams"][1]["incremental"]["cursor_field"] = json!("ymd");
+        manifest["streams"][1]["incremental"]["format"] = json!("%Y%m%d");
+    });
+    let (outcome, http) = run_on_fields(&third, &mut store, "run-3", "2026-09-13");
+    let (manifest, _) = outcome.expect("a changed cursor does not stop the run");
+    assert_eq!(manifest.status, crate::commit::TerminalStatus::Succeeded);
+    let urls: Vec<&str> = http
+        .requests
+        .iter()
+        .map(|request| request.url.as_str())
+        .collect();
+    // The continued stream and the untouched one read from their stored value less the lookback;
+    // the restarted one reads from its configured start.
+    assert_eq!(
+        urls.iter()
+            .filter(|url| url.contains("start=2026-09-11"))
+            .count(),
+        2,
+        "{urls:?}"
+    );
+    assert!(
+        urls.iter().any(|url| url.contains("start=20260901")),
+        "{urls:?}"
+    );
+    let mut warned: Vec<_> = crate::schema_drift::take_refused()
+        .into_iter()
+        .map(|warning| (warning.stream, warning.outcome, warning.code))
+        .collect();
+    warned.sort();
+    assert_eq!(
+        warned,
+        [
+            (
+                STREAM_A.to_owned(),
+                "continued".to_owned(),
+                "RNL-STATE-IDENTITY-MISMATCH".to_owned()
+            ),
+            (
+                STREAM_B.to_owned(),
+                "restarted".to_owned(),
+                "RNL-STATE-IDENTITY-MISMATCH".to_owned()
+            ),
+        ]
+    );
+    let changed = crate::commit::identity_change::take_changed();
+    let outcome_of = |stream: &str| {
+        changed
+            .iter()
+            .find(|change| change.stream == stream)
+            .map(|change| (change.cursor, change.changed_parts.clone()))
+            .expect("the stream is named")
+    };
+    assert_eq!(
+        outcome_of(STREAM_A),
+        ("changed_continued", vec!["cursor field"])
+    );
+    assert_eq!(
+        outcome_of(STREAM_B),
+        (
+            "changed_restarted",
+            vec!["cursor field", "cursor value format"]
+        )
+    );
+    assert!(
+        changed
+            .iter()
+            .filter(|change| change.stream == STREAM_C)
+            .all(|change| change.cursor == "unchanged")
+    );
+    assert_eq!(cursor_of(&store, STREAM_A), json!("2026-09-13"));
+    assert_eq!(cursor_of(&store, STREAM_B), json!("20260913"));
+    assert_eq!(cursor_of(&store, STREAM_C), json!("2026-09-13"));
+    // Every row of the earlier runs is still there, and a restart only added to it.
+    assert_nothing_removed(&store, &after_second);
+    assert_nothing_removed(&store, &after_first);
 }
 
 /// Rewrite the stored identity of every stream as 0.1.5 wrote it: the digest of the old form

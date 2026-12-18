@@ -994,8 +994,9 @@ pub fn note(stream: &str, decision: &Decision) {
     });
 }
 
-/// Note a refusal that is not a schema change (a cursor identity that no longer matches), for the
-/// tool that started the run, on this thread. It prints with the others.
+/// Note a diagnostic that is not a schema change (what a run did about a changed cursor: it
+/// continued, started the stream again, or was refused for another source), for the tool that
+/// started the run, on this thread. It prints with the others.
 pub fn note_diagnostic(diagnostic: DriftDiagnostic) {
     NOTED.with(|noted| noted.borrow_mut().refused.push(diagnostic));
 }

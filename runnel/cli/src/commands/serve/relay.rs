@@ -66,15 +66,27 @@ pub(super) const EVICTION_EVENT_FIELDS: [&str; 5] = [
 pub(super) const IGNORED_RESPONSE_FIELDS: [&str; 3] = ["status_class", "position", "count"];
 
 /// The fields only `runnel_stream_definition_changed` carries beyond the shared ones: the
-/// manifest version and the first digits of the manifest digest before and after, and whether the
-/// stored cursor meant the same (`unchanged`) or only its value format changed (`compatible`).
-/// Every other forwarded event drops them.
-pub(super) const DEFINITION_CHANGE_FIELDS: [&str; 5] = [
+/// manifest version and the first digits of the manifest digest before and after, what the stored
+/// cursor did (`unchanged`, `compatible`, `changed_continued` or `changed_restarted`) and the
+/// names of the parts of its meaning that changed. Every other forwarded event drops them.
+pub(super) const DEFINITION_CHANGE_FIELDS: [&str; 6] = [
     "previous_manifest_version",
     "current_manifest_version",
     "previous_manifest_sha256",
     "current_manifest_sha256",
     "cursor",
+    "changed_parts",
+];
+
+/// The names of the parts of a cursor's meaning an event may say changed.
+const CURSOR_PART_NAMES: [&str; 7] = [
+    "stream",
+    "cursor kind",
+    "cursor field",
+    "cursor value format",
+    "cursor scope",
+    "start_offset",
+    "partitions",
 ];
 
 /// The fields only `runnel_telemetry_exporter_failed` carries beyond the shared ones: the signal
@@ -254,7 +266,8 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
 }
 
 /// A definition-change event keeps its two versions as bounded printable names, its two digest
-/// prefixes as hex, and `cursor` as one of its two closed words.
+/// prefixes as hex, `cursor` as one of its closed words, and `changed_parts` as names of the
+/// parts of the cursor's meaning, joined with `, `.
 fn project_definition_change(fields: &mut serde_json::Map<String, serde_json::Value>) {
     for key in ["previous_manifest_version", "current_manifest_version"] {
         if fields.get(key).is_some_and(|value| {
@@ -274,11 +287,23 @@ fn project_definition_change(fields: &mut serde_json::Map<String, serde_json::Va
             fields.remove(key);
         }
     }
-    if fields
-        .get("cursor")
-        .is_some_and(|value| !matches!(value.as_str(), Some("unchanged" | "compatible")))
-    {
+    if fields.get("cursor").is_some_and(|value| {
+        !matches!(
+            value.as_str(),
+            Some("unchanged" | "compatible" | "changed_continued" | "changed_restarted")
+        )
+    }) {
         fields.remove("cursor");
+    }
+    if fields.get("changed_parts").is_some_and(|value| {
+        !value.as_str().is_some_and(|text| {
+            text.is_empty()
+                || text
+                    .split(", ")
+                    .all(|part| CURSOR_PART_NAMES.contains(&part) || part == "cursor")
+        })
+    }) {
+        fields.remove("changed_parts");
     }
 }
 

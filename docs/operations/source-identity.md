@@ -55,8 +55,10 @@ every selected stream of the pipeline.
   definition digest and legacy checkpoint behavior.
 - **Added, changed, or removed**: if an incremental checkpoint already exists in
   the commit pointer, cursor preflight refuses the run before ordinary
-  extraction with the same cursor-identity mismatch refusal used when the meaning of a
-  stream's stored cursor changes. Existing state and output stay intact;
+  extraction with `RNL-STATE-IDENTITY-MISMATCH`. This is the one change of a stored cursor
+  that still refuses: a change of the meaning of the cursor (its field, kind, format or
+  partitions) continues from the stored value when it still reads and starts the stream again
+  when it does not, with a warning. Existing state and output stay intact;
   an unbound checkpoint is never silently adopted.
 - **Adopting on an existing pipeline**: pause scheduled runs and verify that
   any existing destination output belongs to the same logical source. Then

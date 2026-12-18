@@ -41,11 +41,17 @@
 - A stream that goes on from state written under another definition of it emits an INFO
   `runnel_stream_definition_changed` event, with `run_id`, `pipeline_id`, `stream`,
   `previous_manifest_version` and `current_manifest_version`, `previous_manifest_sha256` and
-  `current_manifest_sha256` (the first twelve hex digits of each digest) and `cursor`: `unchanged`
-  when the stored cursor means what it did, `compatible` when only its value format changed and the
-  new format still reads the stored value. Authentication, requests, pagination, retries and the
-  manifest version never stop a run; this event is how the change shows. It never holds a
-  definition. See [cursor identity](../reference/schema-drift.md#cursor-identity).
+  `current_manifest_sha256` (the first twelve hex digits of each digest), `cursor` and
+  `changed_parts`. `cursor` is `unchanged` when the stored cursor means what it did, `compatible`
+  when only its value format changed and the new format still reads the stored value,
+  `changed_continued` when the meaning of the cursor changed and the stored value still reads (the
+  stream continued from it), and `changed_restarted` when it changed and the stored value does not
+  read (the stream started again from its configured start; rows already written may be written
+  again). `changed_parts` names what of the meaning changed (`cursor field`, `cursor kind`,
+  `cursor value format`, `cursor scope`, `start_offset`, `partitions`), joined with `, `, and is
+  empty otherwise. Authentication, requests, pagination, retries, the manifest version and the
+  cursor itself never stop a run; this event is how the change shows. It never holds a definition
+  or a cursor value. See [cursor identity](../reference/schema-drift.md#cursor-identity).
 - A stream whose state was written by 0.1.5 or earlier and accepted once by 0.1.6 emits an INFO
   `runnel_state_identity_migrated` event, with `run_id`, `pipeline_id` and `stream`. The run's
   commit writes the state in the current form; the acceptance is removed in the release after 0.1.6.

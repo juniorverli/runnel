@@ -163,12 +163,16 @@ fn namespace_scoped_output(path: &str, pipeline_id: &str) -> bool {
     })
 }
 
+/// Read the stored cursor checkpoint of `stream` and check that its output view continues under
+/// `output_identity`. The checkpoint is returned as stored, with the identity it was written
+/// under: a cursor identity that is not the current one is not refused here, the plan decides
+/// whether the run continues from the value or starts again (`ExecutionPlan::continue_from`).
 pub fn preflight_incremental(
     store: &mut impl CommitControlPort,
     pipeline_id: &str,
     stream: &str,
     output_identity: &OutputIdentity,
-    cursor_identity: &CursorIdentity,
+    _cursor_identity: &CursorIdentity,
     timeout: std::time::Duration,
 ) -> Result<CursorPreflight, CommitError> {
     if !valid_segment(pipeline_id) {
@@ -207,10 +211,9 @@ pub fn preflight_incremental(
         {
             checkpoint.schema_version = CURSOR_STATE_SCHEMA_VERSION;
         }
-        if checkpoint.identity != *cursor_identity {
-            super::identity_change::note_refusal(stream, &checkpoint.identity, cursor_identity);
-            return Err(CommitError::CursorIdentityMismatch);
-        }
+        // Another cursor identity is not refused here: whether the stored value is continued from
+        // or the stream starts again is decided by the plan that knows the current cursor
+        // (`ExecutionPlan::continue_from`), and the run's publication replaces the checkpoint.
         super::cursor_state::validate_checkpoint(checkpoint)?;
     }
     Ok(CursorPreflight {

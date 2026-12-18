@@ -717,10 +717,10 @@ includes it (`id >= N`); the rows at that value that an earlier run published co
 skipped, by the digest of the record, so an `append` stream does not write them again. `1` sends
 the committed value plus one, for a filter that excludes the value sent (`id > N`). The configured
 `start` is sent as written either way. Changing `start_offset` changes what the stored value means:
-the run is refused with `RNL-STATE-IDENTITY-MISMATCH` until the stream's state is reset
-(`runnel state reset`) or `start` says where to read from; see
-[cursor identity](schema-drift.md#cursor-identity), which also lists what an edit of a manifest
-never needs a reset for.
+the run goes on from the stored value, because a number still reads, and says so with a warning
+(`RNL-STATE-IDENTITY-MISMATCH`); nothing already written is removed. See
+[cursor identity](schema-drift.md#cursor-identity), which also says what happens when a stored
+value no longer reads.
 
 ```yaml
 incremental:

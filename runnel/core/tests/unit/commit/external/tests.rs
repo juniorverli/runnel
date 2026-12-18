@@ -286,13 +286,13 @@ fn external_sync_token_checkpoint_rejects_invalid_state_before_mutating_pointer(
     cursor.value = serde_json::json!({"state_type":"sync_token","token":"a"});
     advance_external_checkpoint(&mut pointer, &output, &cursor, chrono::Utc::now()).unwrap();
     assert_eq!(pointer.cursor_states["items"], cursor);
+    // A checkpoint of another kind or cursor identity replaces the stored one: the run decided to
+    // continue or start again, and the pointer only moves its cursor.
     cursor.kind = CursorStateKind::Datetime;
-    let before = pointer.clone();
-    assert_eq!(
-        advance_external_checkpoint(&mut pointer, &output, &cursor, chrono::Utc::now()),
-        Err(CommitError::CursorIdentityMismatch)
-    );
-    assert_eq!(pointer, before);
+    cursor.value = serde_json::json!("2026-09-27");
+    cursor.identity.cursor_definition_sha256 = "another-cursor".into();
+    advance_external_checkpoint(&mut pointer, &output, &cursor, chrono::Utc::now()).unwrap();
+    assert_eq!(pointer.cursor_states["items"], cursor);
 }
 
 #[test]
