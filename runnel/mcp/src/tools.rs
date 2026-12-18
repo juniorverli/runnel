@@ -1598,11 +1598,15 @@ mod tests {
         let capped = dir.join("capped.yaml");
         std::fs::write(
             &capped,
-            "kind: pipeline\nenrich:\n  budget:\n    max_tokens: 1000000\n",
+            "kind: pipeline\nenrich:\n  capped:\n    budget:\n      max_tokens: 1000000\n",
         )
         .unwrap();
         let uncapped = dir.join("uncapped.yaml");
-        std::fs::write(&uncapped, "kind: pipeline\nenrich:\n  model: {}\n").unwrap();
+        std::fs::write(
+            &uncapped,
+            "kind: pipeline\nenrich:\n  uncapped:\n    model: {}\n",
+        )
+        .unwrap();
         let broken = dir.join("broken.yaml");
         std::fs::write(&broken, "kind: [\n").unwrap();
         let pin = runnel_core::digest::sha256_hex(std::fs::read(&capped).unwrap());
@@ -1614,7 +1618,7 @@ mod tests {
         assert!(check_enrich_pipeline(&broken, "/a", Some(&pin)).is_err());
 
         let mut changed = std::fs::read_to_string(&capped).unwrap();
-        changed.push_str("  model:\n    pricing: {input_text: 0, input_audio: 0, output: 0}\n");
+        changed.push_str("    model:\n      pricing: {input_text: 0, input_audio: 0, output: 0}\n");
         std::fs::write(&capped, changed).unwrap();
         assert!(check_enrich_pipeline(&capped, "/a", Some(&pin)).is_err());
         let _ = std::fs::remove_dir_all(&dir);

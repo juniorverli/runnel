@@ -41,6 +41,11 @@ pub(super) const REPAIR_PLAN: Tool = command_tool!(
             "Allow a range that starts before the stream's start date."
         ),
         optional(
+            "client_side_range",
+            Kind::Boolean,
+            "For an API that takes no window start or end: read each partition to the present in one window and keep only the rows of the range. Use it when the plan says the stream sends no window bound."
+        ),
+        optional(
             "count",
             Kind::Choice(&["metadata", "data", "source"]),
             "Where the counts per day come from. Default `metadata`; `source` reads the range from the source."
@@ -100,6 +105,11 @@ pub(super) const REPAIR_RUN: Tool = command_tool!(
             "allow_before_start_date",
             Kind::Boolean,
             "Allow a range that starts before the stream's start date."
+        ),
+        optional(
+            "client_side_range",
+            Kind::Boolean,
+            "For an API that takes no window start or end: read each partition to the present in one window and keep only the rows of the range. Use it when the plan says the stream sends no window bound."
         ),
         optional(
             "max_runs",

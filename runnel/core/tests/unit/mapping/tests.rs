@@ -66,9 +66,7 @@ fn lossless_policy_separates_new_numeric_identities_and_preserves_other_policy_h
         Mapper::compile(&adjacent, "avro").unwrap().identity()
     );
     let mut other = current.identity_document().clone();
-    other["mapping_policy"] = json!(
-        "runnel-output-mapping-v6:declared-complex-properties-rfc8785-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;direct-mixed-metadata-column-names;unmapped-top-level-properties-rfc8785-json-in-_runnel_data_json"
-    );
+    other["mapping_policy"] = json!("another-mapping-policy");
     let other_bytes = serde_json_canonicalizer::to_vec(&other).unwrap();
     let other_identity = OutputIdentity {
         schema: sha256_hex(&other_bytes),

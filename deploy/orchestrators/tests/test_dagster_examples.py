@@ -47,7 +47,7 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def _config(binary: str) -> dict:
-    return {"pipeline_path": "/etc/runnel/pipeline.yaml", "runnel_bin": binary}
+    return {"pipeline_path": "/etc/runnel/pipelines/example-pipeline/pipeline.yaml", "runnel_bin": binary}
 
 
 def _run_asset(asset, name: str, binary: str):

@@ -142,6 +142,8 @@ The table lists the leaf commands from the published help trees. Tools for Runne
 | `runnel-ops completions` | None. Shell setup is performed outside MCP. |
 | `runnel-ops help` | `ops_help` |
 
+`repair_plan` and `repair_run` take `client_side_range` (a boolean, `--client-side-range`) for a stream whose API sends no window start or end; the plan's `run_arguments` carry it when the repair needs it. A stream with partitions or an asynchronous job is repaired with the same two tools and no other argument: the plan's `partitions` object says what it knows of the partitions and the requests.
+
 The tools accept named arguments in closed JSON schemas. Each tool's schema describes the arguments exposed through MCP. The tool uses the command's defaults for flags the schema leaves out. Manifest helpers return the manifest as text, and ops_export returns JSON Lines in its output. `manifest_create` and `manifest_import` write no file: the agent saves the returned `manifest` text in the working directory. `manifest_create` takes the flags of `runnel manifest create` as arguments (`stream`, `records_path` and `primary_key` are lists of `NAME=VALUE` entries of up to 256, as the command takes; `documentation` is a list of up to 16), is offline, accepts no credential value, and records `documentation` without opening it. `manifest_import` with `from: openapi` derives a draft from an OpenAPI 3 document saved in the working directory, in every build.
 
 `pipeline_create` accepts lists such as `source_value` and `destination_value` for `NAME=VALUE` entries, and `source_secret` and `destination_secret` for `NAME=REFERENCE` entries. References use `env:VARIABLE` or `projects/PROJECT/secrets/NAME/versions/VERSION`. Creation runs without a prompt, writes only inside the working directory, and requires `force` to replace generated files or update an existing `product.lock`. A Pipeline allow-list applies to the new Pipeline path, and a destination allow-list requires the creation values to specify an allowed location.
@@ -235,7 +237,7 @@ A call the server refuses by itself has only `diagnostics`, with one of these co
 
 - The caller gives `max_runs`, from 1 to 1000. The server gives it no default.
 - A Pipeline document that the server cannot read is refused before any of this, as an unreadable document (`RNL-MCP-ARGUMENT-INVALID`).
-- The `enrich` block has no `audio` block (`RNL-MCP-AUDIO-REFUSED`). Runnel Enrich would read the audio files that the rows name, from places the document does not name.
+- No `enrich` stage has an `audio` key (`RNL-MCP-AUDIO-REFUSED`). Runnel Enrich would read the audio files that the rows name, from places the document does not name.
 - The model endpoint, when the document names one, is Google's Vertex origin: `https://aiplatform.googleapis.com` or `https://<region>-aiplatform.googleapis.com`, with no path, no user information, and no port but 443. A custom endpoint (`allow_custom_endpoint`) and a loopback origin are refused (`RNL-MCP-ENDPOINT-REFUSED`). Without an endpoint, the model is the Vertex origin of the block's `location`, and Runnel Enrich builds that host under `googleapis.com`.
 
 The operator reviews the Runnel Enrich Pipeline and sets its SHA-256 digest in `RUNNEL_ENRICH_MCP_PIPELINE_SHA256`, then starts MCP with `--pass-env RUNNEL_ENRICH_MCP_PIPELINE_SHA256`. Runnel Enrich reports USD cost using the prices in those approved bytes; its limits are in tokens, not in USD. Reapprove the digest whenever the Pipeline changes.

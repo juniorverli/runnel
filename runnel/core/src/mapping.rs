@@ -32,8 +32,9 @@ pub use metadata::{
     RUNNEL_META_COLUMN, RUNNEL_RAW_ID_COLUMN, RecordContext,
 };
 
-/// Keep historical schema documents byte-identical while new mapping policies
-/// preserve numeric constraints as well as record values.
+/// The bytes a schema document is hashed and stored as: lossless JSON for an output of the
+/// current mapping policy, the canonical form for any other document (a raw schema, or an
+/// output of another policy).
 pub(crate) fn schema_document_bytes(value: &Value) -> Result<Vec<u8>, serde_json::Error> {
     if value
         .get("mapping_policy")

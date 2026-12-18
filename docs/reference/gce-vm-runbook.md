@@ -29,8 +29,11 @@ the managed-folder layout, OAuth guard object path and BigQuery grants.
 
 ## Install and verify a run
 
-Stage the release binary and the pipeline bundle in `$HOME/runnel-install`.
-The Pipeline must resolve both its source manifest and its destination. Copy any
+Stage the release binary and the pipeline bundle in `$HOME/runnel-install`: the
+source manifest at `manifests/<source id>/manifest.yaml` and the Pipeline at
+`pipelines/example-pipeline/pipeline.yaml` (rename the folder and edit the
+`ExecStart` of the unit if the pipeline has another id). The Pipeline names its
+source manifest by id, and the bundle must hold that manifest. Copy any
 referenced files under `/etc/runnel` with the same relative layout. Use
 Secret Manager references for credentials and keep `runnel.env` limited to
 non-secret settings. The dynamic user must be able to traverse the configuration
@@ -42,7 +45,8 @@ From the repository root on the VM, install the staged files and units:
 ```sh
 sudo install -m 0755 "$HOME/runnel-install/runnel" /usr/local/bin/runnel
 sudo install -d -m 0755 /etc/runnel
-sudo install -m 0644 "$HOME/runnel-install/pipeline.yaml" /etc/runnel/pipeline.yaml
+sudo cp -r "$HOME/runnel-install/manifests" "$HOME/runnel-install/pipelines" /etc/runnel/
+sudo chmod -R a+rX /etc/runnel
 sudoedit /etc/runnel/runnel.env
 sudo chmod 0600 /etc/runnel/runnel.env
 sudo install -m 0644 deploy/systemd/runnel.service deploy/systemd/runnel.timer /etc/systemd/system/

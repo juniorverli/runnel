@@ -659,7 +659,7 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
     );
     workspace.write(
         "derived-pipeline.yaml",
-        &format!("api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: derived-origin\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean:\n      sql: items_clean.sql\n      primary_key: [id]\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {{type: integer}}\n  stream_schemas:\n    items_clean:\n      type: object\n      properties:\n        id: {{type: integer}}\n        name: {{type: string}}\n        updated_at: {{type: string}}\n", workspace.derived().display()),
+        &format!("api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: derived-origin\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  derived-items:\n    inputs: [{{stream: items}}]\n    outputs:\n      items_clean:\n        sql: items_clean.sql\n        primary_key: [id]\n        schema:\n          type: object\n          properties:\n            id: {{type: integer}}\n            name: {{type: string}}\n            updated_at: {{type: string}}\n", workspace.derived().display()),
     );
     workspace.write("items_clean.sql", "SELECT id, name, updated_at FROM items");
     let transform = transform_binary();

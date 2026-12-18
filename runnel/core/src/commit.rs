@@ -90,7 +90,7 @@ mod repair_yield;
 pub use repair_commit::{
     RepairClaim, RepairClaimRequest, RepairClaimTarget, RepairProgress, abandon_repair,
     advance_external_repair_window, claim_repair_run, commit_repair_window,
-    external_repair_window_pointer, read_pointer_snapshot,
+    external_repair_window_pointer, live_cursor_text, read_pointer_snapshot,
 };
 pub use repair_yield::{
     REPAIR_YIELD_SCHEMA_VERSION, YieldRequest, read_yield_request, repair_yield_path,
@@ -219,13 +219,11 @@ pub use repair::{
     repair_sequence,
 };
 pub use repartition::{
-    MAX_REPARTITION_OBJECTS, POINTER_SCHEMA_VERSION_MAINTENANCE,
-    POINTER_SCHEMA_VERSION_RESUMABLE_MAINTENANCE, RepartitionCursor, RepartitionOutcome,
-    RepartitionPlan, RepartitionRecord, RepartitionSnapshot, decode_repartition_record,
-    next_repartition_batch, next_repartition_input, plan_repartition, plan_repartition_segmented,
-    publish_repartition, repartition_completed, repartition_completed_resumable,
-    repartition_plan_digest, run_repartition, run_repartition_resumable,
-    validate_repartition_claim, visit_maintenance_objects,
+    POINTER_SCHEMA_VERSION_MAINTENANCE, POINTER_SCHEMA_VERSION_RESUMABLE_MAINTENANCE,
+    RepartitionCursor, RepartitionOutcome, RepartitionPlan, RepartitionRecord, RepartitionSnapshot,
+    decode_repartition_record, next_repartition_batch, next_repartition_input,
+    plan_repartition_segmented, repartition_completed_resumable, repartition_plan_digest,
+    run_repartition_resumable, validate_repartition_claim, visit_maintenance_objects,
 };
 pub use reset::{StateResetCleared, StateResetReceipt, reset_stream_state};
 pub use run::{

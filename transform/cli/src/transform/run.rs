@@ -53,7 +53,7 @@ use super::{
 /// The largest SQL file the run reads, in bytes.
 const MAX_SQL_BYTES: u64 = 1 << 20;
 
-/// The transform block of a loaded pipeline, read.
+/// The transform stage of a loaded pipeline, read.
 #[derive(Clone)]
 pub struct TransformPlan {
     /// Outputs in table order.
@@ -391,7 +391,7 @@ pub fn output_configurations(
     )
 }
 
-/// Runs the input run of a pipeline with a transform block, then its outputs, and returns the
+/// Runs the input run of a pipeline with a transform stage, then its outputs, and returns the
 /// input run's manifest. `control` becomes the one store of the input run and every output run.
 #[allow(clippy::too_many_arguments)]
 pub fn run_transform<C: CommitControlPort + 'static>(

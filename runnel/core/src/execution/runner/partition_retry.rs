@@ -133,7 +133,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         auxiliary: bool,
     ) -> Result<Option<OwedLedger>> {
         crate::sources::failure::set_step("partition_retry");
-        if parent || auxiliary || !matches!(self.mode, Mode::Extract) {
+        // A repair reads the range of every partition itself: it owes nothing and retries nothing.
+        if parent || auxiliary || !matches!(self.mode, Mode::Extract) || self.plan.repair.is_some()
+        {
             return Ok(None);
         }
         let Some(config) = self.plan.partition_retry.get(&index).copied() else {

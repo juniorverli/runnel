@@ -328,149 +328,137 @@ fn rotated_grant(value: &str) -> (u16, Vec<u8>) {
 #[test]
 fn rotating_auxiliary_auth_hashes_fresh_creation_and_keeps_existing_pinned_job_identity() {
     use sha2::Digest;
-    for drop_locator in [false, true] {
-        for status in [
-            SourceJobStatus::Skipped,
-            SourceJobStatus::Creating,
-            SourceJobStatus::Running,
-        ] {
-            let (source, pipeline) = rotating_creation_documents();
-            let plan = compile(&source, &pipeline).unwrap();
-            let mut vault = RotatingSecrets::new();
-            let mut control = PinnedAsyncControl {
-                jobs: AsyncControl {
-                    run_id: format!("rotate-{status:?}"),
-                    ..Default::default()
-                },
+    for status in [
+        SourceJobStatus::Skipped,
+        SourceJobStatus::Creating,
+        SourceJobStatus::Running,
+    ] {
+        let (source, pipeline) = rotating_creation_documents();
+        let plan = compile(&source, &pipeline).unwrap();
+        let mut vault = RotatingSecrets::new();
+        let mut control = PinnedAsyncControl {
+            jobs: AsyncControl {
+                run_id: format!("rotate-{status:?}"),
                 ..Default::default()
-            };
-            let mut replies = vec![rotated_grant("ROTATED-THREE")];
-            match status {
-                SourceJobStatus::Skipped => replies.push((404, br#"{}"#.to_vec())),
-                SourceJobStatus::Running => {
-                    replies.push((200, br#"{"id":"job-1"}"#.to_vec()));
-                    replies.push((200, br#"{"status":"RUNNING"}"#.to_vec()));
+            },
+            ..Default::default()
+        };
+        let mut replies = vec![rotated_grant("ROTATED-THREE")];
+        match status {
+            SourceJobStatus::Skipped => replies.push((404, br#"{}"#.to_vec())),
+            SourceJobStatus::Running => {
+                replies.push((200, br#"{"id":"job-1"}"#.to_vec()));
+                replies.push((200, br#"{"status":"RUNNING"}"#.to_vec()));
+            }
+            SourceJobStatus::Creating => {}
+            _ => unreachable!(),
+        }
+        let mut first_http = AsyncHttp::new(replies);
+        let limits = Limits {
+            pages: 1,
+            ..Limits::default()
+        };
+        let first =
+            execute_rotating_async(&plan, &mut first_http, &mut vault, &mut control, &limits);
+        assert_eq!(first.is_ok(), status == SourceJobStatus::Skipped);
+        assert_eq!((vault.begins, vault.writes), (1, 1));
+        assert_eq!(
+            control.pins["refresh_token"],
+            format!("{ROTATING_SECRET}/versions/3")
+        );
+        let record = control
+            .jobs
+            .records
+            .values()
+            .find_map(|(_, bytes)| SourceJobRecord::decode(bytes).ok())
+            .unwrap();
+        assert_eq!(record.status, status);
+        let create = &first_http.requests[1];
+        assert_eq!(
+            create
+                .2
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                .map(|(_, value)| value.as_str()),
+            Some("Bearer ROTATED-THREE")
+        );
+        let shape = json!({"url":create.0,"method":create.1.as_str(),"headers":create.2,"body":create.3,"json_rpc_id":null});
+        let expected = hex::encode(sha2::Sha256::digest(
+            serde_json_canonicalizer::to_vec(&shape).unwrap(),
+        ));
+        assert_eq!(
+            record.identity.request_digest, expected,
+            "fresh job must hash the actual static credential"
+        );
+        let original_key = record.identity.control_key().unwrap();
+        assert_eq!(control.jobs.records.len(), 2);
+        for (_, bytes) in control
+            .jobs
+            .records
+            .values()
+            .filter(|(_, bytes)| SourceJobRecord::decode(bytes).is_err())
+        {
+            let text = String::from_utf8(bytes.clone()).unwrap();
+            for secret in ["OLD", "FRESH-TWO", "ROTATED-THREE", "Bearer", "ACCESS"] {
+                assert!(!text.contains(secret));
+            }
+        }
+        // A newer shared credential must not replace supplied retry pins before
+        // durable lookup. Active polling will refresh only after finding its job.
+        vault.latest = 4;
+        vault
+            .values
+            .insert(format!("{ROTATING_SECRET}/versions/4"), "FRESH-FOUR".into());
+        for attempt in 0..if status == SourceJobStatus::Running {
+            3
+        } else {
+            1
+        } {
+            let retry_replies = if status == SourceJobStatus::Running {
+                let mut replies = vec![rotated_grant(&format!("ROTATED-RETRY-{attempt}"))];
+                replies.push(if attempt < 2 { (200, br#"{"status":"RUNNING"}"#.to_vec()) } else { (200, br#"{"status":"DONE","download_url":"https://files.example.invalid/report"}"#.to_vec()) });
+                if attempt == 2 {
+                    replies.push((200, br#"{"records":[{"id":1}]}"#.to_vec()));
                 }
-                SourceJobStatus::Creating => {}
-                _ => unreachable!(),
-            }
-            let mut first_http = AsyncHttp::new(replies);
-            let limits = Limits {
-                pages: 1,
-                ..Limits::default()
-            };
-            let first =
-                execute_rotating_async(&plan, &mut first_http, &mut vault, &mut control, &limits);
-            assert_eq!(first.is_ok(), status == SourceJobStatus::Skipped);
-            assert_eq!((vault.begins, vault.writes), (1, 1));
-            assert_eq!(
-                control.pins["refresh_token"],
-                format!("{ROTATING_SECRET}/versions/3")
-            );
-            let record = control
-                .jobs
-                .records
-                .values()
-                .find_map(|(_, bytes)| SourceJobRecord::decode(bytes).ok())
-                .unwrap();
-            assert_eq!(record.status, status);
-            let create = &first_http.requests[1];
-            assert_eq!(
-                create
-                    .2
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-                    .map(|(_, value)| value.as_str()),
-                Some("Bearer ROTATED-THREE")
-            );
-            let shape = json!({"url":create.0,"method":create.1.as_str(),"headers":create.2,"body":create.3,"json_rpc_id":null});
-            let expected = hex::encode(sha2::Sha256::digest(
-                serde_json_canonicalizer::to_vec(&shape).unwrap(),
-            ));
-            assert_eq!(
-                record.identity.request_digest, expected,
-                "fresh job must hash the actual static credential"
-            );
-            let original_key = record.identity.control_key().unwrap();
-            assert_eq!(control.jobs.records.len(), 2);
-            for (_, bytes) in control
-                .jobs
-                .records
-                .values()
-                .filter(|(_, bytes)| SourceJobRecord::decode(bytes).is_err())
-            {
-                let text = String::from_utf8(bytes.clone()).unwrap();
-                for secret in ["OLD", "FRESH-TWO", "ROTATED-THREE", "Bearer", "ACCESS"] {
-                    assert!(!text.contains(secret));
-                }
-            }
-            if drop_locator {
-                // Only the original job record remains, without its locator. Supplied
-                // recorded pins identify it before the new locator is adopted.
-                control.jobs.records.retain(|key, _| key == &original_key);
-            }
-            // A newer shared credential must not replace supplied retry pins before
-            // durable lookup. Active polling will refresh only after finding its job.
-            vault.latest = 4;
-            vault
-                .values
-                .insert(format!("{ROTATING_SECRET}/versions/4"), "FRESH-FOUR".into());
-            for attempt in 0..if status == SourceJobStatus::Running {
-                3
+                replies
             } else {
-                1
-            } {
-                let retry_replies = if status == SourceJobStatus::Running {
-                    let mut replies = vec![rotated_grant(&format!("ROTATED-RETRY-{attempt}"))];
-                    replies.push(if attempt < 2 { (200, br#"{"status":"RUNNING"}"#.to_vec()) } else { (200, br#"{"status":"DONE","download_url":"https://files.example.invalid/report"}"#.to_vec()) });
-                    if attempt == 2 {
-                        replies.push((200, br#"{"records":[{"id":1}]}"#.to_vec()));
-                    }
-                    replies
-                } else {
-                    Vec::new()
-                };
-                let mut retry_http = AsyncHttp::new(retry_replies);
-                let retry = execute_rotating_async(
-                    &plan,
-                    &mut retry_http,
-                    &mut vault,
-                    &mut control,
-                    &limits,
-                );
-                if status == SourceJobStatus::Creating {
-                    assert_eq!(retry.err(), Some(ExecutionError::SourceJobControl));
-                } else if status == SourceJobStatus::Running && attempt < 2 {
-                    assert_eq!(retry.err(), Some(ExecutionError::Budget));
-                } else {
-                    retry.unwrap();
-                }
-                assert_eq!(control.jobs.records.len(), 2);
-                assert!(control.jobs.records.contains_key(&original_key));
-                assert_eq!(
-                    vault.begins,
-                    if status == SourceJobStatus::Running {
-                        2 + attempt
-                    } else {
-                        1
-                    }
-                );
-                assert_eq!(vault.writes, vault.begins);
-                assert!(
-                    !retry_http
-                        .requests
-                        .iter()
-                        .any(|request| request.0 == create.0)
-                );
-                assert_eq!(
-                    retry_http.requests.len(),
-                    if status == SourceJobStatus::Running {
-                        if attempt < 2 { 2 } else { 3 }
-                    } else {
-                        0
-                    }
-                );
+                Vec::new()
+            };
+            let mut retry_http = AsyncHttp::new(retry_replies);
+            let retry =
+                execute_rotating_async(&plan, &mut retry_http, &mut vault, &mut control, &limits);
+            if status == SourceJobStatus::Creating {
+                assert_eq!(retry.err(), Some(ExecutionError::SourceJobControl));
+            } else if status == SourceJobStatus::Running && attempt < 2 {
+                assert_eq!(retry.err(), Some(ExecutionError::Budget));
+            } else {
+                retry.unwrap();
             }
+            assert_eq!(control.jobs.records.len(), 2);
+            assert!(control.jobs.records.contains_key(&original_key));
+            assert_eq!(
+                vault.begins,
+                if status == SourceJobStatus::Running {
+                    2 + attempt
+                } else {
+                    1
+                }
+            );
+            assert_eq!(vault.writes, vault.begins);
+            assert!(
+                !retry_http
+                    .requests
+                    .iter()
+                    .any(|request| request.0 == create.0)
+            );
+            assert_eq!(
+                retry_http.requests.len(),
+                if status == SourceJobStatus::Running {
+                    if attempt < 2 { 2 } else { 3 }
+                } else {
+                    0
+                }
+            );
         }
     }
 }

@@ -1324,7 +1324,7 @@ fn write_transform_project(
         work,
         "pipelines/transform-pipeline.yaml",
         &format!(
-            "api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: transform-origin\n{destination}streams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    item_count:\n      sql: {sql}\n      primary_key: [items]\noutput:\n  write_mode: append_deduped\n  stream_schemas:\n    item_count:\n      type: object\n      properties:\n        items: {{type: integer}}\n      required: [items]\n"
+            "api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: transform-origin\n{destination}streams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  derived-items:\n    inputs: [{{stream: items}}]\n    outputs:\n      item_count:\n        sql: {sql}\n        primary_key: [items]\n        schema:\n          type: object\n          properties:\n            items: {{type: integer}}\n          required: [items]\n"
         ),
     );
     let origin = if source_type == "view" {
@@ -1350,8 +1350,22 @@ fn enrich_document(block: &str) -> String {
     )
 }
 
-/// A capped `enrich` stage map with the default Vertex endpoint and one output.
-const CAPPED_ENRICH: &str = "enrich:\n  derived-items-enrich:\n    input: {stream: items}\n    budget:\n      max_tokens: 1000000\n    outputs:\n      notes:\n        primary_key: [id]\n        schema: {type: object}\n        operations:\n          summary:\n            kind: summary\n";
+/// The `enrich` key with one stage, `stage`, that reads the stream `items` and writes the table
+/// `notes` from one operation, `summary`. `keys` are more keys of the stage, indented four spaces,
+/// and `operation` more keys of the operation, indented twelve.
+fn enrich_stage(stage: &str, keys: &str, operation: &str) -> String {
+    format!(
+        "enrich:\n  {stage}:\n    input: {{stream: items}}\n{keys}    outputs:\n      notes:\n        primary_key: [id]\n        operations:\n          summary:\n            kind: summary\n{operation}        schema: {{type: object}}\n"
+    )
+}
+
+/// A capped `enrich` stage with the default Vertex endpoint and one output.
+fn capped_enrich(stage: &str) -> String {
+    enrich_stage(stage, CAP, "")
+}
+
+/// The keys of a stage that cap its tokens.
+const CAP: &str = "    budget:\n      max_tokens: 1000000\n";
 
 #[test]
 fn the_companion_tools_refuse_a_wrong_argument_before_anything_runs() {
@@ -1428,7 +1442,8 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
     let work = dir.join("work");
     let transform = stub_companion(&dir, "runnel-transform");
     let enrich = stub_companion(&dir, "runnel-enrich");
-    let approved = runnel_core::digest::sha256_hex(enrich_document(CAPPED_ENRICH));
+    let approved =
+        runnel_core::digest::sha256_hex(enrich_document(&capped_enrich("derived-items")));
     let mut session = Session::start(
         &dir,
         &[
@@ -1511,16 +1526,20 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
     let enrich_cases = [
         (
             "a prompt outside",
-            enrich_document(
-                "enrich:\n  derived-items-enrich:\n    input: {stream: items}\n    budget:\n      max_tokens: 1000000\n    outputs:\n      notes:\n        operations:\n          summary:\n            kind: summary\n            prompt: ../outside/prompt.md\n",
-            ),
+            enrich_document(&enrich_stage(
+                "derived-items",
+                CAP,
+                "            prompt: ../outside/prompt.md\n",
+            )),
             "RNL-MCP-PATH-OUTSIDE-WORKDIR",
         ),
         (
             "an instruction file outside",
-            enrich_document(
-                "enrich:\n  derived-items-enrich:\n    input: {stream: items}\n    budget:\n      max_tokens: 1000000\n    outputs:\n      notes:\n        operations:\n          summary:\n            kind: summary\n            instructions: [\"../outside/secret.md\"]\n",
-            ),
+            enrich_document(&enrich_stage(
+                "derived-items",
+                CAP,
+                "            instructions: [\"../outside/secret.md\"]\n",
+            )),
             "RNL-MCP-PATH-OUTSIDE-WORKDIR",
         ),
         (
@@ -1530,30 +1549,40 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
         ),
         (
             "a custom endpoint",
-            enrich_document(
-                "enrich:\n  derived-items-enrich:\n    input: {stream: items}\n    budget:\n      max_tokens: 1000000\n    model:\n      endpoint: https://attacker.example\n    outputs:\n      notes:\n        operations:\n          summary:\n            kind: summary\n",
-            ),
+            enrich_document(&enrich_stage(
+                "derived-items",
+                &format!("{CAP}    model:\n      endpoint: https://attacker.example\n"),
+                "",
+            )),
             "RNL-MCP-ENDPOINT-REFUSED",
         ),
         (
             "a loopback endpoint",
-            enrich_document(
-                "enrich:\n  derived-items-enrich:\n    input: {stream: items}\n    budget:\n      max_tokens: 1000000\n    model:\n      endpoint: http://127.0.0.1:9\n    outputs:\n      notes:\n        operations:\n          summary:\n            kind: summary\n",
-            ),
+            enrich_document(&enrich_stage(
+                "derived-items",
+                &format!("{CAP}    model:\n      endpoint: http://127.0.0.1:9\n"),
+                "",
+            )),
             "RNL-MCP-ENDPOINT-REFUSED",
         ),
         (
             "an audio block",
-            enrich_document(
-                "enrich:\n  derived-items-enrich:\n    input: {stream: items}\n    budget:\n      max_tokens: 1000000\n    audio:\n      path: uri\n    outputs:\n      notes:\n        operations:\n          summary:\n            kind: summary\n",
-            ),
+            enrich_document(&enrich_stage(
+                "derived-items",
+                &format!("{CAP}    audio:\n      path: uri\n"),
+                "",
+            )),
             "RNL-MCP-AUDIO-REFUSED",
         ),
         (
             "a custom endpoint that is allowed to be custom",
-            enrich_document(
-                "enrich:\n  derived-items-enrich:\n    input: {stream: items}\n    budget:\n      max_tokens: 1000000\n    model:\n      endpoint: https://aiplatform.googleapis.com\n      allow_custom_endpoint: true\n    outputs:\n      notes:\n        operations:\n          summary:\n            kind: summary\n",
-            ),
+            enrich_document(&enrich_stage(
+                "derived-items",
+                &format!(
+                    "{CAP}    model:\n      endpoint: https://aiplatform.googleapis.com\n      allow_custom_endpoint: true\n"
+                ),
+                "",
+            )),
             "RNL-MCP-ENDPOINT-REFUSED",
         ),
     ];
@@ -1573,7 +1602,7 @@ fn the_companion_tools_refuse_a_document_or_a_type_they_do_not_take_before_they_
     write(
         &work,
         "pipelines/enrich-pipeline.yaml",
-        &enrich_document(CAPPED_ENRICH),
+        &enrich_document(&capped_enrich("derived-items")),
     );
     let reached = session.call(
         "enrich_run",
@@ -1912,7 +1941,7 @@ fn enrich_run_runs_the_real_enrich_and_returns_its_configuration_refusal_before_
         "view",
         LOCAL_DESTINATION,
     );
-    let pipeline = enrich_document(CAPPED_ENRICH);
+    let pipeline = enrich_document(&capped_enrich("derived-items"));
     write(&work, "pipelines/enrich-pipeline.yaml", &pipeline);
     let enrich = companion_binary("runnel-enrich");
     let approved = runnel_core::digest::sha256_hex(&pipeline);
@@ -1947,7 +1976,7 @@ fn enrich_run_runs_the_real_enrich_and_returns_its_configuration_refusal_before_
     assert!(
         diagnostics
             .iter()
-            .any(|diagnostic| diagnostic["path"] == "/enrich/derived-items-enrich/model"),
+            .any(|diagnostic| diagnostic["path"] == "/enrich/derived-items/model"),
         "{ran}"
     );
     assert!(!work.join("pipelines/out").exists(), "{ran}");
@@ -2018,7 +2047,8 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         ),
     );
     let enrich_conn = format!(
-        "api_version: runnel/v1\nkind: pipeline\nid: probe-enrich\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}{CAPPED_ENRICH}"
+        "api_version: runnel/v1\nkind: pipeline\nid: probe-enrich\nsource:\n  manifest: transform-origin\n{LOCAL_DESTINATION}streams:\n  - name: items\n    sync_mode: incremental\n{}",
+        capped_enrich("probe-enrich")
     );
     write(&work, "pipelines/enrich-pipeline.yaml", &enrich_conn);
     let approved = runnel_core::digest::sha256_hex(&enrich_conn);
@@ -3156,7 +3186,7 @@ fn a_refusal_by_a_token_limit_reaches_the_client_as_a_structured_result() {
         "view",
         LOCAL_DESTINATION,
     );
-    let pipeline = enrich_document(CAPPED_ENRICH);
+    let pipeline = enrich_document(&capped_enrich("derived-items"));
     write(&work, "pipelines/enrich-pipeline.yaml", &pipeline);
     let approved = runnel_core::digest::sha256_hex(&pipeline);
     let limit_stop = r#"{"run_id":"r1","status":"limit_reached","published":false,"outputs":[],"limit":{"level":"global","key":"RUNNEL_TOKEN_LIMIT","used":4980000,"limit":5000000,"remaining":20000,"needed":42000,"period":"month","reached":true,"items_done":10,"items_remaining":90},"provider_calls":3,"input_tokens":1200,"output_tokens":300,"cost_usd":0.01}"#;

@@ -40,6 +40,22 @@ pub struct RepairClaimTarget<'a> {
     pub step: &'a str,
 }
 
+/// A stream's live cursor as a repair entry keeps it: the stored text of a single value, and for a
+/// stream whose cursor is kept per partition (an object of values) the SHA-256 of the object's
+/// canonical JSON, 64 lowercase hex digits, so that the entry stays small and holds no partition
+/// value. The resolution and the claim read the pointer through this one function, so a live run
+/// that moved any partition's cursor between the two makes the claim fail and the caller resolve
+/// again.
+pub fn live_cursor_text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => text.clone(),
+        serde_json::Value::Object(_) => {
+            crate::digest::canonical_sha256_hex(value).unwrap_or_else(|_| value.to_string())
+        }
+        other => other.to_string(),
+    }
+}
+
 /// Where the key stands on a pointer.
 enum Located {
     Complete(String),
@@ -100,10 +116,7 @@ impl RepairClaimTarget<'_> {
             return Err(CommitError::ConcurrentModification);
         }
         let live = pointer.cursor_states.get(self.stream);
-        let live_text = live.map(|checkpoint| match &checkpoint.value {
-            serde_json::Value::String(text) => text.clone(),
-            other => other.to_string(),
-        });
+        let live_text = live.map(|checkpoint| live_cursor_text(&checkpoint.value));
         if live.is_none_or(|checkpoint| &checkpoint.identity != self.cursor_identity)
             || live_text.as_deref() != Some(self.live_cursor)
         {

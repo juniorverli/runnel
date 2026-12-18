@@ -41,10 +41,10 @@ impl Project {
     }
 
     /// The Pipeline document; `destination_extra` is appended to the configuration of its
-    /// `destination` block and `output_extra` to its `output` block, both indented.
+    /// `destination` block and `output_extra` to the `output` of its stage, both indented.
     fn pipeline(destination_extra: &str, output_extra: &str) -> String {
         format!(
-            "api_version: runnel/v1\nkind: pipeline\nid: derived-surveys\nsource:\n  manifest: origin\ndestination:\n  manifest: gcs\n  config:\n    bucket: example-bucket\n    format: parquet\n{destination_extra}streams:\n  - name: surveys\n    sync_mode: incremental\ntransform:\n  outputs:\n    survey_readings:\n      sql: transform/survey_readings.sql\n      primary_key: [reading_id]\noutput:\n  prefix: derived/\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {{type: integer}}\n  stream_schemas:\n    survey_readings:\n      type: object\n      properties:\n        reading_id: {{type: string}}\n      required: [reading_id]\n{output_extra}"
+            "api_version: runnel/v1\nkind: pipeline\nid: derived-surveys\nsource:\n  manifest: origin\ndestination:\n  manifest: gcs\n  config:\n    bucket: example-bucket\n    format: parquet\n{destination_extra}streams:\n  - name: surveys\n    sync_mode: incremental\ntransform:\n  derived-surveys:\n    inputs: [{{stream: surveys}}]\n    outputs:\n      survey_readings:\n        sql: transform/survey_readings.sql\n        primary_key: [reading_id]\n        schema:\n          type: object\n          properties:\n            reading_id: {{type: string}}\n          required: [reading_id]\n    output:\n      prefix: derived/\n{output_extra}"
         )
     }
 
@@ -225,7 +225,7 @@ fn a_pipeline_without_a_transform_block_is_refused_and_names_runnel_run() {
     assert_eq!(output.status.code(), Some(2), "{stderr}");
     assert_eq!(text(&output.stdout), "");
     assert!(stderr.starts_with("configuration_invalid\n"), "{stderr}");
-    assert!(stderr.contains("RNL-TRANSFORM-BLOCK-REQUIRED"), "{stderr}");
+    assert!(stderr.contains("RNL-TRANSFORM-STAGE-REQUIRED"), "{stderr}");
     assert!(stderr.contains("`runnel run`"), "{stderr}");
 }
 
@@ -254,7 +254,7 @@ fn domain_events_on_the_destination_fail_closed_without_the_events_feature() {
         "pipeline.yaml",
         &Project::pipeline(
             "",
-            "  events:\n    topic: projects/example-project/topics/survey-events\n    source: urn:runnel:example-org:pipelines:example-pipeline\n    key: \"{{ record['reading_id'] }}\"\n",
+            "      events:\n        topic: projects/example-project/topics/survey-events\n        source: urn:runnel:example-org:pipelines:example-pipeline\n        key: \"{{ record['reading_id'] }}\"\n",
         ),
     );
     let file = project.project_file();

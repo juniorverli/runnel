@@ -75,7 +75,7 @@ fn stage_of(loaded: &ValidatedConfiguration, id: &str) -> Result<Stage, Failure>
     let failed = |failure| Failure(Finding::of(failure));
     let plan = plan_of(loaded)
         .map_err(failed)?
-        .ok_or_else(|| failed(crate::command::block_required()))?;
+        .ok_or_else(|| failed(crate::command::stage_required()))?;
     let pipeline =
         runnel_core::transform::pipeline_document(&loaded.pipeline_bytes).unwrap_or(Value::Null);
     let origin_pipeline = loaded

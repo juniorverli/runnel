@@ -18,8 +18,8 @@ cloud_proof_require_cloud
 
 ORIGIN=runnel-e2e-pokemon
 DERIVED=runnel-e2e-derived
-ORIGIN_CONFIG="$CLOUD_PROOF_WORK/configs/origin/pipeline.yaml"
-DERIVED_PROJECT="$CLOUD_PROOF_WORK/configs/derived/runnel.yaml"
+ORIGIN_CONFIG="$(cloud_proof_pipeline_file origin)"
+DERIVED_PIPELINE="$(cloud_proof_pipeline_file derived)"
 OUT="$CLOUD_PROOF_WORK/item3"
 mkdir -p -- "$OUT"
 
@@ -43,7 +43,7 @@ run_origin() {
 run_derived() {
     local label="$1" status
     set +e
-    "$CLOUD_PROOF_BIN" run --project "$DERIVED_PROJECT" --json >"$OUT/$label.stdout" 2>"$OUT/$label.stderr"
+    "$CLOUD_PROOF_BIN" run --pipeline "$DERIVED_PIPELINE" --json >"$OUT/$label.stdout" 2>"$OUT/$label.stderr"
     status=$?
     set -e
     echo "$status"
@@ -99,7 +99,7 @@ cloud_proof_check "step 2 derived gains exactly the newest origin object's rows"
 
 echo "proof: step 3 replay after a state reset (M3 dedup)" >&2
 set +e
-"$CLOUD_PROOF_BIN" state reset --pipeline "$CLOUD_PROOF_WORK/configs/derived/pipeline.yaml" \
+"$CLOUD_PROOF_BIN" state reset --pipeline "$DERIVED_PIPELINE" \
     --stream-key "$CLOUD_PROOF_STREAM_KEY" --confirm-stream "$CLOUD_PROOF_STREAM_KEY" >"$OUT/reset.stdout" 2>"$OUT/reset.stderr"
 reset_status=$?
 set -e

@@ -107,7 +107,6 @@ pub struct ManifestInputs {
     /// Absent when no source adapter was recorded.
     #[serde(default)]
     pub source_type: Option<String>,
-    #[serde(default = "default_destination_type")]
     pub destination_type: String,
     pub destination_bucket: String,
     pub selected_streams: usize,
@@ -165,7 +164,7 @@ pub struct CursorIdentity {
     pub cursor_definition_sha256: String,
     /// The canonical cursor meaning behind the digest, so a refusal can say what changed and a
     /// compatible change (a new value format that still reads the stored value) can continue.
-    /// Absent on state written before the field existed.
+    /// Absent for a stream that has no cursor of its own, such as a `view` or `files` stream.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor_meaning: Option<serde_json::Value>,
 }
@@ -529,6 +528,8 @@ impl TerminalOutcome {
     }
 }
 
+/// The destination type of a plan built by the low-level compiler, which has no adapter
+/// selection. It is never read back as a default: a stored record names its type.
 pub(crate) fn default_destination_type() -> String {
     "gcs".into()
 }

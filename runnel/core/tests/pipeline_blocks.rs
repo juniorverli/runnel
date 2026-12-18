@@ -221,6 +221,39 @@ fn a_destination_field_inside_output_is_misplaced() {
     );
 }
 
+/// The schema of an output table of a stage is in the stage. `output.stream_schemas` is the key of
+/// the Pipeline a companion reads, rebuilt from the stage; no document writes it, with a stage or
+/// without one.
+#[test]
+fn output_stream_schemas_in_a_document_is_misplaced_even_next_to_a_stage() {
+    common::register_objects();
+    let stages = "transform:\n  pokemon-derived:\n    inputs: [{stream: pokemon}]\n    outputs:\n      pokemon_derived:\n        sql: pokemon.sql\n        primary_key: [name]\n        schema: {type: object, properties: {name: {type: string}}}\n";
+    for (tag, text) in [
+        (
+            "stream-schemas-alone",
+            format!(
+                "{}  stream_schemas:\n    pokemon_derived: {{type: object}}\n",
+                pipeline(SOURCE, DESTINATION)
+            ),
+        ),
+        (
+            "stream-schemas-with-stage",
+            format!(
+                "{}  stream_schemas:\n    pokemon_derived: {{type: object}}\n{stages}",
+                pipeline(SOURCE, DESTINATION)
+            ),
+        ),
+    ] {
+        let (_staged, path) = stage(tag, &text);
+        assert_reports(
+            load(&path),
+            "RNL-DOCUMENT-FIELD-MISPLACED",
+            "pipeline",
+            "/output/stream_schemas",
+        );
+    }
+}
+
 #[test]
 fn streams_in_the_source_block_are_refused() {
     common::register_objects();
@@ -373,12 +406,6 @@ fn a_linked_source_or_destination_document_is_refused_as_retired() {
             .unwrap_or_else(|| panic!("{link}: {diagnostics:?}"));
         assert!(
             found.message.contains("runnel pipeline create"),
-            "{found:?}"
-        );
-        assert!(
-            found
-                .message
-                .contains("dev/scripts/convert-three-documents.py"),
             "{found:?}"
         );
     }

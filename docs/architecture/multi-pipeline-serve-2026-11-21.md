@@ -50,7 +50,7 @@ Runnel pipelines execute in process via `run::execute` (`runnel/cli/src/commands
 
 ### Runnel Transform pipelines (child process)
 
-A listed Pipeline document carrying a `transform` block runs as a `runnel-transform run` child process (`runnel/cli/src/commands/serve/transform.rs`), keeping DataFusion out of the `runnel` binary:
+A listed entry that names a stage of its Pipeline document's `transform` key runs as a `runnel-transform run --stage` child process (`runnel/cli/src/commands/serve/transform.rs`), keeping DataFusion out of the `runnel` binary:
 
 - `runnel validate --serve-project` invokes `runnel-transform validate` for each Runnel Transform entry (emitting `RNL-SERVE-TRANSFORM-MISSING` as a warning if `runnel-transform` is not installed; `runnel serve` refuses to start without it; invalid documents report `RNL-SERVE-TRANSFORM-INVALID`).
 - The child consumes one global slot and one slot of its class, receives one run's memory share via `--memory-limit-bytes` and `RUNNEL_INSTANCE_MEMORY_BYTES`, receives any entry `sha256` via `RUNNEL_PIPELINE_CONFIG_SHA256`, and receives `SIGTERM` on shutdown.

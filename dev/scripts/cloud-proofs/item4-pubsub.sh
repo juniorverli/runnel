@@ -85,7 +85,7 @@ envelope() {
 trap stop_service EXIT
 
 echo "proof: service A, PokeAPI origin pipeline" >&2
-start_service "$CLOUD_PROOF_WORK/configs/origin/pipeline.yaml" service-a
+start_service "$(cloud_proof_pipeline_file origin)" service-a
 
 envelope e2e-happy-1 --data '{"name":"proof"}' >"$OUT/bodies/happy.json"
 post_push "$OUT/bodies/happy.json"
@@ -111,7 +111,7 @@ stop_service
 
 echo "proof: service B, failing pipeline" >&2
 cloud_proof_require_fresh runnel-e2e-failing
-start_service "$CLOUD_PROOF_WORK/configs/failing/pipeline.yaml" service-b
+start_service "$(cloud_proof_pipeline_file failing)" service-b
 
 envelope e2e-fail-1 --data '{"name":"x"}' >"$OUT/bodies/fail.json"
 post_push "$OUT/bodies/fail.json"

@@ -32,7 +32,7 @@ use runnel_runtime::result::{Console, Process};
 use runnel_transform::PlanError;
 use serde_json::{Map, Value, json};
 
-use crate::command::{block_required, check_pipeline, load_documents_offline};
+use crate::command::{check_pipeline, load_documents_offline, stage_required};
 use crate::transform::run::{OutputSpec, destination_value, plan_of, stream_names};
 
 /// The diagnostic of an output SQL that does not parse as one `SELECT`.
@@ -178,7 +178,7 @@ pub fn check(args: &ValidateArgs) -> Result<Valid, Failure> {
     check_pipeline(&loaded).map_err(|failure| Failure(Finding::of(failure)))?;
     let Some(plan) = plan_of(&loaded).map_err(|failure| Failure(Finding::of(failure)))? else {
         // `check_pipeline` has refused a pipeline without a block already.
-        return Err(Failure(Finding::of(block_required())));
+        return Err(Failure(Finding::of(stage_required())));
     };
     let outputs: BTreeSet<&str> = plan.outputs.iter().map(|o| o.table.as_str()).collect();
     let inputs = input_schemas(&loaded, &outputs);

@@ -130,7 +130,7 @@ RNL-DOCUMENT-FIELD-MISPLACED	document	runnel-core	output holds only pipeline-own
 RNL-DOCUMENT-ID-INVALID	document	runnel-core	Document id must be a lowercase identifier using letters, digits, hyphens, and underscores.	
 RNL-DOCUMENT-INVALID-UTF8	document	runnel-core	Document must be valid UTF-8.	
 RNL-DOCUMENT-KIND-INVALID	document	runnel-core	Document must be a mapping that declares its kind.	
-RNL-DOCUMENT-KIND-RETIRED	document	runnel-core	Source and Destination documents no longer exist: a Pipeline holds both in its source and destination blocks.	Create the Pipeline with runnel pipeline create, or convert the old files once with dev/scripts/convert-three-documents.py of the Runnel repository.
+RNL-DOCUMENT-KIND-RETIRED	document	runnel-core	Source and Destination documents no longer exist: a Pipeline holds both in its source and destination blocks.	Create the Pipeline with runnel pipeline create.
 RNL-DOCUMENT-MALFORMED	document	runnel-core	Document is not valid JSON.	
 RNL-DOCUMENT-OUTPUT-PREFIX-INVALID	document	runnel-core	Output prefix, table_prefix and raw_path must each be a string.	Set the output field to a string.
 RNL-DOCUMENT-TOO-LARGE	document	runnel-core	Document exceeds the 16 MiB validation limit.	
@@ -140,8 +140,6 @@ RNL-EGRESS-ALLOW-HOSTS-INVALID	egress	runnel-core	network.allow_hosts must be a 
 RNL-EGRESS-EXTRA-CA-FILE-INVALID	egress	runnel-core	network.extra_ca_file must be one absolute path of at most 1024 bytes, with no control character, to a PEM file of certificates.	Write an absolute path to a PEM file. It adds trusted roots and never turns certificate verification off.
 RNL-EGRESS-INSECURE-HTTP-HOST-NOT-LISTED	egress	runnel-core	A source URL uses plain http:// for a host that the source's network.insecure_http_hosts does not list.	Use https://, or list the host in network.insecure_http_hosts. Data and credentials then travel unencrypted; use it for POC, tests, private networks.
 RNL-EGRESS-INSECURE-HTTP-HOSTS-INVALID	egress	runnel-core	network.insecure_http_hosts must list at most 16 hosts, each a name or IP address with an optional port, no scheme, path or wildcard, and no metadata host.	Write each host as a name or IP address with an optional port (host:port, or [ipv6]:port). Remove any cloud metadata name or address.
-RNL-ENRICH-SOURCE-UNSUPPORTED	enrich	runnel-core	The enrich block reads a source other than runnel-view or files.	Use a files source (any Parquet under a prefix) or a runnel-view source (a committed view) for the pipeline, or remove the block.
-RNL-ENRICH-WITH-TRANSFORM	enrich	runnel-core	A pipeline holds both an enrich block and a transform block.	Put the enrich block in one pipeline and the transform block in a pipeline that reads its output.
 RNL-EVENTS-ATTRIBUTE-INVALID	events	runnel-core	An event attribute is not a scalar of at most 1024 bytes, so the row's event is not built.	Fix the row data or the attribute template.
 RNL-EVENTS-CONDITION-INVALID	events	runnel-core	The events condition could not be evaluated on a row, so the row was skipped and counted; the cursor moves past it.	Fix the events condition or the row data.
 RNL-EVENTS-CURSOR-CONFLICT	events	runnel-core	Another writer moved the event cursor during the publication; the next run repeats the events.	Retry the run; consumers ignore repeats by event_id.
