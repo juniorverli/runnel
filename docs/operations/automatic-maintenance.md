@@ -109,10 +109,11 @@ jq -c 'select(.event == "runnel_maintenance_pass") | {pipeline_id, stopped_by, f
 | `other` | Any other class: control state that cannot be read, a flat parts publication still pending, a deletion that failed for a reason the store did not name. | Run `runnel-ops gc` and `runnel-ops flat-parts --prune` by hand to read the full diagnostic. |
 
 `listed` of a collector that failed as a whole is the number of objects its listing held before the failure,
-for the staging and files collectors on Google Cloud Storage: a listing that ran out its time or failed part
-way reports what it had listed, and a failure in a later step (the reference check, a deletion call) reports
-the whole listing. A failure before the first object reports `0`. The run index and flat parts collectors,
-and stores other than Google Cloud Storage, report `0` for a collector that failed as a whole. Only the count
+for every collector: a listing that ran out its time or failed part way reports what it had listed, and a
+failure in a later step (the reference check, a pointer read, a deletion call) reports the whole listing. A
+failure before the first object reports `0`. The same holds for the staging collection of the Amazon S3 and
+Azure Blob Storage destinations (`runnel-ops gc`), whose clients now count the objects they listed. For flat
+parts, the objects the failed or pending prune of a stream had listed are added to `listed`. Only the count
 is reported, never an object name. A collector that stopped early still reports what it listed and deleted.
 
 ### Where the time went

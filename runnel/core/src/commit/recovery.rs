@@ -312,22 +312,24 @@ fn finish_failed_run_with_evidence(
     let mut history = super::HistoryReadContext::new(timeout, None);
     loop {
         attempts += 1;
-        match finish_failed_run_once(
-            store,
-            holder.pipeline_id,
-            holder.run_id,
-            holder.attempt_id,
-            holder.owner,
-            holder.fence,
-            now,
-            status,
-            safe_error_code,
-            timeout,
-            attempts > 1,
-            None,
-            evidence,
-            &mut history,
-        ) {
+        match traced_finish_failed(|| {
+            finish_failed_run_once(
+                &mut *store,
+                holder.pipeline_id,
+                holder.run_id,
+                holder.attempt_id,
+                holder.owner,
+                holder.fence,
+                now,
+                status,
+                safe_error_code,
+                timeout,
+                attempts > 1,
+                None,
+                evidence,
+                &mut history,
+            )
+        }) {
             Err(CommitError::StoreFailure) if attempts < 3 => {}
             result => return result,
         }
@@ -355,22 +357,45 @@ pub(super) fn finish_failed_checkpoint(
     now: DateTime<Utc>,
     timeout: std::time::Duration,
 ) -> Result<u64, CommitError> {
-    finish_failed_run_once(
-        store,
-        holder.pipeline_id,
-        holder.run_id,
-        holder.attempt_id,
-        holder.owner,
-        holder.fence,
-        now,
-        TerminalStatus::Failed,
-        Some("commit_failed"),
-        timeout,
-        false,
-        Some(expected_generation),
-        FailureEvidence::default(),
-        &mut super::HistoryReadContext::new(timeout, None),
-    )
+    traced_finish_failed(|| {
+        finish_failed_run_once(
+            &mut *store,
+            holder.pipeline_id,
+            holder.run_id,
+            holder.attempt_id,
+            holder.owner,
+            holder.fence,
+            now,
+            TerminalStatus::Failed,
+            Some("commit_failed"),
+            timeout,
+            false,
+            Some(expected_generation),
+            FailureEvidence::default(),
+            &mut super::HistoryReadContext::new(timeout, None),
+        )
+    })
+}
+
+/// Run one write of a failed or cancelled run's terminal outcome inside the span
+/// `runnel.commit.finish_failed`, so the write that records the failure is itself traced. A failed
+/// write ends the span with Error status and the closed code of its error as `reason`; a retried
+/// write is one span for each attempt.
+fn traced_finish_failed(
+    write: impl FnOnce() -> Result<u64, CommitError>,
+) -> Result<u64, CommitError> {
+    #[cfg(feature = "otel")]
+    {
+        let span = crate::telemetry::Phase::start("runnel.commit.finish_failed");
+        let result = write();
+        match &result {
+            Ok(_) => span.finish(false),
+            Err(error) => span.fail(super::safe_commit_error(error)),
+        }
+        result
+    }
+    #[cfg(not(feature = "otel"))]
+    write()
 }
 
 #[allow(clippy::too_many_arguments)]

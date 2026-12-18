@@ -7,6 +7,26 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-17
+
+### Added
+
+- **A whole-collector failure keeps what its listing held.** A maintenance collector that failed as a whole reported `listed: 0` for the run index and flat parts collectors, and for the staging collection of the Amazon S3 and Azure Blob Storage destinations, whose clients could not count. The run index collector (`collect_run_index_counted`), the flat parts prune (`prune_flat_parts_counted`) and the S3 and Azure listings now carry the number of objects listed before the failure, as the staging and files collectors on Google Cloud Storage already did; the failed or pending prune of a stream adds its listing to the collector's `listed`. The outcome (`failed`) and the closed `reason` were already reported. Written without a build or a test run.
+- **Spans the export queue dropped are counted.** `runnel.telemetry.queue.dropped` and the `dropped` field of `runnel_telemetry_exporter_failed` now carry `signal` `traces` beside `logs`: Runnel counts the spans that end and the spans that reach the exporter, and the spans beyond what the queue holds (`OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`) were dropped. Written without a build or a test run.
+- **The write that records a failed run has a span.** `runnel.commit.finish_failed` covers each attempt of the control-pointer write of a failed or cancelled run, with Error status and the closed `reason` of the failed write. Written without a build or a test run.
+- **The relay forwards what an enrich stop concerns.** `runnel serve` keeps `pointer`, `column`, `count` and `needed` on `runnel_enrich_stopped`, each in its closed shape (a JSON pointer, a plain column name, unsigned counts), and keeps `limit` when it is a count as well as a closed token. Written without a build or a test run.
+
+### Changed
+
+- **Telemetry leftovers of the companions.** `runnel_run_start_failed`, and the `runnel_enrich_stopped` and `runnel_enrich_warning` lines of the `taxonomy`, `eval` and cache-prune commands, carry `pipeline_id` as soon as the pipeline has loaded (`runnel-transform` and `runnel-enrich` name it on the process before they check the start). `runnel_enrich_stopped` also carries what the stop concerns, as fields of the same line and only when it has them: `pointer`, `column`, `count`, `limit` and `needed`; no row value or text of an error is in any of them. The `jq` examples of the observability page now read with `-R` and `fromjson?` like the first ones, and the history-error example reads `error_code`, not `code`. Written without a build or a test run.
+- **The `runnel.run` span of an `unknown` outcome ends with Error status**, as `failed` and `cancelled` do, matching the ERROR terminal event of that outcome. Written without a build or a test run.
+- **The Iceberg catalog's repeat is listed in the documentation of `runnel.destination.retries`.** The one repeat of a catalog request after a refused token was already counted (`component` `iceberg`, `step` `catalog_request`) by the same counter and labels as the BigQuery repeats; the instrument table now names it.
+
+### Fixed
+
+- **Raw files: a file refused by its origin reserves nothing.** The origin is checked before the file takes an in-flight slot or any of the run byte budget, so a run whose `max_run_bytes` equals `max_file_bytes` no longer defers an allowed file behind a refused one. An object already at a key whose origin is no longer allowed is now refused by origin instead of reused.
+- **MySQL: a cut after `COMMIT` is no longer reported as `lease_lost` when the commit landed.** When the connection was cut after `COMMIT` and the server was slow to finish it, the run tried to end itself as failed, lost the pointer to the commit that then landed, and reported `lease_lost`. The run now reads its record again when it cannot end itself, reports the success it finds, and reports `commit_outcome_unknown` (already registered) when the record cannot be read; a failure to read the record in the recovery is the same unknown outcome. `a_connection_killed_after_commit_was_sent_is_recovered_by_the_run_key` holds the `COMMIT` in the test relay until the run starts to end itself as failed, so it no longer depends on the server's speed. Written without a build or a test run.
+
 ## [0.1.4] - 2026-12-17
 
 ### Changed

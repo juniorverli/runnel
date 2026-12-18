@@ -223,15 +223,20 @@ its closed shape or the field is dropped (the event stays):
 | --- | --- |
 | `stream` | printable ASCII, 1 to 256 bytes; on every forwarded event |
 | `history_error` | an object; keeps `failure` (a closed token) and the counts `segment_sequence`, `segments_verified`, `elapsed_ms` |
-| `code`, `limit`, `provider`, `operation`, `storage_class`, `stage`, `signal` | a closed token (`A-Z a-z 0-9 _ -`, up to 128 bytes) |
+| `code`, `provider`, `operation`, `storage_class`, `stage`, `signal` | a closed token (`A-Z a-z 0-9 _ -`, up to 128 bytes) |
+| `limit` | a closed token (as above) or an unsigned whole number: the budget events name the limit, the enrich stop counts it |
 | `remedy`, `operator_action`, `warning` | printable ASCII, up to 512 bytes |
 | `dedup_buffer_limit_bytes`, `deleted`, `failed`, `attempt`, `max_attempts`, `worker_errors`, `unresolved`, `oldest`, `state_bytes`, `limit_bytes`, `failures`, `items_lost`, `dropped`, `suppressed` | an unsigned whole number |
 | `spill_configured` | a flag |
 | `object` | printable ASCII, 1 to 256 bytes (an object path, never a URL) |
+| `pointer` | a JSON pointer: starts with `/`, printable ASCII with no space, 1 to 256 bytes; only on `runnel_enrich_stopped` |
+| `column` | printable ASCII with no space, 1 to 128 bytes; only on `runnel_enrich_stopped` |
+| `count`, `needed` | an unsigned whole number; only on `runnel_enrich_stopped` |
 
 `unresolved`, `oldest`, `state_bytes`, `limit_bytes` and `warning` are kept only on the two
 partition-state events; `signal`, `failures`, `items_lost`, `dropped` and `suppressed` only on
-`runnel_telemetry_exporter_failed`. On `runnel_store_etag_unreadable` the `reason` is kept when it is one of
+`runnel_telemetry_exporter_failed`; `pointer`, `column`, `count` and `needed` only on
+`runnel_enrich_stopped` (`limit` is shared with the other events). On `runnel_store_etag_unreadable` the `reason` is kept when it is one of
 `missing`, `weak` or `unknown form`. On every other event `reason` stays a closed token. A free-text
 `reason`, such as the one of `runnel_raw_folder_refused`, is dropped. The fields of the existing
 list (`run_id`, `pipeline_id`, `error_code`, `component`, `step`, `file_key` and the others) are
@@ -263,10 +268,10 @@ counts every answer.
 
 ```sh
 # Every refused or unavailable answer, by reason.
-jq -r 'select(.event=="runnel_serve_busy" or .event=="runnel_serve_runtime_unavailable") | [.event, .reason] | @tsv'
+jq -R -r 'fromjson? | select(.event=="runnel_serve_busy" or .event=="runnel_serve_runtime_unavailable") | [.event, .reason] | @tsv'
 
 # A child's failed history read, with how far it got.
-jq 'select(.event=="runnel_run_lifecycle" and .state=="failed" and .history_error) | {run_id, stream, code, history_error}'
+jq -R 'fromjson? | select(.event=="runnel_run_lifecycle" and .state=="failed" and .history_error) | {run_id, stream, error_code, history_error}'
 ```
 
 ### Terminal outcomes and start failures
@@ -303,8 +308,9 @@ terminal event describes it. It now writes one ERROR event, `runnel_run_start_fa
 | `exit_code` | `2` |
 | `run_id` | only when a run ID was already assigned |
 
-No path, URL or document text is in the event or on the label. `pipeline_id` is absent: the document
-did not load. A failed run is found by `runnel_run_terminal`, a refused start by
+No path, URL or document text is in the event or on the label. `pipeline_id` is present when the
+pipeline document had loaded before the start failed (`runnel-transform` and `runnel-enrich` name it as soon as it
+has), and absent when the failure came before that. A failed run is found by `runnel_run_terminal`, a refused start by
 `runnel_run_start_failed`:
 
 ```sh
@@ -325,11 +331,12 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 
 | Name | Parent | Interval | Attributes |
 | --- | --- | --- | --- |
-| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed` or `cancelled`. |
+| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed`, `cancelled` or `unknown`. |
 | `runnel.load` | `runnel.run` | started to loaded | none |
 | `runnel.execute` | `runnel.run` | loaded to finished | none |
 | `runnel.claim`, `runnel.extract`, `runnel.commit` | `runnel.run` | existing object-run claim, source execution, and final commit boundaries | `reason` on `runnel.commit` when it fails: the closed code of the commit error, the same one the terminal event reports (for example `commit_concurrent_modification`, `lease_lost`, `storage_failed`). Status is Error when the claim is refused or lost, when the source execution fails or is cancelled, or when the final commit fails. |
 | `runnel.commit.publish` | `runnel.run` | a registered destination's publication under its lease: the destination's own commit protocol, the control-pointer update included. An object-run commit has no such span: its pointer update is inside `runnel.commit`. | `reason` on failure: the closed outcome code of the failed publication. Status is Error when the publication fails. |
+| `runnel.commit.finish_failed` | `runnel.run` | the write of the control pointer that records a failed or cancelled run, each attempt of it (a store failure is retried up to 3 times); `commit_failed` checkpoint fencing writes through the same path | `reason` on failure: the closed code of the failed write (`commit_concurrent_modification`, `lease_lost`, `storage_failed`, and so on). Status is Error when the write fails. |
 | `runnel.maintenance.pass` | none (a tick is not a run) | one maintenance pass of `runnel serve`, from its start to its end. A skipped tick has no span. | `pipeline_id`, `outcome` (`completed`, `stopped`), `stopped_by` (`none`, `time_budget`, `object_limit`, `cancelled`, `error`). Status is Error when a collector failed. |
 | `runnel.maintenance.collector` | `runnel.maintenance.pass` | one collector inside the pass, from when it began to when it ended; a collector the pass never started is an empty span at the moment it would have begun | `pipeline_id`, `collector` (`staging`, `run_index`, `flat_parts`, `files`), `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted`, and `reason` when it failed, stopped early or did not start (`history_deadline_exceeded`, `storage_failed`, `gc_object_limit_exceeded`, `budget_exhausted`, `cancelled`, `other`). Status is Error when the collector failed. |
 | `runnel.request` | `runnel.run` | one HTTP transport attempt, through response headers for streaming bodies: a source request, one hop of a raw-file download, or one call to a token endpoint | `runnel.stream` (absent for a token call), `runnel.request.purpose` (`file_download` or `token_endpoint`; absent on a source request), `http.request.method`, `http.response.status_code` when available. Status is Error for failed sends and HTTP responses of 400 or higher. |
@@ -404,7 +411,7 @@ Meter `runnel`.
 | `runnel.file.bytes` | counter | `By` | `pipeline_id`, `stream` |
 | `runnel.file.attempts` | counter | `{attempt}` | `pipeline_id`, `stage` (`lookup`, `upload`, `seal`, `adopt`), `result` (`ok`, `retried`, `failed`) |
 | `runnel.file.retries` | counter | `{retry}` | `pipeline_id`, `stage`, `storage_class` (`unauthenticated`, `forbidden`, `not_found`, `precondition`, `rate_limited`, `server`, `timeout`, `transport`, `other`) |
-| `runnel.destination.retries` | counter | `{retry}` | `component` (the destination: `bigquery`), `step` (`read`, `delete`, `insert_rows`, `request`), `reason` (see [Warehouse destinations](#warehouse-destinations)) |
+| `runnel.destination.retries` | counter | `{retry}` | `component` (the destination that repeats: `bigquery`, `iceberg`), `step` (`read`, `delete`, `insert_rows`, `request` for BigQuery; `catalog_request` for the Iceberg catalog's one repeat after a refused token), `reason` (see [Warehouse destinations](#warehouse-destinations)) |
 | `runnel.destination.swallowed` | counter | `{failure}` | `component` (`snowflake`, `databricks`, `bigquery`), `step` (`finish_failed`, `drop_stage`, `pending_wait`, `tracking_write`, `cancel_statement`, `cleanup_staging`, `record_output_schema`), `reason` |
 | `runnel.partition_retries` | counter | `{partition}` | `pipeline_id`, `stream`, `outcome` (`retried`, `landed_late`, `owed`, `postponed`, `dropped_retention`, `dropped_overflow`, `dropped_attempts`, `dropped_gone`, `dropped_disabled`; see [`partition_retry`](../architecture/survey-memos-retry-2026-11-21.md)) |
 | `runnel.budget_group.requests` | counter | `{request}` | `budget_group` (see [shared request budgets](shared-request-budgets.md)) |
@@ -433,7 +440,7 @@ Meter `runnel`.
 | `runnel.streaming.reconnects` | counter | `{reconnect}` | `pipeline_id` |
 | `runnel.telemetry.export.failures` | counter | `{export}` | `signal` (`traces`, `metrics`, `logs`), `reason` (`timeout`, `already_shutdown`, `other`) |
 | `runnel.telemetry.export.items_lost` | counter | `{item}` | `signal` (spans or log records in the batches of failed exports; a metrics export has no count) |
-| `runnel.telemetry.queue.dropped` | counter | `{item}` | `signal` (`logs` only; log records the export queue dropped, a lower bound until the queue drains) |
+| `runnel.telemetry.queue.dropped` | counter | `{item}` | `signal` (`logs` or `traces`; log records or spans the export queue dropped, a lower bound until the queue drains) |
 | `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`), `outcome` |
 | `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
@@ -567,10 +574,10 @@ line.
 
 `collectors` has one entry per collector that applies to the pipeline, in the order they run, each with
 `collector`, `outcome` (`completed`, `failed`, `not_attempted`), `listed`, `deleted` and, when the collector
-failed, stopped early or did not start, `reason`. A staging or files collector on Google Cloud Storage that
-failed as a whole reports the objects its listing held before the failure as `listed` (so `objects_listed` of
+failed, stopped early or did not start, `reason`. A collector that failed as a whole (staging, run index, flat
+parts or files) reports the objects its listing held before the failure as `listed` (so `objects_listed` of
 the pass is no longer `0` for a listing that ran out its time part way), and `0` when it failed before the
-first object. The run index and flat parts collectors, and other stores, report `0` for a whole failure.
+first object. The staging collection of the Amazon S3 and Azure Blob Storage destinations counts the same way.
 
 A tick is skipped while a run of the service holds a run slot. One skip is normal; a run that outlasts
 several intervals, or a service that has no free time between runs, skips every tick and nothing is
@@ -705,13 +712,13 @@ Reading the log directly:
 
 ```sh
 # Every repeat of a call to the object store, by stage and class
-jq -c 'select(.event == "runnel_file_retry") | {stage, storage_class, attempt, file_key}' run.log
+jq -R -c 'fromjson? | select(.event == "runnel_file_retry") | {stage, storage_class, attempt, file_key}' run.log
 
 # Failed runs by the class of the store's answer
-jq -r 'select(.event == "runnel_run_terminal" and .storage_class != null) | .storage_class' run.log | sort | uniq -c
+jq -R -r 'fromjson? | select(.event == "runnel_run_terminal" and .storage_class != null) | .storage_class' run.log | sort | uniq -c
 
 # The files a landing failure named, with how many workers failed
-jq -c 'select(.worker_errors != null) | {reason, storage_class, file_key, worker_errors}' run.log
+jq -R -c 'fromjson? | select(.worker_errors != null) | {reason, storage_class, file_key, worker_errors}' run.log
 ```
 
 ### Secret and credential signals
@@ -757,7 +764,7 @@ Reading the log directly (written without running `jq`):
 
 ```sh
 # Rotation failures, by step and class
-jq -c 'select(.event == "runnel_secret_rotation_failed") | {run_id, pipeline_id, stage, reason}' run.log
+jq -R -c 'fromjson? | select(.event == "runnel_secret_rotation_failed") | {run_id, pipeline_id, stage, reason}' run.log
 ```
 
 ### Destination failure steps
@@ -821,13 +828,13 @@ Reading the log directly (written without running `jq`):
 
 ```sh
 # Failed runs by destination step and diagnostic
-jq -r 'select(.event == "runnel_run_terminal" and .state == "failed") | [.component, .step, .diagnostic] | @tsv' run.log | sort | uniq -c
+jq -R -r 'fromjson? | select(.event == "runnel_run_terminal" and .state == "failed") | [.component, .step, .diagnostic] | @tsv' run.log | sort | uniq -c
 
 # Failed runs of the SQL destinations by the class of the server's answer
-jq -r 'select(.event == "runnel_run_terminal" and (.diagnostic // "" | endswith("-DATABASE-FAILED"))) | .reason' run.log | sort | uniq -c
+jq -R -r 'fromjson? | select(.event == "runnel_run_terminal" and (.diagnostic // "" | endswith("-DATABASE-FAILED"))) | .reason' run.log | sort | uniq -c
 
 # Claims a destination could not release
-jq -c 'select(.event == "runnel_destination_cleanup_failed" and .step == "release_lease") | {component, step, reason}' run.log
+jq -R -c 'fromjson? | select(.event == "runnel_destination_cleanup_failed" and .step == "release_lease") | {component, step, reason}' run.log
 ```
 
 Not covered by this section: the swallowed errors of the other destinations (Redshift, MySQL's
@@ -847,10 +854,10 @@ that failed would only fail again). Fields, all top-level keys of the line:
 | Field | Meaning |
 | --- | --- |
 | `signal` | `traces`, `metrics` or `logs`: the exporter that failed |
-| `reason` | what made this line: `timeout`, `already_shutdown` or `other` for a failed export, `queue_dropped` for records the log queue dropped |
+| `reason` | what made this line: `timeout`, `already_shutdown` or `other` for a failed export, `queue_dropped` for log records or spans a queue dropped |
 | `failures` | failed exports of this signal since the process started |
 | `items_lost` | spans or log records in the batches of those failed exports (0 for `metrics`) |
-| `dropped` | log records the queue dropped (0 for `traces` and `metrics`; see below) |
+| `dropped` | log records (`logs`) or spans (`traces`) the queue dropped (0 for `metrics`; see below) |
 | `suppressed` | lines of this signal and kind held back since the last one |
 
 The line is rate limited: the first one is written at once, then at most one a minute for each
@@ -874,9 +881,11 @@ the worker is filling holds up to 512 (`OTEL_BLRP_MAX_EXPORT_BATCH_SIZE`); a rec
 is full is dropped without notice. Runnel counts the records it hands to the logger and the records
 that reach the exporter. Records beyond what the queue can hold, offered and never delivered, were
 dropped: that count is a lower bound while the process runs, and exact when the process shuts down
-and the queue drains (a shutdown that times out reports nothing). Traces have the same queue in
-the SDK, but it exposes neither its drops nor the spans offered, so a dropped span is not counted
-(a known gap). A metrics export has no queue.
+and the queue drains (a shutdown that times out reports nothing). The span queue is the same
+(`OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, 2048 and 512 by default): the SDK's
+batch processor exposes neither its drops nor the spans offered, so Runnel wraps it, counts each span
+that ends and each span that reaches the exporter, and reports the spans beyond what the queue can
+hold the same way, with `signal` `traces`. A metrics export has no queue.
 
 ```sh
 # Exports that failed, and records the queue dropped, by signal
@@ -980,13 +989,13 @@ publication, see [Object-store destination failures](#object-store-destination-f
 
 ```sh
 # Every repeated call of a warehouse destination, by step and class
-jq -c 'select(.event == "runnel_destination_retry") | {component, step, reason, attempt}' run.log
+jq -R -c 'fromjson? | select(.event == "runnel_destination_retry") | {component, step, reason, attempt}' run.log
 
 # Where failed runs of the warehouse destinations stopped
-jq -r 'select(.event == "runnel_run_terminal" and (.component == "snowflake" or .component == "databricks" or .component == "bigquery")) | "\(.component) \(.step) \(.error_code)"' run.log | sort | uniq -c
+jq -R -r 'fromjson? | select(.event == "runnel_run_terminal" and (.component == "snowflake" or .component == "databricks" or .component == "bigquery")) | "\(.component) \(.step) \(.error_code)"' run.log | sort | uniq -c
 
 # Clean-ups that failed, by step and class
-jq -c 'select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
+jq -R -c 'fromjson? | select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
 ```
 
 ### Stream and sheet destination failures
@@ -1089,10 +1098,10 @@ error text is in any field.
 
 ```sh
 # Where destination runs stop, and why
-jq -c 'select(.event == "runnel_step_failed") | {component, step, reason}' run.log
+jq -R -c 'fromjson? | select(.event == "runnel_step_failed") | {component, step, reason}' run.log
 
 # Cleanups that failed and were swallowed
-jq -c 'select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
+jq -R -c 'fromjson? | select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
 ```
 
 ## Companion signals
@@ -1151,13 +1160,13 @@ The label sets are bounded by the tool catalog and this list. A refused call has
 `runnel-enrich` writes what it used to print as `enrich: ...` text as structured events through the same
 emitter as `runnel`, so the level filter (`--log-level`) and the log export apply, and every field is a
 top-level key of the stderr line with the name it has as an OTLP attribute. No line holds a prompt, a model
-answer, a path, a key, a bucket or the text of an error: a field is a closed token, a registered `ENR-*` code or an
-identifier of the run. The text of a refusal (its pointer and sentence) is not in the line; the code names it in the
-[diagnostics reference](../reference/diagnostics.md).
+answer, a path, a key, a bucket or the text of an error: a field is a closed token, a registered `ENR-*` code, a
+name the pipeline declares (a pointer or a column) or a number. The sentence of a refusal is not in the line; the code
+names it in the [diagnostics reference](../reference/diagnostics.md).
 
 | Event | Severity | Fields | When |
 | --- | --- | --- | --- |
-| `runnel_enrich_stopped` | `ERROR`; `WARNING` for `token_limit` and `cancelled` | `component` (`enrich`), `reason`, `code` when the stop has a registered code, `step` when it names where, `pipeline_id` and `run_id` when the command has them | A command or a stage stopped, or refused. |
+| `runnel_enrich_stopped` | `ERROR`; `WARNING` for `token_limit` and `cancelled` | `component` (`enrich`), `reason`, `code` when the stop has a registered code, `step` when it names where, `pipeline_id` and `run_id` when the command has them, and what the stop concerns when it has it: `pointer`, `column`, `count`, `limit`, `needed` (see below) | A command or a stage stopped, or refused. |
 | `runnel_enrich_warning` | `WARNING` | `component`, `reason`, `step` when it names where, `pipeline_id`, `run_id` | The work went on, with something that needs a look. |
 | `runnel_enrich_ledger_entry` | `INFO` | `component`, `ledger_entry`, `pipeline_id`, `run_id` | The run opened its token ledger entry, the name `runnel-enrich ledger release --entry` takes. |
 | `enrich.limit_reached` | `WARNING` (was unset, read as `INFO`) | `pipeline_id`, `run_id`, `limit` | The run stopped at a token total. It is not a failure: exit code 0. |
@@ -1170,6 +1179,13 @@ start). `step` is a closed token such as `validate`, `plan`, `estimate`, `backfi
 `model_workers`, `checkpoint`, `batch_records`, `batch_job`, `taxonomy_lock`, `candidates`, `pipeline`,
 `destination`, `list_cache`, `delete_cache` or `count_tokens`; a warning's `step` is `stats`, `create`, `search`,
 `status` (the batch call that failed), `batch_job`, `drift_check` or `taxonomy_event`.
+
+What a stop concerns is in fields of the same line, each only when the stop has it: `pointer` is the JSON pointer
+of the pipeline value (`/enrich/limits/max_items_per_run`), `column` a column the pipeline or the input names,
+`count` what was counted and `limit` the limit it passed (`ENR-ITEM-LIMIT`: the rows of the window and the item limit;
+`token_limit`: the tokens used and the total; `calls_exhausted`: `limit` alone, the calls one run may make) and `needed`
+the tokens the refused call would have taken. A pointer or a column that is not 1 to 256 (128 for a column)
+printable characters without a space is left out. No row value is in any of them.
 
 `reason` of `runnel_enrich_warning` is one of: `stats_not_recorded` (the run committed, but its stats are
 missing from the drift window), `batch_call_retried` (a batch call failed in a way waiting can fix; the next run asks
@@ -1193,13 +1209,13 @@ Reading the log directly:
 
 ```sh
 # Why runnel-enrich stopped, by reason and code
-jq -r 'select(.event == "runnel_enrich_stopped") | [.reason, .code // "-"] | @tsv' enrich.log | sort | uniq -c
+jq -R -r 'fromjson? | select(.event == "runnel_enrich_stopped") | [.reason, .code // "-"] | @tsv' enrich.log | sort | uniq -c
 
 # Work that went on with something to look at
-jq -c 'select(.event == "runnel_enrich_warning") | {reason, step, pipeline_id, run_id}' enrich.log
+jq -R -c 'fromjson? | select(.event == "runnel_enrich_warning") | {reason, step, pipeline_id, run_id}' enrich.log
 
 # The ledger entry of each run, to release it after a crash
-jq -r 'select(.event == "runnel_enrich_ledger_entry") | [.run_id // "-", .ledger_entry] | @tsv' enrich.log
+jq -R -r 'fromjson? | select(.event == "runnel_enrich_ledger_entry") | [.run_id // "-", .ledger_entry] | @tsv' enrich.log
 ```
 
 The `jq` examples were written without running `jq`.
@@ -1250,10 +1266,10 @@ Reading the log directly (not run against a sample line yet):
 
 ```sh
 # Refused requests of the transform service, by reason
-jq -r 'select(.event | startswith("runnel_transform_serve_")) | [.event, .reason, .step] | @tsv' serve.log | sort | uniq -c
+jq -R -r 'fromjson? | select((.event // "") | startswith("runnel_transform_serve_")) | [.event, .reason, .step] | @tsv' serve.log | sort | uniq -c
 
 # The service stopping
-jq -c 'select(.event == "runnel_transform_serve_receive_failed") | {pipeline_id, step, reason}' serve.log
+jq -R -c 'fromjson? | select(.event == "runnel_transform_serve_receive_failed") | {pipeline_id, step, reason}' serve.log
 ```
 
 ## Attribution

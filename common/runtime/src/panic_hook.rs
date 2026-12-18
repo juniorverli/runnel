@@ -44,6 +44,17 @@ pub fn set_pipeline(pipeline_id: &str) {
         .pipeline_id = Some(pipeline_id.to_owned());
 }
 
+/// The pipeline the process is working on, once [`set_pipeline`] named it. Read without waiting: a
+/// context being set at that moment reports none.
+#[must_use]
+pub fn pipeline() -> Option<String> {
+    match CONTEXT.try_lock() {
+        Ok(context) => context.pipeline_id.clone(),
+        Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner().pipeline_id.clone(),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 /// Names the run the process is working on.
 pub fn set_run(run_id: &str) {
     CONTEXT

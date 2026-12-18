@@ -4,7 +4,7 @@ use super::{
     FlatPartsTarget, FlatStream, MAX_LISTED_OBJECTS, PublishedObjectPort, published_name,
     raw_stream_prefix, read_state,
 };
-use runnel_core::commit::{CommitControlPort, CommitError};
+use runnel_core::commit::{CommitControlPort, CommitError, ListingFailure};
 use std::time::Duration;
 
 /// What one prune listed and removed.
@@ -36,17 +36,20 @@ where
     C: CommitControlPort + ?Sized,
     D: PublishedObjectPort + ?Sized,
 {
-    prune_flat_parts_counted(control, data, target, stream, timeout).map(|pruned| pruned.deleted)
+    prune_flat_parts_counted(control, data, target, stream, timeout)
+        .map(|pruned| pruned.deleted)
+        .map_err(|failure| failure.error)
 }
 
-/// As [`prune_flat_parts`], with what the listing held and the size of what was deleted.
+/// As [`prune_flat_parts`], with what the listing held and the size of what was deleted. A failure
+/// after the listing carries how many objects it held; one before it reports `0`.
 pub fn prune_flat_parts_counted<C, D>(
     control: &mut C,
     data: &mut D,
     target: FlatPartsTarget<'_>,
     stream: &FlatStream,
     timeout: Duration,
-) -> Result<PruneOutcome, CommitError>
+) -> Result<PruneOutcome, ListingFailure>
 where
     C: CommitControlPort + ?Sized,
     D: PublishedObjectPort + ?Sized,
@@ -57,9 +60,12 @@ where
     // copies them, so every name in the listing that a publisher running beside this prune created
     // is in a record read afterwards; read before, the record would not hold it and the prune would
     // delete a part that is being published.
-    let (state, generation) = read_state(control, target.pipeline_id, stream, timeout)?;
+    let listed_count = listed.len() as u64;
+    let after_listing = |error: CommitError| ListingFailure::new(error, listed_count);
+    let (state, generation) =
+        read_state(control, target.pipeline_id, stream, timeout).map_err(after_listing)?;
     let mut pruned = PruneOutcome {
-        listed: listed.len() as u64,
+        listed: listed_count,
         ..PruneOutcome::default()
     };
     // A record that is absent names no list, and one whose publication is not complete names a list
@@ -72,7 +78,9 @@ where
     for object in listed {
         if published_name(&stream_prefix, &object.path)
             .is_some_and(|name| !state.holds_current(&name))
-            && data.delete_published(&object.path, object.generation, timeout)?
+            && data
+                .delete_published(&object.path, object.generation, timeout)
+                .map_err(after_listing)?
         {
             pruned.deleted += 1;
             pruned.deleted_bytes += object.bytes;

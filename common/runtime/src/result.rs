@@ -806,7 +806,11 @@ pub fn start_failed_event(run_id: Option<&str>, code: &str, class: &'static str)
 /// Emits the event of a start failure and counts it by class (nothing is counted in a process
 /// without a metrics exporter). A host that keeps its own telemetry counts it there as well.
 fn report_start_failure(run_id: Option<&str>, code: &str, class: &'static str) {
-    log::emit(&start_failed_event(run_id, code, class));
+    let mut event = start_failed_event(run_id, code, class);
+    if let Some(pipeline_id) = crate::panic_hook::pipeline() {
+        event["pipeline_id"] = serde_json::json!(pipeline_id);
+    }
+    log::emit(&event);
     crate::telemetry::record_start_failure(class);
 }
 

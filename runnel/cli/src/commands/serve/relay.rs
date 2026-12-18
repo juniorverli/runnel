@@ -58,6 +58,15 @@ pub(super) const EVICTION_EVENT_FIELDS: [&str; 5] = [
 pub(super) const TELEMETRY_EVENT_FIELDS: [&str; 5] =
     ["signal", "failures", "items_lost", "dropped", "suppressed"];
 
+/// The fields only `runnel_enrich_stopped` carries beyond the shared ones, for a stop that says
+/// what it concerns: the JSON pointer of the pipeline value, a column name and two counts. (`limit`
+/// is shared with other events and checked with them.) Every other forwarded event drops them.
+pub(super) const ENRICH_STOP_FIELDS: [&str; 4] = ["pointer", "column", "count", "needed"];
+
+/// The longest pointer and the longest column name an enrich stop forwards, in bytes.
+const POINTER_MAX_BYTES: usize = 256;
+const COLUMN_MAX_BYTES: usize = 128;
+
 /// The longest advice text (`remedy`, `operator_action`, `warning`) an event forwards, in bytes.
 const ADVICE_TEXT_MAX_BYTES: usize = 512;
 
@@ -78,6 +87,7 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
     );
     let etag_event = event_name == "runnel_store_etag_unreadable";
     let telemetry_event = event_name == "runnel_telemetry_exporter_failed";
+    let enrich_stop = event_name == "runnel_enrich_stopped";
     if let Some(fields) = event.as_object_mut() {
         // The etag refusal names `unknown form` with a space, which the closed-token check
         // below would drop, so the three values the producer writes are kept apart.
@@ -177,6 +187,7 @@ pub(super) fn forwarded_event(line: &str) -> Option<serde_json::Value> {
                     | "worker_errors"
             ) || (eviction_event && EVICTION_EVENT_FIELDS.contains(&key.as_str()))
                 || (telemetry_event && TELEMETRY_EVENT_FIELDS.contains(&key.as_str()))
+                || (enrich_stop && ENRICH_STOP_FIELDS.contains(&key.as_str()))
         });
         project_partition_warning(fields, "warning");
         project_error_fields(fields);
@@ -200,15 +211,15 @@ const HISTORY_ERROR_FIELDS: [&str; 4] = [
 ];
 
 /// The fields a forwarded event carries beyond those `project_error_fields` checks. Each value is
-/// kept only in its closed shape: `code`, `limit`, `provider`, `operation`, `storage_class`, `stage` and
-/// `signal` as safe tokens,
+/// kept only in its closed shape: `code`, `provider`, `operation`, `storage_class`, `stage` and
+/// `signal` as safe tokens, `limit` as a safe token or a count, `pointer` and `column` of an enrich
+/// stop as bounded printable names,
 /// counts as unsigned numbers, `spill_configured` as a flag, `object` and `stream` as a printable key, the
 /// advice texts (`remedy`, `operator_action`, `warning`) as bounded printable ASCII, and
 /// `history_error` as its failure class and counters. A value of another shape is dropped.
 fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>) {
     for key in [
         "code",
-        "limit",
         "provider",
         "operation",
         "storage_class",
@@ -223,8 +234,33 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
             fields.remove(key);
         }
     }
+    // `limit` is a safe token on the budget events and a count on the enrich stop.
+    if fields.get("limit").is_some_and(|value| {
+        !(value.is_u64()
+            || value
+                .as_str()
+                .is_some_and(runnel_core::sources::failure::is_safe_token))
+    }) {
+        fields.remove("limit");
+    }
+    if fields.get("pointer").is_some_and(|value| {
+        !value
+            .as_str()
+            .is_some_and(|text| text.starts_with('/') && is_plain_name(text, POINTER_MAX_BYTES))
+    }) {
+        fields.remove("pointer");
+    }
+    if fields.get("column").is_some_and(|value| {
+        !value
+            .as_str()
+            .is_some_and(|text| is_plain_name(text, COLUMN_MAX_BYTES))
+    }) {
+        fields.remove("column");
+    }
     for key in [
         "dedup_buffer_limit_bytes",
+        "count",
+        "needed",
         "deleted",
         "failed",
         "attempt",
@@ -285,6 +321,12 @@ fn project_relay_fields(fields: &mut serde_json::Map<String, serde_json::Value>)
             fields.insert("history_error".into(), serde_json::Value::Object(kept));
         }
     }
+}
+
+/// Whether `text` is 1 to `max` bytes of printable ASCII with no space, so a pointer or a column
+/// name leaves as one token and nothing else does.
+fn is_plain_name(text: &str, max: usize) -> bool {
+    !text.is_empty() && text.len() <= max && text.bytes().all(|byte| byte.is_ascii_graphic())
 }
 
 /// Whether `text` may be forwarded as advice: 1 to [`ADVICE_TEXT_MAX_BYTES`] bytes, every byte

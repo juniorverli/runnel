@@ -1,4 +1,5 @@
-//! What the exporters say about themselves: failed exports and records the log queue dropped.
+//! What the exporters say about themselves: failed exports, and the log records and spans their
+//! queues dropped.
 //!
 //! The line on stderr comes first (`runnel_telemetry_exporter_failed`, written without being
 //! exported, since the exporter that failed would only fail again). The same numbers are
@@ -63,30 +64,47 @@ impl FailureReason {
     }
 }
 
-/// The reason of the line that reports records the log queue dropped.
+/// The reason of the line that reports records or spans a queue dropped.
 const QUEUE_DROPPED: &str = "queue_dropped";
 
 /// The shortest time between two lines of one kind for one signal. The failures in between are
 /// counted and named in the next line as `suppressed`.
 pub(super) const LINE_INTERVAL: Duration = Duration::from_secs(60);
 
-/// The SDK's defaults for the log batch queue and the batch it exports, used when the standard
-/// variables do not name them.
+/// The SDK's defaults for the batch queue and the batch it exports, the same for logs and spans,
+/// used when the standard variables do not name them.
 const QUEUE_SIZE_DEFAULT: u64 = 2_048;
 const EXPORT_BATCH_SIZE_DEFAULT: u64 = 512;
 
-/// How many records the log pipeline can hold without having dropped one: the queue and the batch
-/// the worker is filling. Records beyond it, offered and never delivered, were dropped.
-pub(super) fn queue_allowance(read: impl Fn(&str) -> Option<String>) -> u64 {
+/// How many items a batch pipeline can hold without having dropped one: the queue and the batch
+/// the worker is filling. `queue` and `batch` name the standard variables that size them.
+fn allowance_of(read: impl Fn(&str) -> Option<String>, queue: &str, batch: &str) -> u64 {
     let size = |key: &str, default: u64| {
         read(key)
             .and_then(|value| value.trim().parse::<u64>().ok())
             .unwrap_or(default)
     };
-    size("OTEL_BLRP_MAX_QUEUE_SIZE", QUEUE_SIZE_DEFAULT).saturating_add(size(
+    size(queue, QUEUE_SIZE_DEFAULT).saturating_add(size(batch, EXPORT_BATCH_SIZE_DEFAULT))
+}
+
+/// How many records the log pipeline can hold without having dropped one. Records beyond it,
+/// offered and never delivered, were dropped.
+pub(super) fn queue_allowance(read: impl Fn(&str) -> Option<String>) -> u64 {
+    allowance_of(
+        read,
+        "OTEL_BLRP_MAX_QUEUE_SIZE",
         "OTEL_BLRP_MAX_EXPORT_BATCH_SIZE",
-        EXPORT_BATCH_SIZE_DEFAULT,
-    ))
+    )
+}
+
+/// How many spans the trace pipeline can hold without having dropped one. Spans beyond it, ended
+/// and never delivered, were dropped.
+pub(super) fn span_queue_allowance(read: impl Fn(&str) -> Option<String>) -> u64 {
+    allowance_of(
+        read,
+        "OTEL_BSP_MAX_QUEUE_SIZE",
+        "OTEL_BSP_MAX_EXPORT_BATCH_SIZE",
+    )
 }
 
 /// The count of a collection, as the counters hold it.
@@ -134,12 +152,26 @@ pub(super) struct Health {
     dropped_logs: AtomicU64,
     reported_dropped_logs: AtomicU64,
     allowance: u64,
+    /// The same for the spans: spans that ended, spans handed to the exporter, the spans the queue
+    /// is known to have dropped, and how many of them a line has reported.
+    pub(super) offered_spans: AtomicU64,
+    pub(super) delivered_spans: AtomicU64,
+    dropped_spans: AtomicU64,
+    reported_dropped_spans: AtomicU64,
+    span_allowance: u64,
     /// One limiter for each signal and kind of line.
     limiters: Mutex<[Limiter; 6]>,
 }
 
 impl Health {
+    /// A health whose two queues hold `allowance` items each (the tests').
+    #[cfg(test)]
     pub(super) fn new(allowance: u64) -> Self {
+        Self::with_allowances(allowance, allowance)
+    }
+
+    /// A health whose log queue and span queue hold the given numbers of items.
+    pub(super) fn with_allowances(allowance: u64, span_allowance: u64) -> Self {
         Self {
             started: Instant::now(),
             failures: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
@@ -149,6 +181,11 @@ impl Health {
             dropped_logs: AtomicU64::new(0),
             reported_dropped_logs: AtomicU64::new(0),
             allowance,
+            offered_spans: AtomicU64::new(0),
+            delivered_spans: AtomicU64::new(0),
+            dropped_spans: AtomicU64::new(0),
+            reported_dropped_spans: AtomicU64::new(0),
+            span_allowance,
             limiters: Mutex::new(Default::default()),
         }
     }
@@ -168,12 +205,12 @@ impl Health {
         self.items_lost[signal as usize].load(Ordering::Relaxed)
     }
 
-    /// Only the log pipeline has a queue the exporter can account for.
+    /// Only the log and the trace pipelines have a queue the exporter can account for.
     pub(super) fn dropped(&self, signal: Signal) -> u64 {
-        if signal == Signal::Logs {
-            self.dropped_logs.load(Ordering::Relaxed)
-        } else {
-            0
+        match signal {
+            Signal::Logs => self.dropped_logs.load(Ordering::Relaxed),
+            Signal::Traces => self.dropped_spans.load(Ordering::Relaxed),
+            Signal::Metrics => 0,
         }
     }
 
@@ -225,33 +262,80 @@ impl Health {
         self.offered_logs.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Records the queue lost. `drained` says the queue is empty, so every record offered and not
-    /// delivered was dropped; otherwise the records the queue can hold are not counted. The line
-    /// to write when the count rose and the limiter admits one.
+    /// Records the log queue lost. `drained` says the queue is empty, so every record offered and
+    /// not delivered was dropped; otherwise the records the queue can hold are not counted. The
+    /// line to write when the count rose and the limiter admits one.
     pub(super) fn queue_drop(&self, drained: bool, now: Duration) -> Option<Value> {
-        let unaccounted = self
-            .offered_logs
+        self.drops(Signal::Logs, drained, now)
+    }
+
+    /// As [`Self::queue_drop`], for the spans the trace queue lost.
+    pub(super) fn span_queue_drop(&self, drained: bool, now: Duration) -> Option<Value> {
+        self.drops(Signal::Traces, drained, now)
+    }
+
+    fn drops(&self, signal: Signal, drained: bool, now: Duration) -> Option<Value> {
+        let (offered, delivered, dropped_total, reported, allowance) = match signal {
+            Signal::Traces => (
+                &self.offered_spans,
+                &self.delivered_spans,
+                &self.dropped_spans,
+                &self.reported_dropped_spans,
+                self.span_allowance,
+            ),
+            Signal::Logs | Signal::Metrics => (
+                &self.offered_logs,
+                &self.delivered_logs,
+                &self.dropped_logs,
+                &self.reported_dropped_logs,
+                self.allowance,
+            ),
+        };
+        let unaccounted = offered
             .load(Ordering::Relaxed)
-            .saturating_sub(self.delivered_logs.load(Ordering::Relaxed));
+            .saturating_sub(delivered.load(Ordering::Relaxed));
         let floor = if drained {
             unaccounted
         } else {
-            unaccounted.saturating_sub(self.allowance)
+            unaccounted.saturating_sub(allowance)
         };
-        self.dropped_logs.fetch_max(floor, Ordering::Relaxed);
-        let dropped = self.dropped_logs.load(Ordering::Relaxed);
-        if dropped <= self.reported_dropped_logs.load(Ordering::Relaxed) {
+        dropped_total.fetch_max(floor, Ordering::Relaxed);
+        let dropped = dropped_total.load(Ordering::Relaxed);
+        if dropped <= reported.load(Ordering::Relaxed) {
             return None;
         }
-        let suppressed = self.admit(Signal::Logs, DROP_LINE, now)?;
-        self.reported_dropped_logs.store(dropped, Ordering::Relaxed);
-        Some(self.line(Signal::Logs, QUEUE_DROPPED, suppressed))
+        let suppressed = self.admit(signal, DROP_LINE, now)?;
+        reported.store(dropped, Ordering::Relaxed);
+        Some(self.line(signal, QUEUE_DROPPED, suppressed))
     }
 
     fn report_queue(&self, drained: bool) {
         if let Some(line) = self.queue_drop(drained, self.started.elapsed()) {
             crate::log::emit_relayed(&line);
         }
+    }
+
+    fn report_span_queue(&self, drained: bool) {
+        if let Some(line) = self.span_queue_drop(drained, self.started.elapsed()) {
+            crate::log::emit_relayed(&line);
+        }
+    }
+
+    /// A span that ended and was handed to the span queue.
+    pub(super) fn offered_span(&self) {
+        self.offered_spans.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `count` spans reached the exporter, whether or not the export succeeds.
+    pub(super) fn delivered_spans(&self, count: u64) {
+        self.delivered_spans.fetch_add(count, Ordering::Relaxed);
+        self.report_span_queue(false);
+    }
+
+    /// The trace pipeline shut down and finished its queue: what ended and was never delivered
+    /// was dropped.
+    pub(super) fn report_drained_spans(&self) {
+        self.report_span_queue(true);
     }
 
     /// `count` log records reached the exporter, whether or not the export succeeds.
@@ -267,8 +351,12 @@ impl Health {
     }
 }
 
-static GLOBAL: LazyLock<Arc<Health>> =
-    LazyLock::new(|| Arc::new(Health::new(queue_allowance(|key| std::env::var(key).ok()))));
+static GLOBAL: LazyLock<Arc<Health>> = LazyLock::new(|| {
+    Arc::new(Health::with_allowances(
+        queue_allowance(|key| std::env::var(key).ok()),
+        span_queue_allowance(|key| std::env::var(key).ok()),
+    ))
+});
 
 /// The health of this process's exporters.
 pub(super) fn global() -> &'static Arc<Health> {
@@ -318,13 +406,15 @@ pub(super) fn register(meter: &Meter, health: &Arc<Health>) {
     let _ = meter
         .u64_observable_counter("runnel.telemetry.queue.dropped")
         .with_description(
-            "Log records the export queue dropped when it was full (a lower bound until the queue drains).",
+            "Log records and spans the export queue dropped when it was full, by signal (a lower bound until the queue drains).",
         )
         .with_unit("{item}")
         .with_callback(move |observer| {
-            let value = dropped.dropped(Signal::Logs);
-            if value > 0 {
-                observer.observe(value, &[KeyValue::new("signal", Signal::Logs.name())]);
+            for signal in [Signal::Logs, Signal::Traces] {
+                let value = dropped.dropped(signal);
+                if value > 0 {
+                    observer.observe(value, &[KeyValue::new("signal", signal.name())]);
+                }
             }
         })
         .build();

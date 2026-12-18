@@ -197,9 +197,11 @@ Running the same run key again returns the committed outcome and publishes nothi
 A server answer to `COMMIT` that is an error is a plain failure; only a lost connection or a
 timeout is an unknown outcome.
 
-When the server takes about half a second or more to finish the commit, the run can report a failure
-(error kind `lease_lost`) although the commit landed. Running the same run key again returns the
-recorded success and writes no row again; the changelog lists this under known limitations.
+When the server is slow to finish a commit whose connection was cut, the run reads its record again
+before it reports. If the commit landed meanwhile, the run reports success; it never reports
+`lease_lost` for a commit that landed. If the record cannot be read, the run ends with
+`commit_outcome_unknown`. A test holds the `COMMIT` back until the run has begun to end itself as
+failed, so it does not depend on the server's speed.
 
 ## Repair (experimental)
 

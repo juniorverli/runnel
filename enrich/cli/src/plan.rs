@@ -35,7 +35,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::cost::OperationCost;
-use crate::enrich::refuse;
+use crate::enrich::refuse_row;
 use crate::models::{self, ModelFactory};
 use crate::notice::{self, Stop};
 use crate::plans::{Skips, TablePlan, WindowFilter, input_count, item_limit};
@@ -210,7 +210,7 @@ impl OutputProducer for PlanProducer {
             chrono::Utc::now(),
         )
         .and_then(|filter| filter.read(rows))
-        .map_err(|error| refuse(error.code, &error.path, &error.message))?;
+        .map_err(|error| refuse_row(&error))?;
         let mut options = RunOptions::new(self.pipeline.clone(), "1970-01-01T00:00:00Z");
         options.backfill = self.backfill.clone();
         let executor = Executor::new(&self.block, table, plan.operations.clone(), options)

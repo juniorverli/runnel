@@ -769,3 +769,54 @@ fn the_transform_service_events_are_forwarded_with_their_closed_fields_only() {
     .unwrap();
     assert!(event.get("reason").is_none(), "{event}");
 }
+
+#[test]
+fn an_enrich_stop_keeps_what_it_concerns_in_its_closed_shapes() {
+    let event = forwarded(&json!({
+        "severity": "ERROR",
+        "message": "runnel_enrich_stopped",
+        "pipeline_id": "orders",
+        "code": "ENR-LIMIT",
+        "step": "plan",
+        "pointer": "/enrich/columns/0",
+        "column": "notes",
+        "count": 12,
+        "limit": 10,
+        "needed": 14,
+        "prompt": "canary-prompt",
+    }))
+    .expect("the enrich stop is forwarded");
+    assert_eq!(event["pointer"], "/enrich/columns/0");
+    assert_eq!(event["column"], "notes");
+    assert_eq!(event["count"], 12);
+    assert_eq!(event["limit"], 10);
+    assert_eq!(event["needed"], 14);
+    assert!(event.get("prompt").is_none(), "{event}");
+    // A value of another shape is dropped and the event stays.
+    let wrong = forwarded(&json!({
+        "severity": "ERROR",
+        "message": "runnel_enrich_stopped",
+        "pointer": "not a pointer",
+        "column": "a column with spaces",
+        "count": "twelve",
+        "limit": "ten tokens",
+        "needed": -1,
+    }))
+    .unwrap();
+    for key in ["pointer", "column", "count", "limit", "needed"] {
+        assert!(wrong.get(key).is_none(), "{key}: {wrong}");
+    }
+    // Another event never forwards these names.
+    let other = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_file_retry",
+        "pointer": "/enrich/columns/0",
+        "column": "notes",
+        "count": 12,
+        "needed": 14,
+    }))
+    .unwrap();
+    for key in ["pointer", "column", "count", "needed"] {
+        assert!(other.get(key).is_none(), "{key}: {other}");
+    }
+}

@@ -195,8 +195,8 @@ pub use pointer::{
     pointer_path, terminal_finished_at,
 };
 pub use port::{
-    CasResult, CommitControlPort, CommitError, ListedObject, MAX_OBJECT_BYTES, MAX_OBJECT_RECORDS,
-    UntilDeadline, VersionedObject,
+    CasResult, CommitControlPort, CommitError, ListedObject, ListingFailure, MAX_OBJECT_BYTES,
+    MAX_OBJECT_RECORDS, UntilDeadline, VersionedObject,
 };
 pub use publish::{
     CommitReceipt, commit_full_refresh, commit_incremental, commit_selected_streams,
@@ -238,9 +238,9 @@ pub use run_index::{
     RUN_INDEX_DIRECTORY_SEGMENTS, RUN_INDEX_MAX_PAGES, RUN_INDEX_MIN_PAGES,
     RUN_INDEX_PAGE_ENTRIES_TARGET, RUN_INDEX_SCHEMA_VERSION, RunIndexDirectory,
     RunIndexDirectoryRef, RunIndexEntry, RunIndexPage, RunIndexPageRef, RunIndexRef,
-    RunIndexReport, RunIndexRoot, RunIndexStatus, collect_run_index, emit_process_event_line,
-    index_run_history, remove_run_index, run_index_digest, run_index_directory_path,
-    run_index_min_collect_age, run_index_page_path, run_index_root_path,
+    RunIndexReport, RunIndexRoot, RunIndexStatus, collect_run_index, collect_run_index_counted,
+    emit_process_event_line, index_run_history, remove_run_index, run_index_digest,
+    run_index_directory_path, run_index_min_collect_age, run_index_page_path, run_index_root_path,
     set_run_index_warning_sink,
 };
 pub use run_manifest::{

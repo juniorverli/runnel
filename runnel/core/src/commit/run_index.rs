@@ -38,7 +38,7 @@ pub(crate) use auto::{WARNINGS, longest_lease_ttl, with_clock};
 pub use auto::{emit_process_event_line, set_run_index_warning_sink};
 pub use collect::{
     CollectOptions, CollectReport, RUN_INDEX_CLAIM_DEADLINE, RUN_INDEX_DEFAULT_COLLECT_AGE,
-    collect_run_index, run_index_min_collect_age,
+    collect_run_index, collect_run_index_counted, run_index_min_collect_age,
 };
 pub(super) use encode::{IndexAdditions, encode_run_index};
 pub use repair::{RunIndexReport, RunIndexStatus, index_run_history, remove_run_index};

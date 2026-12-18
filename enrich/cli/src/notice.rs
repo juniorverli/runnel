@@ -7,6 +7,12 @@
 //! closed token or a registered `ENR-*` code, never a prompt, a model answer, a path, a key or the
 //! text of an error: the text of a failure stays out of every line.
 //!
+//! A stop may also say what it concerns, as extra fields of the same line: `pointer` (the JSON
+//! pointer of the pipeline value, as the diagnostic names it), `column` (a column the pipeline or
+//! the input names), and the counts `count`, `limit` and `needed`. They are names the pipeline
+//! document declares and numbers, never a row value, a prompt, a key or the text of an error; a
+//! value that is not a plain printable token is dropped, not shortened.
+//!
 //! | Event | Severity | Meaning |
 //! | --- | --- | --- |
 //! | `runnel_enrich_stopped` | `ERROR`; `WARNING` for `token_limit` and `cancelled` | the command stopped or refused |
@@ -96,6 +102,84 @@ impl Warning {
             Self::DriftCheckFailed => "drift_check_failed",
             Self::TaxonomyDrifted => "taxonomy_drifted",
             Self::ProposedEventNotSent => "proposed_event_not_sent",
+        }
+    }
+}
+
+/// What a stop concerns: the fields a stop line carries beside its code. Each is optional, and a
+/// text that is not a plain printable token of bounded length is left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Concern {
+    pointer: Option<String>,
+    column: Option<String>,
+    count: Option<u64>,
+    limit: Option<u64>,
+    needed: Option<u64>,
+}
+
+/// The longest pointer a line carries, in bytes.
+const POINTER_MAX_BYTES: usize = 256;
+/// The longest column name a line carries, in bytes.
+const COLUMN_MAX_BYTES: usize = 128;
+
+/// `text` when it is 1 to `max` printable ASCII characters with no space.
+fn plain(text: &str, max: usize) -> Option<String> {
+    (!text.is_empty() && text.len() <= max && text.bytes().all(|byte| byte.is_ascii_graphic()))
+        .then(|| text.to_owned())
+}
+
+impl Concern {
+    /// The JSON pointer of the pipeline value the stop is about; only a pointer (it starts with `/`).
+    #[must_use]
+    pub(crate) fn pointer(mut self, pointer: &str) -> Self {
+        self.pointer = plain(pointer, POINTER_MAX_BYTES).filter(|text| text.starts_with('/'));
+        self
+    }
+
+    /// The column the stop is about.
+    #[must_use]
+    pub(crate) fn column(mut self, column: &str) -> Self {
+        self.column = plain(column, COLUMN_MAX_BYTES);
+        self
+    }
+
+    /// What was counted and the limit it passed or reached.
+    #[must_use]
+    pub(crate) fn counts(mut self, count: u64, limit: u64) -> Self {
+        self.count = Some(count);
+        self.limit = Some(limit);
+        self
+    }
+
+    /// The limit alone, when the count is not known.
+    #[must_use]
+    pub(crate) fn limit(mut self, limit: u64) -> Self {
+        self.limit = Some(limit);
+        self
+    }
+
+    /// What the refused step needed in the unit of the limit.
+    #[must_use]
+    pub(crate) fn needed(mut self, needed: u64) -> Self {
+        self.needed = Some(needed);
+        self
+    }
+
+    fn add_to(&self, event: &mut Value) {
+        if let Some(pointer) = &self.pointer {
+            event["pointer"] = json!(pointer);
+        }
+        if let Some(column) = &self.column {
+            event["column"] = json!(column);
+        }
+        if let Some(count) = self.count {
+            event["count"] = json!(count);
+        }
+        if let Some(limit) = self.limit {
+            event["limit"] = json!(limit);
+        }
+        if let Some(needed) = self.needed {
+            event["needed"] = json!(needed);
         }
     }
 }
@@ -222,10 +306,22 @@ fn print(event: &Value) {
 /// `code` is the registered `ENR-*` code of the refusal, when it has one; `step` names where it
 /// happened, as a closed token.
 pub(crate) fn stopped(stop: Stop, code: Option<&str>, step: Option<&'static str>) {
+    stopped_about(stop, code, step, &Concern::default());
+}
+
+/// [`stopped`] with what the stop concerns, as fields of the same line.
+pub(crate) fn stopped_about(
+    stop: Stop,
+    code: Option<&str>,
+    step: Option<&'static str>,
+    concern: &Concern,
+) {
     let event = {
         let mut scope = scope();
         scope.note(stop);
-        stopped_event(stop, code, step, &scope)
+        let mut event = stopped_event(stop, code, step, &scope);
+        concern.add_to(&mut event);
+        event
     };
     print(&event);
 }

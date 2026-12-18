@@ -32,7 +32,7 @@ use crate::expression::{Context, Page, Template};
 use crate::file_download::{
     CODE_SINK_UNAVAILABLE, FileFetchPolicy, FileFetchTimeouts, FileOutcome, FileReason,
     FileRequest, FileSink, FileSinkError, FileSinkProvider, FileSpan, FileStreamReport,
-    OriginPolicy, StorageClass, TraceContext, fetch_file, sink_reason,
+    OriginPolicy, StorageClass, TraceContext, fetch_file, origin_refused, sink_reason,
 };
 use crate::files::{FileUploader, FilesConfig};
 use crate::mapping::file_columns::{
@@ -834,6 +834,12 @@ fn run_job(
         return Ok(Attempt::Done(outcome.clone()));
     }
     let request = job.request.as_ref().ok_or(ExecutionError::Configuration)?;
+    // A file the origin policy refuses reserves nothing: it is skipped before it is admitted.
+    if origin_refused(&stream.policy, request) {
+        return Ok(Attempt::Done(FileOutcome::skipped(
+            FileReason::OriginRefused,
+        )));
+    }
     if let Some(reason) = page.state.admit(stream_index, stream) {
         return Ok(Attempt::Done(FileOutcome::deferred(reason)));
     }
