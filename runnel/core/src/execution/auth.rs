@@ -10,6 +10,7 @@
 //!
 //! - `oauth`: `OAuthAuthenticator` grants and the pre-supplied token.
 //! - `jwt`: `JwtAuthenticator` signing.
+//! - `hmac`, `sigv4`: request signers, set on each send.
 //! - `pbes2`: the encrypted PKCS#8 key decryption that `jwt` signs with.
 //! - `session`: `SessionTokenAuthenticator` and `LegacySessionTokenAuthenticator`.
 //! - `selective`: `SelectiveAuthenticator` resolution while compiling.
@@ -17,6 +18,7 @@
 //! Validation and the compiler share each check ([`check`] and the
 //! `oauth_*` rules), so both reach one verdict.
 mod cache;
+mod hmac;
 mod jwt;
 mod oauth;
 mod oauth_errors;
@@ -39,6 +41,7 @@ use serde_json::{Map, Value};
 use std::sync::Arc;
 
 pub(super) use cache::{AuthReceipt, CachedAuthorization, TokenCache};
+use hmac::Hmac;
 pub(crate) use jwt::JWT_FIELDS;
 use jwt::Jwt;
 use oauth::OAuth;
@@ -143,6 +146,8 @@ pub(super) enum Authenticator {
     /// A request-signing authenticator: each request is signed just before it is sent, from the
     /// run's config. It holds no token, so it is not `dynamic`.
     Sigv4(Arc<Sigv4>),
+    /// A generic HMAC request signer: set just before each send, like a SigV4 signature.
+    Hmac(Arc<Hmac>),
     /// Several credentials for one API, rotated per request. Like a signature, it is set just
     /// before each send; it holds only the config keys of its credentials.
     TokenPool(Arc<TokenPool>),
@@ -186,7 +191,7 @@ impl Authenticator {
     pub(super) fn option(&self) -> Option<OptionField> {
         Some(match self {
             Self::ApiKey { option, .. } => option.clone(),
-            Self::ApiKeyBody { .. } | Self::Sigv4(_) => return None,
+            Self::ApiKeyBody { .. } | Self::Sigv4(_) | Self::Hmac(_) => return None,
             Self::TokenPool(pool) => pool.option(),
             Self::Basic { .. } | Self::Bearer { .. } | Self::OAuth(_) => authorization(),
             Self::Jwt(jwt) => jwt.inner.option.clone(),
@@ -249,6 +254,8 @@ pub(crate) enum AuthIssue {
     Collision,
     /// A SigV4 declaration outside the supported subset: its fields, its scope, or its scope value.
     Sigv4Unsupported,
+    /// An HMAC signer outside the supported subset: its fields, its algorithm, its encoding, its headers or its text to sign.
+    HmacUnsupported,
     /// A token pool outside the supported subset: its fields, its credentials, its header or its rest.
     TokenPoolUnsupported,
 }
@@ -272,6 +279,7 @@ impl AuthIssue {
             Self::ApiKeyBody => "RNL-AUTH-API-KEY-BODY-UNSUPPORTED",
             Self::Collision => "RNL-AUTH-OPTION-COLLISION",
             Self::Sigv4Unsupported => "RNL-AUTH-SIGV4-UNSUPPORTED",
+            Self::HmacUnsupported => "RNL-AUTH-HMAC-UNSUPPORTED",
             Self::TokenPoolUnsupported => "RNL-AUTH-TOKEN-POOL-UNSUPPORTED",
         }
     }
@@ -323,6 +331,9 @@ impl AuthIssue {
             }
             Self::Sigv4Unsupported => {
                 "SigV4 authenticator needs access_key_id, secret_access_key, region, and service, and optionally session_token and content_type, and no other field; service is never s3, and secret_access_key and session_token are secret references."
+            }
+            Self::HmacUnsupported => {
+                "An HMAC signer needs a secret reference, a signature_header and a string_to_sign that reads at least one request placeholder (request.method, request.path, request.query, request.path_and_query, request.host, request.body_sha256 or timestamp), may set algorithm (sha256, sha384 or sha512), encoding (hex or base64) and a timestamp_header of another name, and no other field. It cannot run a job."
             }
             Self::TokenPoolUnsupported => {
                 "A token pool needs credentials: two to sixteen different secret references, and may set a header, a prefix of plain text and default_rest_seconds from 1 to 86400, and no other field. It cannot run a job or download a file."
@@ -461,6 +472,7 @@ pub(crate) fn check_jwt(
 enum Checked {
     Jwt(Jwt),
     Sigv4(Sigv4),
+    Hmac(Hmac),
     Pool(TokenPool),
     Session(Session),
     Legacy(Legacy),
@@ -481,6 +493,11 @@ fn checked(
             if a.as_object().and_then(Extension::of) == Some(Extension::Sigv4) =>
         {
             Checked::Sigv4(sigv4::check(a, config, is_secret)?)
+        }
+        Some("CustomAuthenticator")
+            if a.as_object().and_then(Extension::of) == Some(Extension::Hmac) =>
+        {
+            Checked::Hmac(hmac::check(a, is_secret)?)
         }
         Some("CustomAuthenticator")
             if a.as_object().and_then(Extension::of) == Some(Extension::TokenPool) =>
@@ -522,7 +539,7 @@ pub(crate) fn check(
             ..Default::default()
         }),
         Checked::Pool(pool) => Some(pool.option()),
-        Checked::ApiKeyBody(..) | Checked::Sigv4(_) | Checked::Other => None,
+        Checked::ApiKeyBody(..) | Checked::Sigv4(_) | Checked::Hmac(_) | Checked::Other => None,
     };
     Ok(option.map(|o| (o.header, o.name)))
 }
@@ -653,6 +670,7 @@ pub(super) fn compile(
                 inner,
             }))),
             Checked::Sigv4(inner) => Some(Authenticator::Sigv4(Arc::new(inner))),
+            Checked::Hmac(inner) => Some(Authenticator::Hmac(Arc::new(inner))),
             Checked::Pool(inner) => Some(Authenticator::TokenPool(Arc::new(
                 inner.with_id(dynamic(declarations)),
             ))),
@@ -983,9 +1001,16 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     ) -> Result<CachedAuthorization> {
         // A signature is current only for its own time: signing again here gives the last
         // one before the send, after any budget wait.
-        if let Some(Authenticator::Sigv4(sigv4)) = auth {
-            sigv4.sign(request, &self.config, self.clock.now())?;
-            return Ok(CachedAuthorization::Ready(None));
+        match auth {
+            Some(Authenticator::Sigv4(sigv4)) => {
+                sigv4.sign(request, &self.config, self.clock.now())?;
+                return Ok(CachedAuthorization::Ready(None));
+            }
+            Some(Authenticator::Hmac(hmac)) => {
+                hmac.sign(request, &self.config, self.clock.now())?;
+                return Ok(CachedAuthorization::Ready(None));
+            }
+            _ => {}
         }
         let Some(auth) = auth.filter(|a| a.dynamic()) else {
             return Ok(CachedAuthorization::Ready(None));
@@ -1004,9 +1029,16 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         auth: Option<&Authenticator>,
         request: &mut HttpRequest,
     ) -> Result<Option<AuthReceipt>> {
-        if let Some(Authenticator::Sigv4(sigv4)) = auth {
-            sigv4.sign(request, &self.config, self.clock.now())?;
-            return Ok(None);
+        match auth {
+            Some(Authenticator::Sigv4(sigv4)) => {
+                sigv4.sign(request, &self.config, self.clock.now())?;
+                return Ok(None);
+            }
+            Some(Authenticator::Hmac(hmac)) => {
+                hmac.sign(request, &self.config, self.clock.now())?;
+                return Ok(None);
+            }
+            _ => {}
         }
         let Some(auth) = auth.filter(|a| a.dynamic()) else {
             return Ok(None);

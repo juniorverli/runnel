@@ -293,14 +293,27 @@ pub(crate) fn component_fields(
         Some("DpathExtractor") => Some(&["field_path", "record_expander"]),
         // Runnel's `runnel.ext.*` extension nodes; `inspect_components` refuses any other class.
         Some("CustomRecordExtractor") => Some(&["class_name", "field_path", "inject_key_as_field"]),
-        // The token pool is the one `CustomAuthenticator` a manifest carries; `inspect_components`
-        // refuses any other class.
+        // The token pool, the SigV4 signer and the HMAC signer are the `CustomAuthenticator`s a
+        // manifest carries; `inspect_components` refuses any other class, and each class's own
+        // check refuses the fields it does not take.
         Some("CustomAuthenticator") => Some(&[
             "class_name",
             "credentials",
             "header",
             "prefix",
             "default_rest_seconds",
+            "access_key_id",
+            "secret_access_key",
+            "session_token",
+            "region",
+            "service",
+            "content_type",
+            "secret",
+            "algorithm",
+            "encoding",
+            "signature_header",
+            "timestamp_header",
+            "string_to_sign",
         ]),
         Some("RecordExpander") => Some(&[
             "expand_records_from_field",

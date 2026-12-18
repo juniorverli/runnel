@@ -149,6 +149,78 @@ pub(super) fn lower_auth(
             );
             return Ok(lowered);
         }
+        "sigv4" => {
+            allow_fields(
+                auth,
+                path,
+                &[
+                    "access_key_id",
+                    "secret_access_key",
+                    "session_token",
+                    "region",
+                    "service",
+                    "content_type",
+                ],
+            )?;
+            require_fields(
+                auth,
+                path,
+                &["access_key_id", "secret_access_key", "region", "service"],
+            )?;
+            let mut lowered = json!({
+                "type": "CustomAuthenticator",
+                "class_name": "runnel.ext.sigv4",
+            });
+            copy_fields(
+                auth,
+                &mut lowered,
+                &[
+                    ("access_key_id", "access_key_id"),
+                    ("secret_access_key", "secret_access_key"),
+                    ("session_token", "session_token"),
+                    ("region", "region"),
+                    ("service", "service"),
+                    ("content_type", "content_type"),
+                ],
+            );
+            return Ok(lowered);
+        }
+        "hmac" => {
+            allow_fields(
+                auth,
+                path,
+                &[
+                    "secret",
+                    "algorithm",
+                    "encoding",
+                    "signature_header",
+                    "timestamp_header",
+                    "string_to_sign",
+                ],
+            )?;
+            require_fields(
+                auth,
+                path,
+                &["secret", "signature_header", "string_to_sign"],
+            )?;
+            let mut lowered = json!({
+                "type": "CustomAuthenticator",
+                "class_name": "runnel.ext.hmac",
+            });
+            copy_fields(
+                auth,
+                &mut lowered,
+                &[
+                    ("secret", "secret"),
+                    ("algorithm", "algorithm"),
+                    ("encoding", "encoding"),
+                    ("signature_header", "signature_header"),
+                    ("timestamp_header", "timestamp_header"),
+                    ("string_to_sign", "string_to_sign"),
+                ],
+            );
+            return Ok(lowered);
+        }
         "selective" => {
             allow_fields(auth, path, &["type", "selection_path", "authenticators"])?;
             require_fields(auth, path, &["selection_path", "authenticators"])?;
@@ -245,6 +317,7 @@ pub(super) fn lower_auth(
                 "expires_in_name",
                 "token_expiry_date_format",
                 "refresh_token",
+                "rotate",
             ];
             let refresh = kind == "oauth2_refresh_token";
             allow_fields(
@@ -253,7 +326,7 @@ pub(super) fn lower_auth(
                 if refresh {
                     &fields
                 } else {
-                    &fields[..fields.len() - 1]
+                    &fields[..fields.len() - 2]
                 },
             )?;
             require_fields(auth, path, &fields[..3])?;
@@ -279,11 +352,43 @@ pub(super) fn lower_auth(
                     ("token_expiry_date_format", "token_expiry_date_format"),
                 ],
             );
+            if let Some(updater) = lower_rotation(auth, path)? {
+                oauth["refresh_token_updater"] = updater;
+            }
             oauth
         }
         _ => return Err(invalid(path, "Unknown authentication type.")),
     };
     Ok(lowered)
+}
+
+/// `rotate` on a refresh-token grant: the response field that carries the new refresh token, and
+/// the config key it replaces, which is the key the grant reads. `rotate: true` reads the field
+/// `refresh_token`; `rotate: false` is no rotation.
+fn lower_rotation(auth: &Value, path: &str) -> Result<Option<Value>, Diagnostic> {
+    let field = match auth.get("rotate") {
+        None | Some(Value::Bool(false)) => return Ok(None),
+        Some(Value::Bool(true)) => "refresh_token",
+        Some(rotate) => rotate
+            .get("response_field")
+            .and_then(Value::as_str)
+            .filter(|field| !field.is_empty())
+            .unwrap_or("refresh_token"),
+    };
+    let key = auth["refresh_token"]
+        .as_str()
+        .and_then(|text| crate::expression::Template::parse(text).ok())
+        .and_then(|template| template.sole_config_path())
+        .ok_or_else(|| {
+            invalid(
+                format!("{path}/rotate"),
+                "Rotation needs refresh_token to be one config read.",
+            )
+        })?;
+    Ok(Some(json!({
+        "refresh_token_name": field,
+        "refresh_token_config_path": key.split('.').collect::<Vec<_>>(),
+    })))
 }
 
 /// The request that returns a session token, in the graph's requester form.

@@ -95,7 +95,7 @@ pub(super) fn compile_extractor(
                     map: RecordMap::DotnetDates,
                 })
             }
-            Some(Extension::Sigv4 | Extension::TokenPool) | None => {
+            Some(Extension::Sigv4 | Extension::Hmac | Extension::TokenPool) | None => {
                 Err(ExecutionError::Unsupported)
             }
         },

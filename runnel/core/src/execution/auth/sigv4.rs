@@ -425,7 +425,7 @@ impl Sigv4 {
 }
 
 /// A config value an authenticator reads: non-empty text, never echoed.
-fn config_text(config: &Map<String, Value>, key: &str) -> Result<String> {
+pub(super) fn config_text(config: &Map<String, Value>, key: &str) -> Result<String> {
     let held = crate::secret_paths::lookup(config, key).ok_or(ExecutionError::Secret)?;
     let text = scalar(held)?;
     if text.is_empty() {

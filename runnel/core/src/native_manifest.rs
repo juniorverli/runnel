@@ -1916,6 +1916,131 @@ mod tests {
     }
 
     #[test]
+    fn lower_refresh_token_rotation() {
+        let mut manifest = golden(1);
+        let refresh = |extra: Value| {
+            let mut auth = json!({
+                "type": "oauth2_refresh_token",
+                "token_url": "https://auth.example.com/token",
+                "client_id": "{{ config.client_id }}",
+                "client_secret": "{{ config.client_secret }}",
+                "refresh_token": "{{ config.refresh_token }}"
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                auth[key] = value.clone();
+            }
+            auth
+        };
+        let lowered = |manifest: &Value| {
+            lower(manifest).unwrap()["streams"][0]["retriever"]["requester"]["authenticator"]
+                .clone()
+        };
+        manifest["auth"] = refresh(json!({"rotate": true}));
+        assert_eq!(
+            lowered(&manifest)["refresh_token_updater"],
+            json!({"refresh_token_name": "refresh_token", "refresh_token_config_path": ["refresh_token"]})
+        );
+        manifest["auth"] = refresh(json!({
+            "rotate": {"response_field": "new_refresh_token"},
+            "refresh_token": "{{ config['credentials']['refresh_token'] }}"
+        }));
+        assert_eq!(
+            lowered(&manifest)["refresh_token_updater"],
+            json!({
+                "refresh_token_name": "new_refresh_token",
+                "refresh_token_config_path": ["credentials", "refresh_token"]
+            })
+        );
+        for none in [json!({}), json!({"rotate": false})] {
+            manifest["auth"] = refresh(none);
+            assert!(lowered(&manifest).get("refresh_token_updater").is_none());
+        }
+        // The rotated secret is the key the grant reads: it must be one config read.
+        manifest["auth"] = refresh(json!({
+            "rotate": true,
+            "refresh_token": "{{ config.refresh_token }}{{ config.suffix }}"
+        }));
+        assert_eq!(lower(&manifest).unwrap_err().0[0].path, "/auth/rotate");
+        // Only a refresh-token grant rotates.
+        manifest["auth"] = json!({
+            "type": "oauth2_client_credentials",
+            "token_url": "https://auth.example.com/token",
+            "client_id": "{{ config.client_id }}",
+            "client_secret": "{{ config.client_secret }}",
+            "rotate": true
+        });
+        assert!(lower(&manifest).is_err(), "rotate on client credentials");
+    }
+
+    #[test]
+    fn lower_sigv4_and_hmac_request_signing() {
+        let mut manifest = golden(1);
+        let lowered = |manifest: &Value| {
+            lower(manifest).unwrap()["streams"][0]["retriever"]["requester"]["authenticator"]
+                .clone()
+        };
+        manifest["auth"] = json!({
+            "type": "sigv4",
+            "access_key_id": "{{ config.access_key_id }}",
+            "secret_access_key": "{{ config.secret_access_key }}",
+            "session_token": "{{ config.session_token }}",
+            "region": "eu-west-1",
+            "service": "execute-api",
+            "content_type": "application/json"
+        });
+        assert_eq!(
+            lowered(&manifest),
+            json!({
+                "type": "CustomAuthenticator", "class_name": "runnel.ext.sigv4",
+                "access_key_id": "{{ config.access_key_id }}",
+                "secret_access_key": "{{ config.secret_access_key }}",
+                "session_token": "{{ config.session_token }}",
+                "region": "eu-west-1", "service": "execute-api",
+                "content_type": "application/json"
+            })
+        );
+        manifest["auth"]["header"] = json!("X-Sig");
+        assert_eq!(lower(&manifest).unwrap_err().0[0].path, "/auth/header");
+        manifest["auth"] =
+            json!({"type": "sigv4", "region": "eu-west-1", "service": "execute-api"});
+        assert!(lower(&manifest).is_err(), "sigv4 needs both keys");
+
+        manifest["auth"] = json!({
+            "type": "hmac",
+            "secret": "{{ config.signing_secret }}",
+            "algorithm": "sha512",
+            "encoding": "base64",
+            "signature_header": "X-Signature",
+            "timestamp_header": "X-Timestamp",
+            "string_to_sign": "{{ request.method }}\n{{ timestamp }}"
+        });
+        assert_eq!(
+            lowered(&manifest),
+            json!({
+                "type": "CustomAuthenticator", "class_name": "runnel.ext.hmac",
+                "secret": "{{ config.signing_secret }}",
+                "algorithm": "sha512", "encoding": "base64",
+                "signature_header": "X-Signature", "timestamp_header": "X-Timestamp",
+                "string_to_sign": "{{ request.method }}\n{{ timestamp }}"
+            })
+        );
+        for missing in ["secret", "signature_header", "string_to_sign"] {
+            let mut incomplete = manifest.clone();
+            incomplete["auth"].as_object_mut().unwrap().remove(missing);
+            assert!(lower(&incomplete).is_err(), "hmac without {missing}");
+        }
+        manifest["auth"]["token"] = json!("{{ config.token }}");
+        assert_eq!(lower(&manifest).unwrap_err().0[0].path, "/auth/token");
+        // The schema leaves the algorithm free text (a JWT algorithm shares the field): the
+        // runtime check refuses an unknown one with RNL-AUTH-HMAC-UNSUPPORTED.
+        manifest["auth"] = json!({
+            "type": "hmac", "secret": "{{ config.signing_secret }}", "signature_header": "X-Signature",
+            "string_to_sign": "{{ timestamp }}", "algorithm": "sha1"
+        });
+        assert_eq!(lowered(&manifest)["algorithm"], "sha1");
+    }
+
+    #[test]
     fn lower_grouping_partition_router() {
         let mut manifest = golden(1);
         manifest["streams"][0]["partitions"] = json!({

@@ -289,6 +289,29 @@ fn cases() -> BTreeMap<String, Value> {
             extra,
         ))
     };
+    let signed_sigv4 = |extra: Value| {
+        auth(with(
+            json!({
+                "type": "sigv4",
+                "access_key_id": "{{ config['client_id'] }}",
+                "secret_access_key": SECRET,
+                "region": "eu-west-1",
+                "service": "execute-api"
+            }),
+            extra,
+        ))
+    };
+    let signed_hmac = |extra: Value| {
+        auth(with(
+            json!({
+                "type": "hmac",
+                "secret": "{{ config['signing_secret'] }}",
+                "signature_header": "X-Signature",
+                "string_to_sign": "{{ request.method }}\n{{ request.path_and_query }}\n{{ request.body_sha256 }}"
+            }),
+            extra,
+        ))
+    };
     let login = |extra: Value| session(json!({"login": with(session_login.clone(), extra)}));
     let jwt = |extra: Value| {
         auth(with(
@@ -536,6 +559,53 @@ fn cases() -> BTreeMap<String, Value> {
         (
             format!("{AUTH}/default_rest_seconds"),
             pool(json!({"default_rest_seconds": 30, "header": "X-Api-Key", "prefix": ""})),
+        ),
+        // Request signing and refresh-token rotation.
+        (format!("{AUTH}/type=sigv4"), signed_sigv4(json!({}))),
+        (format!("{AUTH}/access_key_id"), signed_sigv4(json!({}))),
+        (format!("{AUTH}/secret_access_key"), signed_sigv4(json!({}))),
+        (
+            format!("{AUTH}/session_token"),
+            signed_sigv4(json!({"session_token": "{{ config['refresh_token'] }}"})),
+        ),
+        (format!("{AUTH}/region"), signed_sigv4(json!({}))),
+        (format!("{AUTH}/service"), signed_sigv4(json!({}))),
+        (
+            format!("{AUTH}/content_type"),
+            signed_sigv4(json!({"content_type": "application/x-amz-json-1.1"})),
+        ),
+        (format!("{AUTH}/type=hmac"), signed_hmac(json!({}))),
+        (format!("{AUTH}/secret"), signed_hmac(json!({}))),
+        (format!("{AUTH}/signature_header"), signed_hmac(json!({}))),
+        (format!("{AUTH}/string_to_sign"), signed_hmac(json!({}))),
+        (
+            format!("{AUTH}/timestamp_header"),
+            signed_hmac(json!({"timestamp_header": "X-Timestamp"})),
+        ),
+        (
+            format!("{AUTH}/encoding=hex"),
+            signed_hmac(json!({"encoding": "hex"})),
+        ),
+        (
+            format!("{AUTH}/encoding=base64"),
+            signed_hmac(json!({"encoding": "base64", "algorithm": "sha512"})),
+        ),
+        (
+            format!("{AUTH}/rotate"),
+            oauth(
+                json!({"refresh_token": "{{ config['refresh_token'] }}", "rotate": true}),
+                "oauth2_refresh_token",
+            ),
+        ),
+        (
+            format!("{AUTH}/rotate/oneOf/1/properties/response_field"),
+            oauth(
+                json!({
+                    "refresh_token": "{{ config['refresh_token'] }}",
+                    "rotate": {"response_field": "new_refresh_token"}
+                }),
+                "oauth2_refresh_token",
+            ),
         ),
         // `custom` carries an authenticator an import could not express; it runs when the carried
         // component is one the runtime has.

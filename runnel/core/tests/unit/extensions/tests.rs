@@ -33,6 +33,20 @@ fn sigv4_is_a_registered_authenticator_and_no_extractor() {
 }
 
 #[test]
+fn hmac_is_a_registered_authenticator_and_no_extractor() {
+    let node = |value: Value| value.as_object().cloned().unwrap();
+    let authenticator = json!({"type":"CustomAuthenticator","class_name":"runnel.ext.hmac"});
+    assert_eq!(Extension::of(&node(authenticator)), Some(Extension::Hmac));
+    assert_eq!(
+        Extension::of(&node(
+            json!({"type":"CustomRecordExtractor","class_name":"runnel.ext.hmac"})
+        )),
+        None
+    );
+    assert!(Extension::Hmac.fields().contains(&"string_to_sign"));
+}
+
+#[test]
 fn each_registered_class_declares_its_fields() {
     let node = |value: Value| value.as_object().cloned().unwrap();
     let jsonapi = json!({"type":"CustomRecordExtractor","class_name":"runnel.ext.jsonapi_flatten"});

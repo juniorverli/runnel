@@ -35,4 +35,6 @@ Only the latest 0.x release is supported. Older 0.x releases do not get fixes.
 
 `runnel serve` and `runnel-transform serve` speak plain HTTP and rely on the platform in front of them for TLS.
 
+**Request signing.** A source manifest may sign its requests (`auth.type: sigv4` or `hmac`). A signature covers only what the manifest declares: SigV4 signs the host, the content type, the `x-amz-` headers and the body; an HMAC signs the `string_to_sign` text, so a request part that the text does not read (a header, the query, the body) is not protected by the signature. Declare every part the API verifies. The signing secret is read from its secret reference at each send and is never logged.
+
 **Post-quantum posture.** Outbound TLS from `runnel`, `runnel-ops`, `runnel-transform` and `runnel-enrich` uses rustls with the aws-lc-rs provider, and offers the hybrid X25519MLKEM768 key exchange first. Whether a recorded session is protected depends on the peer negotiating that group. Certificate signatures and token signatures are classical, and the peer chooses them: Google for its credentials, and Sigstore for release signatures. Digests and symmetric secrets need no migration.

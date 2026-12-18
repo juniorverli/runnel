@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-873 codes in 106 families.
+874 codes in 106 families.
 
 ## adapter
 
@@ -83,6 +83,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-AUTH-API-KEY-BODY-UNSUPPORTED` | API-key body injection is not body_json injection with a static field_name on a POST requester. | Use inject_into body_json with a static field_name, on a POST requester whose body, if any, is a JSON object. |
 | `RNL-AUTH-HEADER-UNSAFE` | An authenticator's credential header is not an RFC 9110 token, or is a header Runnel never sets. | Use an RFC 9110 header name other than Host, Content-Length, Transfer-Encoding, Content-Type, or Connection. |
+| `RNL-AUTH-HMAC-UNSUPPORTED` | An HMAC signer uses a field, value or text to sign outside the supported subset, or runs where it cannot sign. | Give a secret, a signature_header and a string_to_sign that reads a request placeholder; set only the documented fields; keep it off jobs. |
 | `RNL-AUTH-JWT-SECRET-TEMPLATE` | A JWT header, claim, or header_prefix template reads a secret, which would be sent in cleartext. | Build JWT templates from non-secret config only, and keep the signing key out of them. |
 | `RNL-AUTH-JWT-UNSUPPORTED` | A JWT authenticator uses an algorithm, token_duration, template, or request option outside the supported subset. | Use a supported JWT algorithm and a token_duration of 1 to 86400 seconds, with config-only templates. |
 | `RNL-AUTH-LEGACY-SESSION-UNSUPPORTED` | A session token authenticator of the older form lacks a required field, or sets a field it does not allow. | Set a sendable header name, a static session_token_response_key, and session_token or a username and password, and no other field. |

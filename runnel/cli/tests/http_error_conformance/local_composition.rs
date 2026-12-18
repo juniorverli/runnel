@@ -216,8 +216,7 @@ fn simple_source(fixture: &Fixture) -> Value {
 #[test]
 fn read_only_local_secret_store_rejects_rotation_before_database_or_http_effects() {
     let fixture = Fixture::new(vec![Reply::new(200, RECORDS)]);
-    // Refresh-token rotation is carried by a raw authenticator: the native `oauth2_refresh_token`
-    // has no updater.
+    // Refresh-token rotation is the native `rotate` of an `oauth2_refresh_token`.
     let origin = fixture
         .url
         .rsplit_once("/items")
@@ -232,15 +231,14 @@ fn read_only_local_secret_store_rejects_rotation_before_database_or_http_effects
                 "client_secret": {"type": "string", "secret": true},
                 "refresh_token": {"type": "string", "secret": true}
             }},
-        "auth": {"type": "custom", "raw": {
-            "type": "OAuthAuthenticator", "grant_type": "refresh_token",
+        "auth": {
+            "type": "oauth2_refresh_token",
+            "token_url": format!("{origin}/token"),
             "client_id": "{{ config['client_id'] }}",
             "client_secret": "{{ config['client_secret'] }}",
             "refresh_token": "{{ config['refresh_token'] }}",
-            "token_refresh_endpoint": format!("{origin}/token"),
-            "refresh_token_updater": {"refresh_token_name": "refresh_token",
-                "refresh_token_config_path": ["refresh_token"]}
-        }},
+            "rotate": true
+        },
         "streams": [{"name": "items", "path": "items", "records_path": ["items"],
             "schema": {"type": "object"}}]
     });

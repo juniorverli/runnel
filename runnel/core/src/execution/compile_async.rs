@@ -446,7 +446,11 @@ fn compile_aux_requester(
     // request signer has no path there, so it is refused rather than sent unsigned.
     if matches!(
         stream.auth,
-        Some(super::auth::Authenticator::Sigv4(_) | super::auth::Authenticator::TokenPool(_))
+        Some(
+            super::auth::Authenticator::Sigv4(_)
+                | super::auth::Authenticator::Hmac(_)
+                | super::auth::Authenticator::TokenPool(_)
+        )
     ) {
         return Err(ExecutionError::Unsupported);
     }

@@ -7,6 +7,11 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **Refresh-token rotation in a native manifest.** `auth.rotate` on an `oauth2_refresh_token` says that the token response carries a new refresh token that replaces the one in use: `rotate: true` reads the response field `refresh_token`, `rotate: {response_field: <name>}` names another one, `rotate: false` is no rotation. It lowers to the engine's `refresh_token_updater` with the config key of the grant's `refresh_token`, so the rotated secret is always the one the grant reads (`RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER` otherwise); the backend and claim requirements are unchanged (`RNL-SECRET-WRITER-UNAVAILABLE` on a backend that cannot write). Written without a build or a test run.
+- **Request signing in a native manifest.** `auth.type: sigv4` (`access_key_id`, `secret_access_key`, `region`, `service`, optional `session_token` and `content_type`) lowers to the existing SigV4 signer, and `auth.type: hmac` signs a declared text (`string_to_sign`, with the placeholders `request.method`, `request.path`, `request.query`, `request.path_and_query`, `request.host`, `request.body_sha256` and `timestamp`) with `secret`, `algorithm` (`sha256`, `sha384`, `sha512`; default `sha256`), `encoding` (`hex`, `base64`; default `hex`), `signature_header` and an optional `timestamp_header`. The signature is computed for each attempt just before the send, over the final URL and body; neither type runs an asynchronous job. New diagnostic `RNL-AUTH-HMAC-UNSUPPORTED`. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added
