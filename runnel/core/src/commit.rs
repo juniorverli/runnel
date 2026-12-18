@@ -7,6 +7,7 @@
 //! at its `runnel_core::commit::<name>` path:
 //!
 //! - `pointer`: the pointer schema and the immutable records it references.
+//! - `pointer_capacity`: whether the pointer has room for a run's cursor states, before any request.
 //! - `port`: the control-store port and the protocol error.
 //! - `archive`: bounded inline history and its immutable archive segments.
 //! - `lease`: run claims, lease renewal, and fencing.
@@ -75,6 +76,8 @@ pub use object_revision::{
     read_object_revision, validate_object_namespace_pointer, verify_object_namespace,
 };
 mod pointer;
+mod pointer_capacity;
+pub(crate) use pointer_capacity::preflight_pointer_capacity;
 mod port;
 mod publish;
 mod publish_idle;

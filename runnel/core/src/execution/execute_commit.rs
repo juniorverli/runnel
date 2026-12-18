@@ -16,12 +16,24 @@ use crate::sources::SourceRunContext;
 pub(super) use preflight::StreamCommitPreflight;
 use std::collections::BTreeMap;
 
-/// The most committed bytes a deduplicating run reads: the response quota and the process cap,
-/// narrowed to the room the sink's buffer still has. A sink that reports no limit keeps the quota,
-/// and so does a sink that spills its merge to local files (`spills`): it holds one object at a
-/// time, so its buffer room does not bound the view.
+/// The most merged JSON a deduplicating run holds per stream, and so the most committed view it
+/// reads. A merge in memory is bounded by the process cap ([`crate::dedup::MAX_DEDUP_BYTES`]); a
+/// merge that spills to local files holds a quarter of its buffer and writes the rest to files
+/// whose own cap bounds them, so only the response quota (`total_bytes`) bounds it.
+fn dedup_merge_cap(total_bytes: usize, spills: bool) -> usize {
+    if spills {
+        total_bytes
+    } else {
+        total_bytes.min(crate::dedup::MAX_DEDUP_BYTES)
+    }
+}
+
+/// The most committed bytes a deduplicating run reads: the merge cap, narrowed to the room the
+/// sink's buffer still has. A sink that reports no limit keeps the cap, and so does a sink that
+/// spills its merge to local files (`spills`): it holds one object at a time, so its buffer room
+/// does not bound the view.
 fn dedup_read_cap(total_bytes: usize, metrics: DestinationBufferMetrics, spills: bool) -> usize {
-    let quota = total_bytes.min(crate::dedup::MAX_DEDUP_BYTES);
+    let quota = dedup_merge_cap(total_bytes, spills);
     match metrics.limit_bytes {
         _ if spills => quota,
         0 => quota,
@@ -516,7 +528,7 @@ impl ExecutionPlan {
                 sink.destination_buffer_metrics(),
                 spills,
             );
-            let max_dedup_bytes = limits.total_bytes.min(crate::dedup::MAX_DEDUP_BYTES);
+            let max_dedup_bytes = dedup_merge_cap(limits.total_bytes, spills);
             let dedup_items = preflights
                 .iter()
                 .zip(&self.destination_write_modes)

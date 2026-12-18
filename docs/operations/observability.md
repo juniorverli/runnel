@@ -640,7 +640,7 @@ before now have their own code:
 | --- | --- | --- | --- |
 | The control pointer changed under the write: another writer committed first and the run could not rebase | `commit_failed` | `commit_concurrent_modification` | Run again. If it repeats, look for a second process that writes the same pipeline (`runnel.commit.conflicts` by `stage` shows where it loses). |
 | The stored cursor state of the pipeline would exceed its size limit | `commit_failed` | `commit_cursor_state_too_large` | Narrow `incremental.step` or split the stream so fewer partitions are tracked; see [`runnel_run_progress`](run-status-and-logs.md). |
-| The control pointer would exceed its size limit | `commit_failed` | `commit_pointer_too_large` | Reduce the streams or retained history of the pipeline; see the [commit pointer archive](commit-pointer-archive.md). |
+| The control pointer would exceed its size limit | `commit_failed` | `commit_pointer_too_large` | Reduce the streams or retained history of the pipeline; see the [commit pointer archive](commit-pointer-archive.md). A run whose cursor states cannot fit is refused at the `preflight` step, before its first request, and standard error names the largest states. |
 
 `commit_failed` stays the code of every other commit failure (an invalid prepared output, for one).
 The terminal record the run stores keeps `commit_failed` for these three causes, so a later `runnel

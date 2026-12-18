@@ -7,6 +7,15 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A pointer that cannot hold the run's cursor states refuses before the first request.** After the claim and before any source request, a run reads the commit pointer and adds what the cursor states of its selected incremental streams may grow to (a quarter more in a run, at least 1 KiB more, never past the 64 KiB ceiling of one state). A pointer that would pass its 1 MiB limit fails with `RNL-COMMIT-POINTER-TOO-LARGE` (`commit_pointer_too_large`) at the `preflight` step, and standard error names the bytes held, the bytes projected and the streams with the largest states. Before this the same failure came at the commit, after the whole read, and repeated on every run. A pointer with room is unaffected, and no new key or code was added. Written without a build or a test run.
+- **Every exit code is in one table.** `docs/reference/cli.md` lists `0`, `1`, `2`, `3`, `4`, `64`, `75` and `101`, and says that `3` covers a failed run and a run whose outcome is unknown (`commit_outcome_unknown`): the first needs a new idempotency key, the second the same key after `runnel status`. No exit code was added.
+
+### Fixed
+
+- **A deduplicating run that spills is no longer held to 256 MiB.** When the merge of `append_deduped` or `overwrite_deduped` spills to local files, which a run does by default, the committed view it reads and the merged JSON per stream are bounded by `max_total_bytes` and by the spill cap (`RUNNEL_DEDUP_SPILL_MAX_BYTES`, then `RNL-EXECUTION-DEDUP-SPILL-CAP-EXCEEDED`), not by the 256 MiB cap of the in-memory merge. A view that grew past 256 MiB stopped the pipeline on every run; it now merges while the spill files fit. The in-memory merge keeps its 256 MiB cap and the memory the merge holds does not change. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

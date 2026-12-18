@@ -523,7 +523,7 @@ first charge over the limit fails the run with a budget error before anything is
 staged, so it publishes nothing. The committed view is read within the room the buffer
 has left: when the declared sizes of the committed objects, summed over all streams, exceed
 that room, the run fails with a budget error before it reads any of them. The read cap is
-the response quota (`total_bytes`) and the 256 MiB process cap, narrowed to the buffer's room.
+the response quota (`total_bytes`) and the 256 MiB process cap, narrowed to the buffer's room (a spilling merge has no process cap and no buffer room to narrow to).
 When an instance limit is known, the buffer limit is the smaller of an eighth of the instance
 memory (clamped to 16 to 256 MiB) and three quarters of the actual run budget: 64 MiB at
 512 MiB, 128 MiB at 1 GiB, and 192 MiB from 2 GiB with default budgets. Without a known
@@ -542,16 +542,18 @@ what a run does with no directory it can write, and what a destination with
 `incremental_merge: true` does unless the variable is set. The run's rows are
 held as JSON and written to a per-stream file once they pass a quarter of the buffer; each committed
 object is read and decoded straight to a second file, one object at a time, so the view is read up
-to the response quota and the 256 MiB process cap, not the buffer's room, and the declared-size
-refusal above compares the view with that quota only. At finish each stream's rows are read back in
+to the response quota (`total_bytes`), not the buffer's room and not the 256 MiB process cap of the
+in-memory merge, and the declared-size refusal above compares the view with that quota only. At finish each stream's rows are read back in
 extraction order, ranked by the same core winner rule, sorted in buffers of a quarter of the limit
 into runs, and merged by key, at most 64 runs at a time (fewer when 16 KiB reader blocks for them
 pass a quarter of the limit). Winners leave in canonical key order, the in-memory merge's order, and
 reach the writer in chunks of a quarter of the limit. Everything the merge holds is charged to the
 same buffer limit, so its memory does not follow the committed view; the output writer keeps its
 own buffers as before. One committed object, compressed, and one decoded batch of it must still fit
-the buffer. The record and byte quotas (`records`, `total_bytes` up to 256 MiB of merged JSON per
-stream) apply exactly as in memory. The spill files may hold `RUNNEL_DEDUP_SPILL_MAX_BYTES` at once
+the buffer. The record and byte quotas (`records`, and `total_bytes` of merged JSON per stream: up to
+256 MiB in memory, up to the quota itself when the merge spills) apply as in memory. A view that
+grows past 256 MiB therefore keeps merging while the spill files fit `RUNNEL_DEDUP_SPILL_MAX_BYTES`, and
+stops at `RNL-EXECUTION-DEDUP-SPILL-CAP-EXCEEDED` after that. The spill files may hold `RUNNEL_DEDUP_SPILL_MAX_BYTES` at once
 (a quarter of the instance memory by default, at most 1 GiB: 128 MiB at 512 MiB, 256 MiB at 1 GiB); past it the run fails with `RNL-EXECUTION-DEDUP-SPILL-CAP-EXCEEDED` and publishes
 nothing. The files hold record contents and nothing else, in a per-run subdirectory created `0700`
 with files `0600`, removed on success, failure and cancellation (not after the process is killed by
@@ -1014,7 +1016,7 @@ none is a runtime limit, and none has been certified on Cloud Run.
 
 The dedup budget is the smaller of two limits: `Limits::total_bytes` of merged row
 JSON (at most `MAX_DEDUP_BYTES`, 256 MiB, however high the run's
-`max_total_bytes`), and `Limits::records` rows. The defaults are 64 MiB and
+`max_total_bytes`, for the in-memory merge; the spill merge is bound by `max_total_bytes` and the spill cap), and `Limits::records` rows. The defaults are 64 MiB and
 100,000; the maximums are 256 MiB and 1,000,000 (`MAX_DEDUP_BUFFER_RECORDS`).
 `max_total_bytes` itself (up to 16 GiB) only counts what a run reads; streaming
 modes do not hold it in memory. An async job's report (an Ads or Bing export) is

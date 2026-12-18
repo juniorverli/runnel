@@ -368,7 +368,7 @@ impl<O: ObjectPort> DeduplicatingRecordSink<O> {
         if input.max_records == 0
             || input.max_records > MAX_DEDUP_BUFFER_RECORDS
             || input.max_bytes == 0
-            || input.max_bytes > MAX_DEDUP_BUFFER_BYTES
+            || (self.spill.is_none() && input.max_bytes > MAX_DEDUP_BUFFER_BYTES)
         {
             return Err(ExecutionError::Budget);
         }
