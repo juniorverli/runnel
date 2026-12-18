@@ -399,6 +399,36 @@ fn a_resumed_run_reads_from_the_cursor_the_first_run_committed() {
     );
 }
 
+/// A run notes whether it moved anything, as the core's commit path does for every other
+/// destination: a run that published rows made progress, and a later run that read nothing and
+/// moved no cursor did not.
+#[test]
+fn a_run_notes_whether_it_moved_anything() {
+    let (_documents, loaded) = setup("clickhouse-progress");
+    let state = Arc::new(Mutex::new(Server::default()));
+    let _ = runnel_core::run_progress::take();
+
+    let first = go(
+        &loaded,
+        &state,
+        "run-1",
+        "attempt-1",
+        FIRST,
+        vec![record(1, "2024-01-02")],
+    );
+    succeeded(first.result);
+    let progress = runnel_core::run_progress::take().expect("the first run noted its progress");
+    assert!(progress.progress, "a run that published rows moved");
+    assert!(progress.streams.is_empty());
+
+    let second = go(&loaded, &state, "run-2", "attempt-2", LATER, Vec::new());
+    succeeded(second.result);
+    let progress = runnel_core::run_progress::take().expect("the second run noted its progress");
+    assert!(!progress.progress, "a run that read nothing moved nothing");
+    assert_eq!(progress.streams.len(), 1);
+    assert!(!progress.streams[0].cursor_advanced);
+}
+
 /// The append reached the table and its answer was lost. The retry finds the rows of the run in the
 /// target and confirms them instead of appending again, and the cursor moves with that
 /// confirmation.

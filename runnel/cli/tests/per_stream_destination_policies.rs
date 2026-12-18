@@ -418,7 +418,7 @@ fn rows(store: &mut Memory, stream: &str, format: &str) -> Vec<Value> {
 }
 
 fn payload(row: &Value) -> Value {
-    serde_json::from_str(row["_runnel_data_json"].as_str().unwrap()).unwrap()
+    serde_json::from_str(row["_runnel_record_json"].as_str().unwrap()).unwrap()
 }
 
 #[test]
@@ -497,7 +497,7 @@ fn mixed_stream_policies_publish_and_fail_atomically_with_independent_state() {
         let catalogs = rows(&mut store, CATALOG, format);
         assert_eq!(catalogs.len(), 1);
         // The existing direct metadata mapper retains the full prepared record in
-        // _runnel_data_json, including the date added before mapping (mapping/metadata.rs).
+        // _runnel_record_json, including the date added before mapping (mapping/metadata.rs).
         assert_eq!(
             payload(&catalogs[0]),
             json!({"name":"inherited","_runnel_partition_date":"2026-01-10"})

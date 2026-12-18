@@ -1,4 +1,4 @@
-# Amazon Redshift destination: writes each stream to a typed table with the output contract v2
+# Amazon Redshift destination: writes each stream to a typed table with the output contract
 # columns, via the Redshift Data API (AWS SigV4) for provisioned clusters and Serverless
 # workgroups. Compiled in with the Cargo feature `redshift`. The write mode is overwrite (the
 # default, full refresh only) or append. Rows are staged first and published in one

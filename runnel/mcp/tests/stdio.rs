@@ -2238,6 +2238,11 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
             json!({"pipeline": "pipelines/reset-pipeline.yaml", "id": "repair-unknown"}),
         ),
         ("source_list", json!({"dir": "."})),
+        // A version that is not x.y.z: the command refuses it before any request.
+        (
+            "source_pull",
+            json!({"id": "pokeapi@latest", "dir": ".", "replace": true}),
+        ),
         ("destination_list", json!({})),
         ("destination_describe", json!({"id": "local"})),
         (

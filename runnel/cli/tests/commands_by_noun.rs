@@ -87,7 +87,7 @@ fn write(root: &Path, relative: &str, text: &str) {
 
 fn shipped_pokeapi() -> String {
     std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/pokeapi/manifest.yaml"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/pokeapi/0.1.0/manifest.yaml"),
     )
     .unwrap()
 }
@@ -104,6 +104,11 @@ fn bundle() -> Scratch {
     scratch
 }
 
+/// The `versions` of `pokeapi` that the index of this release lists.
+fn pokeapi_versions() -> Value {
+    json!([{"version": "0.1.0", "min_runnel": "0.1.7", "date": "2026-12-18", "supported": true}])
+}
+
 fn json_of(output: &Output) -> Value {
     serde_json::from_str(&stdout(output))
         .unwrap_or_else(|error| panic!("{error}: {} / {}", stdout(output), stderr(output)))
@@ -116,7 +121,7 @@ fn u7_t16_source_list_text_and_json() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert_eq!(
         stdout(&output),
-        "ID\tVERSION\tKIND\tORIGIN\tPATH\npokeapi\t0.1.0\tmanifest\tshipped\t-\n"
+        "ID\tVERSION\tKIND\tORIGIN\tPATH\tAVAILABLE\npokeapi\t0.1.0\tmanifest\tshipped\t-\t0.1.0\n"
     );
     let output = runnel(&empty.0, &["--json", "source", "list"]);
     assert_eq!(
@@ -125,7 +130,7 @@ fn u7_t16_source_list_text_and_json() {
             "schema_version": 1,
             "sources": [
                 {"id": "pokeapi", "version": "0.1.0", "kind": "manifest", "origin": "shipped",
-                 "path": null, "shadows_shipped": false}
+                 "path": null, "shadows_shipped": false, "versions": pokeapi_versions()}
             ]
         })
     );
@@ -134,9 +139,9 @@ fn u7_t16_source_list_text_and_json() {
     let output = runnel(&bundle.0, &["source", "list"]);
     assert_eq!(
         stdout(&output),
-        "ID\tVERSION\tKIND\tORIGIN\tPATH\n\
-         pokeapi\t0.1.0\tmanifest\tlocal (shadows shipped)\tmanifests/pokeapi/manifest.yaml\n\
-         tickets\t0.2.0\tmanifest\tlocal\tmanifests/tickets/manifest.yaml\n"
+        "ID\tVERSION\tKIND\tORIGIN\tPATH\tAVAILABLE\n\
+         pokeapi\t0.1.0\tmanifest\tlocal (shadows shipped)\tmanifests/pokeapi/manifest.yaml\t0.1.0\n\
+         tickets\t0.2.0\tmanifest\tlocal\tmanifests/tickets/manifest.yaml\t-\n"
     );
     let output = runnel(&bundle.0, &["--json", "source", "list"]);
     assert_eq!(
@@ -145,9 +150,11 @@ fn u7_t16_source_list_text_and_json() {
             "schema_version": 1,
             "sources": [
                 {"id": "pokeapi", "version": "0.1.0", "kind": "manifest", "origin": "local",
-                 "path": "manifests/pokeapi/manifest.yaml", "shadows_shipped": true},
+                 "path": "manifests/pokeapi/manifest.yaml", "shadows_shipped": true,
+                 "versions": pokeapi_versions()},
                 {"id": "tickets", "version": "0.2.0", "kind": "manifest", "origin": "local",
-                 "path": "manifests/tickets/manifest.yaml", "shadows_shipped": false}
+                 "path": "manifests/tickets/manifest.yaml", "shadows_shipped": false,
+                 "versions": []}
             ]
         })
     );
@@ -165,7 +172,8 @@ fn u7_t16_a_local_copy_of_the_shipped_manifest_does_not_shadow_it() {
     assert_eq!(
         json_of(&output)["sources"],
         json!([{"id": "pokeapi", "version": "0.1.0", "kind": "manifest", "origin": "local",
-                "path": "manifests/pokeapi/manifest.yaml", "shadows_shipped": false}])
+                "path": "manifests/pokeapi/manifest.yaml", "shadows_shipped": false,
+                "versions": pokeapi_versions()}])
     );
 }
 

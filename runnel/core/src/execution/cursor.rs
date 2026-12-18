@@ -987,6 +987,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             }
             let parent_key = self.incremental_parent_key(stream);
             let owed_key = self.owed_state_key_of(index);
+            let window_key = self.window_state_key_of(index);
             let (values, evictions) = fit_partition_states_keeping(
                 values,
                 self.resolved_partition_keys.get(&index),
@@ -994,6 +995,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     Some(key.as_str()),
                     parent_key.as_deref(),
                     Some(owed_key.as_str()),
+                    Some(window_key.as_str()),
                 ],
                 cursor,
             )?;

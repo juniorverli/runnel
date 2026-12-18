@@ -559,7 +559,10 @@ fn repeated_maintenance_uses_the_preserved_original_payload() {
             }
         };
         assert_eq!(rows[0][PARTITION_COLUMN], "2026-10-31");
-        assert_eq!(rows[0]["_runnel_data_json"], original["_runnel_data_json"]);
+        assert_eq!(
+            rows[0]["_runnel_record_json"],
+            original["_runnel_record_json"]
+        );
     }
 }
 

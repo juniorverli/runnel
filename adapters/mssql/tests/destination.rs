@@ -1564,8 +1564,8 @@ fn every_type_round_trips_with_nulls_and_undeclared_fields() {
          CONVERT(varchar(60), [exact]), CAST([active] AS varchar(5)), CONVERT(varchar(10), [born], 23), \
          CONVERT(varchar(40), SWITCHOFFSET([seen_at], '+00:00'), 126), CONVERT(varchar(40), [local_at], 126), \
          CAST([tags] AS nvarchar(max)), CAST([meta] AS nvarchar(max)), CONVERT(varchar(100), [raw], 2), \
-         CAST([note] AS nvarchar(max)), CAST(JSON_VALUE([_runnel_data_json], '$.other_undeclared') AS nvarchar(100)), \
-         CAST(JSON_QUERY([_runnel_data_json], '$.undeclared') AS nvarchar(max)) \
+         CAST([note] AS nvarchar(max)), CAST(JSON_VALUE([_runnel_record_json], '$.other_undeclared') AS nvarchar(100)), \
+         CAST(JSON_QUERY([_runnel_record_json], '$.undeclared') AS nvarchar(max)) \
          FROM {} ORDER BY [id]",
         world.table("runnel_items")
     ));
@@ -1668,7 +1668,7 @@ fn hostile_column_and_stream_names_are_data_not_syntax() {
 #[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
 fn a_column_named_like_a_control_column_is_refused_before_any_run() {
     let world = World::new("reserved");
-    let properties = json!({"id": {"type": "integer"}, "_runnel_data_json": {"type": "string"}});
+    let properties = json!({"id": {"type": "integer"}, "_runnel_record_json": {"type": "string"}});
     let result = world.try_load_in(
         &world.dir.clone(),
         "overwrite",
@@ -1822,7 +1822,7 @@ fn contract_rows(
         .map(|row| row[0].clone().unwrap())
         .collect::<Vec<_>>();
     let rows = world.rows(&format!(
-        "SELECT CAST([id] AS varchar(40)), CAST([name] AS nvarchar(max)), CAST([_runnel_data_json] AS nvarchar(max)), \
+        "SELECT CAST([id] AS varchar(40)), CAST([name] AS nvarchar(max)), CAST([_runnel_record_json] AS nvarchar(max)), \
          CAST([_runnel_raw_id] AS varchar(64)), \
          CAST(DATEDIFF_BIG(MICROSECOND, '1970-01-01T00:00:00+00:00', [_runnel_extracted_at]) AS varchar(40)), \
          CAST([_runnel_generation_id] AS varchar(40)), CAST([_runnel_metadata_json] AS nvarchar(max)), \
@@ -1839,7 +1839,7 @@ fn contract_rows(
             let mut columns = BTreeMap::new();
             columns.insert("id".to_owned(), parsed(&row[0]));
             columns.insert("name".to_owned(), text(&row[1]));
-            columns.insert("_runnel_data_json".to_owned(), parsed(&row[2]));
+            columns.insert("_runnel_record_json".to_owned(), parsed(&row[2]));
             columns.insert("_runnel_raw_id".to_owned(), text(&row[3]));
             columns.insert("_runnel_extracted_at".to_owned(), parsed(&row[4]));
             columns.insert("_runnel_generation_id".to_owned(), parsed(&row[5]));
@@ -1877,4 +1877,80 @@ fn conforms_to_output_contract() {
     };
     let rows = contract_rows(&world, "runnel_items");
     conformance::verify(&facts, &rows).unwrap_or_else(|violation| panic!("{violation}"));
+}
+
+// ---- the migration to the current output contract version -------------------------------------
+
+#[test]
+#[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
+fn the_migration_renames_the_payload_column_and_is_idempotent() {
+    use runnel_core::destinations::{ContractRenameRequest, DestinationRuntime};
+    use runnel_core::output_contract::{PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
+    let renames: &[(&str, &str)] = &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)];
+    let world = World::new("migrate");
+    let loaded = world.load("append", &plain_properties(), &["id", "name"], false);
+    run(&loaded, "run-1", &records(vec![record(1, "one")])).unwrap();
+    // The table a run of the earlier contract version left: the payload column under its old name.
+    admin().run(&format!(
+        "EXEC [{}].dbo.sp_executesql N'EXEC sp_rename N''[dbo].[runnel_items].[{PAYLOAD_COLUMN}]'', N''{RETIRED_PAYLOAD_COLUMN}'', N''COLUMN'''",
+        world.database
+    ));
+    let tables = vec![
+        (
+            "items".to_owned(),
+            runnel_core::commit::ExternalTableRef {
+                project: String::new(),
+                dataset: String::new(),
+                table: "runnel_items".to_owned(),
+            },
+        ),
+        (
+            "absent".to_owned(),
+            runnel_core::commit::ExternalTableRef {
+                project: String::new(),
+                dataset: String::new(),
+                table: "runnel_absent".to_owned(),
+            },
+        ),
+    ];
+    let mut migrate = |dry_run: bool| {
+        runnel_mssql::MssqlRuntime
+            .rename_contract_columns(ContractRenameRequest {
+                loaded: &loaded,
+                secrets: &mut Password,
+                control_database: None,
+                tables: &tables,
+                renames,
+                dry_run,
+            })
+            .unwrap()
+    };
+    let columns = || {
+        world
+            .rows(&format!(
+                "SELECT c.name FROM [{}].sys.columns c JOIN [{}].sys.tables t ON t.object_id = c.object_id WHERE t.name = N'runnel_items'",
+                world.database, world.database
+            ))
+            .into_iter()
+            .map(|row| row[0].clone().unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    let planned = migrate(true);
+    assert_eq!(planned[0].renamed.len(), 1);
+    assert!(planned[1].missing);
+    assert!(columns().iter().any(|name| name == RETIRED_PAYLOAD_COLUMN));
+
+    let applied = migrate(false);
+    assert_eq!(applied[0].renamed.len(), 1);
+    let names = columns();
+    assert!(names.iter().any(|name| name == PAYLOAD_COLUMN));
+    assert!(!names.iter().any(|name| name == RETIRED_PAYLOAD_COLUMN));
+    let kept = world.rows(&format!(
+        "SELECT CAST(COUNT(*) AS varchar(10)) FROM {}",
+        world.table("runnel_items")
+    ));
+    assert_eq!(kept[0][0].as_deref(), Some("1"));
+
+    assert!(migrate(false)[0].renamed.is_empty());
 }

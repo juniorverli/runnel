@@ -130,7 +130,7 @@ fn write_manifest(bundle: &Path, id: &str) {
     let directory = bundle.join("manifests").join(id);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::copy(
-        repo_root().join("sources/pokeapi/manifest.yaml"),
+        repo_root().join("sources/pokeapi/0.1.0/manifest.yaml"),
         directory.join("manifest.yaml"),
     )
     .unwrap();

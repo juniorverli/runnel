@@ -179,7 +179,7 @@ to errors. PostgreSQL also validates JSON on insertion. Conversion uses its
 [`row_to_json` function](https://www.postgresql.org/docs/17/functions-json.html),
 which emits JSON/JSONB fields as values, not escaped document strings.
 
-The existing shared mapper writes undeclared fields into `_runnel_data_json` and
+The existing shared mapper writes undeclared fields into `_runnel_record_json` and
 declared object/array/union properties into lossless JSON string columns. It
 continues to govern output schema validation and evolution. Lossless numeric
 payload preservation applies to these JSON string projections; choosing a

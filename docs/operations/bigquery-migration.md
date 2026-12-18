@@ -86,7 +86,7 @@ the new columns to the existing table with one `tables.patch` before it loads
 any rows. Only a property that is not `required`, that the table lacks, and
 that sorts after every column the table has is added: BigQuery appends columns
 and Runnel orders them by name. With the default `direct` layout the table has
-`_runnel_data_json`, so a new `note` column sorts before it and is refused with
+`_runnel_record_json`, so a new `note` column sorts before it and is refused with
 `TableSchemaMismatch`, with no patch. Type changes, removed or reordered
 columns, new `required` properties and changed nested records stay refused. A
 run that fails after the patch leaves the new columns in the table: a later run

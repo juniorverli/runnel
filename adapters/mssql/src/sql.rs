@@ -624,7 +624,7 @@ mod tests {
             changed.contains("DELETE t FROM [dbo].[t] AS t JOIN"),
             "{changed}"
         );
-        assert!(changed.contains("t.[_runnel_data_json] COLLATE Latin1_General_100_BIN2 <> s.[_runnel_data_json] COLLATE Latin1_General_100_BIN2"), "{changed}");
+        assert!(changed.contains("t.[_runnel_record_json] COLLATE Latin1_General_100_BIN2 <> s.[_runnel_record_json] COLLATE Latin1_General_100_BIN2"), "{changed}");
         assert!(repair_ranked_without_keys(&columns));
         let all = repair_insert_all("[dbo].[t]", "[#stage]", &columns).unwrap();
         assert!(all.ends_with("SELECT @@ROWCOUNT;"), "{all}");

@@ -54,7 +54,7 @@ cargo build --release --locked -p runnel --no-default-features --features local
 
 # 2. Copy the PokeAPI manifest into a bundle and write the Pipeline document.
 mkdir -p target/quickstart/manifests/pokeapi target/quickstart/pipelines/pokeapi-duckdb
-cp sources/pokeapi/manifest.yaml target/quickstart/manifests/pokeapi/manifest.yaml
+cp sources/pokeapi/0.1.0/manifest.yaml target/quickstart/manifests/pokeapi/manifest.yaml
 
 cat > target/quickstart/pipelines/pokeapi-duckdb/pipeline.yaml <<'EOF'
 api_version: runnel/v1
@@ -84,7 +84,7 @@ EOF
 ./target/release/runnel run --pipeline target/quickstart/pipelines/pokeapi-duckdb/pipeline.yaml
 ```
 
-Step 5 prints `Run <id>: succeeded` and `Committed DuckDB table: runnel.runnel_pokemon`. A second run replaces the rows. The table `runnel_pokemon` has the typed columns `name` and `url`, the whole record as JSON in `_runnel_data_json`, and the control columns of the [output contract](../reference/output-contract.md). Count the rows with `duckdb -readonly target/pokeapi.duckdb "SELECT count(*) FROM runnel_pokemon"`.
+Step 5 prints `Run <id>: succeeded` and `Committed DuckDB table: runnel.runnel_pokemon`. A second run replaces the rows. The table `runnel_pokemon` has the typed columns `name` and `url`, the whole record as JSON in `_runnel_record_json`, and the control columns of the [output contract](../reference/output-contract.md). Count the rows with `duckdb -readonly target/pokeapi.duckdb "SELECT count(*) FROM runnel_pokemon"`.
 
 The `source.manifest` id resolves to `manifests/<id>/manifest.yaml` inside the bundle (the parent of `pipelines/`). The DuckDB `path` is used as written, so it is relative to the directory you run `runnel` from.
 

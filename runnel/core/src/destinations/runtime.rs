@@ -127,6 +127,48 @@ pub struct RepairTableCounts {
     pub daily_unavailable: bool,
 }
 
+/// How a destination takes part in the migration of its data to a newer output contract version
+/// (`runnel-ops migrate`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContractMigration {
+    /// Data objects: the committed parts are rewritten under a new commit.
+    Objects,
+    /// Tables: the destination renames the columns itself, [`DestinationRuntime::rename_contract_columns`].
+    Tables,
+    /// The destination holds no column of the contract that a version renames (a message topic, a
+    /// sheet): only the version is recorded.
+    VersionOnly,
+    /// Rows or files that Runnel cannot move to the new version in place.
+    Unsupported,
+}
+
+/// What a table destination needs to rename the columns of one migration step.
+pub struct ContractRenameRequest<'a> {
+    pub loaded: &'a ValidatedConfiguration,
+    pub secrets: &'a mut dyn SecretBackend,
+    /// The local control database the caller selected, when the destination uses one.
+    pub control_database: Option<&'a Path>,
+    /// The tables the commit pointer holds, by stream key: the tables that are changed. A
+    /// destination that names its tables itself uses the keys only.
+    pub tables: &'a [(String, crate::commit::ExternalTableRef)],
+    /// The columns of the step, `(old name, new name)`.
+    pub renames: &'a [(&'static str, &'static str)],
+    /// Nothing is changed: the result says what would be.
+    pub dry_run: bool,
+}
+
+/// What one stream's table held, and what was (or with a dry run, would be) renamed in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableRename {
+    pub stream: String,
+    /// The table as the destination names it, for the report.
+    pub table: String,
+    /// The columns renamed, `(old name, new name)`; empty when the table is already current.
+    pub renamed: Vec<(String, String)>,
+    /// The table does not exist (no run created it), so there is nothing to rename.
+    pub missing: bool,
+}
+
 /// Adapter-owned state kept between `prepare` and `run`.
 pub type Prepared = Box<dyn Any + Send>;
 
@@ -209,6 +251,28 @@ pub trait DestinationRuntime: Send + Sync {
     /// runs name it. A tool that runs beside a run calls it before it reports a run's URIs. The
     /// default notes nothing.
     fn remember_prefix(&self, _pipeline_id: &str, _prefix: &str) {}
+
+    /// How this destination takes part in `runnel-ops migrate`. The default follows
+    /// [`opens_store`](Self::opens_store): a destination with an object store is migrated as
+    /// objects, any other is refused.
+    fn contract_migration(&self) -> ContractMigration {
+        if self.opens_store() {
+            ContractMigration::Objects
+        } else {
+            ContractMigration::Unsupported
+        }
+    }
+
+    /// Renames the columns of one migration step in the tables of `request.streams`, in a
+    /// transaction where the destination has one. Idempotent: a table that already has the new
+    /// column names is left as it is and reported with nothing renamed. A destination that returns
+    /// [`ContractMigration::Tables`] implements it; the code returned is the reason of a failure.
+    fn rename_contract_columns(
+        &self,
+        _request: ContractRenameRequest<'_>,
+    ) -> Result<Vec<TableRename>, &'static str> {
+        Err(crate::commit::MIGRATION_UNSUPPORTED)
+    }
 
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs;
 

@@ -141,7 +141,7 @@ fn columns_follow_the_schema_and_refuse_clashes() {
     let clash = json!({"type": "object", "properties": {"a": {"type": "integer"}, "A": {"type": "string"}}});
     assert!(columns(&clash, false).is_err());
     let reserved =
-        json!({"type": "object", "properties": {"_runnel_data_json": {"type": "string"}}});
+        json!({"type": "object", "properties": {"_runnel_record_json": {"type": "string"}}});
     assert!(columns(&reserved, false).is_err());
     assert!(columns(&json!({"type": "array"}), false).is_err());
 }

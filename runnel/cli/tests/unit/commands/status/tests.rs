@@ -114,6 +114,7 @@ fn status_projection_reports_pending_and_terminal_manifest_reference() {
                 safe_error_code: None,
                 http_error: None,
                 memory_estimate: None,
+                run_progress: None,
             },
         )),
     );
@@ -182,11 +183,55 @@ fn status_projection_reports_the_estimate_a_run_recorded() {
                     peak_bytes: 4096,
                     ..Default::default()
                 }),
+                run_progress: None,
             },
         )),
     );
     assert_eq!(value["memory_estimate"]["peak_bytes"], 4096);
     assert_eq!(value["memory_estimate"]["limit_bytes"], 1 << 28);
+}
+
+#[test]
+fn status_shows_what_the_record_of_a_run_says_it_moved_and_nothing_for_an_old_record() {
+    let status = |run_progress| {
+        status_value(
+            "pipeline",
+            "run",
+            runnel_core::commit::RunInspection::Terminal(Box::new(
+                runnel_core::commit::TerminalRunStatus {
+                    status: runnel_core::commit::TerminalStatus::Succeeded,
+                    attempt_id: "attempt".into(),
+                    created_at: DateTime::UNIX_EPOCH,
+                    finished_at: DateTime::UNIX_EPOCH,
+                    destination_bucket: "bucket".into(),
+                    destination_type: "gcs".into(),
+                    runtime_execution_id: None,
+                    safe_error_code: None,
+                    http_error: None,
+                    memory_estimate: None,
+                    run_progress,
+                },
+            )),
+        )
+    };
+    let stalled = runnel_core::run_progress::RunProgress {
+        progress: false,
+        streams: vec![runnel_core::run_progress::StreamProgress {
+            stream: "events".into(),
+            progress: false,
+            cursor_advanced: false,
+            reason: runnel_core::run_progress::Reason::SteppedWindow,
+        }],
+        empty: Vec::new(),
+    };
+    let value = status(Some(stalled));
+    assert_eq!(value["progress"], serde_json::json!(false));
+    assert_eq!(value["progress_streams"][0]["stream"], "events");
+    assert_eq!(value["warning"]["code"], "RNL-RUN-NO-PROGRESS");
+    // A record written before the field existed: its progress is unknown, not false.
+    let value = status(None);
+    assert!(value.get("progress").is_none(), "{value}");
+    assert!(value.get("warning").is_none(), "{value}");
 }
 
 #[test]
@@ -205,6 +250,7 @@ fn status_projection_preserves_failed_http_evidence() {
                 runtime_execution_id: None,
                 safe_error_code: Some("execution_failed".into()),
                 memory_estimate: None,
+                run_progress: None,
                 http_error: Some(runnel_core::execution::SourceHttpDiagnostic {
                     status: Some(403),
                     category: runnel_core::execution::SourceHttpFailureCategory::ConfigError,
@@ -279,6 +325,7 @@ fn golden_status_manifest_is_the_gcs_uri_and_null_for_the_other_types() {
                     safe_error_code: None,
                     http_error: None,
                     memory_estimate: None,
+                    run_progress: None,
                 },
             )),
         );
@@ -383,4 +430,41 @@ fn the_run_list_gives_each_run_the_exit_code_of_its_outcome() {
     let value = runs_value(&list);
     assert_eq!(value["runs"][0]["exit_code"], 3);
     assert_eq!(value["runs"][0]["state"], "failed");
+}
+
+#[test]
+fn the_run_list_text_shows_when_each_stream_last_made_progress() {
+    let value = serde_json::json!({
+        "pipeline_id": "orders",
+        "more": false,
+        "runs": [],
+        "streams": [
+            {
+                "stream": "items",
+                "last_progress_run_id": "run-2",
+                "last_progress_at": "2026-12-01T10:05:00Z"
+            },
+            {
+                "stream": "quiet",
+                "last_progress_run_id": null,
+                "last_progress_at": null
+            }
+        ]
+    });
+    let lines = run_list_lines(&value);
+    assert!(
+        lines.contains(&"Last progress: items  2026-12-01T10:05:00Z  run run-2".to_owned()),
+        "{lines:#?}"
+    );
+    assert!(
+        lines.contains(&"Last progress: quiet  not known".to_owned()),
+        "{lines:#?}"
+    );
+    // A listing that carries no streams (their read failed) prints none.
+    let bare = serde_json::json!({"pipeline_id": "orders", "more": false, "runs": []});
+    assert!(
+        run_list_lines(&bare)
+            .iter()
+            .all(|line| !line.starts_with("Last progress"))
+    );
 }

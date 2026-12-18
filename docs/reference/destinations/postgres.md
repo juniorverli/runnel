@@ -69,7 +69,7 @@ All tables live in `target_schema`.
   advisory lock that serializes only this DDL. The lease never depends on that lock.
 * **`<table_prefix>_<stream>`** holds one stream. For a stream with a namespace the name is
   `<table_prefix>_<namespace>_<stream>`. It has one typed column per top-level property of the
-  schema, a `_runnel_data_json jsonb` column that holds the whole record, and the control columns
+  schema, a `_runnel_record_json jsonb` column that holds the whole record, and the control columns
   of the [output contract](../output-contract.md): `_runnel_raw_id`, `_runnel_extracted_at`,
   `_runnel_loaded_at`, `_runnel_generation_id` and `_runnel_metadata_json`, all nullable. Names that
   would exceed 63 bytes are refused rather than truncated, because PostgreSQL would silently merge
@@ -85,7 +85,7 @@ Because an identifier comes from a document, a schema or a stream name, every id
 when it enters SQL. A double quote is doubled and every other character, a semicolon or a space
 included, is part of the name. Every value is a bind parameter or `COPY` data. An empty name, a
 name with NUL and a name over 63 bytes are refused when the document is validated. Column names
-that start with `_runnel_` and the name `_runnel_data_json` are reserved, except the `_runnel_enrich_*` row columns of a Runnel Enrich stage.
+that start with `_runnel_` and the name `_runnel_record_json` are reserved, except the `_runnel_enrich_*` row columns of a Runnel Enrich stage.
 
 ## Types
 
@@ -107,7 +107,7 @@ The schema's top-level properties become columns:
 
 A property is `NOT NULL` when the schema requires it and does not allow null. The whole record,
 the fields the schema does not declare included, is kept as one JSON object in
-`_runnel_data_json`; nothing is dropped. A declared field that is absent or `null` in a record is SQL
+`_runnel_record_json`; nothing is dropped. A declared field that is absent or `null` in a record is SQL
 null.
 
 A value the column cannot hold fails the run before it commits with

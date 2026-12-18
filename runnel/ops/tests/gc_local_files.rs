@@ -145,7 +145,7 @@ impl Workspace {
                     "_runnel_loaded_at": "2026-01-01T00:00:00Z",
                     "_runnel_metadata_json": "{}",
                     "_runnel_generation_id": null,
-                    "_runnel_data_json": "{}",
+                    "_runnel_record_json": "{}",
                     "_runnel_file_path": uri,
                     "_runnel_file_generation": null,
                     "_runnel_file_bytes": body.len(),

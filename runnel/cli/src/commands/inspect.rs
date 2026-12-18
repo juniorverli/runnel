@@ -52,8 +52,27 @@ pub(crate) fn inspect(args: InspectArgs, global_json: bool) -> ExitCode {
                 }
             }
         }
+        print_run_progress(&value);
     }
     ExitCode::from(EXIT_SUCCESS)
+}
+
+/// What a run record says its run moved, in text. A record without `run_progress` was written
+/// before the field existed, or by a destination that does not keep it: it prints nothing,
+/// because its progress is unknown and `progress: false` would claim more.
+fn print_run_progress(value: &serde_json::Value) {
+    let Some(progress) = value.get("run_progress").and_then(|progress| {
+        serde_json::from_value::<runnel_core::run_progress::RunProgress>(progress.clone()).ok()
+    }) else {
+        return;
+    };
+    println!("progress: {}", progress.progress);
+    for stream in &progress.streams {
+        println!("  - {}: {}", stream.stream, stream.reason.as_str());
+    }
+    for stream in &progress.empty {
+        println!("Empty at the source: {stream}");
+    }
 }
 
 /// A Pipeline goes through the loader, which refuses a literal credential, and only a redacted

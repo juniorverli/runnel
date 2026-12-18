@@ -132,7 +132,7 @@ fn the_table_the_stage_and_every_mode_name_each_contract_column() {
     let expected_definitions = [
         "`id` DECIMAL(38, 0)",
         "`name` STRING",
-        "`_runnel_data_json` STRING",
+        "`_runnel_record_json` STRING",
         "`_runnel_raw_id` STRING",
         "`_runnel_extracted_at` TIMESTAMP",
         "`_runnel_loaded_at` TIMESTAMP",
@@ -160,7 +160,7 @@ fn the_table_the_stage_and_every_mode_name_each_contract_column() {
     assert!(ddl.contains("`_runnel_loaded_at` TIMESTAMP"), "{ddl}");
     assert!(ddl.contains("`_runnel_generation_id` BIGINT"), "{ddl}");
     assert!(ddl.contains("`_runnel_raw_id` STRING"), "{ddl}");
-    assert!(ddl.contains("`_runnel_data_json` STRING"), "{ddl}");
+    assert!(ddl.contains("`_runnel_record_json` STRING"), "{ddl}");
     assert!(ddl.contains("`_runnel_metadata_json` STRING"), "{ddl}");
 
     for (mode, keys) in [

@@ -1680,3 +1680,21 @@ fn a_page_that_lands_every_file_leaves_no_worker_error_behind() {
     let noted = take_failure().unwrap();
     assert_eq!((noted.storage_class, noted.worker_errors), (None, 0));
 }
+
+#[test]
+fn the_reservation_of_a_stream_read_by_workers_grows_with_their_number() {
+    let mut pooled = landing(json!({"concurrency": 2}));
+    let one = pooled.reserve_bytes();
+    assert!(one > 0);
+    assert!(!pooled.is_pooled());
+    assert_eq!(pooled.indices(), [0]);
+    pooled.set_pools(BTreeMap::from([(0, 4)]));
+    assert!(pooled.is_pooled());
+    assert_eq!(pooled.reserve_bytes(), one * 4);
+    // A pool of one is no pool, and a stream outside the map has one worker.
+    pooled.set_pools(BTreeMap::from([(0, 1)]));
+    assert!(!pooled.is_pooled());
+    assert_eq!(pooled.reserve_bytes(), one);
+    pooled.set_pools(BTreeMap::from([(7, 4)]));
+    assert_eq!(pooled.reserve_bytes(), one);
+}

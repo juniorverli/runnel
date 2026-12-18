@@ -2,7 +2,7 @@
 
 ![A spring feeds a channel that runs to a lake with a sign.](../assets/runnel-scene-channel-only.svg)
 
-[`deploy/compose/compose.yaml`](../../deploy/compose/compose.yaml) runs PostgreSQL 17 and one `runnel` load of the bundled [PokeAPI source](../../sources/pokeapi/manifest.yaml) into it. `runnel` alone does the load; no companion tool runs.
+[`deploy/compose/compose.yaml`](../../deploy/compose/compose.yaml) runs PostgreSQL 17 and one `runnel` load of the bundled [PokeAPI source](../../sources/pokeapi/0.1.0/manifest.yaml) into it. `runnel` alone does the load; no companion tool runs.
 
 > **Validated as a file, not run.** The file was checked against the Compose specification schema. It has not been run: its image is built by [`deploy/Dockerfile`](../../deploy/Dockerfile) in the release profile, and that build was not made for this example. Neither `docker compose config` nor `podman compose config` was available on the host that checked it. Expect to fix details when you run it for the first time, and [open an issue](https://github.com/juniorverli/runnel/issues) if the file is wrong.
 
@@ -39,7 +39,7 @@ Each run replaces the table `runnel_pokemon` with the current list, as the `over
 ```sh
 docker compose up --detach postgres
 docker compose exec postgres psql --username runnel --dbname runnel \
-  --command 'SELECT _runnel_data_json FROM runnel_pokemon LIMIT 1'
+  --command 'SELECT _runnel_record_json FROM runnel_pokemon LIMIT 1'
 docker compose down --volumes     # removes the database and the bundle
 ```
 

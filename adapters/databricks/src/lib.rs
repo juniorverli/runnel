@@ -2,6 +2,7 @@
 //! API, with the commit pointer and its records kept in the control bucket.
 
 mod auth;
+mod contract_migration;
 mod control;
 mod planner;
 mod publication;
@@ -12,6 +13,7 @@ mod sql_api;
 mod staging;
 
 pub use auth::connect;
+pub use contract_migration::{COLUMN_MAPPING_REQUIRED, COLUMNS_CONFLICT};
 pub use control::{COMMIT_PREFIX, Config, DESTINATION_TYPE, register};
 pub use run::{databricks_run_lease_policy, run_databricks};
 pub use runtime::DatabricksRuntime;

@@ -257,6 +257,79 @@ impl DestinationRuntime for SnowflakeRuntime {
         Ok(Some(counts))
     }
 
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    /// `ALTER TABLE ... RENAME COLUMN` of every table. Snowflake commits DDL on its own, so the
+    /// tables are checked first (a table with both names stops the migration before any change)
+    /// and each rename is idempotent: a stopped migration is finished by running it again.
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        let config = Config::from_loaded(request.loaded).ok_or("destination_invalid")?;
+        let transport = (self.transport)().map_err(|_| "destination_connection_failed")?;
+        let (db, _) = session(
+            &config.connection,
+            &mut DynSecrets(&mut *request.secrets),
+            transport,
+        )?;
+        let mut session = db.lock().map_err(|_| "storage_failed")?;
+        let mut report = Vec::with_capacity(request.tables.len());
+        let mut statements = Vec::new();
+        for (stream, _) in request.tables {
+            let name = crate::sink::target_name(&config.prefix, stream);
+            let table = session.qualified(&name).map_err(|_| "storage_failed")?;
+            if session
+                .table_comment(&name, IO)
+                .map_err(|_| "storage_failed")?
+                .is_none()
+            {
+                report.push(runnel_core::destinations::TableRename {
+                    stream: stream.clone(),
+                    table,
+                    renamed: Vec::new(),
+                    missing: true,
+                });
+                continue;
+            }
+            let columns = session
+                .table_columns(&name, IO)
+                .map_err(|_| "storage_failed")?;
+            let mut renamed = Vec::new();
+            for (from, to) in request.renames {
+                let has_old = columns.iter().any(|column| column.name == *from);
+                let has_new = columns.iter().any(|column| column.name == *to);
+                if has_old && has_new {
+                    return Err("migrate_columns_conflict");
+                }
+                if has_old {
+                    statements.push(format!(
+                        "ALTER TABLE {table} RENAME COLUMN {} TO {}",
+                        crate::planner::quote_ident(from).map_err(|_| "destination_invalid")?,
+                        crate::planner::quote_ident(to).map_err(|_| "destination_invalid")?
+                    ));
+                    renamed.push(((*from).to_owned(), (*to).to_owned()));
+                }
+            }
+            report.push(runnel_core::destinations::TableRename {
+                stream: stream.clone(),
+                table,
+                renamed,
+                missing: false,
+            });
+        }
+        if !request.dry_run {
+            for statement in &statements {
+                session
+                    .request(std::slice::from_ref(statement), IO)
+                    .map_err(|_| "storage_failed")?;
+            }
+        }
+        Ok(report)
+    }
+
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs {
         let lines = if manifest.status == TerminalStatus::Succeeded {
             manifest

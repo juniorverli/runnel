@@ -454,7 +454,7 @@ pub fn iceberg_schema_with_ids(
 }
 
 /// The Iceberg struct schema of the destination's columns: field IDs in order, with the reserved
-/// IDs for `_runnel_*` columns, and `_runnel_data_json` last. The catalog takes this form when it creates
+/// IDs for `_runnel_*` columns, and `_runnel_record_json` last. The catalog takes this form when it creates
 /// a table.
 pub fn iceberg_schema(json_schema: &Value) -> Result<Value, ExecutionError> {
     iceberg_schema_with_ids(json_schema, &mut IcebergFieldIds::default())
@@ -674,7 +674,7 @@ fn encode_snapshot_with_diff(
 }
 
 /// One Parquet data file holding `records`, with Iceberg field IDs, as the Iceberg destination
-/// writes it. Each record carries its columns and `_runnel_data_json`.
+/// writes it. Each record carries its columns and `_runnel_record_json`.
 pub fn encode_iceberg_parquet(
     json_schema: &Value,
     records: &[Value],

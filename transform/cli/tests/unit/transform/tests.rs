@@ -94,7 +94,7 @@ fn raw(rows: &[(&str, i64, &str, &str)]) -> BTreeMap<String, Vec<RecordBatch>> {
         Field::new("_runnel_raw_id", DataType::Utf8, false),
         Field::new("id", DataType::Int64, true),
         Field::new("name", DataType::Utf8, true),
-        Field::new("_runnel_data_json", DataType::Utf8, true),
+        Field::new("_runnel_record_json", DataType::Utf8, true),
     ]));
     let batch = RecordBatch::try_new(
         schema,

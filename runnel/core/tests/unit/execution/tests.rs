@@ -60,6 +60,8 @@ mod request_observer;
 mod request_url;
 #[path = "tests/requester_transport.rs"]
 mod requester_transport;
+#[path = "tests/retry_on_accepted.rs"]
+mod retry_on_accepted;
 #[path = "tests/schema_observations.rs"]
 mod schema_observations;
 #[path = "tests/soft_stop.rs"]
@@ -72,6 +74,8 @@ mod start_offset;
 mod streamed_pages;
 #[path = "tests/sync_token.rs"]
 mod sync_token;
+#[path = "tests/window_partitions.rs"]
+mod window_partitions;
 use super::compile::compile;
 use super::cursor::duration;
 use super::*;
@@ -2132,7 +2136,7 @@ fn async_retriever_uses_download_target_requester_and_rejects_unsafe_contexts() 
         Err(ExecutionError::Unsupported)
     ));
 }
-fn stream(name: &str) -> Value {
+pub(super) fn stream(name: &str) -> Value {
     json!({"type":"ManifestStream","name":name,"reader":{"type":"PageReader","request":{"type":"Request","url_base":"https://example.invalid/","path":name},"record_select":{"type":"RecordSelect","extractor":{"type":"PathExtractor","field_path":["items"]}}},"schema_source":{"type":"InlineSchema","schema":{"type":"object","required":["id"],"properties":{"id":{"type":"integer"}}}}})
 }
 pub(super) fn documents() -> (Value, Value) {
@@ -2560,7 +2564,7 @@ fn two_parent_source(parents: Value) -> (Value, Value) {
     (source, pipeline)
 }
 
-fn parent_config(name: &str, key: &str, field: &str) -> Value {
+pub(super) fn parent_config(name: &str, key: &str, field: &str) -> Value {
     json!({
         "type":"ParentLink","stream":stream(name),"parent_key":key,
         "partition_field":field,
@@ -9125,7 +9129,10 @@ fn source_schema_observations_precede_destination_field_layout() {
             .iter()
             .all(|record| record.get("id").is_none())
     );
-    assert_eq!(sink.pages[0].1[0]["_runnel_data_json"], json!("{\"id\":7}"));
+    assert_eq!(
+        sink.pages[0].1[0]["_runnel_record_json"],
+        json!("{\"id\":7}")
+    );
 }
 
 #[test]

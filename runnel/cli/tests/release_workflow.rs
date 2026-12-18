@@ -482,8 +482,10 @@ fn every_file_the_image_build_reads_is_in_the_docker_context() {
         "deploy/release-binaries.txt".into(),
         "deploy/third-party-notices.py".into(),
         "docs/compatibility/THIRD_PARTY_NOTICES.md".into(),
-        // runnel/cli/build.rs: the manifest allowlist, the manifests it names and the schemas.
+        // runnel/cli/build.rs: the manifest allowlist, the manifests it names, the index of the
+        // published versions and the schemas.
         "sources/image-manifest-allowlist.sha256".into(),
+        "sources/index.json".into(),
         "enrich/engine/registry/diagnostics.tsv".into(),
         "schemas/runnel-manifest.schema.json".into(),
         "schemas/runnel-pipeline.schema.json".into(),

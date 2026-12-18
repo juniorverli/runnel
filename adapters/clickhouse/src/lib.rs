@@ -5,6 +5,7 @@
 
 pub mod client;
 pub mod config;
+pub mod contract_migration;
 pub mod control;
 pub mod publish;
 pub mod refusal;

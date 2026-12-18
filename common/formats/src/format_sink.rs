@@ -537,7 +537,7 @@ impl PartFormat for AvroFormat {
 }
 
 /// The Avro codec a destination's compression names. `Default` is Snappy, the format's default.
-fn avro_codec(compression: Compression) -> Result<Codec, ExecutionError> {
+pub(crate) fn avro_codec(compression: Compression) -> Result<Codec, ExecutionError> {
     Ok(match compression {
         Compression::Default | Compression::Snappy => Codec::Snappy,
         Compression::None => Codec::Null,

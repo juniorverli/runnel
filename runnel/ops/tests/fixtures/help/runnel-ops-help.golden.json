@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel-ops",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "global_arguments": [
     {
       "long": "--log-level",
@@ -664,6 +664,51 @@
           "--collect",
           "--remove"
         ]
+      ]
+    },
+    {
+      "path": [
+        "migrate"
+      ],
+      "about": "Move a destination's data to the current output contract version, in place; --dry-run writes nothing",
+      "takes_documents": [
+        "pipeline:reads"
+      ],
+      "effect": "changes_state",
+      "reaches": [
+        "destination"
+      ],
+      "arguments": [
+        {
+          "long": "--pipeline",
+          "value_name": "PIPELINE",
+          "value_type": "path",
+          "required": true,
+          "repeatable": false,
+          "help": "The Pipeline whose destination is migrated"
+        },
+        {
+          "long": "--dry-run",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false,
+          "help": "Report what would be rewritten or renamed, and write, rename and delete nothing"
+        },
+        {
+          "long": "--timeout-seconds",
+          "value_name": "TIMEOUT_SECONDS",
+          "value_type": "integer",
+          "default": "3600",
+          "required": false,
+          "repeatable": false,
+          "help": "Total deadline of the command (1 to 604800 seconds)"
+        },
+        {
+          "long": "--json",
+          "value_type": "boolean",
+          "required": false,
+          "repeatable": false
+        }
       ]
     },
     {

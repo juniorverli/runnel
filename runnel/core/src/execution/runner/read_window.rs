@@ -685,7 +685,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         if !originals.is_empty() && originals.len() != records.len() {
             return Err(ExecutionError::Configuration);
         }
-        let (records, originals) = if let Some((_, boundary)) =
+        let (mut records, originals) = if let Some((_, boundary)) =
             self.cursor_boundary.as_mut().filter(|(i, _)| *i == index)
             && let Some(ref cursor) = self
                 .plan
@@ -709,7 +709,12 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         // The files land before the records are mapped, and their columns join the mapped rows:
         // the raw payload a row keeps is the record as the source sent it.
         crate::sources::failure::set_step("map");
-        let (file_columns, _file_memory) = self.land_files(index, &records)?;
+        // A worker that landed the files of its own pages sent their columns with the records.
+        let (file_columns, _file_memory) =
+            match super::file_landing::take_landed_files(&mut records)? {
+                Some(columns) => (columns, None),
+                None => self.land_files(index, &records)?,
+            };
         self.note_partition_rows(index, records.len(), &file_columns);
         // Do not emit duplicate `skipped (no_url)` rows while retrying an already-owed partition.
         let (records, originals, file_columns) = if self.is_retrying_partition(index)

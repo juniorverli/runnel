@@ -85,7 +85,7 @@ fn columns(json_schema: &Value, field_ids: bool) -> Result<ParquetColumns, Execu
     Ok(ParquetColumns { schema, fields })
 }
 
-/// Field IDs are positional: column `index` is field `index + 1`, and `_runnel_data_json` follows the
+/// Field IDs are positional: column `index` is field `index + 1`, and `_runnel_record_json` follows the
 /// schema's properties. Iceberg matches Parquet columns to table fields by these IDs.
 fn with_field_id(field: Field, id: i64) -> Field {
     field.with_metadata(std::collections::HashMap::from([(
@@ -200,7 +200,7 @@ fn parquet_data_type(kind: ParquetType) -> DataType {
 }
 
 /// The columns a pipeline declares for one table, as Arrow fields: the scalar columns of its
-/// JSON schema in declared order, without the `_runnel_data_json` column the writer adds. With
+/// JSON schema in declared order, without the `_runnel_record_json` column the writer adds. With
 /// `iceberg`, each field carries the positional Iceberg field ID the Iceberg writer starts from.
 pub fn declared_table_schema(
     json_schema: &Value,
@@ -218,7 +218,7 @@ pub fn declared_table_schema(
 }
 
 /// Arrow columns for rows decoded from a committed view. `format_schema` is the physical schema
-/// of the view's objects (the mapper's), which every decoded row fills, `_runnel_data_json` included.
+/// of the view's objects (the mapper's), which every decoded row fills, `_runnel_record_json` included.
 pub fn physical_records_batch(
     format_schema: &Value,
     records: &[Value],
@@ -433,9 +433,9 @@ mod tests {
         }))
         .unwrap();
         let rows = [
-            json!({"name": "é", "_runnel_data_json": "{\"id\":1}"}),
-            json!({"name": null, "_runnel_data_json": "{}"}),
-            json!({"_runnel_data_json": ""}),
+            json!({"name": "é", "_runnel_record_json": "{\"id\":1}"}),
+            json!({"name": null, "_runnel_record_json": "{}"}),
+            json!({"_runnel_record_json": ""}),
         ];
         let batch = parquet_batch(&columns.schema, &columns.fields, &rows).unwrap();
         let names = batch
@@ -465,9 +465,9 @@ mod tests {
         }))
         .unwrap();
         for row in [
-            json!({"name": 1, "_runnel_data_json": "{}"}),
-            json!({"_runnel_data_json": "{}"}),
-            json!({"name": "valid", "_runnel_data_json": null}),
+            json!({"name": 1, "_runnel_record_json": "{}"}),
+            json!({"_runnel_record_json": "{}"}),
+            json!({"name": "valid", "_runnel_record_json": null}),
             json!({"name": "valid"}),
         ] {
             assert!(matches!(

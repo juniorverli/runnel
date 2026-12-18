@@ -1,6 +1,6 @@
 //! Google Sheets destination adapter (`type: sheets`).
 //!
-//! Writes extracted records and output contract v2 columns to Google Sheets tabs
+//! Writes extracted records and output contract columns to Google Sheets tabs
 //! via the Google Sheets API v4 (one atomic `spreadsheets.batchUpdate` for overwrite,
 //! `values:append` after a header check for append) using Runnel's `HttpPort` and Google ADC or
 //! an explicit bearer token secret.
@@ -324,7 +324,7 @@ impl DestinationContract for SheetsDestinationContract {
 }
 
 /// Build the ordered header names for a Google Sheets tab: declared schema properties
-/// followed by the Runnel output contract v2 payload and control columns.
+/// followed by the Runnel output contract payload and control columns.
 pub fn sheet_headers(schema: Option<&Value>) -> Vec<String> {
     let mut headers: Vec<String> = schema
         .and_then(|s| s.get("properties"))
@@ -338,7 +338,7 @@ pub fn sheet_headers(schema: Option<&Value>) -> Vec<String> {
     headers
 }
 
-/// Encode one record into a Google Sheets cell row aligned to `headers` + output contract v2.
+/// Encode one record into a Google Sheets cell row aligned to `headers` + the output contract.
 /// The control values come from `context` (see [`runnel_core::output_contract::RunLoad`]);
 /// `record_index` is the row's position in the stream's extraction.
 pub fn encode_sheet_row(
@@ -812,6 +812,123 @@ pub fn publish_tabs(
     Ok(())
 }
 
+/// The most a response of the migration is read for.
+const MIGRATION_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
+
+/// Renames in the header row of each tab of `tabs` (`(stream, tab name)`) the cells that name a
+/// column an output contract version renamed, through `values.update` of the first row. A tab that
+/// does not exist is reported as missing, a tab that already has the new names is left as it is,
+/// and a tab with both names is refused before any cell is written.
+///
+/// # Errors
+/// `migrate_columns_conflict`, and the stable code of a failed request.
+pub fn rename_header_cells(
+    http: &mut dyn HttpPort,
+    cfg: &SheetsDestinationConfig,
+    bearer_token: &str,
+    tabs: &[(String, String)],
+    renames: &[(&str, &str)],
+    dry_run: bool,
+) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+    let existing = read_tabs(http, cfg, bearer_token, MIGRATION_RESPONSE_BYTES)
+        .map_err(SheetsWriteError::safe_code)?;
+    let mut planned = Vec::with_capacity(tabs.len());
+    let mut rewrites: Vec<(String, Vec<Value>)> = Vec::new();
+    for (stream, tab) in tabs {
+        if !existing.contains_key(&tab.to_lowercase()) {
+            planned.push(runnel_core::destinations::TableRename {
+                stream: stream.clone(),
+                table: tab.clone(),
+                renamed: Vec::new(),
+                missing: true,
+            });
+            continue;
+        }
+        let first = read_values(
+            http,
+            "header_read",
+            cfg,
+            bearer_token,
+            tab,
+            Some("1:1"),
+            MIGRATION_RESPONSE_BYTES,
+        )
+        .map_err(SheetsWriteError::safe_code)?;
+        let mut row = first
+            .first()
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let mut renamed = Vec::new();
+        for (from, to) in renames {
+            let old = row.iter().position(|cell| cell.as_str() == Some(*from));
+            let new = row.iter().any(|cell| cell.as_str() == Some(*to));
+            match (old, new) {
+                (Some(_), true) => return Err("migrate_columns_conflict"),
+                (Some(index), false) => {
+                    row[index] = Value::String((*to).to_owned());
+                    renamed.push(((*from).to_owned(), (*to).to_owned()));
+                }
+                (None, _) => {}
+            }
+        }
+        if !renamed.is_empty() {
+            rewrites.push((tab.clone(), row));
+        }
+        planned.push(runnel_core::destinations::TableRename {
+            stream: stream.clone(),
+            table: tab.clone(),
+            renamed,
+            missing: false,
+        });
+    }
+    if !dry_run {
+        for (tab, row) in rewrites {
+            let url = format!(
+                "{}/spreadsheets/{}/values/{}?valueInputOption=RAW",
+                cfg.api_root,
+                cfg.spreadsheet_id,
+                quoted_range(&tab, "A1")
+            );
+            send_json(
+                http,
+                "header_rename",
+                HttpMethod::Put,
+                url,
+                bearer_token,
+                Some(&json!({ "values": [row] })),
+                MIGRATION_RESPONSE_BYTES,
+            )
+            .map_err(SheetsWriteError::safe_code)?;
+        }
+    }
+    Ok(planned)
+}
+
+/// The bearer token the migration sends: the configured secret, else Google application default
+/// credentials with the write scope.
+fn migration_token(
+    cfg: &SheetsDestinationConfig,
+    secrets: &mut dyn runnel_core::execution::SecretBackend,
+) -> Result<String, &'static str> {
+    if let Some(reference) = &cfg.access_token_secret {
+        let mut secrets = DynSecrets(secrets);
+        return runnel_core::execution::resolve_destination_secret(
+            &mut secrets,
+            reference,
+            None,
+            Duration::from_secs(10),
+        )
+        .map(|resolved| resolved.value)
+        .map_err(|_| "secret_unavailable");
+    }
+    let mut provider = GoogleAdcTokenProvider::with_scopes(&[SHEETS_WRITE_SCOPE]);
+    provider
+        .access_token(Duration::from_secs(10))
+        .map(|token| token.expose_to_authorization_header().to_owned())
+        .map_err(|_| "secret_unavailable")
+}
+
 /// Notes the refusal of a tab whose first row is not the expected header, and returns the error.
 fn layout_mismatch() -> SheetsWriteError {
     steps::note_refusal("layout_mismatch", &ExecutionError::Sink);
@@ -910,6 +1027,49 @@ impl RecordSink for BufferSink {
 pub struct SheetsDestinationRuntime;
 
 impl DestinationRuntime for SheetsDestinationRuntime {
+    /// The header cell of each tab is renamed through the Sheets API.
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        let cfg = destination_config(request.loaded).ok_or("destination_invalid")?;
+        let token = migration_token(cfg, request.secrets)?;
+        // The tabs the control records name, else the tabs the pipeline's streams write.
+        let tabs: Vec<(String, String)> = if request.tables.is_empty() {
+            request
+                .loaded
+                .plan
+                .selected_stream_descriptors()
+                .iter()
+                .map(|stream| {
+                    (
+                        stream.stream_key.clone(),
+                        tab_name_for_stream(&cfg.sheet_prefix, &stream.stream_key),
+                    )
+                })
+                .collect()
+        } else {
+            request
+                .tables
+                .iter()
+                .map(|(stream, target)| (stream.clone(), target.table.clone()))
+                .collect()
+        };
+        let mut http = runnel_http::HttpsClient::new().map_err(|_| "http_transport_failed")?;
+        rename_header_cells(
+            &mut http,
+            cfg,
+            &token,
+            &tabs,
+            request.renames,
+            request.dry_run,
+        )
+    }
+
     fn run(&self, invocation: RunInvocation<'_>, _: Option<&Prepared>) -> RunResult {
         let cfg = destination_config(invocation.loaded)
             .cloned()
@@ -1117,6 +1277,7 @@ fn run_without_control(invocation: RunInvocation<'_>, cfg: SheetsDestinationConf
             partition_states_evicted: 0,
             checkpoint_outputs: Vec::new(),
             dedup_deltas: false,
+            run_progress: None,
             idle: None,
             publication_warnings: Vec::new(),
             partition_retries: BTreeMap::new(),

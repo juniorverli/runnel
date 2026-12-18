@@ -15,7 +15,7 @@ use std::{
 };
 
 /// The writer schema an Avro part's header carries, as the file stores it.
-const AVRO_WRITER_SCHEMA: &str = r#"{"type":"record","name":"runnel_record","fields":[{"name":"active","type":"boolean"},{"name":"id","type":"long"},{"name":"name","type":"string"},{"name":"stamp","type":["null",{"type":"long","logicalType":"timestamp-micros"}],"default":null},{"name":"_runnel_data_json","type":"string"}]}"#;
+const AVRO_WRITER_SCHEMA: &str = r#"{"type":"record","name":"runnel_record","fields":[{"name":"active","type":"boolean"},{"name":"id","type":"long"},{"name":"name","type":"string"},{"name":"stamp","type":["null",{"type":"long","logicalType":"timestamp-micros"}],"default":null},{"name":"_runnel_record_json","type":"string"}]}"#;
 
 /// Each stored object's path and bytes, in the order the sink stored them.
 type StoredObjects = Vec<(String, Vec<u8>)>;
@@ -68,22 +68,22 @@ fn write_pages(sink: &mut impl RecordSink) {
     sink.page(
         0,
         &[
-            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_data_json": "{\"extra\":1}"}),
-            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_data_json": "{}"}),
-            json!({"id": 3, "name": "Linus", "active": true, "stamp": "2024-02-03T04:05:06Z", "_runnel_data_json": "{\"n\":3}"}),
+            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_record_json": "{\"extra\":1}"}),
+            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_record_json": "{}"}),
+            json!({"id": 3, "name": "Linus", "active": true, "stamp": "2024-02-03T04:05:06Z", "_runnel_record_json": "{\"n\":3}"}),
         ],
     )
     .unwrap();
     sink.page(
         2,
         &[
-            json!({"id": 10, "name": "Edsger", "active": false, "stamp": "2024-03-04T05:06:07Z", "_runnel_data_json": "{\"x\":true}"}),
+            json!({"id": 10, "name": "Edsger", "active": false, "stamp": "2024-03-04T05:06:07Z", "_runnel_record_json": "{\"x\":true}"}),
         ],
     )
     .unwrap();
     sink.page(
         0,
-        &[json!({"id": 4, "name": "Ken", "active": true, "stamp": null, "_runnel_data_json": "{}"})],
+        &[json!({"id": 4, "name": "Ken", "active": true, "stamp": null, "_runnel_record_json": "{}"})],
     )
     .unwrap();
 }
@@ -226,15 +226,15 @@ fn expected_layout(extension: &str) -> Vec<(String, usize, usize, usize, u64)> {
 fn expected_records() -> Vec<Vec<Value>> {
     vec![
         vec![
-            json!({"active": true, "id": 1, "name": "Ada", "_runnel_data_json": "{\"extra\":1}", "stamp": "2024-01-02T03:04:05Z"}),
-            json!({"active": false, "id": 2, "name": "Grace", "_runnel_data_json": "{}", "stamp": null}),
+            json!({"active": true, "id": 1, "name": "Ada", "_runnel_record_json": "{\"extra\":1}", "stamp": "2024-01-02T03:04:05Z"}),
+            json!({"active": false, "id": 2, "name": "Grace", "_runnel_record_json": "{}", "stamp": null}),
         ],
         vec![
-            json!({"active": true, "id": 3, "name": "Linus", "_runnel_data_json": "{\"n\":3}", "stamp": "2024-02-03T04:05:06Z"}),
-            json!({"active": true, "id": 4, "name": "Ken", "_runnel_data_json": "{}", "stamp": null}),
+            json!({"active": true, "id": 3, "name": "Linus", "_runnel_record_json": "{\"n\":3}", "stamp": "2024-02-03T04:05:06Z"}),
+            json!({"active": true, "id": 4, "name": "Ken", "_runnel_record_json": "{}", "stamp": null}),
         ],
         vec![
-            json!({"active": false, "id": 10, "name": "Edsger", "_runnel_data_json": "{\"x\":true}", "stamp": "2024-03-04T05:06:07Z"}),
+            json!({"active": false, "id": 10, "name": "Edsger", "_runnel_record_json": "{\"x\":true}", "stamp": "2024-03-04T05:06:07Z"}),
         ],
     ]
 }
@@ -323,7 +323,7 @@ fn parquet_sink_output_is_pinned_and_deterministic() {
                 DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
                 true,
             ),
-            Field::new("_runnel_data_json", DataType::Utf8, false),
+            Field::new("_runnel_record_json", DataType::Utf8, false),
         ]);
         assert_eq!(reader.schema().fields(), expected_schema.fields());
         let group = reader.metadata().row_group(0);
@@ -332,7 +332,7 @@ fn parquet_sink_output_is_pinned_and_deterministic() {
                 column.compression(),
                 parquet::basic::Compression::ZSTD(_)
             ));
-            if column.column_descr().name() == "_runnel_data_json" {
+            if column.column_descr().name() == "_runnel_record_json" {
                 assert!(column.dictionary_page_offset().is_none());
             }
         }
@@ -465,7 +465,7 @@ fn csv_sink_output_is_pinned_and_reads_back_as_the_parquet_decode_gives_it() {
         // The header names the declared columns in byte order, then the payload column.
         let text = std::str::from_utf8(stored).unwrap();
         assert!(
-            text.starts_with("active,id,name,stamp,_runnel_data_json\r\n"),
+            text.starts_with("active,id,name,stamp,_runnel_record_json\r\n"),
             "{text:?}"
         );
         assert_eq!(

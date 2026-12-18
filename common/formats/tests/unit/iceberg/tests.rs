@@ -334,7 +334,7 @@ fn iceberg_decimal_type_and_double_refusal() {
             ("discount".into(), "decimal(38,9)".into()),
             ("id".into(), "long".into()),
             ("price".into(), "decimal(38,9)".into()),
-            ("_runnel_data_json".into(), "string".into()),
+            ("_runnel_record_json".into(), "string".into()),
         ]
     );
     // A table that holds `double` for `price` has a different type string for the same column:
@@ -371,7 +371,7 @@ fn field_ids_are_added_to_an_existing_column_layout_by_position() {
         .iter()
         .map(|field| field.name().as_str())
         .collect();
-    assert_eq!(names, ["id", "name", "_runnel_data_json"]);
+    assert_eq!(names, ["id", "name", "_runnel_record_json"]);
 }
 
 #[test]
@@ -403,7 +403,7 @@ fn snapshot_objects_decode_with_their_field_ids_and_paths() {
     assert_eq!(metadata["schemas"][0]["fields"][0]["type"], "long");
     assert_eq!(
         metadata["schemas"][0]["fields"][2]["name"],
-        "_runnel_data_json"
+        "_runnel_record_json"
     );
     let reader = apache_avro::Reader::new(&encoded.manifest[..]).unwrap();
     let entries: Vec<_> = reader.map(|value| value.unwrap()).collect();
@@ -447,7 +447,7 @@ fn runnel_control_columns_take_reserved_field_ids_and_user_columns_skip_the_bloc
     );
     assert_eq!(reserved_field_id("_runnel_partition_date"), None);
     assert_eq!(
-        reserved_field_id("_runnel_data_json"),
+        reserved_field_id("_runnel_record_json"),
         Some(RUNNEL_FIELD_ID_BASE + 5)
     );
 }
@@ -473,7 +473,7 @@ fn runnel_profile_schema_names_the_reserved_ids() {
     assert_eq!(id_of("_runnel_raw_id"), RUNNEL_FIELD_ID_BASE);
     assert_eq!(id_of("id"), 1);
     assert_eq!(id_of("name"), 2);
-    assert_eq!(id_of("_runnel_data_json"), RUNNEL_FIELD_ID_BASE + 5);
+    assert_eq!(id_of("_runnel_record_json"), RUNNEL_FIELD_ID_BASE + 5);
     assert_eq!(highest_field_id(&schema), RUNNEL_FIELD_ID_BASE + 5);
 
     // A table that holds that schema recovers its user counter from its schemas, so the next user

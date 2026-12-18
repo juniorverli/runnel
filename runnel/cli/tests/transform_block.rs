@@ -24,7 +24,7 @@ fn configuration(name: &str, stages: Option<&str>) -> PathBuf {
     std::fs::create_dir_all(&dir).expect("create the test directory");
     std::fs::create_dir_all(bundle.join("manifests/pokeapi")).expect("create the manifest folder");
     std::fs::copy(
-        repo_root().join("sources/pokeapi/manifest.yaml"),
+        repo_root().join("sources/pokeapi/0.1.0/manifest.yaml"),
         bundle.join("manifests/pokeapi/manifest.yaml"),
     )
     .expect("copy the manifest");

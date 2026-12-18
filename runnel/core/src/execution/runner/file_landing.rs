@@ -19,6 +19,31 @@ use std::time::{Duration, Instant};
 /// A page's file columns, and the memory the page is charged until its rows are mapped.
 pub(super) type LandedColumns = (Vec<Map<String, Value>>, Option<MemoryPermit>);
 
+/// Take the file columns a worker landed off its records, in record order: `None` when the worker
+/// landed nothing (the run lands the page's files itself).
+///
+/// # Errors
+/// [`ExecutionError::Configuration`] when only some of the records carry columns, or a record's
+/// columns are not an object: the page was not landed whole.
+pub(super) fn take_landed_files(records: &mut [Value]) -> Result<Option<Vec<Map<String, Value>>>> {
+    let mut columns = Vec::new();
+    for record in records.iter_mut() {
+        match record
+            .as_object_mut()
+            .and_then(|object| object.remove(crate::mapping::LANDED_FILES_FIELD))
+        {
+            Some(Value::Object(landed)) => columns.push(landed),
+            Some(_) => return Err(ExecutionError::Configuration),
+            None => {}
+        }
+    }
+    match columns.len() {
+        0 => Ok(None),
+        count if count == records.len() => Ok(Some(columns)),
+        _ => Err(ExecutionError::Configuration),
+    }
+}
+
 /// Lends the run's transport, whatever its type, to the engine as a trait object.
 struct LentHttp<'a, H: ?Sized>(&'a mut H);
 
@@ -139,6 +164,38 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         Ok((landed.columns, landed.held))
     }
 
+    /// Land the files of a page a partition worker read, and put each record's columns in the
+    /// record (under [`crate::mapping::LANDED_FILES_FIELD`]), where the run that maps the page
+    /// takes them off again. Only a worker lent the destination's file sinks lands its own files;
+    /// any other reader leaves them to the run's mapping.
+    pub(super) fn land_files_in_worker(
+        &mut self,
+        index: usize,
+        records: &mut [Value],
+    ) -> Result<()> {
+        if !matches!(self.mode, Mode::Extract)
+            || records.is_empty()
+            || self.plan.file_landing.of(index).is_none()
+            || self.sink.file_sinks().is_none()
+        {
+            return Ok(());
+        }
+        let (columns, _held) = self.land_files(index, records)?;
+        if columns.len() != records.len() {
+            return Err(ExecutionError::Configuration);
+        }
+        for (record, columns) in records.iter_mut().zip(columns) {
+            record
+                .as_object_mut()
+                .ok_or(ExecutionError::Configuration)?
+                .insert(
+                    crate::mapping::LANDED_FILES_FIELD.to_owned(),
+                    Value::Object(columns),
+                );
+        }
+        Ok(())
+    }
+
     /// Say to the observer that a file's landing stopped the run, before the error returns: the
     /// failed series of `runnel.files` counts the file even though its page never finished.
     fn landing_failed<T>(&self, stream: &str, result: Result<T>) -> Result<T> {
@@ -230,3 +287,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         )
     }
 }
+
+#[cfg(test)]
+#[path = "../../../tests/unit/execution/runner/file_landing/tests.rs"]
+mod tests;

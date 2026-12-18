@@ -173,9 +173,20 @@ pub(super) struct StreamingSink<'a> {
     /// The position the consumer is draining, and this worker's own.
     head: &'a AtomicUsize,
     position: usize,
+    /// The destination's file sinks, when the worker lands the files of its own pages.
+    files: Option<Arc<dyn super::super::FileSinkProvider>>,
 }
 
 impl StreamingSink<'_> {
+    /// Lend the worker the destination's file sinks: it lands the files of its pages itself, so
+    /// the run takes pages whose files already exist.
+    pub(super) fn lend_file_sinks(
+        &mut self,
+        files: Option<Arc<dyn super::super::FileSinkProvider>>,
+    ) {
+        self.files = files;
+    }
+
     /// The reader translates sink errors; retain the actual internal stop cause.
     pub(super) fn error(&self) -> Option<ExecutionError> {
         self.error.clone()
@@ -220,6 +231,10 @@ impl StreamingSink<'_> {
 }
 
 impl RecordSink for StreamingSink<'_> {
+    fn file_sinks(&self) -> Option<Arc<dyn super::super::FileSinkProvider>> {
+        self.files.clone()
+    }
+
     fn delivery_head(&self) -> bool {
         self.head.load(Ordering::Acquire) == self.position
     }
@@ -351,6 +366,7 @@ where
                     memory: None,
                     head,
                     position,
+                    files: None,
                 };
                 let result = catch_worker_panic(|| worker(task, cancelled, &mut sink))
                     .unwrap_or_else(|| {

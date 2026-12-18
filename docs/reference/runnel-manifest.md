@@ -273,7 +273,7 @@ streams:
       $ref: "#/schemas/Item"
 ```
 
-`schema_normalization: default` (the default is `none`) converts each value to the type the stream's schema declares before the record is validated and mapped: a number or a boolean to text, text to an integer, text to a `number`, text such as `yes` or `1` to a boolean. The raw payload column `_runnel_data_json` keeps the record as the source sent it, so a converted value stays recoverable there; only the typed column holds the converted value. Text becomes a `number` only when a binary64 holds it without rounding (up to 15 significant digits): `0.1234567890123456789` stays text, and the mapper then nulls it visibly (`field_changes`) or refuses the record, instead of writing another number. Each run counts the converted values per stream: the `runnel_schema_coerced` event and the `runnel.schema.field_changes` counter with `change_type=coerced` ([Observability](../operations/observability.md)).
+`schema_normalization: default` (the default is `none`) converts each value to the type the stream's schema declares before the record is validated and mapped: a number or a boolean to text, text to an integer, text to a `number`, text such as `yes` or `1` to a boolean. The raw payload column `_runnel_record_json` keeps the record as the source sent it, so a converted value stays recoverable there; only the typed column holds the converted value. Text becomes a `number` only when a binary64 holds it without rounding (up to 15 significant digits): `0.1234567890123456789` stays text, and the mapper then nulls it visibly (`field_changes`) or refuses the record, instead of writing another number. Each run counts the converted values per stream: the `runnel_schema_coerced` event and the `runnel.schema.field_changes` counter with `change_type=coerced` ([Observability](../operations/observability.md)).
 
 ### 8. Nested Field Transforms, Typed Values, and Cursor Options
 ```yaml
@@ -342,11 +342,25 @@ streams:
     timeout_seconds: 30
 ```
 
-Four details of the retry block that a reader tends to get wrong:
+Five details of the retry block that a reader tends to get wrong:
 
 - `max_attempts` counts the first request, so it is `1` to `6`: the engine never retries one request more than five times (`runnel validate` refuses a larger number, which would promise retries that never happen).
 - `exponential.factor` is not the first wait. The wait before retry *n* is `factor × 2^n` seconds, so `factor: 2` waits 4, 8, 16, 32 seconds. The default backoff, used when no strategy is declared, waits 1, 2, 4, 8, 16 seconds. A declared `jitter_seconds` is added to the wait: a draw between `0` and `2 × jitter_seconds`; the default backoff adds up to 20 percent. There is no full or decorrelated jitter.
 - A `200` response whose body is an error envelope is a normal page. Only a `rules` entry with a `predicate` over the body or the headers turns it into a failure, for example `{action: fail, predicate: "{{ 'error' in response }}"}`. Without such a rule the records of that page are read as they are.
+- A 2xx status may be retried, e.g. `202` while a resource is being prepared. A rule that names the status wins over the default, which reads every `2xx` as a good page:
+
+  ```yaml
+  retry:
+    max_attempts: 5
+    backoff:
+      - constant:
+          delay_seconds: 10
+    rules:
+      - action: retry
+        http_codes: [202]
+  ```
+
+  The rule applies to every request that reads the retry block: a stream, a child stream's partition, a parent read for its children, and the `poll` and download requests of a job. A file a `files` block names has its own policy, which already waits and asks again on a `202`. The body of a retried `2xx` is never read as a page. When the attempts or the retry budget run out, the request fails as a transient error (`transient_error`, status `202`, `retry_exhausted`), the same as a `503` that never recovered, so the next attempt may continue the saved pages. Only `ignore` is not honoured on a `2xx`: an ignored `2xx` is still read as a page.
 - A status the default table does not map, such as `402`, `409`, `422` or `501`, is retried like a server error until the attempts or the retry budget run out. A validation error that cannot succeed on a second try wastes the wait and the provider's quota: declare `rules: [{action: fail, http_codes: [409, 422]}]` to fail it at once.
 
 ### 10. JWT and Selective Authenticators
@@ -800,12 +814,52 @@ partition ends the run after the partitions before it. `api_budget`, `limits` an
 count all the workers together, so concurrency shortens the run without raising the request rate
 past the budget. A stream reads its partitions one after the other, whatever `concurrency` says,
 when it is read as another stream's parent, or retries its partitions (`partition_retry`), or has
-an incremental `step`, `is_data_feed` or `is_client_side_incremental`, or a `sync_token` cursor, or
-runs a `job`, lands `files`, uses `streaming`, a session login, a dynamic schema or
-`query_properties` fetched from an endpoint, or a destination date partition. A run that rotates a
-secret, a sample, a check, and a stream that runs as one of several independent streams read in
-parallel (`concurrency` above 1 with several of them selected) read their partitions in turn too.
-Only the partitions are read at once; the pages of one partition stay in order.
+an `is_data_feed` or `is_client_side_incremental` cursor, or a `sync_token` cursor, or runs a
+`job`, uses `streaming`, a session login, a dynamic schema or `query_properties` fetched from an
+endpoint, or a destination date partition. A run that rotates a secret, a sample, a check, and a
+stream that runs as one of several independent streams read in parallel (`concurrency` above 1
+with several of them selected) read their partitions in turn too. Only the partitions are read at
+once; the pages of one partition stay in order.
+
+An incremental `step` and landed `files` do not make a stream read its partitions in turn. A
+worker reads the step windows of its partition one after the other, as a serial read does, and a
+child of an incremental parent still reads one parent window after the other: inside a window,
+up to `concurrency` partitions are read at once, and the window's checkpoint is published only
+when all of them are done. A stream that lands `files` has each worker land the files of its own
+pages before the run takes them, with the file stage's own pool: up to `files.concurrency`
+downloads of a page at once, each on its own forked connection, so a run downloads up to
+`concurrency` x `files.concurrency` files at once. The files go under the same paths as a serial
+read (a file already stored under its path is reused, see `files.reuse_existing`, so a window read
+again after a failed run repeats no file). A stream read in turn (`concurrency` 1, or any stream
+the list above keeps serial) lands the files of a page with the same pool, as before. A run whose
+cancellation port cannot be forked for threads keeps the files of a page on the worker's thread, and
+the reservation below is then larger than it needs. The files hold their memory together: `concurrency` x `files.concurrency` x
+(`files.upload_chunk_bytes` plus 1 MiB of read buffers) is reserved before the first request, and a
+memory limit that cannot hold it is refused with `RNL-FILES-POOL-MEMORY`; lower `concurrency` or
+`files.concurrency`, or raise the limit. The run's `api_budget`, rate policies, `limits` and
+response capacity count all the workers together. File downloads go to the file host, not to the
+API: as in a serial read they are bounded by `files.max_files_per_run` and `files.max_run_bytes`,
+which every worker shares, and not charged to the `api_budget`.
+
+A child of an incremental parent that must stop before the parent window closes (the run used
+its `limits.soft_stop` share of the deadline, or its requests, pages or records or its deadline
+are spent) stops between two partitions and commits the partitions it read in full: the child's
+state keeps the parent's cursor where it was and records how far the window got, in one small
+reserved entry that older state does not have and that a state without it reads as no progress.
+The next run reads the same window and skips the partitions already committed, so none is read
+twice; if the window is not the same (a parent row came or went), it is read in full again and
+nothing is skipped. The run succeeds with `windows_remaining: true` and says so with the event
+`runnel_child_window_partial` (see [observability](../operations/observability.md#partial-parent-windows)).
+
+Limits of the partial commit in 0.1.8:
+
+- A run stops between two partitions (or two batches of a pool), never inside one. A limit crossed
+  inside one partition ends the run as before, and that partition is read again from its own
+  cursor.
+- A stream that retries its partitions (`partition_retry`) stops between windows, never inside
+  one: it never commits a window in part.
+- The progress is kept only while the parent window is the same one: a parent row that came or went
+  before the committed partitions reads the window in full again.
 
 ```yaml
 partitions:

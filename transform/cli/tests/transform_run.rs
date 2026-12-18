@@ -1366,7 +1366,7 @@ mod run_path {
 
     /// Output two keys its rows on `pokemon_id`, and its SQL gives NULL for one of them.
     const NULL_KEY_SQL: &str = r#"SELECT CASE WHEN "id" = 2 THEN NULL ELSE "id" END AS pokemon_id,
-       json_get_str(_runnel_data_json, 'types', 0, 'type', 'name') AS primary_type,
+       json_get_str(_runnel_record_json, 'types', 0, 'type', 'name') AS primary_type,
        _runnel_raw_id AS source_raw_id
 FROM pokemon"#;
 
@@ -1431,7 +1431,7 @@ FROM pokemon"#;
         publish_origin(&world, "origin-1", vec![bulbasaur()]);
         write_derived(&world, &stage_outputs(true), &primary_type_schema());
         // One Pokemon gives four rows here, and the run may write three.
-        let select = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_data_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id FROM pokemon"#;
+        let select = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_record_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id FROM pokemon"#;
         let four = format!("{select} UNION ALL {select} UNION ALL {select} UNION ALL {select}");
         write_files(&world.dir, &[("transform/pokemon_primary_type.sql", four)]);
         let loaded = load_derived(&world).expect("the block validates");
@@ -1478,7 +1478,7 @@ FROM pokemon"#;
     }
 
     /// `rows` Pokemon as the origin view delivers them to the stage: the unmapped fields in
-    /// `_runnel_data_json`, with the control column.
+    /// `_runnel_record_json`, with the control column.
     fn captured_pokemon(rows: usize) -> transform::sink::Captured {
         use arrow::array::{ArrayRef, Int64Array, RecordBatch, StringArray};
         use arrow::datatypes::{DataType, Field, Schema};
@@ -1486,7 +1486,7 @@ FROM pokemon"#;
             Field::new("_runnel_raw_id", DataType::Utf8, false),
             Field::new("id", DataType::Int64, true),
             Field::new("name", DataType::Utf8, true),
-            Field::new("_runnel_data_json", DataType::Utf8, true),
+            Field::new("_runnel_record_json", DataType::Utf8, true),
         ]));
         let payload = {
             let mut row = bulbasaur();
@@ -2371,7 +2371,7 @@ FROM pokemon"#;
             "source_raw_id": {"type": "string"}, "ratio": {"type": "number"}
         }});
         write_derived(&world, &stage_outputs(true), &with_ratio);
-        let nan = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_data_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id, CAST('NaN' AS DOUBLE) AS ratio FROM pokemon"#;
+        let nan = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_record_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id, CAST('NaN' AS DOUBLE) AS ratio FROM pokemon"#;
         write_files(
             &world.dir,
             &[("transform/pokemon_primary_type.sql", nan.to_owned())],

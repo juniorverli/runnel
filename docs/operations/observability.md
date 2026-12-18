@@ -247,6 +247,8 @@ yet: its routes answer through the same code, but the project's own telemetry is
 `runnel_schema_validation`, `runnel_schema_undeclared`, `runnel_schema_coerced`,
 `runnel_stream_definition_changed`,
 `runnel_run_budget_refused`, `runnel_run_dedup_refused`, `runnel_run_soft_stop`,
+`runnel_run_no_progress`,
+`runnel_child_window_partial`,
 `runnel_iceberg_full_listing`,
 `runnel_iceberg_publication_pending`, `runnel_events_publication`, `runnel_panic`,
 `runnel_webhook_listening`, `runnel_webhook_counters`, `runnel_run_index_collection`,
@@ -381,7 +383,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 
 | Name | Parent | Interval | Attributes |
 | --- | --- | --- | --- |
-| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present). Status is Error when the outcome is `failed`, `cancelled` or `unknown`. |
+| `runnel.run` | accepted incoming context, otherwise none | started to finished | `runnel.run_id`, `runnel.pipeline_id`, `runnel.destination`, `runnel.outcome`, `runnel.idempotency_key` (first 16 lowercase hex characters of SHA-256, never the raw key), `runnel.error_code` (only when present), `runnel.run.progress` (`false`) and `runnel.run.no_progress_streams` (how many streams) on a succeeded run that moved nothing though it could have. Status is Error when the outcome is `failed`, `cancelled` or `unknown`. |
 | `runnel.load` | `runnel.run` | started to loaded | none |
 | `runnel.execute` | `runnel.run` | loaded to finished | none |
 | `runnel.claim`, `runnel.extract`, `runnel.commit` | `runnel.run` | existing object-run claim, source execution, and final commit boundaries | `reason` on `runnel.commit` when it fails: the closed code of the commit error, the same one the terminal event reports (for example `commit_concurrent_modification`, `lease_lost`, `storage_failed`). Status is Error when the claim is refused or lost, when the source execution fails or is cancelled, or when the final commit fails. |
@@ -398,6 +400,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.publish` | `runnel.run` | post-commit publication when selected | none |
 | `runnel.streaming.batch` | `runnel.run` | collect one streaming batch | none |
 | `runnel.repair.plan`, `runnel.repair.run` | none | one repair command | `outcome` |
+| `runnel.source.pull` | none | one `runnel source pull` command | `outcome` (`succeeded`, `failed`) |
 | `runnel.repair.window` | `runnel.repair.run` | read a repair window and commit its progress when due | none |
 | `runnel.repair.partition` | `runnel.repair.run` | read one partition of one window of a repair of a stream with partitions (Status is Error when the read fails) | none |
 | `runnel.repair.merge` | `runnel.repair.run` | merge one window of an `append_deduped` repair into the committed view on an object store (Status is Error when the read or the merge fails) | none |
@@ -497,7 +500,7 @@ Meter `runnel`.
 | `runnel.telemetry.export.failures` | counter | `{export}` | `signal` (`traces`, `metrics`, `logs`), `reason` (`timeout`, `already_shutdown`, `other`) |
 | `runnel.telemetry.export.items_lost` | counter | `{item}` | `signal` (spans or log records in the batches of failed exports; a metrics export has no count) |
 | `runnel.telemetry.queue.dropped` | counter | `{item}` | `signal` (`logs` or `traces`; log records or spans the export queue dropped, a lower bound until the queue drains) |
-| `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`), `outcome` |
+| `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`, `runnel.source.pull`), `outcome`, and for a failed `runnel.source.pull` also `code` (the `RNL-SOURCE-PULL-*` code, a closed set) |
 | `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
 | `runnel.repair.rows_removed` | counter | `{row}` | `pipeline_id` (the rows of the period that a `--dedup replace` commit removed from the view) |
@@ -512,10 +515,12 @@ Meter `runnel`.
 | `runnel.schema.field_changes` | counter | `{field}` | `pipeline_id`, `change_type` (`nulled`, `coerced`), `reason_type` (`type_mismatch`): the values the mapper wrote as null because their JSON type is not the column's (`nulled`), and the values `schema_normalization: default` converted to the column's type (`coerced`). |
 | `runnel.cdc.records` | counter | `{record}` | `pipeline_id`, `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
 | `runnel.cdc.lag` | histogram | `s` | `pipeline_id`, `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
-| `runnel.start_failures` | counter | `{failure}` | `class` (`validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment`, `other`) |
+| `runnel.start_failures` | counter | `{failure}` | `class` (`validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment`, `other`); a refused `source pull` counts here too, as `arguments`, `environment` (network, answer or hash), `resources` (write) or `other` |
 | `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
 | `runnel.cursor.beyond_ceiling.records` | counter | `{record}` | `pipeline_id`, `action` (`clamp`, `drop`, `fail`) |
 | `runnel.run.soft_stop` | counter | `{stream}` | `pipeline_id` (one per stream that stopped opening request windows at the run's soft stop; see [Soft stop](#soft-stop)) |
+| `runnel.run.no_progress` | counter | `{stream}` | `pipeline_id`, `reason` (`stepped_window`, `parent_window`) (one per stream of a succeeded run that advanced no cursor and wrote no record though it could have; see [A run that moved nothing](#a-run-that-moved-nothing)) |
+| `runnel.child.window.partial` | counter | `{window}` | `pipeline_id` (one per parent window a child stream committed only in part; see [Partial parent windows](#partial-parent-windows)) |
 | `runnel.responses.ignored` | counter | `{response}` | `pipeline_id`, `status_class` (`1xx`, `2xx`, `3xx`, `4xx`, `5xx`, `other`), `position` (`first_page`, `later_page`) |
 | `runnel.secret.fetches` | counter | `{fetch}` | `class` (`ok`, `denied`, `not_found`, `deadline`, `unavailable`, `invalid`) |
 
@@ -774,7 +779,61 @@ continues from there. One event and one counter say that it happened, once per s
   `--max-runs` so one process chains the runs.
 - To read to the deadline as before, set `limits.soft_stop` to `1`.
 
+### A run that moved nothing
+
+A run ends `succeeded` when its source answered and its destination committed, even when it advanced no cursor
+and wrote no record. For a stream that has caught up that is the normal idle run. For a stream whose window the
+run cannot finish, or whose parent never closes its window, it repeats on every run and used to say nothing.
+A run now says so in its result (`progress: false`, see [Run output](../reference/cli.md#run-output)) and,
+when a stream could have moved, in one event and one counter. The run still exits 0.
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_run_no_progress` | WARNING | `run_id`, `pipeline_id`, `stream`, `reason` (`stepped_window` or `parent_window`), `code` (`RNL-RUN-NO-PROGRESS`) |
+
+- One event for each such stream. A stream that is `caught_up` (its stepped cursor is within one step of the
+  run's clock, or it has no step and no stepped parent) writes none: a pipeline that runs every 30 seconds
+  against a quiet source would otherwise warn 2,880 times a day.
+- The counter `runnel.run.no_progress` adds one for each stream, under `pipeline_id` and `reason`. The span
+  `runnel.run` carries `runnel.run.progress=false` and `runnel.run.no_progress_streams`.
+- `stepped_window` means the stream's cursor lags the clock by more than its `incremental.step` and the run
+  moved it nowhere: its window may be larger than the run can finish. Shorten `step` or raise
+  `limits.deadline_seconds`. `parent_window` means a stream reads a parent whose cursor is stepped: do the same
+  for the parent. The estimate of a calendar-month step is 31 days a month, so a monthly cursor within 31 days
+  of the clock counts as caught up.
+- `runnel status` lists, for each stream, the run that last committed it and when that run finished
+  (`streams[].last_progress_at`). A stream whose time stays old while runs succeed moves nothing.
+- A run that commits stores its assessment in its run record as `run_progress`; `runnel inspect --file`,
+  `runnel status --run` and a stored outcome returned for the same key show it. An idle run stores no
+  record, and a record written before the field has none: that is unknown, never `progress: false`. The
+  event, the counter and the span attributes above are written by the run itself, so they cover the runs
+  that store nothing. Only the object-store destinations store it so far; a destination that keeps a record of its own (a table, a topic or a sheet) does not.
+
 No cursor value, window bound or record is in the event or on a label.
+
+### Partial parent windows
+
+A child stream read once per record of an incremental parent reads one parent window after the
+other and commits each when all its partitions are read. A run that must stop before the window
+closes (it used the share of its deadline `limits.soft_stop` names, or its deadline, requests, pages
+or records are spent) stops between two partitions and commits the ones it read in full: the child's
+cursor keeps the parent's cursor where it was and records how far the window got. The next run reads
+the rest of the window and never reads a committed partition again. The run succeeds with
+`windows_remaining: true`. A child that stops between two windows is a soft stop (event
+`runnel_run_soft_stop`).
+
+| Event | Severity | Fields |
+| --- | --- | --- |
+| `runnel_child_window_partial` | WARNING | `run_id`, `pipeline_id`, `stream` (the stream's name, when known), `stream_index`, `stream_sha256`, `elapsed_seconds`, `partitions_committed` (the window's partitions done, this run's and earlier runs'), `partitions_remaining`, `windows_remaining` (always `true`) |
+
+- The counter `runnel.child.window.partial` adds one per window committed in part, under `pipeline_id`.
+- A window too long for one run is read to its end over several runs, each committing what it read.
+  If every run commits only a few partitions, raise `limits.deadline_seconds` or `partitions.concurrency`,
+  or narrow the parent's `incremental.step`.
+- A limit crossed inside one partition is a failure, not a partial window: the run ends as before and
+  the partition is read again.
+
+No cursor value, window bound or partition key is in the event or on a label.
 
 ### Ignored responses
 
@@ -1291,13 +1350,19 @@ jq -R -c 'fromjson? | select(.event == "runnel_step_failed") | {component, step,
 jq -R -c 'fromjson? | select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
 ```
 
+### Source pull events
+
+`runnel source pull` writes one `runnel_source_pull_failed` event (severity `ERROR`) when it fails, to the log and to the log export when one is set. Its fields are `code` (one of the `RNL-SOURCE-PULL-*` codes of the [diagnostics](../reference/diagnostics.md#source)), `source_id` and `source_version` (what was asked for; `null` when the argument did not parse). It carries no address, path or text of the server. A pull that works writes no event.
+
+The command starts the OpenTelemetry providers like `run`, `check`, `read` and `serve` (the same `ProcessTelemetry`), so a pull is also one span `runnel.source.pull` with its `outcome`, one `runnel.commands` count and, when it fails, one `runnel.start_failures` count by class. The `code` label of the `runnel.commands` count and the event carry the same code, so a dashboard can join the two.
+
 ## Companion signals
 
 | Binary | Span | Attributes |
 | --- | --- | --- |
 | `runnel-transform` | `transform.run`, `transform.serve` | `outcome` |
 | `runnel-enrich` | `enrich.run`, `enrich.plan` | `outcome` |
-| `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history` | `outcome` |
+| `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history`, `runnel-ops.migrate` | `outcome` |
 | `runnel-mcp` | `runnel-mcp.tool.call` | `tool.name` (registered name or `unknown`), `tool.effect` (registered effect or `unknown`), `outcome`, `refusal.code` (see below) |
 
 | Meter | Name | Type | Unit | Attributes |
@@ -1316,6 +1381,9 @@ jq -R -c 'fromjson? | select(.event == "runnel_destination_cleanup_failed") | {c
 | `runnel-enrich` | `enrich.model.retries` | counter | `{retry}` | `mode`, `pipeline_id`, `reason` |
 | `runnel-enrich` | `enrich.run.stops` | counter | `{stop}` | `mode`, `pipeline_id`, `stop_reason` |
 | `runnel-ops` | `runnel-ops.commands` | counter | `{command}` | `operation`, `outcome` |
+| `runnel-ops` | `runnel.migrate.parts_rewritten` | counter | `{part}` | `mode` (`objects`) |
+| `runnel-ops` | `runnel.migrate.tables_renamed` | counter | `{table}` | `mode` (`tables`) |
+| `runnel-ops` | `runnel.migrate.failures` | counter | `{failure}` | `stage` (`open`, `recover`, `version`, `identity`, `rewrite`, `objects`, `tables`, `external`, `record`) |
 | `runnel-mcp` | `runnel-mcp.commands` | counter | `{command}` | `operation`, `outcome`, `tool.name`, `refusal.code` |
 
 `operation` is the span name in the corresponding row. `outcome` is `succeeded`, `failed` or `cancelled`.
@@ -1323,6 +1391,16 @@ Each run admitted by `runnel-transform serve` creates a `transform.run` child of
 Runnel Enrich plans contribute estimates, and runs contribute their
 reported usage. Prompt, model output and row content stay out of telemetry. MCP spans and counters use
 the compiled tool catalog and carry neither tool arguments nor tool results.
+
+**Migration.** `runnel-ops migrate` records the span `runnel-ops.migrate` with a child span `runnel.migrate`
+that ends with `outcome` and `mode` (`objects`, `tables`, `version_only` or `none`). Each refusal or failure is an
+event `runnel_migrate_failed` at ERROR level with `stage` and `code`, and a count of `runnel.migrate.failures`
+with the same `stage`. A dry run counts nothing but its failures.
+
+```sh
+# Where migrations stopped, and why
+jq -R -c 'fromjson? | select(.event == "runnel_migrate_failed") | {stage, code}' run.log
+```
 
 **MCP tool calls.** The `runnel-mcp.tool.call` span starts before the audit log is written, so a call that
 the audit log refuses (`RNL-MCP-AUDIT-LOG-FAILED`) is a span, a count and an event as well. Every call ends

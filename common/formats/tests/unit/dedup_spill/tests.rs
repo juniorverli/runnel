@@ -235,19 +235,19 @@ fn spill_and_memory_merges_agree_on_composite_nested_keys() {
     let key = vec![vec!["id".into()], vec!["tenant".into(), "id".into()]];
     let rows = vec![
         (
-            json!({"id":1,"tenant":"{\"id\":\"north\"}","value":"old","_runnel_data_json":"{}"}),
+            json!({"id":1,"tenant":"{\"id\":\"north\"}","value":"old","_runnel_record_json":"{}"}),
             false,
         ),
         (
-            json!({"id":2,"value":"other","_runnel_data_json":"{\"tenant\":{\"id\":\"south\"}}"}),
+            json!({"id":2,"value":"other","_runnel_record_json":"{\"tenant\":{\"id\":\"south\"}}"}),
             true,
         ),
         (
-            json!({"id":1,"tenant":"{\"id\":\"north\"}","value":"new","_runnel_data_json":"{}"}),
+            json!({"id":1,"tenant":"{\"id\":\"north\"}","value":"new","_runnel_record_json":"{}"}),
             true,
         ),
         (
-            json!({"id":1,"tenant":"{\"id\":\"south\"}","value":"other-tenant","_runnel_data_json":"{}"}),
+            json!({"id":1,"tenant":"{\"id\":\"south\"}","value":"other-tenant","_runnel_record_json":"{}"}),
             true,
         ),
     ];
@@ -493,7 +493,9 @@ fn a_committed_object_spills_and_merges_the_same_winners_in_every_format() {
         "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}
     });
     let rows: Vec<Value> = (0..6)
-        .map(|id| json!({"id": id, "name": format!("row, {id} \"q\""), "_runnel_data_json": "{}"}))
+        .map(
+            |id| json!({"id": id, "name": format!("row, {id} \"q\""), "_runnel_record_json": "{}"}),
+        )
         .collect();
     let mut first: Option<Vec<Value>> = None;
     for format in [

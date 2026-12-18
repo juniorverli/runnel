@@ -94,8 +94,9 @@ needs no CronJob (a CronJob cannot fire more than once a minute) and a loop scri
 
 ## Building the descriptor
 
-`sources/gtfs-realtime/build-descriptor.sh` runs `protoc --include_imports` on
-`gtfs-realtime.proto` and writes `gtfs-realtime.pb`. Where `protoc` does not exist, `build-descriptor.py` in the same folder is
+`sources/gtfs-realtime/build-descriptor.sh <version folder>` runs `protoc --include_imports` on
+`gtfs-realtime.proto` and writes `gtfs-realtime.pb` into that folder (`sources/gtfs-realtime/0.1.0`
+today; the manifest and the descriptor of a version live together and never change once published). Where `protoc` does not exist, `build-descriptor.py` in the same folder is
 the fallback: it reads the `.proto` with its own parser, writes a descriptor equal in content, and
 checks it (a round trip of a small feed and a second reading of the field numbers and types). The
 `.proto` is the public definition of

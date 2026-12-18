@@ -6,10 +6,12 @@ use runnel_core::commit::WriteMode;
 use runnel_core::destinations::StreamSelection;
 use runnel_core::execution::{ExecutionError, HttpMethod, HttpPort, HttpRequest, HttpResponse};
 use runnel_core::mapping::RecordContext;
-use runnel_core::output_contract::{CONTROL_COLUMNS, PAYLOAD_COLUMN, RunLoad};
+use runnel_core::output_contract::{
+    CONTROL_COLUMNS, PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN, RunLoad,
+};
 use runnel_sheets::destination::{
     MAX_REQUEST_BYTES, MAX_ROWS_PER_REQUEST, SheetsDestinationConfig, SheetsWriteError, TabWrite,
-    encode_sheet_row, publish_tabs, sheet_headers, tab_name_for_stream,
+    encode_sheet_row, publish_tabs, rename_header_cells, sheet_headers, tab_name_for_stream,
 };
 use serde_json::{Value, json};
 
@@ -885,4 +887,101 @@ fn a_tab_with_another_header_notes_the_layout_step_and_no_reason() {
     assert_eq!(noted.reason, None);
     assert_no_value_in(&noted);
     assert!(!format!("{noted:?}").contains("someone"));
+}
+
+const RENAMES: &[(&str, &str)] = &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)];
+
+fn users_tab() -> Vec<(String, String)> {
+    vec![("users".to_owned(), "users".to_owned())]
+}
+
+#[test]
+fn the_migration_renames_the_header_cell_with_one_update_of_the_first_row() {
+    let mut http = RecordingHttp::answering(vec![
+        one_tab(10, 4),
+        json!({"values": [["id", RETIRED_PAYLOAD_COLUMN]]}),
+        json!({}),
+    ]);
+    let renamed = rename_header_cells(
+        &mut http,
+        &config(WriteMode::Append),
+        "token",
+        &users_tab(),
+        RENAMES,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        renamed[0].renamed,
+        vec![(RETIRED_PAYLOAD_COLUMN.to_owned(), PAYLOAD_COLUMN.to_owned())]
+    );
+    let (method, url, body) = http.calls.last().unwrap();
+    assert!(matches!(method, HttpMethod::Put));
+    assert!(url.contains("valueInputOption=RAW"), "{url}");
+    assert_eq!(body, &json!({"values": [["id", PAYLOAD_COLUMN]]}));
+}
+
+#[test]
+fn a_header_that_has_the_new_name_is_left_alone() {
+    let mut http = RecordingHttp::answering(vec![
+        one_tab(10, 4),
+        json!({"values": [["id", PAYLOAD_COLUMN]]}),
+    ]);
+    let renamed = rename_header_cells(
+        &mut http,
+        &config(WriteMode::Append),
+        "token",
+        &users_tab(),
+        RENAMES,
+        false,
+    )
+    .unwrap();
+    assert!(renamed[0].renamed.is_empty());
+    assert_eq!(http.calls.len(), 2, "a write was sent");
+}
+
+#[test]
+fn a_dry_run_and_a_missing_tab_write_nothing() {
+    let mut http = RecordingHttp::answering(vec![
+        one_tab(10, 4),
+        json!({"values": [["id", RETIRED_PAYLOAD_COLUMN]]}),
+    ]);
+    let tabs = vec![
+        ("users".to_owned(), "users".to_owned()),
+        ("orders".to_owned(), "orders".to_owned()),
+    ];
+    let planned = rename_header_cells(
+        &mut http,
+        &config(WriteMode::Append),
+        "token",
+        &tabs,
+        RENAMES,
+        true,
+    )
+    .unwrap();
+    assert_eq!(planned[0].renamed.len(), 1);
+    assert!(planned[1].missing);
+    assert!(
+        http.calls
+            .iter()
+            .all(|(method, _, _)| matches!(method, HttpMethod::Get))
+    );
+}
+
+#[test]
+fn a_header_with_both_names_is_refused_before_any_write() {
+    let mut http = RecordingHttp::answering(vec![
+        one_tab(10, 4),
+        json!({"values": [[RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN]]}),
+    ]);
+    let refused = rename_header_cells(
+        &mut http,
+        &config(WriteMode::Append),
+        "token",
+        &users_tab(),
+        RENAMES,
+        false,
+    );
+    assert_eq!(refused.unwrap_err(), "migrate_columns_conflict");
+    assert_eq!(http.calls.len(), 2);
 }

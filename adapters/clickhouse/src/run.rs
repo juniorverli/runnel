@@ -170,6 +170,14 @@ impl ClickHouseRuntime {
         )
         .map_err(RunFailure::Execution)?;
 
+        // A table that still has a column an earlier contract version named is not written to.
+        crate::contract_migration::require_current_columns(
+            &client,
+            http,
+            &config.database,
+            &config.table_prefix,
+            stream_keys.values().map(String::as_str),
+        )?;
         let control = ClickHouseControlStore::new(&config.database, &config.table_prefix);
         control
             .ensure_tables(&client, http)
@@ -384,6 +392,18 @@ impl ClickHouseRuntime {
                     "{}",
                 )
                 .map_err(RunFailure::Execution)?;
+            // Whether the run moved anything, noted for `runnel run` to report: the cursor each
+            // stream began from against the one this run proposed, and the rows it published.
+            let prior: BTreeMap<usize, &runnel_core::commit::CursorCheckpoint> = stored_cursors
+                .iter()
+                .map(|(index, checkpoint)| (*index, checkpoint))
+                .collect();
+            runnel_core::run_progress::note(loaded.plan.assess_progress(
+                published.iter().map(|stream| stream.records).sum::<u64>(),
+                &prior,
+                &checkpoints,
+                clock.now(),
+            ));
             Ok(published)
         })();
         // A transport failure leaves the outcome of the last statement unknown: the claim then
@@ -459,6 +479,7 @@ impl ClickHouseRuntime {
             partition_states_evicted: 0,
             checkpoint_outputs: Vec::new(),
             dedup_deltas: false,
+            run_progress: None,
             idle: None,
             publication_warnings: Vec::new(),
             partition_retries: BTreeMap::new(),
@@ -469,6 +490,43 @@ impl ClickHouseRuntime {
 }
 
 impl DestinationRuntime for ClickHouseRuntime {
+    /// The tables are renamed in place; ClickHouse has no commit control store, so no version is recorded.
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        let config = destination_config(request.loaded).ok_or("destination_invalid")?;
+        let mut secrets = DynSecrets(request.secrets);
+        let client = ClickHouseClient::from_secrets(
+            &config.url,
+            &config.database,
+            &config.user_secret,
+            &config.password_secret,
+            &mut secrets,
+        )?;
+        let mut http = runnel_http::HttpsClient::new().map_err(|_| "http_transport_failed")?;
+        let keys: Vec<String> = request
+            .loaded
+            .plan
+            .selected_stream_descriptors()
+            .iter()
+            .map(|stream| stream.stream_key.clone())
+            .collect();
+        crate::contract_migration::rename_contract_columns(
+            &client,
+            &mut http,
+            &config.database,
+            &config.table_prefix,
+            &keys,
+            request.renames,
+            request.dry_run,
+        )
+    }
+
     fn run(&self, invocation: RunInvocation<'_>, _: Option<&Prepared>) -> RunResult {
         let result = Self::run_unnoted(invocation);
         if let Err(failure) = &result {

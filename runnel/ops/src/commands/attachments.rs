@@ -1,6 +1,6 @@
 //! Pinned committed-record attachment inventory and bounded binary sync.
 //! Only permissive, unmapped direct schemas are admitted: mapped user columns
-//! can be absent from `_runnel_data_json`. Memory is divided among estimated decoder,
+//! can be absent from `_runnel_record_json`. Memory is divided among estimated decoder,
 //! payload/inventory, retained-summary, and output-serialization workspaces; it
 //! is an allocation estimate, not a process RSS limit.
 use runnel_runtime::exit::{EXIT_FAILURE, EXIT_NOT_STARTED, EXIT_SUCCESS, Exit};

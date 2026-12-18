@@ -2013,7 +2013,7 @@ fn bigquery_submission_persists_intent_first_and_retries_same_intent() {
 const ADDITIVE_STREAM: &str = "[null,\"items\"]";
 
 /// An append destination whose optional column sorts after every column the table has
-/// (including `_runnel_data_json`), so BigQuery can append it.
+/// (including `_runnel_record_json`), so BigQuery can append it.
 fn additive_test_config(properties: Value) -> crate::bigquery_planner::DestinationConfig {
     crate::bigquery_planner::DestinationConfig::parse(&serde_json::json!({
         "type":"bigquery",

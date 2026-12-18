@@ -93,9 +93,9 @@ mysql = ["dep:runnel-mysql", "runnel-destinations/mysql"]
 # Local embedded DuckDB destination.
 duckdb = ["dep:runnel-duckdb", "runnel-destinations/duckdb"]
 mssql = ["dep:runnel-mssql", "runnel-destinations/mssql"]
-# Snowflake destination: SQL API v2 client, planner, and output contract v2 writer.
+# Snowflake destination: SQL API v2 client, planner, and output contract writer.
 snowflake = ["dep:runnel-snowflake", "runnel-destinations/snowflake"]
-# ClickHouse destination: HTTP JSONEachRow client, planner, and output contract v2 writer.
+# ClickHouse destination: HTTP JSONEachRow client, planner, and output contract writer.
 clickhouse = ["dep:runnel-clickhouse", "dep:runnel-http", "runnel-destinations/clickhouse"]
 # OpenTelemetry metrics and traces for a run (instrumentation only; no exporter in this feature).
 otel = ["dep:opentelemetry", "dep:opentelemetry_sdk", "runnel-runtime/otel"]
@@ -239,6 +239,11 @@ path = "tests/http_error_conformance.rs"
 [[test]]
 name = "iceberg_rest"
 path = "tests/iceberg_rest.rs"
+
+# standalone: it builds the `runnel-ops` binary with cargo
+[[test]]
+name = "contract_migration_local"
+path = "tests/contract_migration_local.rs"
 
 # standalone: it reads an environment variable and builds the companion binary with cargo
 [[test]]

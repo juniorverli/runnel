@@ -1,6 +1,6 @@
 //! Zero-I/O `/dev/null` destination (`type: devnull`).
 //!
-//! Exercises full source extraction and output-contract v2 derivation while discarding records.
+//! Exercises full source extraction and output-contract derivation while discarding records.
 //! Useful for throughput benchmarking, dry runs of a whole flow, and source/contract verification.
 
 use std::any::Any;
@@ -230,7 +230,7 @@ impl DestinationContract for DevNullContract {
     }
 }
 
-/// Sink that validates output contract v2 derivation for every row and discards the data.
+/// Sink that validates output contract derivation for every row and discards the data.
 pub struct DevNullSink {
     /// The load of the run: its identity, start instant, load instant and attempt. Devnull keeps
     /// no state, so the generation is the one [`RunLoad::start_generation`] gives.
@@ -290,6 +290,11 @@ impl RecordSink for DevNullSink {
 pub struct DevNullRuntime;
 
 impl DestinationRuntime for DevNullRuntime {
+    /// It stores nothing, so only the version is recorded.
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::VersionOnly
+    }
+
     fn run(&self, invocation: RunInvocation<'_>, _: Option<&Prepared>) -> RunResult {
         let RunInvocation {
             loaded,
@@ -408,6 +413,7 @@ impl DestinationRuntime for DevNullRuntime {
             partition_states_evicted: 0,
             checkpoint_outputs: Vec::new(),
             dedup_deltas: false,
+            run_progress: None,
             idle: None,
             publication_warnings: Vec::new(),
             partition_retries: BTreeMap::new(),

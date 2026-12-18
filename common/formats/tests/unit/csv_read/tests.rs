@@ -150,11 +150,11 @@ fn the_header_must_name_the_schema_columns_in_order() {
             .map(|name| field(name, false))
             .collect::<Vec<_>>()
     };
-    assert!(check_header(&header(&["id", "name", "_runnel_data_json"]), &columns).is_ok());
+    assert!(check_header(&header(&["id", "name", "_runnel_record_json"]), &columns).is_ok());
     for names in [
-        &["name", "id", "_runnel_data_json"][..],
+        &["name", "id", "_runnel_record_json"][..],
         &["id", "name"][..],
-        &["id", "name", "_runnel_data_json", "extra"][..],
+        &["id", "name", "_runnel_record_json", "extra"][..],
     ] {
         assert_eq!(
             check_header(&header(names), &columns),
@@ -167,27 +167,27 @@ fn the_header_must_name_the_schema_columns_in_order() {
 #[test]
 fn a_damaged_or_foreign_object_fails_closed() {
     let schema = id_and_payload();
-    let good = b"id,name,_runnel_data_json\r\n1,a,{}\r\n";
+    let good = b"id,name,_runnel_record_json\r\n1,a,{}\r\n";
     assert!(decode_csv_records(good, &schema, 1 << 20, 10).is_ok());
     let cases: [(&[u8], ExecutionError); 6] = [
         (
-            b"id,name,_runnel_data_json\r\n1,a\r\n",
+            b"id,name,_runnel_record_json\r\n1,a\r\n",
             ExecutionError::Sink,
         ),
         (
-            b"id,name,_runnel_data_json\r\n\"1\",a,{}\r\n",
+            b"id,name,_runnel_record_json\r\n\"1\",a,{}\r\n",
             ExecutionError::Sink,
         ),
         (
-            b"id,name,_runnel_data_json\r\n,a,{}\r\n",
+            b"id,name,_runnel_record_json\r\n,a,{}\r\n",
             ExecutionError::Sink,
         ),
         (
-            b"id,name,_runnel_data_json\r\n1,a,{}\r\n2,b,{}",
+            b"id,name,_runnel_record_json\r\n1,a,{}\r\n2,b,{}",
             ExecutionError::Sink,
         ),
         (
-            b"_runnel_data_json,id,name\r\n{},1,a\r\n",
+            b"_runnel_record_json,id,name\r\n{},1,a\r\n",
             ExecutionError::Unsupported,
         ),
         (b"", ExecutionError::Sink),
@@ -204,7 +204,7 @@ fn a_damaged_or_foreign_object_fails_closed() {
 #[test]
 fn the_record_and_byte_budgets_fail_closed() {
     let schema = id_and_payload();
-    let bytes = b"id,name,_runnel_data_json\r\n1,a,{}\r\n2,b,{}\r\n";
+    let bytes = b"id,name,_runnel_record_json\r\n1,a,{}\r\n2,b,{}\r\n";
     assert_eq!(
         decode_csv_records(bytes, &schema, 1 << 20, 1).unwrap_err(),
         ExecutionError::Budget

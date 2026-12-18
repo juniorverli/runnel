@@ -13,6 +13,7 @@ chrono.workspace = true
 jsonschema.workspace = true
 runnel-core = { path = "../../runnel/core" }
 runnel-gcp-auth = { path = "../../providers/gcp/gcp-auth" }
+runnel-http = { path = "../../common/http" }
 serde_json.workspace = true
 
 [dev-dependencies]

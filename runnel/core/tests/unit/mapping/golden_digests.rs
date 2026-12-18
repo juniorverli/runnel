@@ -19,6 +19,6 @@ fn identity_matches_the_recorded_literal_for_a_mapping_policy_schema() {
     });
     assert_eq!(
         identity(&schema).unwrap(),
-        "32771c9e80691b7fee21665e38da61dec6cbf72b702933692b829679498e620d"
+        "becef633f765bbad3d787f0f2677b152417a496ea0b76dcfdf298b80450e5517"
     );
 }

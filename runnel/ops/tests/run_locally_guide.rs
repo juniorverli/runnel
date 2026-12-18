@@ -68,7 +68,7 @@ fn the_export_commands_of_the_guide_run_against_the_pipeline_it_shows() {
     fs::create_dir_all(bundle.join("manifests/pokeapi")).unwrap();
     fs::create_dir_all(bundle.join("pipelines/pokeapi-raw")).unwrap();
     fs::copy(
-        repository_root().join("sources/pokeapi/manifest.yaml"),
+        repository_root().join("sources/pokeapi/0.1.0/manifest.yaml"),
         bundle.join("manifests/pokeapi/manifest.yaml"),
     )
     .unwrap();

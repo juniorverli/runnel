@@ -396,7 +396,7 @@ fn a_run_lands_each_memo_as_a_plain_file_and_its_row_says_so() {
                 )),
             "{row}"
         );
-        let payload = row["_runnel_data_json"].as_str().unwrap();
+        let payload = row["_runnel_record_json"].as_str().unwrap();
         assert!(!payload.contains("_runnel_file_"), "{payload}");
         for (name, value) in row.as_object().unwrap() {
             if name.starts_with("_runnel_file_") {

@@ -471,7 +471,37 @@ fn bundle(
     if tool.name == "pipeline_create" {
         create_paths(server, arguments, admitted, &dir)?;
     }
+    if tool.name == "source_pull" {
+        pull_paths(server, arguments, admitted, &dir)?;
+    }
     admitted.paths.push(("dir", dir));
+    Ok(())
+}
+
+/// The one file `source_pull` writes, `manifests/<id>/manifest.yaml` of the bundle: its folder and
+/// the file are pinned like the files of `pipeline_create`, and a link in the way is refused.
+fn pull_paths(
+    server: &Server,
+    arguments: &Arguments<'_>,
+    admitted: &mut Admitted,
+    dir: &Path,
+) -> Result<(), Refusal> {
+    let at = &pointer("id");
+    let text = arguments.text("id").unwrap_or_default();
+    let id = text.split_once('@').map_or(text, |(id, _)| id);
+    if !runnel_core::valid_document_id(id) {
+        return Err(Refusal::new(
+            ARGUMENT_INVALID,
+            at,
+            "Supply a manifest id, optionally followed by @ and a version.",
+        ));
+    }
+    for relative in [
+        format!("manifests/{id}"),
+        format!("manifests/{id}/manifest.yaml"),
+    ] {
+        pin_output(&server.workdir, dir, Path::new(&relative), at, admitted)?;
+    }
     Ok(())
 }
 

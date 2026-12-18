@@ -2,7 +2,7 @@
 
 ## Current PokeAPI template
 
-`sources/pokeapi/manifest.yaml` is a Runnel manifest (`api_version: runnel/v1`,
+`sources/pokeapi/0.1.0/manifest.yaml` is a Runnel manifest (`api_version: runnel/v1`,
 `kind: manifest`) written against the public PokeAPI v2 documentation
 (<https://pokeapi.co/docs/v2>, resource lists and pagination). It lists the Pokémon
 through bounded offset pagination and declares each entry's name and resource URL.

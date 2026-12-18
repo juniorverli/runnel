@@ -31,7 +31,7 @@ The `kafka` destination (`runnel-kafka`, Cargo feature `kafka`) sends each extra
 | Part | Content |
 | --- | --- |
 | Key | The primary key of the stream, when the stream declares one and `message_key` is `primary_key`. One field is the key as it is (a string as its text, another value as its JSON text). Several fields are the JSON array text of their values. A record with a missing or null part of the key, or a stream with no primary key, sends no key. |
-| Value | One JSON object: each control column of the output contract under its own name (`_runnel_raw_id`, `_runnel_extracted_at`, `_runnel_loaded_at`, `_runnel_generation_id`, `_runnel_metadata_json`), and `_runnel_data_json` holding the record. The record and the metadata are JSON values in the object, not JSON text inside a string, and a number keeps the token the source sent. Instants are RFC 3339 with milliseconds and a `Z` suffix. The generation is a JSON integer, and a row without one is refused. |
+| Value | One JSON object: each control column of the output contract under its own name (`_runnel_raw_id`, `_runnel_extracted_at`, `_runnel_loaded_at`, `_runnel_generation_id`, `_runnel_metadata_json`), and `_runnel_record_json` holding the record. The record and the metadata are JSON values in the object, not JSON text inside a string, and a number keeps the token the source sent. Instants are RFC 3339 with milliseconds and a `Z` suffix. The generation is a JSON integer, and a row without one is refused. |
 | Headers | `runnel_stream` (the stream name) and `runnel_run_id` (the run identifier). |
 | Timestamp | The instant the run extracted the record (`_runnel_extracted_at`), so a retry of a run stamps the same time. |
 

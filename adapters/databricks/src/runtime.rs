@@ -18,6 +18,40 @@ use serde_json::{Value, json};
 pub struct DatabricksRuntime;
 
 impl DestinationRuntime for DatabricksRuntime {
+    /// The tables are renamed in place, on a table with column mapping.
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        struct Never;
+        impl runnel_core::execution::CancellationPort for Never {
+            fn is_cancelled(&self) -> bool {
+                false
+            }
+        }
+        let config = request
+            .loaded
+            .external_destination
+            .as_ref()
+            .and_then(|destination| destination.as_any().downcast_ref::<Config>())
+            .ok_or("destination_invalid")?;
+        let mut secrets = DynSecrets(request.secrets);
+        let (mut api, _) = crate::connect(config, &mut secrets, None, Duration::from_secs(10))
+            .map_err(|error| error.code())?;
+        crate::contract_migration::rename_contract_columns(
+            &mut api,
+            request.tables,
+            request.renames,
+            request.dry_run,
+            std::time::Instant::now() + Duration::from_secs(600),
+            &Never,
+        )
+    }
+
     /// Run state needs a control bucket: the commit pointer, intents, and receipts live there.
     fn control_bucket(&self, configured: Option<String>) -> Result<Option<String>, &'static str> {
         match configured {

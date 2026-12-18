@@ -86,6 +86,7 @@ fn u14_t24_runnel_ops_help_text_subtree_and_refusals() {
         "flat-parts",
         "gc",
         "history",
+        "migrate",
         "repartition",
         "completions",
         "help",

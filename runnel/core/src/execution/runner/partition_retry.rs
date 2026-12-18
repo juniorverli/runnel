@@ -109,6 +109,8 @@ impl ExecutionPlan {
             }
             self.partition_retry.insert(index, config);
         }
+        // A stream that retries its partitions reads them in turn.
+        self.refresh_file_pools();
         Ok(())
     }
 }
@@ -335,10 +337,15 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         if !states.is_empty() {
             if let Some(cursor) = stream.cursor.as_ref() {
                 let parent_key = self.incremental_parent_key(stream);
+                let window_key = self.window_state_key_of(index);
                 let (fitted, evictions) = execution::cursor::fit_partition_states_keeping(
                     states,
                     self.resolved_partition_keys.get(&index),
-                    &[Some(key.as_str()), parent_key.as_deref()],
+                    &[
+                        Some(key.as_str()),
+                        parent_key.as_deref(),
+                        Some(window_key.as_str()),
+                    ],
                     cursor,
                 )
                 .map_err(|error| error.into_execution_error(&mut *self.sink, index))?;
