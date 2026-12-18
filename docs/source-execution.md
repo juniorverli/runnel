@@ -66,6 +66,15 @@ per-request handler limits (five retries) still apply independently. A 429 or
 default backoff waits 1, 2, 4, 8 and 16 seconds,
 plus up to 20 percent of jitter; under the default 30-second budget the fifth
 wait does not fit and ends the request.
+A manifest that knows its API needs longer waits can say so with
+`max_total_wait_seconds` (1 to 3,600) in its `retry` block or in a handler: the
+run's retry-wait budget is then the larger of the 30-second default and that
+value. A Pipeline that sets `limits.max_retry_delay_seconds` to anything but 30
+decides alone, higher or lower than the manifest; a Pipeline value of exactly 30
+reads as unset. The run deadline bounds every wait whatever the budget says.
+The OAuth and session token endpoints wait like a source request: a
+`Retry-After` (seconds or an HTTP date, at most 300 seconds) when the response
+carries one, otherwise the same default backoff, within the same budgets.
 One request waits at most 300 seconds. Backoff,
 request counts, response sizes, and waits are bounded by the run's configured
 limits. A decoded page reaches the sink only after the full response page has

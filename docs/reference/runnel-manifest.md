@@ -6,7 +6,7 @@ JSON Schema: [`schemas/runnel-manifest.schema.json`](../../schemas/runnel-manife
 
 [Native manifest coverage](native-manifest-coverage.md) lists which capabilities of the engine a native manifest expresses today, which need a raw component, and which it cannot express yet.
 
-The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw authenticator object of the engine's component model in `raw`, which runs when the engine implements that authenticator. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth accepts `password: null`, which changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
+The schema declares only what `runnel validate` accepts. A test (`runnel/core/tests/manifest_schema_coverage.rs`) loads a manifest for every enum value and every optional field of it, so a native key the runtime refuses cannot be declared there. Authentication types are `none`, `bearer`, `api_key`, `basic`, `oauth2_client_credentials`, `oauth2_refresh_token`, `oauth2_password`, `jwt`, `selective`, `session_token`, `token_pool` ([example 17](#17-several-credentials-for-one-api-token_pool-experimental)) and `custom`; only `custom` carries a raw authenticator object of the engine's component model in `raw`, which runs when the engine implements that authenticator. Pagination types are `none`, `offset`, `page_number`, `cursor`, `next_url` and `link_header`. Request methods are `GET` and `POST`. `basic` auth accepts `password: null`, which changes the stream definition and with it the stored checkpoints; leave `password` out otherwise. A `retry` block takes `max_attempts`, `max_total_wait_seconds`, `backoff` strategies and `rules` (response filters with an action), or `handlers`, a list of such blocks tried in order.
 
 The `schema` of a stream is the schema the stream is written with. A Pipeline document declares a schema (`output.schema`, or `schema` in an item of `streams`) only when what it writes differs from the manifest, and `runnel validate` refuses a declared column whose type no value of the manifest's schema can have (`RNL-DESTINATION-SCHEMA-INCOMPATIBLE`).
 
@@ -297,7 +297,7 @@ streams:
 ```
 
 ### 9. Retry Rules and Backoff Strategies
-`retry` describes one handler: `max_attempts`, an ordered `backoff` list (the first strategy that yields a wait decides), and `rules`, which are matched in order against each response. Each backoff item has one key: `constant`, `exponential`, `from_header`, `until_header` or `from_response`. A rule `action` is `success`, `fail`, `retry`, `ignore`, `rate_limited`, `refresh_token_then_retry`, `reset_pagination`, `reduce_page_size` or `split_request_window`. `retry.handlers` replaces the three keys with a list of such handlers, tried in order.
+`retry` describes one handler: `max_attempts`, an ordered `backoff` list (the first strategy that yields a wait decides), and `rules`, which are matched in order against each response. An optional `max_total_wait_seconds` (1 to 3600) sets the run's budget for waiting between retries when the Pipeline's `limits.max_retry_delay_seconds` does not: the budget is the larger of that value and the engine's 30 seconds, and the run deadline still bounds every wait. Leave it out and the 30 seconds stand. Each backoff item has one key: `constant`, `exponential`, `from_header`, `until_header` or `from_response`. A rule `action` is `success`, `fail`, `retry`, `ignore`, `rate_limited`, `refresh_token_then_retry`, `reset_pagination`, `reduce_page_size` or `split_request_window`. `retry.handlers` replaces the four keys with a list of such handlers, tried in order; with several handlers the largest `max_total_wait_seconds` serves all of them.
 ```yaml
 api_version: runnel/v1
 kind: manifest
@@ -306,6 +306,7 @@ version: 0.1.0
 base_url: https://api.example.com/v1/
 retry:
   max_attempts: 4
+  max_total_wait_seconds: 180
   backoff:
     - from_header:
         header: Retry-After

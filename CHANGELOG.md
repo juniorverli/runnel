@@ -7,6 +7,14 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A manifest can say how long its API makes a run wait.** `retry.max_total_wait_seconds` (and the same key in each `retry.handlers[]` entry; 1 to 3600) sets the run's retry-wait budget to the larger of the engine's 30 seconds and its value, so a `Retry-After` of 60 seconds, or a `factor: 2` backoff with five retries (4, 8, 16, 32, 64 s), no longer ends the run with `wait_exceeds_budget` for want of the author being able to say so. A Pipeline that sets `limits.max_retry_delay_seconds` to anything but 30 decides alone; the run deadline still bounds every wait. With several handlers the largest value serves all. Omitting the key changes nothing. Written without a build or a test run.
+
+### Fixed
+
+- **The token endpoint reads `Retry-After` and no longer retries every second.** An OAuth or session token endpoint that answered 429 or a 5xx was retried five times at a constant 1 second, with the answer never read. It now waits as a source request does: the `Retry-After` it sends (seconds or an HTTP date, up to 300 seconds), otherwise the default backoff of 1, 2, 4 seconds and on with jitter, inside the run's retry budgets. A wait that does not fit the budget or the deadline stops the run before sleeping with `stop_reason` `wait_exceeds_budget` (the stop used to be `budget` or `deadline` for the constant wait, and `budget` does not allow a continuation where `wait_exceeds_budget` does). The rotating refresh-token exchange still makes one attempt. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

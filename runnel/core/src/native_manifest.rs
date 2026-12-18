@@ -1725,6 +1725,7 @@ mod tests {
         let mut manifest = golden(1);
         manifest["retry"] = json!({
             "max_attempts": 4,
+            "max_total_wait_seconds": 180,
             "backoff": [
                 {"constant": {"delay_seconds": 2, "jitter_seconds": 0.5}},
                 {"exponential": {"factor": 5}},
@@ -1748,6 +1749,7 @@ mod tests {
             json!({
                 "type": "DefaultErrorHandler",
                 "max_retries": 3,
+                "max_total_wait_seconds": 180,
                 "backoff_strategies": [
                     {"type": "ConstantBackoffStrategy", "backoff_time_in_seconds": 2, "jitter_range_in_seconds": 0.5},
                     {"type": "ExponentialBackoffStrategy", "factor": 5},
@@ -1791,6 +1793,17 @@ mod tests {
             ]})
         );
         manifest["retry"]["max_attempts"] = json!(3);
+        assert!(
+            lower(&manifest).is_err(),
+            "handlers excludes the other retry keys"
+        );
+        manifest["retry"] = json!({"handlers": [{"max_total_wait_seconds": 90}]});
+        assert_eq!(
+            lower(&manifest).unwrap()["streams"][0]["retriever"]["requester"]["error_handler"]["error_handlers"]
+                [0]["max_total_wait_seconds"],
+            json!(90)
+        );
+        manifest["retry"]["max_total_wait_seconds"] = json!(90);
         assert!(
             lower(&manifest).is_err(),
             "handlers excludes the other retry keys"

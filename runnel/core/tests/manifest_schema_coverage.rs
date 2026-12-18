@@ -618,6 +618,10 @@ fn cases() -> BTreeMap<String, Value> {
             format!("{RETRY}/max_attempts"),
             top(json!({"retry": {"max_attempts": 3}})),
         ),
+        (
+            format!("{RETRY}/max_total_wait_seconds"),
+            top(json!({"retry": {"max_attempts": 6, "max_total_wait_seconds": 180}})),
+        ),
         // Streams.
         (
             format!("{STREAM}/namespace"),
@@ -1294,6 +1298,10 @@ fn cases() -> BTreeMap<String, Value> {
         (
             format!("{HANDLER}/max_attempts"),
             handlers(json!({"max_attempts": 2})),
+        ),
+        (
+            format!("{HANDLER}/max_total_wait_seconds"),
+            handlers(json!({"max_attempts": 6, "max_total_wait_seconds": 180})),
         ),
         (
             format!("{HANDLER}/backoff"),

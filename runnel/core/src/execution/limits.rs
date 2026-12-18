@@ -11,6 +11,8 @@ pub(crate) const DEFAULT_RUN_RETRIES: usize = 20;
 /// five.
 pub(crate) const MAX_RETRIES_PER_REQUEST: usize = 5;
 const MAX_RUN_RETRY_DELAY_SECONDS: u64 = 3_600;
+/// The retry-wait budget of a run whose Pipeline sets no `limits.max_retry_delay_seconds`: 30 s.
+pub(crate) const DEFAULT_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct Limits {
@@ -34,7 +36,7 @@ impl Default for Limits {
             total_bytes: 64 * 1024 * 1024,
             partitions: 1000,
             retries: DEFAULT_RUN_RETRIES,
-            retry_delay: Duration::from_secs(30),
+            retry_delay: DEFAULT_RETRY_DELAY,
             elapsed: Duration::from_secs(60),
         }
     }
@@ -271,6 +273,21 @@ impl Limits {
             .min(MAX_RETRIES_PER_REQUEST)
     }
 
+    /// The total retry wait a request may add to the run's, under an error handler that declares
+    /// `declared` (`max_total_wait_seconds`). A Pipeline that sets `limits.max_retry_delay_seconds`
+    /// to anything but the engine's own 30 s decides alone, whatever the manifest says. Otherwise
+    /// the budget is the larger of that default and what the manifest declares, so a manifest can
+    /// ask for more room, never less, and the run deadline still bounds every wait. A Pipeline
+    /// value equal to the default reads as unset.
+    pub(crate) fn wait_budget(&self, declared: Option<Duration>) -> Duration {
+        match declared {
+            Some(declared) if self.retry_delay == DEFAULT_RETRY_DELAY => declared
+                .max(DEFAULT_RETRY_DELAY)
+                .min(Duration::from_secs(MAX_RUN_RETRY_DELAY_SECONDS)),
+            _ => self.retry_delay,
+        }
+    }
+
     /// The limits of a `runnel run` that neither its flags nor its pipeline set.
     pub fn run_default() -> Self {
         Self {
@@ -281,7 +298,7 @@ impl Limits {
             total_bytes: 64 * 1024 * 1024,
             partitions: 1000,
             retries: DEFAULT_RUN_RETRIES,
-            retry_delay: Duration::from_secs(30),
+            retry_delay: DEFAULT_RETRY_DELAY,
             elapsed: Duration::from_secs(600),
         }
     }

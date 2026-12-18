@@ -277,3 +277,65 @@ fn h33_the_default_backoff_waits_one_two_four_eight_seconds_and_the_next_does_no
     assert_eq!(waits(&run), [0.0, 1.0, 3.0, 7.0, 15.0, 31.0]);
     assert_diagnostic(&run, Some(503), TransientError, Retry, 6, true);
 }
+
+// --- A manifest may raise the retry-wait budget -----------------------------------------------
+
+#[test]
+fn d07_a_manifest_wait_budget_raises_the_default_and_the_pipeline_wins() {
+    let handler = |budget: Option<u64>| {
+        let mut handler = json!({"type":"DefaultErrorHandler","max_retries":5,
+            "backoff_strategies":[{"type":"ExponentialBackoffStrategy","factor":2}]});
+        if let Some(seconds) = budget {
+            handler["max_total_wait_seconds"] = json!(seconds);
+        }
+        handler
+    };
+    let persistent = || (0..8).map(|_| error_reply(503)).collect::<Vec<_>>();
+    let limits = |retry_delay: u64| Limits {
+        retry_delay: Duration::from_secs(retry_delay),
+        elapsed: Duration::from_secs(600),
+        ..Limits::default()
+    };
+    // Factor 2 waits 4, 8, 16, 32 s: with the engine's 30 s only three retries fit (4 + 8 + 16).
+    for declared in [None, Some(5)] {
+        let run = drive_with(
+            manifest(Some(handler(declared)), false),
+            persistent(),
+            &limits(30),
+        );
+        assert_eq!(waits(&run), [0.0, 4.0, 12.0, 28.0], "{declared:?}");
+        assert!(matches!(
+            run.error().primary_error(),
+            ExecutionError::WaitExceedsBudget
+        ));
+    }
+    // A manifest that declares 180 s gets all five retries (4 + 8 + 16 + 32 + 64 = 124 s).
+    let run = drive_with(
+        manifest(Some(handler(Some(180))), false),
+        persistent(),
+        &limits(30),
+    );
+    assert_eq!(waits(&run), [0.0, 4.0, 12.0, 28.0, 60.0, 124.0]);
+    assert_diagnostic(&run, Some(503), TransientError, Retry, 6, true);
+    // A Pipeline that fixes `limits.max_retry_delay_seconds` decides alone, higher or lower.
+    let run = drive_with(
+        manifest(Some(handler(Some(180))), false),
+        persistent(),
+        &limits(20),
+    );
+    assert_eq!(waits(&run), [0.0, 4.0, 12.0]);
+    let run = drive_with(
+        manifest(Some(handler(Some(180))), false),
+        persistent(),
+        &limits(200),
+    );
+    assert_eq!(waits(&run).len(), 6);
+    // The server's own wait fits too: a `Retry-After` of 60 s needs the larger budget.
+    let mut from_header = handler(Some(120));
+    from_header["backoff_strategies"] =
+        json!([{"type":"WaitTimeFromHeader","header":"Retry-After"}]);
+    let steps = vec![reply(429, &[("retry-after", "60")], "{}"), ok_step()];
+    let run = drive_with(manifest(Some(from_header), false), steps, &limits(30));
+    assert_eq!(waits(&run), [0.0, 60.0]);
+    assert_eq!(run.records(), 2);
+}

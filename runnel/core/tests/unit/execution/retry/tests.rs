@@ -20,7 +20,7 @@ mod status_table_tests;
 mod substream_tests;
 use super::super::*;
 use super::render_config;
-use super::{Strategy, TOKEN_RETRY_DELAY, token_endpoint_rule};
+use super::{Strategy, token_endpoint_rule};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::BTreeMap, collections::VecDeque, rc::Rc, time::Duration};
@@ -846,10 +846,15 @@ fn budget_template_reading_a_plain_leaf_of_a_secret_holding_object_renders() {
 }
 
 #[test]
-fn token_endpoint_retries_keep_their_constant_one_second_backoff() {
+fn token_endpoint_retries_read_retry_after_then_back_off_like_a_source_request() {
     let rule = token_endpoint_rule();
-    assert!(matches!(rule.backoff.as_ref(), [Strategy::Constant(d)] if *d == TOKEN_RETRY_DELAY));
+    assert!(matches!(
+        rule.backoff.as_ref(),
+        [Strategy::WaitTime { header, regex: None, max: Some(max) }]
+            if header == "retry-after" && *max == 300.0
+    ));
     assert_eq!(rule.retries, 5);
+    assert_eq!(rule.wait_budget, None);
 }
 
 // --- review fixes -------------------------------------------------------

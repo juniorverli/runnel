@@ -6,11 +6,11 @@ pub(super) fn lower_retry(retry: &Value, path: &str) -> Result<Value, Diagnostic
     let Some(handlers) = retry.get("handlers") else {
         return lower_retry_handler(retry, path);
     };
-    for key in ["max_attempts", "backoff", "rules"] {
+    for key in ["max_attempts", "max_total_wait_seconds", "backoff", "rules"] {
         if retry.get(key).is_some() {
             return Err(invalid(
                 format!("{path}/{key}"),
-                "retry.handlers replaces retry.max_attempts, retry.backoff and retry.rules; set them inside each handler.",
+                "retry.handlers replaces retry.max_attempts, retry.max_total_wait_seconds, retry.backoff and retry.rules; set them inside each handler.",
             ));
         }
     }
@@ -28,6 +28,9 @@ pub(super) fn lower_retry_handler(handler: &Value, path: &str) -> Result<Value, 
     let mut lowered = json!({"type": "DefaultErrorHandler"});
     if let Some(attempts) = handler["max_attempts"].as_u64() {
         lowered["max_retries"] = json!(attempts - 1);
+    }
+    if let Some(seconds) = handler["max_total_wait_seconds"].as_u64() {
+        lowered["max_total_wait_seconds"] = json!(seconds);
     }
     if let Some(strategies) = handler.get("backoff").and_then(Value::as_array) {
         lowered["backoff_strategies"] = Value::Array(

@@ -52,6 +52,9 @@ pub(super) struct Rule {
     /// An empty slice means the default backoff.
     pub(super) backoff: Arc<[Strategy]>,
     pub(super) retries: usize,
+    /// The handler's `max_total_wait_seconds`: the run's retry-wait budget when the Pipeline does
+    /// not fix one ([`super::Limits::wait_budget`]). None means the engine's default.
+    pub(super) wait_budget: Option<Duration>,
     /// The default mapping, which also retries a request that got no answer at all
     /// (`requests.RequestException`): a timeout, a reset connection. This default rule also
     /// marks the end of one compiled DefaultErrorHandler in a composite.
@@ -192,6 +195,7 @@ pub(super) fn default_mapping_rule(backoff: impl Into<Arc<[Strategy]>>, retries:
         failure_type: None,
         backoff: backoff.into(),
         retries,
+        wait_budget: None,
         transport: true,
     }
 }
@@ -453,8 +457,9 @@ pub(super) enum Strategy {
 
 /// The retry count an error handler gets when it declares no `max_retries`.
 const DEFAULT_MAX_RETRIES: usize = 5;
-/// The pause between OAuth token endpoint attempts.
-pub(super) const TOKEN_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// The largest `max_total_wait_seconds` an error handler may declare: the Pipeline's own bound on
+/// `limits.max_retry_delay_seconds`.
+const MAX_WAIT_BUDGET_SECONDS: u64 = 3_600;
 /// The most backoff strategies one error handler may declare.
 const MAX_STRATEGIES: usize = 8;
 /// The default `ExponentialBackoffStrategy.factor`, for a declared strategy that names none.
@@ -476,8 +481,10 @@ const MIN_COMPUTED_WAIT: Duration = Duration::from_secs(1);
 pub(super) const MAX_HEADER_VALUE_BYTES: usize = 256;
 
 /// The token endpoint's retry rule: 429 and every 5xx (and, in the runner,
-/// transport failures) retry with a constant backoff, under the same attempt
-/// cap a default error handler gets and the run's retry budgets.
+/// transport failures) retry, under the same attempt cap a default error handler gets and the
+/// run's retry budgets. The wait is the one a source request gets: the server's `Retry-After`
+/// (seconds or an HTTP date, under the 300 s request ceiling), otherwise the default
+/// exponential backoff with jitter (1, 2, 4 s and on).
 pub(super) fn token_endpoint_rule() -> Rule {
     Rule {
         codes: std::iter::once(429).chain(500..=599).collect(),
@@ -485,8 +492,13 @@ pub(super) fn token_endpoint_rule() -> Rule {
         contains: None,
         action: "RETRY".into(),
         failure_type: None,
-        backoff: Arc::from([Strategy::Constant(TOKEN_RETRY_DELAY)]),
+        backoff: Arc::from([Strategy::WaitTime {
+            header: "retry-after".into(),
+            regex: None,
+            max: Some(super::limits::REQUEST_TIMEOUT.as_secs_f64()),
+        }]),
         retries: DEFAULT_MAX_RETRIES,
+        wait_budget: None,
         transport: true,
     }
 }
@@ -937,11 +949,15 @@ pub(super) fn rules(
             result.extend(child);
         }
         let retries = result.first().ok_or(ExecutionError::Configuration)?.retries;
+        // The largest budget a child declares serves every child: a handler cannot lower the
+        // budget another one raised.
+        let wait_budget = result.iter().filter_map(|rule| rule.wait_budget).max();
         // HttpRequester receives the composite's flattened strategies and first child's cap.
         // Keep one allocation regardless of the number of handlers and filters.
         let backoff: Arc<[Strategy]> = backoff.into();
         for rule in &mut result {
             rule.retries = retries;
+            rule.wait_budget = wait_budget;
             rule.backoff = backoff.clone();
         }
         return Ok(result);
@@ -1050,11 +1066,25 @@ pub(super) fn rules(
                 },
                 backoff: backoff.clone(),
                 retries,
+                wait_budget: None,
                 transport: false,
             });
         }
     }
     result.push(default_mapping_rule(backoff, retries));
+    let wait_budget = match v.get("max_total_wait_seconds") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .filter(|seconds| (1..=MAX_WAIT_BUDGET_SECONDS).contains(seconds))
+                .map(Duration::from_secs)
+                .ok_or(ExecutionError::Configuration)?,
+        ),
+    };
+    for rule in &mut result {
+        rule.wait_budget = wait_budget;
+    }
     Ok(result)
 }
 

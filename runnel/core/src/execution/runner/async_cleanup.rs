@@ -204,7 +204,7 @@ pub(in crate::execution) fn run_async_cleanups(
                 }
                 break 'cleanup;
             };
-            if total_delay > limits.retry_delay {
+            if total_delay > limits.wait_budget(rule.wait_budget) {
                 if let Some(report) = report.as_deref_mut() {
                     report.async_job_delete_failures += 1;
                 }
