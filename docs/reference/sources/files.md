@@ -108,18 +108,19 @@ its natural one and the widenings that lose no value:
 | --- | --- | --- |
 | `string` | `Utf8` | `Utf8`, `LargeUtf8`, a string view, or a dictionary of strings |
 | `integer` | `Int64` | `Int64`, `Int32` |
-| `number` | `Float64` | `Float64`, `Float32` |
+| `number` | `Float64` | `Float64`, `Float32`, any signed or unsigned integer (`Int8` to `Int64`, `UInt8` to `UInt64`) |
 | `boolean` | `Boolean` | `Boolean` |
 | `timestamp` | `Timestamp(Microsecond, "UTC")` | a timestamp of any unit and any time zone (none is read as UTC) |
 | `date` | `Date32` | `Date32` |
 | `binary` | `Binary` | `Binary`, `LargeBinary`, a binary view, or a dictionary of binaries |
 
-Anything else is a mismatch, for example an `Int16`, an unsigned integer, a `Float16`, an integer where a
-`number` is declared, a string where a number is declared, a `Date64` or a timestamp where a `date` is
+Anything else is a mismatch, for example an `Int16` or an unsigned integer where an `integer` is declared, a
+`Float16`, a float where an `integer` is declared, a string where a number is declared, a `Date64` or a timestamp where a `date` is
 declared. A column that is missing, or of another type, stops the run with `RNL-FILES-SCHEMA-MISMATCH`, whose
 line names the object, its generation, the column, the declared type and the type found, for example
 `column amount is Utf8 where the declared type is number`. Nothing is committed and the cursor does not
-advance. A null in a column declared `nullable: false` is refused the same way. Every object is checked
+advance. An integer read as a `number` must be exact: a value beyond 2^53 in magnitude, which a `Float64` would
+round, is refused the same way, naming the column. A null in a column declared `nullable: false` is refused the same way. Every object is checked
 against the declaration, not against the first one.
 
 Declaring `columns` is checked offline: a name that is empty or unusable is refused with

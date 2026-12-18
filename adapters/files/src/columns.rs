@@ -84,12 +84,26 @@ impl ColumnType {
 
     /// Whether an object's column of the normalized type `found` (see `decode::normalized`: a
     /// dictionary is its values, any string is `Utf8`, any binary is `Binary`) can be read as this
-    /// type without losing a value: the natural Arrow type, or a widening a cast keeps exact.
+    /// type without losing a value: the natural Arrow type, or a widening a cast keeps exact. An
+    /// integer of any width widens to a `number`; the values beyond the range a binary64 holds
+    /// exactly are refused one by one when the object is read (`decode::conform`).
     pub fn accepts(self, found: &DataType) -> bool {
         match self {
             Self::String => matches!(found, DataType::Utf8),
             Self::Integer => matches!(found, DataType::Int32 | DataType::Int64),
-            Self::Number => matches!(found, DataType::Float32 | DataType::Float64),
+            Self::Number => matches!(
+                found,
+                DataType::Float32
+                    | DataType::Float64
+                    | DataType::Int8
+                    | DataType::Int16
+                    | DataType::Int32
+                    | DataType::Int64
+                    | DataType::UInt8
+                    | DataType::UInt16
+                    | DataType::UInt32
+                    | DataType::UInt64
+            ),
             Self::Boolean => matches!(found, DataType::Boolean),
             Self::Timestamp => matches!(found, DataType::Timestamp(_, _)),
             Self::Date => matches!(found, DataType::Date32),

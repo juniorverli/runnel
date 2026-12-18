@@ -264,9 +264,12 @@ fn each_type_the_declaration_does_not_widen_to_is_a_mismatch_with_both_types_nam
             Arc::new(BooleanArray::from(vec![true])),
             "Boolean",
         ),
-        ("number", ints(&[1]), "Int64"),
-        ("number", as_type(ints(&[1]), DataType::Int32), "Int32"),
         ("number", strings(&["1.5"]), "Utf8"),
+        (
+            "number",
+            Arc::new(BooleanArray::from(vec![true])),
+            "Boolean",
+        ),
         ("string", ints(&[1]), "Int64"),
         (
             "string",
@@ -301,6 +304,33 @@ fn each_type_the_declaration_does_not_widen_to_is_a_mismatch_with_both_types_nam
 }
 
 #[test]
+fn an_integer_a_number_cannot_hold_exactly_is_refused_by_name_and_the_rest_are_read() {
+    let limit = 1_i64 << 53;
+    let exact = decoded("number", ints(&[limit, -limit])).expect("the exact range");
+    assert_eq!(
+        exact.as_ref(),
+        &Float64Array::from(vec![limit as f64, -(limit as f64)]) as &dyn Array
+    );
+    for value in [limit + 1, -limit - 1, i64::MAX] {
+        let error = decoded("number", ints(&[1, value])).expect_err("past the exact range");
+        let DecodeError::Mismatch(difference) = error else {
+            panic!("{value}: {error:?}");
+        };
+        assert!(
+            difference.contains("column c holds an integer beyond 2^53"),
+            "{difference}"
+        );
+    }
+    let unsigned = as_type(ints(&[1]), DataType::UInt64);
+    assert!(decoded("number", unsigned).is_ok());
+    let past = Arc::new(arrow::array::UInt64Array::from(vec![u64::MAX])) as ArrayRef;
+    assert!(matches!(
+        decoded("number", past),
+        Err(DecodeError::Mismatch(_))
+    ));
+}
+
+#[test]
 fn each_widening_is_accepted_and_reads_as_the_declared_type() {
     let integers: Vec<ArrayRef> = vec![as_type(ints(&[-5, 7]), DataType::Int32), ints(&[-5, 7])];
     for array in integers {
@@ -311,6 +341,28 @@ fn each_widening_is_accepted_and_reads_as_the_declared_type() {
             "{}",
             array.data_type()
         );
+    }
+
+    // An integer of any width reads as a number.
+    let numbers = Float64Array::from(vec![-5.0, 7.0]);
+    for to in [
+        DataType::Int8,
+        DataType::Int16,
+        DataType::Int32,
+        DataType::Int64,
+    ] {
+        let found = decoded("number", as_type(ints(&[-5, 7]), to.clone())).expect("a number");
+        assert_eq!(found.as_ref(), &numbers as &dyn Array, "{to}");
+    }
+    let unsigned = Float64Array::from(vec![5.0, 7.0]);
+    for to in [
+        DataType::UInt8,
+        DataType::UInt16,
+        DataType::UInt32,
+        DataType::UInt64,
+    ] {
+        let found = decoded("number", as_type(ints(&[5, 7]), to.clone())).expect("a number");
+        assert_eq!(found.as_ref(), &unsigned as &dyn Array, "{to}");
     }
 
     let floats = Float64Array::from(vec![1.5, -2.25]);
