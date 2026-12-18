@@ -823,7 +823,7 @@
       "$ref": "enrich.schema.json"
     },
     "transform": {
-      "description": "Optional. The block that `runnel-transform run` applies: one SQL file and one primary key per output table; the inputs are this pipeline's streams, each read as a relation named by the stream. Each output names its file in sql, relative to this document, and its primary key in primary_key. The key is a map from stage id to stage, described by transform-stage.schema.json; `runnel run` ignores the stages.",
+      "description": "Optional. The `transform` stages of this Pipeline, a map from stage id to stage, each naming the streams it reads in inputs, and one SQL file (in sql, relative to this document) and one primary key (in primary_key) per output table. The map is described by transform-stage.schema.json; `runnel run` ignores the stages and `runnel-transform run --stage` runs one.",
       "$ref": "transform-stage.schema.json"
     }
   },

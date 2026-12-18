@@ -386,7 +386,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DOCUMENT-ID-INVALID` | Document id must be a lowercase identifier using letters, digits, hyphens, and underscores. |  |
 | `RNL-DOCUMENT-INVALID-UTF8` | Document must be valid UTF-8. |  |
 | `RNL-DOCUMENT-KIND-INVALID` | Document must be a mapping that declares its kind. |  |
-| `RNL-DOCUMENT-KIND-RETIRED` | Source and Destination documents no longer exist: a Pipeline holds both in its source and destination blocks. | Create the Pipeline with runnel pipeline create, or convert the old files once with dev/scripts/convert-three-documents.py of the Runnel repository. |
+| `RNL-DOCUMENT-KIND-RETIRED` | Source and Destination documents no longer exist: a Pipeline holds both in its source and destination blocks. | Create the Pipeline with runnel pipeline create. |
 | `RNL-DOCUMENT-MALFORMED` | Document is not valid JSON. |  |
 | `RNL-DOCUMENT-OUTPUT-PREFIX-INVALID` | Output prefix, table_prefix and raw_path must each be a string. | Set the output field to a string. |
 | `RNL-DOCUMENT-TOO-LARGE` | Document exceeds the 16 MiB validation limit. |  |

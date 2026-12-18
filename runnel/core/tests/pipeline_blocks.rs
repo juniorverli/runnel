@@ -375,12 +375,6 @@ fn a_linked_source_or_destination_document_is_refused_as_retired() {
             found.message.contains("runnel pipeline create"),
             "{found:?}"
         );
-        assert!(
-            found
-                .message
-                .contains("dev/scripts/convert-three-documents.py"),
-            "{found:?}"
-        );
     }
     let linked = pipeline(SOURCE, "destination: destination.yaml\n");
     let path = staged.write("linked-destination.yaml", &linked);

@@ -760,12 +760,18 @@ fn pipeline_schema_takes_blocks_and_the_fields_of_each_stream() {
         assert!(!validator.is_valid(&named), "{retired}");
     }
     // The per-stream maps of the earlier shape are refused, except the table schemas of a
-    // transform or an enrich block.
+    // transform or an enrich stage.
     let mut tables = pipeline.clone();
     tables["output"]["stream_schemas"] = json!({"pokemon_derived": {"type": "object"}});
     assert!(!validator.is_valid(&tables));
-    tables["transform"] =
-        json!({"outputs": {"pokemon_derived": {"sql": "pokemon.sql", "primary_key": ["name"]}}});
+    tables["transform"] = json!({"pokemon-derived": {
+        "inputs": [{"stream": "pokemon"}],
+        "outputs": {"pokemon_derived": {
+            "sql": "pokemon.sql",
+            "primary_key": ["name"],
+            "schema": {"type": "object"}
+        }}
+    }});
     assert!(
         validator.is_valid(&tables),
         "{:?}",

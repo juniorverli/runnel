@@ -297,9 +297,9 @@ pub(crate) fn retired_document_kind(value: &Value) -> Option<DocumentKind> {
     }
 }
 
-/// What every refusal of the retired three-document form says: what replaced it, the command that
-/// writes the new form and the script that converts the old files.
-const RETIRED_FORM: &str = "Source and Destination documents no longer exist: a Pipeline document holds the source's and the destination's values in its source and destination blocks and names each manifest by id. Create the Pipeline with runnel pipeline create, or convert the old files once with dev/scripts/convert-three-documents.py of the Runnel repository.";
+/// What every refusal of the retired three-document form says: what replaced it and the command
+/// that writes the Pipeline.
+const RETIRED_FORM: &str = "Source and Destination documents no longer exist: a Pipeline document holds the source's and the destination's values in its source and destination blocks and names each manifest by id. Create the Pipeline with runnel pipeline create.";
 
 /// The diagnostic for the retired three-document form, at `path`: a `kind: source` or
 /// `kind: destination` document, or a Pipeline that links one by file name.

@@ -644,10 +644,10 @@ mod tests {
         );
     }
 
-    /// The end of a Pipeline document whose `enrich` block names `skip` as the file of its skip
+    /// The end of a Pipeline document whose `enrich` stage names `skip` as the file of its skip
     /// list.
     fn enrich_skip(skip: &str) -> String {
-        format!("enrich:\n  skip:\n    path: {skip}\n")
+        format!("enrich:\n  memos:\n    input: {{stream: memo}}\n    skip:\n      path: {skip}\n")
     }
 
     #[test]
@@ -677,7 +677,7 @@ mod tests {
     /// files.
     fn enrich_instructions(files: &str) -> String {
         format!(
-            "enrich:\n  outputs:\n    memo:\n      operations:\n        summary:\n          instructions: [\"{files}\"]\n"
+            "enrich:\n  memos:\n    input: {{stream: memo}}\n    outputs:\n      memo:\n        operations:\n          summary:\n            instructions: [\"{files}\"]\n"
         )
     }
 
@@ -710,8 +710,8 @@ mod tests {
         let origin = dir.join("outside/origin");
         std::fs::create_dir_all(&origin).unwrap();
         let outside_view = view(&origin);
-        let prompt = "enrich:\n  outputs:\n    t:\n      operations:\n        a:\n          prompt: ../../outside/prompt.md\n";
-        let sql = "transform:\n  outputs:\n    t:\n      sql: /etc/passwd.sql\n";
+        let prompt = "enrich:\n  s:\n    input: {stream: t}\n    outputs:\n      t:\n        operations:\n          a:\n            prompt: ../../outside/prompt.md\n";
+        let sql = "transform:\n  s:\n    inputs: [{stream: t}]\n    outputs:\n      t:\n        sql: /etc/passwd.sql\n";
         for (rest, manifest) in [(prompt, FILES), (sql, FILES), ("", outside_view.as_str())] {
             let path = bundle(&dir, rest, "", manifest, LOCAL);
             assert_eq!(
@@ -795,7 +795,7 @@ mod tests {
     #[test]
     fn cloud_uris_are_refused_in_local_companion_file_fields() {
         let (dir, workdir) = sandbox("local-file-uri");
-        let rest = "enrich:\n  operations:\n    summary:\n      instructions: [gs://example/instructions.md]\n";
+        let rest = "enrich:\n  s:\n    input: {stream: t}\n    outputs:\n      t:\n        operations:\n          summary:\n            instructions: [gs://example/instructions.md]\n";
         let path = bundle(&dir, rest, "", FILES, LOCAL);
         assert_eq!(
             code(workdir.pipeline(&path, "/c", Use::Companion)),
