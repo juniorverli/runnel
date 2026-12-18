@@ -229,6 +229,8 @@ pub(super) struct Cursor {
     pub(super) lookback: chrono::Duration,
     /// The calendar months of the lookback (`P1M`), which `isodate` keeps apart from the span.
     pub(super) lookback_months: u32,
+    /// What a record dated after the ceiling does; only a datetime cursor reads it.
+    pub(super) beyond: Beyond,
     pub(super) start_option: Option<OptionField>,
     pub(super) end_option: Option<OptionField>,
     pub(super) start_value: Option<Value>,
@@ -246,6 +248,33 @@ pub(super) struct Cursor {
     /// start of each and moved to the newest record of any.
     pub(super) global: bool,
 }
+/// What a record dated after the cursor's ceiling does (`incremental.beyond`). The ceiling is the
+/// earlier of the window end (`end`) and the run's clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Beyond {
+    /// The record is delivered; the cursor stops at the ceiling.
+    #[default]
+    Clamp,
+    /// The record is discarded and counted.
+    Drop,
+    /// The run fails with `RNL-EXECUTION-CURSOR-BEYOND-CEILING`.
+    Fail,
+    /// The cursor follows the record, as it did before the ceiling existed.
+    Allow,
+}
+
+impl Beyond {
+    /// The closed name the events and the counter carry.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Clamp => "clamp",
+            Self::Drop => "drop",
+            Self::Fail => "fail",
+            Self::Allow => "allow",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CursorKind {
     Datetime,
@@ -477,6 +506,17 @@ pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
         })
         .transpose()?
         .unwrap_or_default();
+    let beyond = match v.get("beyond") {
+        None => Beyond::default(),
+        Some(Value::String(name)) => match name.as_str() {
+            "clamp" => Beyond::Clamp,
+            "drop" => Beyond::Drop,
+            "fail" => Beyond::Fail,
+            "allow" => Beyond::Allow,
+            _ => return Err(ExecutionError::Configuration),
+        },
+        Some(_) => return Err(ExecutionError::Configuration),
+    };
     Ok(Cursor {
         kind: CursorKind::Datetime,
         sync_token: None,
@@ -510,6 +550,7 @@ pub(super) fn cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
         granularity_months: granularity.map_or(0, |(months, _)| months),
         lookback: lookback.1,
         lookback_months: lookback.0,
+        beyond,
         start_option: optional_option(v, "start_time_option")?,
         end_option: optional_option(v, "end_time_option")?,
         start_value: None,
@@ -559,6 +600,7 @@ fn incrementing_cursor(v: &Value, context: &Context<'_>) -> Result<Cursor> {
         granularity_months: 0,
         lookback: chrono::Duration::zero(),
         lookback_months: 0,
+        beyond: Beyond::Allow,
         start_option: optional_option(v, "start_value_option")?,
         end_option: None,
         start_value: Some(start_value),
@@ -585,6 +627,7 @@ pub(super) fn sync_token_cursor(token: super::sync_token::SyncTokenCursor) -> Re
         granularity_months: 0,
         lookback: chrono::Duration::zero(),
         lookback_months: 0,
+        beyond: Beyond::Allow,
         start_option: None,
         end_option: None,
         start_value: None,
@@ -843,6 +886,7 @@ fn oversized_cursor_value(
 }
 
 impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_, '_, '_, H, C, S> {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn page_cursor_candidate(
         &self,
         index: usize,
@@ -851,6 +895,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         partition: &Map<String, Value>,
         records: &[Value],
         carried: Option<&Value>,
+        ceiling: Option<DateTime<Utc>>,
     ) -> std::result::Result<(Option<Value>, PartitionEvictions), PartitionStateError> {
         if parent || !matches!(self.mode, Mode::Extract | Mode::Read) || records.is_empty() {
             return Ok((None, PartitionEvictions::default()));
@@ -917,8 +962,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                     let Ok(parsed) = parse_cursor_datetime(cursor, value) else {
                         continue;
                     };
+                    let (parsed, capped) = under_ceiling(cursor, parsed, ceiling);
                     if best_time.is_none_or(|current| parsed > current) {
-                        best = Some(value.clone());
+                        best = Some(capped.unwrap_or_else(|| value.clone()));
                         best_time = Some(parsed);
                     }
                 }
@@ -980,8 +1026,9 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             let Ok(parsed) = parse_cursor_datetime(cursor, value) else {
                 continue;
             };
+            let (parsed, capped) = under_ceiling(cursor, parsed, ceiling);
             if best_time.is_none_or(|current| parsed > current) {
-                best = Some(value.clone());
+                best = Some(capped.unwrap_or_else(|| value.clone()));
                 best_time = Some(parsed);
             }
         }
@@ -991,6 +1038,23 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             return Err(error);
         }
         Ok((best, PartitionEvictions::default()))
+    }
+}
+
+/// The date a record offers the cursor, held to the ceiling: a record dated after it offers the
+/// ceiling, written in the cursor's format (the second value), and one at or before it offers
+/// its own value (`None`). No ceiling holds nothing.
+fn under_ceiling(
+    cursor: &Cursor,
+    parsed: DateTime<Utc>,
+    ceiling: Option<DateTime<Utc>>,
+) -> (DateTime<Utc>, Option<Value>) {
+    match ceiling {
+        Some(ceiling) if parsed > ceiling => (
+            ceiling,
+            Some(Value::String(write_cursor_datetime(cursor, ceiling))),
+        ),
+        _ => (parsed, None),
     }
 }
 

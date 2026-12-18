@@ -7,6 +7,14 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **A datetime cursor has a ceiling, and `incremental.beyond` says what a record past it does.** The ceiling is the earlier of the window end (`incremental.end`, the run's clock when it is not set) and the run's clock. `clamp` (the default) delivers the record and stops the cursor at the ceiling, `drop` discards it, `fail` fails the run with the new code `RNL-EXECUTION-CURSOR-BEYOND-CEILING`, and `allow` keeps the cursor following the record as before. A record dated in 2099, or a sentinel such as `9999-12-31`, no longer moves the committed cursor, so later runs no longer skip the real data in between. Only a `datetime` cursor has a ceiling (an `incrementing_count` and a `sync_token` cursor have none), a repair never moves the cursor, and a stream that does not write `beyond` keeps the cursor identity it had. The key is in the `runnel/v1` manifest schema, the manifest reference and the schema coverage test. The records past the ceiling are counted by the WARNING event `runnel_cursor_beyond_ceiling` (`stream`, `stream_index`, `stream_sha256`, `action`, `records`, `ceiling`, `observed_max`, `warning`; ERROR with `code` for `fail`) and the counter `runnel.cursor.beyond_ceiling.records` (`pipeline_id`, `action`), and `runnel serve` forwards the event. `RecordSink` gains the defaulted method `cursor_beyond_ceiling`, and `ExecutionReport` gains `cursor_beyond_by_stream` (not serialized). With `write_mode: append` and `clamp`, a record dated after the ceiling is delivered again by each run until the ceiling reaches its date; `drop` avoids it. See [Cursor ceiling](docs/operations/observability.md#cursor-ceiling). Written without a build or a test run.
+
+### Changed
+
+- **The default of a datetime cursor now holds it to its ceiling (`incremental.beyond: clamp`).** Before, the committed cursor was the latest date of any record read, even one in the future. A stream that relied on a cursor ahead of the run's clock sets `beyond: allow`. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

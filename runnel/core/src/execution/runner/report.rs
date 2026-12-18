@@ -4,6 +4,30 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const PARTITION_STATE_EVICTION_WARNING: &str = "Partition cursor states exceeded the size bound and were evicted. These partitions may be read again from the start; append can contain duplicates. Use append_deduped with stable primary keys when repeated records must be collapsed.";
 
+/// Records of one stream whose cursor value was dated after the cursor's ceiling (the earlier of
+/// the window end and the run's clock): what `incremental.beyond` did with them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CursorBeyondCeiling {
+    /// The closed name of what the stream does with such a record: `clamp`, `drop` or `fail`.
+    pub action: &'static str,
+    /// How many records were dated after the ceiling.
+    pub records: usize,
+    /// The ceiling.
+    pub ceiling: chrono::DateTime<chrono::Utc>,
+    /// The latest date any of those records carried.
+    pub observed_max: chrono::DateTime<chrono::Utc>,
+}
+
+impl CursorBeyondCeiling {
+    /// Add what another call saw for the same stream: the counts add, the ceiling is the latest
+    /// one and the observed date the furthest.
+    pub fn merge(&mut self, other: Self) {
+        self.records = self.records.saturating_add(other.records);
+        self.ceiling = self.ceiling.max(other.ceiling);
+        self.observed_max = self.observed_max.max(other.observed_max);
+    }
+}
+
 /// Per-partition cursor entries one run evicted to keep the state within
 /// [`crate::commit::MAX_CURSOR_STATE_BYTES`], by why each went.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -91,6 +115,10 @@ pub struct ExecutionReport {
     pub partition_evictions_by_stream: BTreeMap<usize, PartitionEvictions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partition_state_warning: Option<&'static str>,
+    /// What each stream's records dated after the cursor's ceiling met, by source index; for the
+    /// event and the counter, not part of the report's serialized form.
+    #[serde(skip)]
+    pub cursor_beyond_by_stream: BTreeMap<usize, CursorBeyondCeiling>,
     pub incomplete_sampling: bool,
     /// A checkpointed stream read the windows its run could hold and left the rest for the
     /// next run, which continues from this run's cursor.
@@ -173,6 +201,22 @@ impl ExecutionReport {
                 .entry(stream)
                 .or_default()
                 .merge(observation);
+        }
+    }
+
+    pub(in crate::execution) fn record_cursor_beyond(
+        &mut self,
+        stream: usize,
+        beyond: CursorBeyondCeiling,
+    ) {
+        if beyond.records == 0 {
+            return;
+        }
+        match self.cursor_beyond_by_stream.entry(stream) {
+            std::collections::btree_map::Entry::Occupied(mut seen) => seen.get_mut().merge(beyond),
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                slot.insert(beyond);
+            }
         }
     }
 

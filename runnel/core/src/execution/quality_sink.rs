@@ -236,6 +236,10 @@ impl RecordSink for QualitySink<'_> {
             .partition_state_budget_exceeded(stream_index, state_bytes, limit_bytes);
     }
 
+    fn cursor_beyond_ceiling(&mut self, stream_index: usize, beyond: super::CursorBeyondCeiling) {
+        self.inner.cursor_beyond_ceiling(stream_index, beyond);
+    }
+
     fn budget_refused(&mut self, stream_index: usize, refusal: &super::BudgetRefusal) {
         self.inner.budget_refused(stream_index, refusal);
     }

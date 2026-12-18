@@ -15,6 +15,7 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_store_etag_unreadable",
         "runnel_partition_states_evicted",
         "runnel_partition_state_budget_exceeded",
+        "runnel_cursor_beyond_ceiling",
         "runnel_file_retry",
         "runnel_secret_rotation_failed",
         "runnel_telemetry_exporter_failed",

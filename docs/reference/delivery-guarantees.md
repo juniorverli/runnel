@@ -198,6 +198,12 @@ Runnel cannot guarantee the following, because the source controls them:
   `is_data_feed`). A `lookback_window` that covers the delay reads the record.
   Tests `client_lookback_recovers_late_records_without_lowering_the_cursor` and
   `client_lookback_respects_start_end_missing_state_and_zero_duration`.
+- A record can carry a cursor value in the future (a mistyped date, a sentinel such as
+  `9999-12-31`). The cursor does not follow it: it stops at the earlier of the window end and the
+  run's clock (`incremental.beyond`, default `clamp`). The record is delivered, and with
+  `write_mode: append` a run delivers it again until the ceiling reaches its date; `drop` discards it
+  and `fail` stops the run. See [Cursor ceiling](../operations/observability.md#cursor-ceiling).
+  Test `a_record_dated_after_the_run_clock_does_not_move_the_cursor_past_it`.
 - A data feed (`is_data_feed`) stops after the first page whose last record has
   a cursor value before the lower bound of the window. A record that the source
   places on a later page out of order is not read. Test

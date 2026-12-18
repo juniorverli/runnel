@@ -16,6 +16,8 @@ mod conditional_get;
 mod continuation;
 #[path = "tests/control_metadata.rs"]
 mod control_metadata;
+#[path = "tests/cursor_ceiling.rs"]
+mod cursor_ceiling;
 #[path = "tests/freshness.rs"]
 mod freshness;
 #[path = "tests/hidden_parent_reuse.rs"]
@@ -124,6 +126,8 @@ struct Sink {
     evictions: Vec<(usize, crate::execution::PartitionEvictions)>,
     /// The cursor states that did not fit: stream index, state bytes, limit bytes.
     state_budgets: Vec<(usize, usize, usize)>,
+    /// What the runner reported for records dated after a cursor's ceiling.
+    beyond: Vec<(usize, crate::execution::CursorBeyondCeiling)>,
 }
 impl RecordSink for Sink {
     fn page(&mut self, i: usize, r: &[Value]) -> Result<()> {
@@ -139,6 +143,13 @@ impl RecordSink for Sink {
     }
     fn partition_state_budget_exceeded(&mut self, stream: usize, state: usize, limit: usize) {
         self.state_budgets.push((stream, state, limit));
+    }
+    fn cursor_beyond_ceiling(
+        &mut self,
+        stream_index: usize,
+        beyond: crate::execution::CursorBeyondCeiling,
+    ) {
+        self.beyond.push((stream_index, beyond));
     }
     fn budget_refused(&mut self, _: usize, refusal: &crate::execution::BudgetRefusal) {
         self.refusals.push(refusal.clone());
@@ -3596,8 +3607,8 @@ fn the_cursor_is_observed_after_filtering_and_transforming() {
     let mut http = Http::new(vec![(
         200,
         json!({"items":[
-            {"id":1,"Date":"2026-09-28","Keep":true},
-            {"id":2,"Date":"2026-09-30","Keep":false}
+            {"id":1,"Date":"2026-09-25","Keep":true},
+            {"id":2,"Date":"2026-09-26","Keep":false}
         ]}),
     )]);
     let mut sink = Sink::default();
@@ -3619,7 +3630,7 @@ fn the_cursor_is_observed_after_filtering_and_transforming() {
     assert_eq!(sink.pages[0].1.len(), 1);
     assert_eq!(
         outcome.next_cursor_states[&0],
-        json!("2026-09-28"),
+        json!("2026-09-25"),
         "a filtered record must not advance the cursor"
     );
 }

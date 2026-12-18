@@ -18,6 +18,22 @@ const PARTITION_STATES_EVICTED_WARNING: &str = "Cursor entries were evicted to k
 /// What `runnel_partition_state_budget_exceeded` says to the operator.
 const PARTITION_STATE_BUDGET_WARNING: &str = "The stream's cursor state does not fit its size bound (one cursor value, or what must be kept, is larger than the bound, even with every evictable entry dropped), so the run failed. Narrow incremental.step or split the stream so fewer partitions are tracked at once.";
 
+/// What `runnel_cursor_beyond_ceiling` says to the operator, by what the stream does with such a
+/// record (`incremental.beyond`).
+fn cursor_beyond_warning(action: &str) -> &'static str {
+    match action {
+        "drop" => {
+            "Records dated after the cursor's ceiling (the earlier of incremental.end and the run's clock) were discarded. If the dates are real, set incremental.end to the real end of the data or choose incremental.beyond: clamp."
+        }
+        "fail" => {
+            "A record is dated after the cursor's ceiling (the earlier of incremental.end and the run's clock), so the run failed before moving the cursor. Fix the source's date, set incremental.end to the real end of the data, or choose incremental.beyond: clamp or drop."
+        }
+        _ => {
+            "Records dated after the cursor's ceiling (the earlier of incremental.end and the run's clock) were delivered, and the cursor stopped at the ceiling. With write_mode append they are delivered again by each run until the ceiling reaches their date; choose incremental.beyond: drop to discard them."
+        }
+    }
+}
+
 /// How often a stream reports without a checkpoint.
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -466,6 +482,41 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         );
         event["limit_bytes"] = serde_json::json!(limit_bytes);
         event["warning"] = Value::String(PARTITION_STATE_BUDGET_WARNING.into());
+        (self.emit)(event);
+    }
+
+    fn cursor_beyond_ceiling(
+        &mut self,
+        stream_index: usize,
+        beyond: runnel_core::execution::CursorBeyondCeiling,
+    ) {
+        self.inner.cursor_beyond_ceiling(stream_index, beyond);
+        #[cfg(feature = "otel")]
+        runnel_core::telemetry::cursor_beyond_ceiling(
+            &self.pipeline_id,
+            beyond.action,
+            beyond.records,
+        );
+        let failed = beyond.action == "fail";
+        let mut event = serde_json::json!({
+            "severity": if failed { "ERROR" } else { "WARNING" },
+            "message": "runnel_cursor_beyond_ceiling",
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stream_index": stream_index,
+            "stream_sha256": self.stream_sha256.get(&stream_index),
+            "action": beyond.action,
+            "records": beyond.records,
+            "ceiling": beyond.ceiling.to_rfc3339(),
+            "observed_max": beyond.observed_max.to_rfc3339(),
+            "warning": cursor_beyond_warning(beyond.action),
+        });
+        if failed {
+            event["code"] = Value::String("RNL-EXECUTION-CURSOR-BEYOND-CEILING".into());
+        }
+        if let Some((stream, _, _)) = self.stream_context.get(&stream_index) {
+            event["stream"] = serde_json::json!(stream);
+        }
         (self.emit)(event);
     }
 

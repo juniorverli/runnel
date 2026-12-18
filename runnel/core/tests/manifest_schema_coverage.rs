@@ -863,6 +863,26 @@ fn cases() -> BTreeMap<String, Value> {
             incremental(json!({"step": "P1D", "granularity": "PT1S"})),
         ),
         (
+            format!("{INCREMENTAL}/beyond"),
+            incremental(json!({"beyond": "clamp"})),
+        ),
+        (
+            format!("{INCREMENTAL}/beyond=clamp"),
+            incremental(json!({"beyond": "clamp"})),
+        ),
+        (
+            format!("{INCREMENTAL}/beyond=drop"),
+            incremental(json!({"beyond": "drop"})),
+        ),
+        (
+            format!("{INCREMENTAL}/beyond=fail"),
+            incremental(json!({"beyond": "fail"})),
+        ),
+        (
+            format!("{INCREMENTAL}/beyond=allow"),
+            incremental(json!({"beyond": "allow"})),
+        ),
+        (
             format!("{INCREMENTAL}/start_param"),
             incremental(json!({"start_param": "since"})),
         ),
