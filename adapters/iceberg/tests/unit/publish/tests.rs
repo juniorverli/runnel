@@ -1138,9 +1138,9 @@ fn a_runnel_profile_table_takes_the_reserved_field_ids() {
     );
     assert_eq!(id_of("id"), 1);
     assert_eq!(
-        id_of("_runnel_data_json"),
+        id_of("_runnel_record_json"),
         runnel_formats::iceberg::RUNNEL_FIELD_ID_BASE + 5,
-        "_runnel_data_json is a control column and has a reserved ID"
+        "_runnel_record_json is a control column and has a reserved ID"
     );
 }
 

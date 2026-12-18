@@ -85,7 +85,7 @@ const STREAMING_PEAK_CEILING_BYTES: usize = 16 * 1024 * 1024;
 /// room for schema and row-shape variation.
 const DEDUP_HEAP_PER_BUDGET_BYTE: f64 = 16.0;
 /// The buffer limit of a 1 GiB instance, which the N+N deduplicating merges run under: a row
-/// carries its control columns and its whole record in `_runnel_data_json`, so the 2N rows of these
+/// carries its control columns and its whole record in `_runnel_record_json`, so the 2N rows of these
 /// merges no longer fit the 64 MiB a 512 MiB instance gives.
 const DEDUP_BUFFER_1_GIB: usize = 128 * 1024 * 1024;
 
@@ -1176,10 +1176,10 @@ fn published_rows_digest(store: &MemoryStore, format: &str) -> (usize, String) {
         .expect("a published object decodes");
         for mut record in decoded {
             // The control columns name the run that wrote the row, so they differ between runs.
-            // The whole record (`_runnel_data_json`) does not: it stays in the digest, under a
+            // The whole record (`_runnel_record_json`) does not: it stays in the digest, under a
             // neutral name.
             if let Some(fields) = record.as_object_mut() {
-                let data = fields.remove("_runnel_data_json");
+                let data = fields.remove("_runnel_record_json");
                 fields.retain(|name, _| !name.starts_with("_runnel_"));
                 if let Some(data) = data {
                     fields.insert("record_json".to_owned(), data);

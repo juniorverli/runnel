@@ -50,6 +50,38 @@ impl DestinationRuntime for DuckDbRuntime {
         Ok(Some(DestinationStore::control_only(store)))
     }
 
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        let config = crate::destination_config(request.loaded).ok_or("destination_invalid")?;
+        let path = std::path::Path::new(&config.path);
+        // A database file that does not exist holds no table to rename.
+        if !path.is_file() {
+            return Ok(Vec::new());
+        }
+        let store = crate::DuckDbControlStore::open_shared(path, &config.resources)
+            .map_err(|_| "storage_failed")?;
+        let connection = store.connection();
+        let connection = connection.lock().map_err(|_| "storage_failed")?;
+        let streams: Vec<String> = request
+            .tables
+            .iter()
+            .map(|(stream, _)| stream.clone())
+            .collect();
+        crate::contract_migration::rename_contract_columns(
+            &connection,
+            config,
+            &streams,
+            request.renames,
+            request.dry_run,
+        )
+    }
+
     fn repair_support(&self, loaded: &ValidatedConfiguration) -> Result<(), &'static str> {
         crate::destination_config(loaded)
             .ok_or("destination_invalid")?

@@ -28,7 +28,7 @@ pub(crate) fn stage_qualified(index: usize) -> String {
     format!("pg_temp.{}", quote_ident(&stage_name(index)))
 }
 
-/// The contract columns every row carries after the declared columns: `_runnel_data_json`, then the
+/// The contract columns every row carries after the declared columns: `_runnel_record_json`, then the
 /// control columns in the order of the contract, each with its SQL type. All are nullable.
 fn contract_definitions() -> Vec<(String, String)> {
     let mut parts = vec![(PAYLOAD_COLUMN.to_owned(), ColumnKind::Jsonb.sql())];

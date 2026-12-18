@@ -401,7 +401,7 @@ fn exports_committed_records_for_every_format_without_mutating_store() {
                     .all(|column| header.contains(column)),
                 "{label}: {header:?}"
             );
-            assert_eq!(header.last(), Some(&"_runnel_data_json"), "{label}");
+            assert_eq!(header.last(), Some(&"_runnel_record_json"), "{label}");
             assert_eq!(text.lines().count(), 3, "{label}: a header and two records");
         } else {
             let mut exported_alpha = fixture.decode_file(&alpha_part_0, &alpha_schema());

@@ -3,8 +3,11 @@ use jsonschema::Validator;
 use serde_json::{Map, Value};
 use std::{collections::BTreeSet, sync::Arc};
 
-const PAYLOAD_FIELD: &str = "_runnel_data_json";
-const MAPPING_POLICY: &str = "runnel-output-mapping-v9:declared-complex-properties-lossless-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;unmapped-top-level-properties-lossless-json-in-_runnel_data_json;utf16-key-order;exact-number-tokens";
+const PAYLOAD_FIELD: &str = "_runnel_record_json";
+/// The prefix of [`MAPPING_POLICY`] that names its version. The migration between output contract
+/// versions (`commit::STEPS`) rewrites the earlier prefix to this one.
+pub const MAPPING_POLICY_PREFIX: &str = "runnel-output-mapping-v10:";
+const MAPPING_POLICY: &str = "runnel-output-mapping-v10:declared-complex-properties-lossless-json-strings;nullable-scalar-unions-typed;declared-date-time-properties-use-logical-types;nullable-generation-id;metadata-timestamps-use-logical-types;unmapped-top-level-properties-lossless-json-in-_runnel_record_json;utf16-key-order;exact-number-tokens";
 
 mod date_partitioning;
 pub mod file_columns;
@@ -494,8 +497,8 @@ impl Mapper {
         if properties.contains_key(PAYLOAD_FIELD) {
             return Err(MappingConfigError {
                 code: "RNL-DESTINATION-PAYLOAD-RESERVED",
-                path: "/schema/properties/_runnel_data_json",
-                message: "_runnel_data_json is reserved for the record the destination writes.",
+                path: "/schema/properties/_runnel_record_json",
+                message: "_runnel_record_json is reserved for the record the destination writes.",
             });
         }
         if let Some(names) = &metadata_names {
@@ -781,7 +784,7 @@ impl Mapper {
                 "RNL-MAPPING-PAYLOAD-COLLISION",
                 stream_index,
                 record_index,
-                "/_runnel_data_json",
+                "/_runnel_record_json",
             ));
         }
         if self
@@ -830,7 +833,7 @@ impl Mapper {
                     "RNL-MAPPING-PAYLOAD-INVALID",
                     stream_index,
                     record_index,
-                    "/_runnel_data_json",
+                    "/_runnel_record_json",
                 )
             })?;
             mapped.insert(PAYLOAD_FIELD.into(), Value::String(payload));

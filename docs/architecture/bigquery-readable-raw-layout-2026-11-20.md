@@ -204,7 +204,7 @@ a committed empty view (`pointer.streams` holds the stream with zero objects):
 - **Schema and readability:** the file holds zero rows (`num_rows = 0`, zero row groups) and the
   stream's exact output Parquet schema: the runtime control columns, `_runnel_partition_date` when
   date-partitioned, typed columns from `schema` / `stream_schemas`, `_runnel_file_*` columns when
-  the stream lands files, and `_runnel_data_json`. `CREATE EXTERNAL TABLE` succeeds with both explicit
+  the stream lands files, and `_runnel_record_json`. `CREATE EXTERNAL TABLE` succeeds with both explicit
   schemas and `autodetect`, and queries return zero rows.
 - **Commit protocol invariants:** the commit pointer and `StreamView` stay unchanged (`objects: []`);
   an uncommitted stream (missing from `pointer.streams`) or a failed run never publishes an empty

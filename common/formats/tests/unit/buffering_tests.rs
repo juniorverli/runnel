@@ -67,7 +67,7 @@ fn row(id: usize, bytes: usize) -> Value {
             char::from(b'!' + (state % 90) as u8)
         })
         .collect();
-    json!({"id":id,"name":name,"_runnel_data_json":"{}"})
+    json!({"id":id,"name":name,"_runnel_record_json":"{}"})
 }
 
 #[test]
@@ -474,8 +474,11 @@ fn mixed_compaction_failure_does_not_return_a_partial_completion() {
     )
     .unwrap();
     sink.page(0, &[row(1, 20)]).unwrap();
-    sink.page(1, &[json!({"name":"missing key","_runnel_data_json":"{}"})])
-        .unwrap();
+    sink.page(
+        1,
+        &[json!({"name":"missing key","_runnel_record_json":"{}"})],
+    )
+    .unwrap();
     let result = sink.finish_deduplicated_supervised_with_metrics(
         DeduplicationInput {
             committed_objects: BTreeMap::new(),
@@ -959,7 +962,7 @@ fn iceberg_pages_written_to_a_fake_gcs_carry_the_table_field_ids() {
         [
             ("id".to_owned(), "1".to_owned()),
             ("name".to_owned(), "2".to_owned()),
-            ("_runnel_data_json".to_owned(), "1000000005".to_owned()),
+            ("_runnel_record_json".to_owned(), "1000000005".to_owned()),
         ]
     );
 }
@@ -1211,7 +1214,7 @@ mod repair_window_merge {
     }
 
     fn entry(id: i64, seq: i64, name: &str) -> Value {
-        json!({"id":id,"seq":seq,"name":name,"_runnel_data_json":"{}"})
+        json!({"id":id,"seq":seq,"name":name,"_runnel_record_json":"{}"})
     }
 
     fn input(committed: Vec<Vec<u8>>) -> DeduplicationInput {

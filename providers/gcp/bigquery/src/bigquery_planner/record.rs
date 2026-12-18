@@ -164,7 +164,7 @@ fn map_record_with(
 
 /// Add the columns of the output contract to a natively mapped record: an optional value its
 /// column cannot hold is nulled and recorded in the metadata, except for `key_fields`. Rows
-/// preserve the complete original source record in `_runnel_data_json` as its lossless JSON text,
+/// preserve the complete original source record in `_runnel_record_json` as its lossless JSON text,
 /// including undeclared and nulled values and the exact number tokens that BigQuery's native JSON
 /// cannot always represent.
 pub fn map_output_record(

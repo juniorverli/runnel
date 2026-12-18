@@ -389,8 +389,8 @@ shows the flags of `runnel-enrich taxonomy propose`.
 
 ## Operator commands
 
-The `runnel-ops` binary provides `export`, `history`, `gc`, `repartition`, `attachments`, and
-`flat-parts`.
+The `runnel-ops` binary provides `export`, `history`, `gc`, `repartition`, `migrate`, `attachments`,
+and `flat-parts`.
 
 ### runnel-ops export
 
@@ -419,6 +419,47 @@ part they read against its committed generation, byte size, and SHA-256 digest b
 writing its contents. A failed integrity check exits 1 (`export_object_corrupt`).
 For `--jsonl`, any rows already printed belong to earlier verified parts. Keep the
 output directory outside the local store.
+
+### runnel-ops migrate
+
+Moves the data of a destination to the current [output contract](output-contract.md) version, in
+place. Version 3 renamed the control column `_runnel_data_json` to `_runnel_record_json`, and a
+destination recorded as version 2 is refused by runs, repairs and the companions with
+`RNL-CONTRACT-MIGRATION-REQUIRED` until this command has run.
+
+```sh
+# Report what would change; writes nothing
+runnel-ops migrate --pipeline pipeline.yaml --dry-run
+
+# Migrate, and print the report as one JSON object
+runnel-ops migrate --pipeline pipeline.yaml --json
+```
+
+| Flag | Contract |
+|---|---|
+| `--pipeline PATH` | Required. Path to the Pipeline document. |
+| `--dry-run` | Open the destination for reading, report what each stream would get, and write nothing: no part, no pointer, no version record, no rename. |
+| `--timeout-seconds N` | Deadline of each storage call, from `1` to `604800` (default: `3600`). |
+| `--json` | Print the report as one JSON object: `status`, `from_version`, `to_version`, `mode`, `steps` (one entry per version step with its streams) and `steps_remaining`. |
+
+Object stores (local, GCS, S3, Azure Blob) are migrated by rewriting each committed part with the
+column renamed under a new commit, publishing the pointer atomically, recording the version, and
+deleting the old parts last. Tables (DuckDB, PostgreSQL, MySQL, SQL Server, BigQuery, Snowflake,
+Redshift, ClickHouse, Databricks) are migrated with `ALTER TABLE … RENAME COLUMN`, and a Google Sheets
+tab by renaming its header cell. The command is idempotent and resumable:
+run it again after a crash and it finishes what is left. `status` is `migrated`, `planned` (dry run),
+`current` (nothing to do) or `new` (the destination holds nothing and is created as the current
+version). See [Existing data](output-contract.md#existing-data) for each destination type and for
+the destinations that are refused with `RNL-CONTRACT-MIGRATION-UNSUPPORTED`.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The destination is at the current version, or the dry run reported the plan. |
+| `1` | The migration stopped part-way (`migrate_failed`). Run it again to resume. |
+| `2` | Refused before any write: the pipeline is active (`pipeline_active`), the destination holds nothing (`pipeline_not_found`), the type is not migrated in place, or an identity record is missing. |
+
+A migration records the span `runnel-ops.migrate` with the child `runnel.migrate`; see
+[observability](../operations/observability.md).
 
 ## Serve authentication variables
 

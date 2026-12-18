@@ -5290,6 +5290,7 @@ fn contract_names() -> Vec<&'static str> {
         contract::PAYLOAD_COLUMN,
         contract::FILES_COLUMN,
         contract::RETIRED_ORDINAL_COLUMN,
+        contract::RETIRED_PAYLOAD_COLUMN,
         "_runnel_payload",
     ];
     names.extend(contract::CONTROL_COLUMNS.iter().map(|column| column.name));
@@ -5350,16 +5351,16 @@ fn destination_crates_spell_no_contract_column_name() {
 fn contract_name_scanner_flags_a_whole_name_in_code_not_in_a_comment() {
     let names = contract_names();
     assert_eq!(
-        contract_name_hits("let c = \"_runnel_data_json\";", &names),
-        vec!["_runnel_data_json"]
+        contract_name_hits("let c = \"_runnel_record_json\";", &names),
+        vec!["_runnel_record_json"]
     );
     assert_eq!(
         contract_name_hits("SELECT x AS \"_runnel_raw_id\"", &names),
         vec!["_runnel_raw_id"]
     );
-    assert!(contract_name_hits("// _runnel_data_json holds the record", &names).is_empty());
+    assert!(contract_name_hits("// _runnel_record_json holds the record", &names).is_empty());
     // A longer identifier that contains a name is another name.
-    assert!(contract_name_hits("let c = \"_runnel_data_json_copy\";", &names).is_empty());
+    assert!(contract_name_hits("let c = \"_runnel_record_json_copy\";", &names).is_empty());
     assert!(contract_name_hits("let c = \"my_runnel_raw_id\";", &names).is_empty());
 }
 

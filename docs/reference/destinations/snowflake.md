@@ -117,13 +117,13 @@ The columns are the typed columns of the schema, in byte order of their names, t
 
 | Contract column | Snowflake type |
 | --- | --- |
-| `_runnel_data_json` | `VARCHAR`, the record's JSON text |
+| `_runnel_record_json` | `VARCHAR`, the record's JSON text |
 | `_runnel_raw_id` | `VARCHAR` |
 | `_runnel_extracted_at`, `_runnel_loaded_at` | `TIMESTAMP_TZ` |
 | `_runnel_generation_id` | `NUMBER(38, 0)` |
 | `_runnel_metadata_json` | `VARIANT` |
 
-`_runnel_data_json` is text because a `VARIANT` keeps a number it cannot hold as a fixed-point
+`_runnel_record_json` is text because a `VARIANT` keeps a number it cannot hold as a fixed-point
 value as a double, which would change the record. For the same reason a value that a typed column
 cannot hold exactly is refused and the run fails; nothing is rounded or truncated. That covers a
 number with more digits than its column, a number inside a `VARIANT` column that is neither an

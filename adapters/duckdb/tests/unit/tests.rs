@@ -438,7 +438,7 @@ fn staged_run_publishes_full_refresh_rows_to_a_queryable_table() {
     assert_eq!(rows, 1);
     let name: String = connection
         .query_row(
-            "SELECT json_extract_string(_runnel_data_json, '$.name') FROM runnel_pokemon",
+            "SELECT json_extract_string(_runnel_record_json, '$.name') FROM runnel_pokemon",
             [],
             |row| row.get(0),
         )
@@ -524,7 +524,7 @@ fn incremental_dedup_uses_cursor_then_current_run_then_position() {
     assert_eq!(rows, 2);
     let winners: Vec<(i64, String)> = {
         let mut statement = connection.prepare(
-            "SELECT CAST(json_extract_string(_runnel_data_json, '$.id') AS BIGINT), json_extract_string(_runnel_data_json, '$.name') FROM runnel_pokemon ORDER BY CAST(json_extract_string(_runnel_data_json, '$.id') AS BIGINT)",
+            "SELECT CAST(json_extract_string(_runnel_record_json, '$.id') AS BIGINT), json_extract_string(_runnel_record_json, '$.name') FROM runnel_pokemon ORDER BY CAST(json_extract_string(_runnel_record_json, '$.id') AS BIGINT)",
         ).unwrap();
         statement
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -721,7 +721,7 @@ fn item_rows(control: &DuckDbControlStore) -> Vec<(i64, String, i64)> {
     let connection = control.connection();
     let connection = connection.lock().unwrap();
     let mut statement = connection
-        .prepare("SELECT CAST(json_extract_string(_runnel_data_json, '$.id') AS BIGINT), json_extract_string(_runnel_data_json, '$.name'), rowid FROM runnel_items ORDER BY 1")
+        .prepare("SELECT CAST(json_extract_string(_runnel_record_json, '$.id') AS BIGINT), json_extract_string(_runnel_record_json, '$.name'), rowid FROM runnel_items ORDER BY 1")
         .unwrap();
     statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
@@ -806,7 +806,7 @@ fn simulate_plain_mode_rows(control: &DuckDbControlStore, rows: &[(i64, &str)]) 
     for (id, name) in rows {
         connection
             .execute(
-                "INSERT INTO runnel_items (id, name, _runnel_data_json) VALUES (?, ?, CAST(? AS JSON))",
+                "INSERT INTO runnel_items (id, name, _runnel_record_json) VALUES (?, ?, CAST(? AS JSON))",
                 duckdb::params![id, name, format!(r#"{{"id":{id},"name":"{name}"}}"#)],
             )
             .unwrap();
@@ -1255,7 +1255,7 @@ fn all_supported_mode_pairs_publish_rows_cursors_and_terminal_receipts() {
         if deduped {
             let winner: String = connection
                 .query_row(
-                    "SELECT json_extract_string(_runnel_data_json, '$.name') FROM main.runnel_pokemon",
+                    "SELECT json_extract_string(_runnel_record_json, '$.name') FROM main.runnel_pokemon",
                     [],
                     |row| row.get(0),
                 )
@@ -1764,4 +1764,127 @@ fn duckdb_widening_pairs_keep_every_value_and_its_text() {
         canonical_type(&Kind::Timestamp.sql())
     );
     assert_eq!(canonical_type("DECIMAL(10,2)"), "DECIMAL(10,2)");
+}
+
+mod contract_migration_tests {
+    use super::*;
+    use crate::contract_migration::rename_contract_columns;
+    use runnel_core::output_contract::{PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
+
+    const RENAMES: &[(&str, &str)] = &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)];
+
+    fn config() -> DestinationConfig {
+        DestinationConfig::parse(&serde_json::json!({
+            "type":"duckdb",
+            "path":"unused.duckdb",
+            "write_mode":"append",
+            "schema":{"type":"object"}
+        }))
+        .unwrap()
+    }
+
+    fn columns(connection: &Connection, table: &str) -> Vec<String> {
+        let mut statement = connection
+            .prepare("SELECT column_name FROM duckdb_columns() WHERE table_name = ? ORDER BY column_index")
+            .unwrap();
+        statement
+            .query_map(duckdb::params![table], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    }
+
+    fn table_with(connection: &Connection, table: &str, payload: &str) {
+        connection
+            .execute_batch(&format!(
+                "CREATE TABLE \"{table}\" (id BIGINT, \"{payload}\" VARCHAR); INSERT INTO \"{table}\" VALUES (1, '{{\"a\":1}}');"
+            ))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_table_of_the_old_contract_has_its_column_renamed_and_keeps_its_rows() {
+        let config = config();
+        let table = config.table_name("items");
+        let connection = open_in_memory().unwrap();
+        table_with(&connection, &table, RETIRED_PAYLOAD_COLUMN);
+        let report =
+            rename_contract_columns(&connection, &config, &["items".into()], RENAMES, false)
+                .unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(
+            report[0].renamed,
+            [(RETIRED_PAYLOAD_COLUMN.to_owned(), PAYLOAD_COLUMN.to_owned())]
+        );
+        assert!(!report[0].missing);
+        assert_eq!(columns(&connection, &table), ["id", PAYLOAD_COLUMN]);
+        let payload: String = connection
+            .query_row(
+                &format!("SELECT \"{PAYLOAD_COLUMN}\" FROM \"{table}\""),
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(payload, "{\"a\":1}");
+    }
+
+    #[test]
+    fn running_the_migration_again_renames_nothing() {
+        let config = config();
+        let table = config.table_name("items");
+        let connection = open_in_memory().unwrap();
+        table_with(&connection, &table, RETIRED_PAYLOAD_COLUMN);
+        rename_contract_columns(&connection, &config, &["items".into()], RENAMES, false).unwrap();
+        let again =
+            rename_contract_columns(&connection, &config, &["items".into()], RENAMES, false)
+                .unwrap();
+        assert!(again[0].renamed.is_empty());
+        assert_eq!(columns(&connection, &table), ["id", PAYLOAD_COLUMN]);
+    }
+
+    #[test]
+    fn a_dry_run_reports_the_rename_and_changes_nothing() {
+        let config = config();
+        let table = config.table_name("items");
+        let connection = open_in_memory().unwrap();
+        table_with(&connection, &table, RETIRED_PAYLOAD_COLUMN);
+        let report =
+            rename_contract_columns(&connection, &config, &["items".into()], RENAMES, true)
+                .unwrap();
+        assert_eq!(report[0].renamed.len(), 1);
+        assert_eq!(columns(&connection, &table), ["id", RETIRED_PAYLOAD_COLUMN]);
+    }
+
+    #[test]
+    fn a_stream_whose_table_does_not_exist_is_reported_missing() {
+        let connection = open_in_memory().unwrap();
+        let report =
+            rename_contract_columns(&connection, &config(), &["items".into()], RENAMES, false)
+                .unwrap();
+        assert!(report[0].missing);
+        assert!(report[0].renamed.is_empty());
+    }
+
+    #[test]
+    fn a_table_with_both_names_is_refused_and_no_table_is_changed() {
+        let config = config();
+        let first = config.table_name("first");
+        let second = config.table_name("second");
+        let connection = open_in_memory().unwrap();
+        table_with(&connection, &first, RETIRED_PAYLOAD_COLUMN);
+        connection
+            .execute_batch(&format!(
+                "CREATE TABLE \"{second}\" (id BIGINT, \"{RETIRED_PAYLOAD_COLUMN}\" VARCHAR, \"{PAYLOAD_COLUMN}\" VARCHAR);"
+            ))
+            .unwrap();
+        let refused = rename_contract_columns(
+            &connection,
+            &config,
+            &["first".into(), "second".into()],
+            RENAMES,
+            false,
+        );
+        assert_eq!(refused.unwrap_err(), "migrate_columns_conflict");
+        assert_eq!(columns(&connection, &first), ["id", RETIRED_PAYLOAD_COLUMN]);
+    }
 }

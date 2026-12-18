@@ -693,7 +693,7 @@ Old records without observations remain readable and do not invent counts.
 
 The mapper writes a value as null when its JSON type is not the one its optional column declares
 (see the [output contract](../reference/output-contract.md)); the row keeps the value in
-`_runnel_data_json` and lists the change in `_runnel_metadata_json`. A run counts these values
+`_runnel_record_json` and lists the change in `_runnel_metadata_json`. A run counts these values
 beside the observations, and `runnel run --json` reports both as `schema_validation`, by stream key:
 
 ```json

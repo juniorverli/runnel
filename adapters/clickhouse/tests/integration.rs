@@ -10,6 +10,8 @@
 // once per file; each file is its own module copy on purpose.
 #![allow(clippy::duplicate_mod)]
 
+#[path = "contract_migration.rs"]
+mod contract_migration;
 #[path = "failure_steps.rs"]
 mod failure_steps;
 // Not `mod incremental_run`: the file declares a fixture module of that name, and clippy flags a

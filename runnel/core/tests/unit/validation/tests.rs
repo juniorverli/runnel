@@ -803,11 +803,11 @@ fn schedule_validation_is_reported_through_pipeline_config_validation() {
 }
 
 #[test]
-fn destination_mapping_policy_reserves_runnel_data_json() {
-    let schema = json!({"type":"object","properties":{"_runnel_data_json":{"type":"string"}}});
+fn destination_mapping_policy_reserves_runnel_record_json() {
+    let schema = json!({"type":"object","properties":{"_runnel_record_json":{"type":"string"}}});
     let error = match mapping::Mapper::compile(&schema, "avro") {
         Err(error) => error,
-        Ok(_) => panic!("_runnel_data_json must be reserved"),
+        Ok(_) => panic!("_runnel_record_json must be reserved"),
     };
     assert_eq!(error.code(), "RNL-DESTINATION-PAYLOAD-RESERVED");
 }

@@ -567,6 +567,11 @@ impl Default for KafkaDestinationRuntime {
 }
 
 impl DestinationRuntime for KafkaDestinationRuntime {
+    /// Messages already published keep their field names; only the version is recorded.
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::VersionOnly
+    }
+
     fn run(&self, invocation: RunInvocation<'_>, _: Option<&Prepared>) -> RunResult {
         let cfg = destination_config(invocation.loaded)
             .cloned()

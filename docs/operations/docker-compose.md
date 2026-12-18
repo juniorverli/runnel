@@ -39,7 +39,7 @@ Each run replaces the table `runnel_pokemon` with the current list, as the `over
 ```sh
 docker compose up --detach postgres
 docker compose exec postgres psql --username runnel --dbname runnel \
-  --command 'SELECT _runnel_data_json FROM runnel_pokemon LIMIT 1'
+  --command 'SELECT _runnel_record_json FROM runnel_pokemon LIMIT 1'
 docker compose down --volumes     # removes the database and the bundle
 ```
 

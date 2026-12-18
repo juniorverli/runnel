@@ -1,7 +1,7 @@
 //! The ORC part format: one Apache ORC file per part, written by the `orc-rust` library.
 //!
 //! The columns are the Parquet columns of the stream's schema, in the same order: the declared
-//! properties and the control columns of the target schema, then `_runnel_data_json`. Every value is
+//! properties and the control columns of the target schema, then `_runnel_record_json`. Every value is
 //! the value the Parquet writer stores, with two exceptions the writer library cannot store. A
 //! decimal is written as its decimal text and a time of day as its `HH:MM:SS` text, both in an ORC
 //! `string` column, so neither loses a digit. The mapping is listed in the destination reference.
@@ -149,7 +149,7 @@ impl OrcBuffer {
         self.0.lock().map_or(0, |bytes| bytes.capacity())
     }
 
-    fn take(&self) -> Result<Vec<u8>, ExecutionError> {
+    pub(crate) fn take(&self) -> Result<Vec<u8>, ExecutionError> {
         let mut bytes = self.0.lock().map_err(|_| ExecutionError::Sink)?;
         Ok(std::mem::take(&mut *bytes))
     }

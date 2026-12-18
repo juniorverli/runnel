@@ -426,7 +426,7 @@ The control columns:
   there, it jumps over the block. The IDs sit far below Iceberg's metadata-column IDs near 2147483647.
 - BigLake numbers a new table's fields itself and ignores the requested IDs: on the real catalog the columns of the
   PokeAPI table got 1 to 7 (`_runnel_extracted_at` 1, `_runnel_generation_id` 2, `_runnel_metadata_json` 3, `_runnel_raw_id` 4,
-  `name` 5, `url` 6, `_runnel_data_json` 7), observed on 2026-11-17 and again on 2026-11-20. The run creates the table
+  `name` 5, `url` 6, `_runnel_record_json` 7), observed on 2026-11-17 and again on 2026-11-20. The run creates the table
   before it writes and takes the IDs the catalog returned, so its Parquet and the table agree. The reserved block holds
   only on a catalog that keeps the requested IDs.
 - The control columns are plain Iceberg types (`string`, `long`, `timestamptz`), so the table spec holds every one of
@@ -435,8 +435,8 @@ The control columns:
 - A stream column named after one of the four control columns is refused with
   `RNL-DESTINATION-METADATA-COLLISION`: the names are reserved.
 
-- `_runnel_data_json` carries the whole canonical record, so a declared column
-  such as `name` also appears inside it. The cost is extra storage. `_runnel_data_json` is not a record of undeclared
+- `_runnel_record_json` carries the whole canonical record, so a declared column
+  such as `name` also appears inside it. The cost is extra storage. `_runnel_record_json` is not a record of undeclared
   fields only.
 
 Appends and the snapshot summary:

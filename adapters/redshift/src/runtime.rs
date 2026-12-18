@@ -281,6 +281,68 @@ impl DestinationRuntime for RedshiftRuntime {
         Ok(Some(counts))
     }
 
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    /// `ALTER TABLE ... RENAME COLUMN` of every table in one Data API batch, which the service runs
+    /// as one transaction. The tables are checked first: one with both the old and the new name
+    /// is refused before anything changes, and a table with the new name is left as it is.
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        let config =
+            RedshiftDestinationConfig::from_loaded(request.loaded).ok_or("destination_invalid")?;
+        let db = session(config, &self.connector)?;
+        let mut session = db.lock().map_err(|_| "storage_failed")?;
+        let mut report = Vec::with_capacity(request.tables.len());
+        let mut statements = Vec::new();
+        for (stream, _) in request.tables {
+            let name = crate::publish::target_table(stream);
+            let inspected = session.inspect(&name, IO).map_err(|_| "storage_failed")?;
+            let table = session.qualified(&name);
+            if inspected.is_absent() {
+                report.push(runnel_core::destinations::TableRename {
+                    stream: stream.clone(),
+                    table,
+                    renamed: Vec::new(),
+                    missing: true,
+                });
+                continue;
+            }
+            let mut renamed = Vec::new();
+            for (from, to) in request.renames {
+                // The catalog reports lower-case names.
+                let has_old = inspected.columns.iter().any(|column| column.name == *from);
+                let has_new = inspected.columns.iter().any(|column| column.name == *to);
+                if has_old && has_new {
+                    return Err("migrate_columns_conflict");
+                }
+                if has_old {
+                    statements.push(format!(
+                        "ALTER TABLE {table} RENAME COLUMN {} TO {}",
+                        crate::planner::quote_ident(from),
+                        crate::planner::quote_ident(to)
+                    ));
+                    renamed.push(((*from).to_owned(), (*to).to_owned()));
+                }
+            }
+            report.push(runnel_core::destinations::TableRename {
+                stream: stream.clone(),
+                table,
+                renamed,
+                missing: false,
+            });
+        }
+        if !request.dry_run && !statements.is_empty() {
+            session
+                .batch(&statements, IO)
+                .map_err(|_| "storage_failed")?;
+        }
+        Ok(report)
+    }
+
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs {
         let lines = if manifest.status == TerminalStatus::Succeeded {
             manifest

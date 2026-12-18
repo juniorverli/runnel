@@ -124,6 +124,35 @@ impl DestinationRuntime for PostgresRuntime {
             .map(Some)
     }
 
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        let config = super::destination_config(request.loaded).ok_or("destination_invalid")?;
+        let secret = runnel_core::execution::resolve_destination_secret(
+            &mut DynSecrets(&mut *request.secrets),
+            &config.password_secret,
+            None,
+            std::time::Duration::from_secs(10),
+        )
+        .map_err(|_| "secret_unavailable")?;
+        let Some(store) = super::PgControlStore::open_existing(config, &secret.value)
+            .map_err(|_| "destination_connection_failed")?
+        else {
+            return Ok(Vec::new());
+        };
+        let streams: Vec<String> = request
+            .tables
+            .iter()
+            .map(|(stream, _)| stream.clone())
+            .collect();
+        store.rename_contract_columns(config, &streams, request.renames, request.dry_run)
+    }
+
     fn run(&self, invocation: RunInvocation<'_>, _prepared: Option<&Prepared>) -> RunResult {
         let RunInvocation {
             loaded,

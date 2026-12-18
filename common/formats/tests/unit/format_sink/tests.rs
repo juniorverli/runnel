@@ -22,7 +22,7 @@ fn parquet_writer_properties_pin_default_codec_and_column_dictionaries() {
     assert_eq!(props.data_page_size_limit(), DEFAULT_PAGE_SIZE);
     assert_eq!(props.writer_version(), WriterVersion::PARQUET_1_0);
 
-    for raw_col in ["_runnel_raw_id", "_runnel_data_json"] {
+    for raw_col in ["_runnel_raw_id", "_runnel_record_json"] {
         let path = ColumnPath::from(raw_col);
         assert!(!props.dictionary_enabled(&path), "{raw_col}");
         assert_eq!(props.compression(&path), default_codec, "{raw_col}");

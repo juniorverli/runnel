@@ -14,7 +14,7 @@
 //! prefix `_runnel_cdc_` is reserved for change capture: a source with `replication_method: cdc`
 //! writes three fields into each record, [`CDC_OP_COLUMN`], [`CDC_CURSOR_COLUMN`] and
 //! [`CDC_DELETED_AT_COLUMN`]. They are fields of the record, not columns the destination adds, and
-//! a destination that stores the whole record keeps them in `_runnel_data_json`.
+//! a destination that stores the whole record keeps them in `_runnel_record_json`.
 use crate::mapping::{MappingError, RecordContext};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -24,7 +24,7 @@ use uuid::Uuid;
 /// is written where a reader can find it: the `runnel.output_contract_version` key of Parquet and
 /// Avro file metadata, and the `output_contract_version` row of a database destination's control
 /// table.
-pub const CONTRACT_VERSION: u32 = 2;
+pub const CONTRACT_VERSION: u32 = 3;
 
 /// The key of the contract version in the metadata of Parquet and Avro files.
 pub const VERSION_METADATA_KEY: &str = "runnel.output_contract_version";
@@ -51,8 +51,9 @@ pub const CDC_CURSOR_COLUMN: &str = "_runnel_cdc_cursor";
 pub const CDC_DELETED_AT_COLUMN: &str = "_runnel_cdc_deleted_at";
 
 /// The column that holds the record as the source sent it: its lossless JSON text. It is the
-/// Runnel column that keeps the fields a schema does not declare.
-pub const PAYLOAD_COLUMN: &str = "_runnel_data_json";
+/// Runnel column that keeps the fields a schema does not declare. Contract versions 1 and 2 named
+/// it [`RETIRED_PAYLOAD_COLUMN`]; `runnel-ops migrate` renames it in place.
+pub const PAYLOAD_COLUMN: &str = "_runnel_record_json";
 
 /// The control column that identifies a row. See [`ControlValues::derive`].
 pub const RAW_ID_COLUMN: &str = "_runnel_raw_id";
@@ -114,7 +115,7 @@ pub struct ContractColumn {
 }
 
 /// The control columns, in the order of the contract. A database destination adds them after
-/// the typed columns and `_runnel_data_json`, in this order. Parquet and Avro name columns, and their
+/// the typed columns and `_runnel_record_json`, in this order. Parquet and Avro name columns, and their
 /// encoders keep their own documented order; a reader matches by name.
 pub const CONTROL_COLUMNS: [ContractColumn; 5] = [
     ContractColumn {
@@ -238,7 +239,12 @@ pub const FILES_COLUMN: &str = crate::mapping::file_columns::FILE_LIST_COLUMN;
 /// own; a final table never does.
 pub const RETIRED_ORDINAL_COLUMN: &str = "_runnel_row_ordinal";
 
-/// The lossless JSON text of a record: the value of `_runnel_data_json` and the seed of a content
+/// The name contract version 2 gave [`PAYLOAD_COLUMN`]. Nothing writes it since version 3. A
+/// destination written under version 2 still holds it until `runnel-ops migrate` renames it, and
+/// only the migration (`crate::contract_migration`) names it.
+pub const RETIRED_PAYLOAD_COLUMN: &str = "_runnel_data_json";
+
+/// The lossless JSON text of a record: the value of `_runnel_record_json` and the seed of a content
 /// identity. Object keys are in UTF-16 code unit order and number tokens are kept as written.
 pub fn canonical_json(record: &Value) -> Result<String, serde_json::Error> {
     crate::mapping::lossless_json(record)
@@ -283,7 +289,7 @@ pub fn definition() -> Value {
         "origin_types": [ORIGIN_RUN, ORIGIN_REPAIR],
         "file_landing_columns": FILE_LANDING_COLUMNS,
         "reserved_columns": [FILES_COLUMN],
-        "retired_columns": [RETIRED_ORDINAL_COLUMN],
+        "retired_columns": [RETIRED_ORDINAL_COLUMN, RETIRED_PAYLOAD_COLUMN],
         "identity": {
             "policy": IDENTITY_POLICY_VERSION,
             "namespace": IDENTITY_NAMESPACE.to_string(),
@@ -409,7 +415,7 @@ pub struct RowInput<'a> {
     /// includes the rows an earlier attempt of the run already published.
     pub stream_index: usize,
     pub record_index: usize,
-    /// The row's lossless JSON text (the value of `_runnel_data_json`).
+    /// The row's lossless JSON text (the value of `_runnel_record_json`).
     pub canonical: &'a str,
     /// Identify the row by its content, so the same row has the same id in every run.
     pub content_identity: bool,
@@ -422,7 +428,7 @@ pub struct RowInput<'a> {
 /// The values of the control columns of one row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ControlValues {
-    /// The value of `_runnel_data_json`: the lossless JSON text of the whole record.
+    /// The value of `_runnel_record_json`: the lossless JSON text of the whole record.
     pub payload: String,
     pub raw_id: Uuid,
     pub extracted_at: DateTime<Utc>,

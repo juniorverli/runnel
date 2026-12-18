@@ -5804,6 +5804,7 @@ dependencies = [
  "jsonschema",
  "runnel-core",
  "runnel-gcp-auth",
+ "runnel-http",
  "runnel-local",
  "serde_json",
 ]

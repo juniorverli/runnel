@@ -309,7 +309,7 @@ fn add_parent(
 ) -> Result<(), SnapshotError> {
     let quarter = request.limits.memory_bytes / 4;
     let payload = row
-        .get("_runnel_data_json")
+        .get("_runnel_record_json")
         .and_then(Value::as_str)
         .ok_or(SnapshotError::InvalidRecord)?;
     // Parsing expands tiny JSON tokens into nodes and maps. Reject before parsing if its
@@ -623,7 +623,7 @@ mod tests {
         let extras = vec![vec!["owner".into(), "id".into()], vec!["missing".into()]];
         let request = request(&identity, &extras);
         let base = json!({"schema": {"type":"object"}});
-        let row = json!({"_runnel_data_json": "{\"id\":\"7\",\"owner\":{\"id\":12},\"ignored\":\"secret\"}"});
+        let row = json!({"_runnel_record_json": "{\"id\":\"7\",\"owner\":{\"id\":12},\"ignored\":\"secret\"}"});
         let mut entries = Vec::new();
         let mut retained = 0;
         validate_projection(&base, &request).unwrap();

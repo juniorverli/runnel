@@ -51,7 +51,7 @@ A stream writes the table named after it. A stream with a namespace writes `<nam
 
 ### Columns
 
-A table holds the declared fields of the record schema as typed columns, then `_runnel_data_json` and the control columns of the [output contract](../output-contract.md), in that order. Every column is nullable.
+A table holds the declared fields of the record schema as typed columns, then `_runnel_record_json` and the control columns of the [output contract](../output-contract.md), in that order. Every column is nullable.
 
 | Schema type | Column type |
 | --- | --- |
@@ -65,11 +65,11 @@ A table holds the declared fields of the record schema as typed columns, then `_
 | `number` with `format: decimal`, `x-runnel-precision` and `x-runnel-scale` | `DECIMAL(p, s)` |
 | `boolean` | `BOOLEAN` |
 | `object`, `array`, several types, or no type | `VARCHAR(65535)`, JSON text |
-| `_runnel_data_json`, `_runnel_metadata_json`, `_runnel_raw_id` | `VARCHAR(65535)` |
+| `_runnel_record_json`, `_runnel_metadata_json`, `_runnel_raw_id` | `VARCHAR(65535)` |
 | `_runnel_extracted_at`, `_runnel_loaded_at` | `TIMESTAMPTZ` |
 | `_runnel_generation_id` | `BIGINT` |
 
-A value its column cannot hold stops the run before any statement is sent, with `RNL-REDSHIFT-DESTINATION-VALUE-REFUSED`: an integer outside `BIGINT`, a date that does not exist, a text or a record whose JSON is longer than 65535 bytes, a text with a NUL character. Nothing is rounded, cut or converted to fit. A `number` column is a floating-point column; the exact decimal text of the value is in `_runnel_data_json`.
+A value its column cannot hold stops the run before any statement is sent, with `RNL-REDSHIFT-DESTINATION-VALUE-REFUSED`: an integer outside `BIGINT`, a date that does not exist, a text or a record whose JSON is longer than 65535 bytes, a text with a NUL character. Nothing is rounded, cut or converted to fit. A `number` column is a floating-point column; the exact decimal text of the value is in `_runnel_record_json`.
 
 ## Control column values
 

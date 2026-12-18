@@ -69,7 +69,7 @@ The [local store](docs/operations/run-locally.md) at `pipelines/pokeapi-local/da
 runnel-ops export --pipeline pipelines/pokeapi-local/pipeline.yaml --jsonl --max-records 1
 ```
 
-For [Bulbasaur](https://pokeapi.co/api/v2/pokemon?limit=1), look for this record in the `_runnel_data_json` field.
+For [Bulbasaur](https://pokeapi.co/api/v2/pokemon?limit=1), look for this record in the `_runnel_record_json` field.
 
 ```json
 {"name":"bulbasaur","url":"https://pokeapi.co/api/v2/pokemon/1/"}
@@ -110,7 +110,7 @@ The default build reads native Runnel manifests only. It includes HTTP, local st
 
 The tree holds eighteen destination types: GCS, local directory, S3, Azure Blob Storage, BigQuery, DuckDB, Iceberg (an option of GCS), PostgreSQL, MySQL, SQL Server, Databricks, ClickHouse, Snowflake, Redshift, Google Sheets, Pub/Sub, Kafka and `devnull`. The default build (features `http`, `gcs`, `localfs`, `secrets` and `otel-otlp`) carries a subset of them: GCS, local directory and `devnull`. Each of the others is a Cargo feature you add when you build, so a default build does not write to S3 until you build with the `s3` feature. The [destinations page](docs/reference/destinations/README.md) lists every type with its status and feature name, and [build features](docs/operations/build-features.md) says how to select them.
 
-The [output contract](docs/reference/output-contract.md) gives every table and file row the full record in `_runnel_data_json` alongside `_runnel_*` control columns. [Pub/Sub](docs/reference/destinations/pubsub.md) carries JSON in the message body and control values in attributes. `devnull` discards records.
+The [output contract](docs/reference/output-contract.md) gives every table and file row the full record in `_runnel_record_json` alongside `_runnel_*` control columns. [Pub/Sub](docs/reference/destinations/pubsub.md) carries JSON in the message body and control values in attributes. `devnull` discards records.
 
 Compare [sources](docs/reference/sources/README.md) and [destinations](docs/reference/destinations/README.md) by feature, evidence and stability. The evidence is what the tests ran against. **Tested** means tests ran against the real engine or service. **Emulator-tested** means tests ran only against local emulators, as for S3 and Azure Blob Storage. **Stand-ins only** means the tests ran only against recording transports or loopback fakes, as for ClickHouse, Databricks, Redshift, Snowflake, Google Sheets, Pub/Sub and Kafka. The stability is a separate fact: **Experimental** features may change, and a destination with no run against a real service or an emulator in this repository's tests is experimental. `runnel destination list` shows the stability of each destination, and `runnel validate` prints a notice, not a failure, for a Pipeline that uses an experimental one. No experimental destination is in the default build. Check the [delivery guarantees and known gaps](docs/reference/delivery-guarantees.md) for your destination.
 

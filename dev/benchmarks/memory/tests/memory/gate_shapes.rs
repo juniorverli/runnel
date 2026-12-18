@@ -83,7 +83,7 @@ impl AlternatingValidation {
             assert_eq!(row["id"], json!(id), "physical order and row identity");
             assert_eq!(row["_runnel_partition_date"], day);
             let payload: Value =
-                serde_json::from_str(row["_runnel_data_json"].as_str().unwrap()).unwrap();
+                serde_json::from_str(row["_runnel_record_json"].as_str().unwrap()).unwrap();
             let mut prepared = alternating_row(id);
             prepared["_runnel_partition_date"] = json!(day);
             assert_eq!(

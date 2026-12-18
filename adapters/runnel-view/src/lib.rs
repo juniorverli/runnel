@@ -512,6 +512,32 @@ fn execute(
     })
 }
 
+/// Refuses an origin written under an older output contract version, which names its columns
+/// differently, as a run is refused: `runnel-ops migrate` moves it first. The code is noted as the
+/// failure of the step, where the run reports it.
+fn require_current_origins<'a, S: CommitControlPort + ?Sized>(
+    store: &mut S,
+    pipelines: impl Iterator<Item = &'a str>,
+) -> Result<(), ExecutionError> {
+    for pipeline in pipelines {
+        match runnel_core::commit::read_data_version(store, pipeline, READ_TIMEOUT) {
+            Ok(runnel_core::commit::DataVersion::Version(version))
+                if version < runnel_core::output_contract::CONTRACT_VERSION =>
+            {
+                runnel_core::sources::failure::note_code(
+                    SOURCE_TYPE,
+                    step::ORIGIN_OPEN,
+                    runnel_core::commit::MIGRATION_REQUIRED,
+                );
+                return Err(ExecutionError::Unsupported);
+            }
+            Ok(_) => {}
+            Err(error) => return Err(origin_read_failure(error)),
+        }
+    }
+    Ok(())
+}
+
 fn execute_steps(
     open_origin: &OriginOpener,
     context: SourceRunContext<'_>,
@@ -531,6 +557,14 @@ fn execute_steps(
     let plan = origin_plan(adapter_plan.ok_or(ExecutionError::Configuration)?)?;
     at.set(step::ORIGIN_OPEN);
     let mut store = open_origin(&plan.location)?;
+    require_current_origins(
+        &mut *store,
+        std::iter::once(plan.pipeline_id.as_str()).chain(
+            plan.stream_origins
+                .values()
+                .map(|(pipeline, _)| pipeline.as_str()),
+        ),
+    )?;
     // The run's memory share, when the sink's coordinator admitted one.
     let memory_limit = sink.admitted_run_memory().map(|budget| budget.limit());
     // A cell, so that each object's closure borrows the lease for its own call and no longer.

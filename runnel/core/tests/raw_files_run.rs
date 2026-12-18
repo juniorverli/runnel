@@ -498,7 +498,7 @@ fn a_run_lands_each_file_and_its_row_carries_the_outcome() {
         assert_eq!(row["_runnel_file_reason"], Value::Null);
         // The raw payload is the record as the source sent it: the presigned URL is still in it, and
         // the file columns are not. The URL never lands in a file column.
-        let payload = row["_runnel_data_json"]
+        let payload = row["_runnel_record_json"]
             .as_str()
             .expect("the undeclared fields stay in the payload");
         assert!(payload.contains("presigned-secret"), "{payload}");

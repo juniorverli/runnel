@@ -131,8 +131,8 @@ fn avro_columns(bytes: Vec<u8>) -> Vec<String> {
 }
 
 /// The rule every row below follows: the control columns in byte order of their names, then the
-/// declared properties in byte order, then `_runnel_data_json`. It holds for Avro and Parquet alike.
-const PLAIN_ORDER: &[&str] = &["id", "name", "url", "_runnel_data_json"];
+/// declared properties in byte order, then `_runnel_record_json`. It holds for Avro and Parquet alike.
+const PLAIN_ORDER: &[&str] = &["id", "name", "url", "_runnel_record_json"];
 const METADATA_ORDER: &[&str] = &[
     "_runnel_extracted_at",
     "_runnel_generation_id",
@@ -142,7 +142,7 @@ const METADATA_ORDER: &[&str] = &[
     "id",
     "name",
     "url",
-    "_runnel_data_json",
+    "_runnel_record_json",
 ];
 
 #[test]

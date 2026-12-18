@@ -610,7 +610,7 @@ The run is the *input run*: it reads its source as any run of that source does, 
 instead of writing it. A `files` source hands the sink Arrow batches decoded from the Parquet objects (typed pages,
 `RecordSink::typed_page`), which it keeps as they are, so the SQL reads the files' own columns, or only the stream's declared `columns`, cast to their declared types. A `runnel-view`
 source hands it rows, which the sink types with the origin stream's own schema, announced by the source
-(`RecordSink::origin_schema`), so the SQL reads the origin's columns, `_runnel_data_json` and `_runnel_*` columns
+(`RecordSink::origin_schema`), so the SQL reads the origin's columns, `_runnel_record_json` and `_runnel_*` columns
 included. Neither needs the stage to declare an input schema. The window digest is over the rows in the order the
 source read them. The SQL sees the rows the source cursor has not consumed
 yet, not the whole view. A run with no new rows in any stream runs no SQL. A stream with no new rows in a run that

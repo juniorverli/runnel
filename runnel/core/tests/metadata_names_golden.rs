@@ -22,13 +22,13 @@ fn format_digest(mapper: &Mapper) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// Sorted control columns: every output property except the source `id` and `_runnel_data_json`.
+/// Sorted control columns: every output property except the source `id` and `_runnel_record_json`.
 fn control_columns(mapper: &Mapper) -> Vec<String> {
     let mut names: Vec<String> = mapper.format_schema()["properties"]
         .as_object()
         .unwrap()
         .keys()
-        .filter(|name| name.as_str() != "id" && name.as_str() != "_runnel_data_json")
+        .filter(|name| name.as_str() != "id" && name.as_str() != "_runnel_record_json")
         .cloned()
         .collect();
     names.sort();

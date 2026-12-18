@@ -654,6 +654,9 @@ fn recover_before_run_guarded_with_history(
     expected: Option<(&str, &[crate::execution::DestinationSecretPin])>,
     observed: Option<crate::commit::VersionedObject>,
 ) -> Result<(), RunFailure> {
+    // Before anything is recovered or claimed: data of an older output contract version is not
+    // written to, and the version of a new destination is recorded.
+    super::contract_version::require_current_contract(store, pipeline_id, Duration::from_secs(10))?;
     match super::recovery::recover_expired_run_guarded_with_history(
         store,
         pipeline_id,
