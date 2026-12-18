@@ -1455,7 +1455,10 @@
             "explicit": { "type": "boolean" },
             "inject_on_first_request": { "type": ["boolean", "null"] },
             "expression": { "type": "string" },
-            "stop_condition": { "type": "string" },
+            "stop_condition": {
+              "description": "A page expression that ends the pagination after the page it holds for. Cursor, next_url, link_header, offset and page_number take it (a count strategy still also stops on an empty or short page).",
+              "type": "string"
+            },
             "start_page": { "type": "integer", "minimum": 0 },
             "cursor_path": {
               "type": "array",

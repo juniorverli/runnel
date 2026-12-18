@@ -316,8 +316,15 @@ pub(crate) fn component_fields(
             "page_token_option",
             "page_size_option",
         ]),
-        Some("PageIncrement") => Some(&["page_size", "start_from_page", "inject_on_first_request"]),
-        Some("OffsetIncrement") => Some(&["page_size", "inject_on_first_request"]),
+        Some("PageIncrement") => Some(&[
+            "page_size",
+            "start_from_page",
+            "inject_on_first_request",
+            "stop_condition",
+        ]),
+        Some("OffsetIncrement") => {
+            Some(&["page_size", "inject_on_first_request", "stop_condition"])
+        }
         Some("CursorPagination") => {
             Some(&["cursor_value", "stop_condition", "page_size", "$parameters"])
         }

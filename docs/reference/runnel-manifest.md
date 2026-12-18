@@ -745,6 +745,29 @@ configuration value never sends them to another URL. A server that sends no vali
 Status: written without a compiler and not run; whether a publisher sends validators and answers
 `304` is unverified. The [design note](../architecture/conditional-get-note.md) has the details.
 
+### Counting pages: items, `expand` and `stop_condition`
+
+`offset` and `page_number` pagination counts the items the response holds, before an `expand` fans
+each one out into its children. A page of `page_size` items is a full page and asks for the next one,
+and an `offset` advances by the items read, whatever number of records `expand` made of them (a parent
+with no children counts as an item and yields no record). A page shorter than `page_size`, or empty,
+is the last.
+
+`stop_condition` takes the page expression of a cursor (`response`, `headers`, `last_record`,
+`last_page_size`, `page_size`) and ends the pagination after the page it holds for, so an API that
+reports its total, or that repeats its last page past the end, stops without a short page. It does not
+replace the empty and short page rules.
+
+```yaml
+pagination:
+  type: page_number
+  page_param: page
+  start_page: 1
+  page_size: 100
+  limit_param: per_page
+  stop_condition: "{{ response.page >= response.page_count }}"
+```
+
 ### Pagination in the request body
 
 `offset_param`, `page_param`, `limit_param` and the cursor's `param` name the request option that

@@ -120,6 +120,18 @@ impl RecordExtractor {
     }
 
     pub(super) fn extract(&self, response: &Value, limit: usize) -> Result<Vec<Value>> {
+        self.extract_counted(response, limit)
+            .map(|(records, _)| records)
+    }
+
+    /// As [`extract`](Self::extract), with the number of items the response held before an
+    /// expander fanned them out: what a count-based paginator measures a page by (the API's
+    /// page size and offset count its own items, not the children read out of them).
+    pub(super) fn extract_counted(
+        &self,
+        response: &Value,
+        limit: usize,
+    ) -> Result<(Vec<Value>, usize)> {
         match self {
             Self::Dpath { path, expander } => {
                 let matched;
@@ -152,49 +164,63 @@ impl RecordExtractor {
                         output.push(record.clone());
                     }
                 }
-                Ok(output)
+                Ok((output, records.len()))
             }
             Self::ObjectValues { path, inject_key } => {
                 let records = object_values(value_at_path(response, path), inject_key.as_deref());
                 if records.len() > limit {
                     return Err(ExecutionError::Budget);
                 }
-                Ok(records)
+                let items = records.len();
+                Ok((records, items))
             }
             Self::Mapped {
                 inner,
                 map: record_map,
-            } => inner
-                .extract(response, limit)?
-                .into_iter()
-                .map(|record| record_map.apply(record))
-                .collect(),
+            } => {
+                let (records, items) = inner.extract_counted(response, limit)?;
+                let records = records
+                    .into_iter()
+                    .map(|record| record_map.apply(record))
+                    .collect::<Result<Vec<_>>>()?;
+                Ok((records, items))
+            }
             Self::Combined {
                 extractors,
                 first_match,
                 skip_empty,
             } => {
                 let mut combined = Vec::new();
+                let mut combined_items = 0usize;
                 for extractor in extractors {
                     let remaining = limit.saturating_sub(combined.len());
-                    let records = extractor.extract(response, remaining)?;
-                    let records = if *skip_empty {
-                        records
+                    let (records, items) = extractor.extract_counted(response, remaining)?;
+                    let (records, items) = if *skip_empty {
+                        let records: Vec<Value> = records
                             .into_iter()
                             .filter(|record| !is_empty(record))
-                            .collect()
+                            .collect();
+                        // Without an expander an item is a record, and the empty ones are
+                        // not counted, as before.
+                        let items = if extractor.has_expander() {
+                            items
+                        } else {
+                            records.len()
+                        };
+                        (records, items)
                     } else {
-                        records
+                        (records, items)
                     };
                     if *first_match && !records.is_empty() {
-                        return Ok(records);
+                        return Ok((records, items));
                     }
                     if combined.len().saturating_add(records.len()) > limit {
                         return Err(ExecutionError::Budget);
                     }
                     combined.extend(records);
+                    combined_items = combined_items.saturating_add(items);
                 }
-                Ok(combined)
+                Ok((combined, combined_items))
             }
         }
     }

@@ -52,6 +52,9 @@ enum Strategy {
         /// None when the manifest names no `page_token_option`: the count is never sent, so
         /// a second page would repeat the request (the cursor's `Unsent`).
         token: Option<OptionField>,
+        /// A `stop_condition` that ends the pagination after the page it holds for (a total
+        /// the response reports), as a cursor's does.
+        stop: Option<Template>,
     },
     Cursor {
         value: Template,
@@ -171,7 +174,11 @@ pub(super) struct PageResponse<'a> {
     pub(super) body: &'a Value,
     pub(super) headers: &'a BTreeMap<String, String>,
     pub(super) last_record: &'a Value,
+    /// The records the extractor yielded (after an expander fanned the items out).
     pub(super) records: usize,
+    /// The items the response held before an expander: what count-based strategies measure a
+    /// page and an offset by. Equal to `records` for a stream without an expander.
+    pub(super) items: usize,
     /// The stream's resolved base URL, which a `RequestPath` token joins.
     pub(super) base: &'a url::Url,
 }
@@ -256,11 +263,13 @@ pub(super) fn compile(
             number: !token.body.is_empty() && !token.form,
             ..token
         });
+        let stop = count_stop(s, size, secrets)?;
         Strategy::Increment {
             start: s["start_from_page"].as_u64().unwrap_or(0) as usize,
             offset: s["type"] == "OffsetIncrement",
             first: s["inject_on_first_request"].as_bool().unwrap_or(false),
             token,
+            stop,
         }
     };
     let reduction = retriever
@@ -344,6 +353,34 @@ impl PageSizeReduction {
             restore_after_success,
         })
     }
+}
+
+/// The `stop_condition` of a count strategy, when it declares one: the cursor's page expression
+/// grammar and checks, on the page the count was read from.
+fn count_stop(
+    s: &Value,
+    size: Option<usize>,
+    secrets: &super::secret_refs::SecretRefs,
+) -> Result<Option<Template>> {
+    let Some(stop) = s.get("stop_condition") else {
+        return Ok(None);
+    };
+    let stop = stop
+        .as_str()
+        .ok_or(ExecutionError::Configuration)
+        .and_then(Template::parse_page)?;
+    if stop.config_keys().iter().any(|k| secrets.contains_key(k)) {
+        return Err(ExecutionError::UnsafeRequest);
+    }
+    // The pagination context holds no `stream_slice`.
+    if stop.reads_stream_slice() {
+        return Err(ExecutionError::Template);
+    }
+    // `page_size` is bound only when the strategy declares it.
+    if size.is_none() && stop.reads_page_size() {
+        return Err(ExecutionError::Configuration);
+    }
+    Ok(Some(stop))
 }
 
 fn cursor_strategy(
@@ -468,17 +505,17 @@ impl Pagination {
         token.into_iter().chain(self.size_option.as_ref())
     }
 
-    /// The cursor templates, for the offline context checks.
+    /// The cursor and stop templates, for the offline context checks.
     pub(super) fn templates(&self) -> impl Iterator<Item = &Template> {
         let (value, stop) = match &self.strategy {
             Strategy::Cursor { value, stop, .. } => (Some(value), stop.as_ref()),
-            Strategy::Increment { .. } => (None, None),
+            Strategy::Increment { stop, .. } => (None, stop.as_ref()),
         };
         value.into_iter().chain(stop)
     }
 
     /// The `response` paths the cursor templates read, when every read is an object-key path
-    /// (`None` otherwise). An increment paginator reads none.
+    /// (`None` otherwise). An increment paginator reads only those of its `stop_condition`.
     pub(super) fn response_probe_paths(&self) -> Option<ProbeSet> {
         let mut paths = Vec::new();
         for template in self.templates() {
@@ -487,7 +524,7 @@ impl Pagination {
         Some(ProbeSet::new(paths))
     }
 
-    /// Whether the cursor templates read the page's last record.
+    /// Whether the cursor or stop templates read the page's last record.
     pub(super) fn reads_last_record(&self) -> bool {
         self.templates().any(Template::may_read_last_record)
     }
@@ -672,8 +709,9 @@ impl Pagination {
 
     /// Advance past the page just read. Returns `false` when it was the last
     /// page. Increments stop on an empty page or one shorter than
-    /// `page_size`. A cursor stops on a true stop condition or a missing,
-    /// null, or empty token, whatever the page held: a cursor
+    /// `page_size`, counted in the response's items, not in the records an expander made of
+    /// them; a true `stop_condition` ends them too. A cursor stops on a true stop condition or a
+    /// missing, null, or empty token, whatever the page held: a cursor
     /// strategy follows a token past a page whose
     /// records were all filtered out. Its `page_size` only sizes requests.
     /// A token already seen in this partition (for
@@ -687,7 +725,7 @@ impl Pagination {
         follow_next: bool,
     ) -> Result<bool> {
         state.page += 1;
-        state.offset += page.records;
+        state.offset += page.items;
         // A page got through: the reductions that were needed to get it through are spent.
         state.reductions = 0;
         state.floor_retries = 0;
@@ -706,10 +744,32 @@ impl Pagination {
             token: option,
         } = &self.strategy
         else {
-            if page.records == 0 {
+            if page.items == 0 {
                 return Ok(false);
             }
-            let more = size.is_none_or(|s| page.records >= s);
+            let mut more = size.is_none_or(|s| page.items >= s);
+            // A stop condition ends the pagination after this page, as a cursor's does.
+            if more
+                && let Strategy::Increment {
+                    stop: Some(stop), ..
+                } = &self.strategy
+            {
+                let headers = template_headers(page.headers);
+                let parameters = Value::Object(Map::new());
+                let view = Page {
+                    response: page.body,
+                    headers: &headers,
+                    last_record: page.last_record,
+                    record: page.last_record,
+                    last_page_size: page.records,
+                    last_page_token_value: state.token.as_ref(),
+                    page_size: size,
+                    parameters: &parameters,
+                };
+                if stop_holds(&stop.page_value(context, &view)?) {
+                    more = false;
+                }
+            }
             // Another page without a place to send its count would be the same request again.
             if follow_next
                 && more
@@ -719,24 +779,7 @@ impl Pagination {
             }
             return Ok(more);
         };
-        // Header names are case-insensitive whatever case the port reports.
-        let mut lower: BTreeMap<String, String> = BTreeMap::new();
-        for (name, value) in page.headers {
-            lower
-                .entry(name.to_ascii_lowercase())
-                .and_modify(|joined| {
-                    joined.push_str(", ");
-                    joined.push_str(value);
-                })
-                .or_insert_with(|| value.clone());
-        }
-        let links = links(lower.get("link").map(String::as_str));
-        let mut headers: Map<String, Value> = lower
-            .into_iter()
-            .map(|(name, value)| (name, value.into()))
-            .collect();
-        headers.insert("link".into(), links);
-        let headers = Value::Object(headers);
+        let headers = template_headers(page.headers);
         let page_base = page.base;
         let page = Page {
             response: page.body,
@@ -789,6 +832,29 @@ impl Pagination {
         state.token = Some(token);
         Ok(true)
     }
+}
+
+/// The response headers as page templates read them: names in lower case, repeated ones joined
+/// with `", "`, and `link` parsed by relation.
+fn template_headers(received: &BTreeMap<String, String>) -> Value {
+    // Header names are case-insensitive whatever case the port reports.
+    let mut lower: BTreeMap<String, String> = BTreeMap::new();
+    for (name, value) in received {
+        lower
+            .entry(name.to_ascii_lowercase())
+            .and_modify(|joined| {
+                joined.push_str(", ");
+                joined.push_str(value);
+            })
+            .or_insert_with(|| value.clone());
+    }
+    let links = links(lower.get("link").map(String::as_str));
+    let mut headers: Map<String, Value> = lower
+        .into_iter()
+        .map(|(name, value)| (name, value.into()))
+        .collect();
+    headers.insert("link".into(), links);
+    Value::Object(headers)
 }
 
 /// Parse a `Link` header as Python `requests` does for

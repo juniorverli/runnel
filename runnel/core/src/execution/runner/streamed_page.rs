@@ -98,6 +98,9 @@ pub(super) struct StreamedPage {
     pub(super) last_record: Value,
     /// How many records the extractor yielded, as count-based paginators see the page.
     pub(super) response_record_count: usize,
+    /// How many items the page held before an expander fanned them out, as count-based
+    /// paginators measure it.
+    pub(super) response_item_count: usize,
     pub(super) headers: std::collections::BTreeMap<String, String>,
     /// The response keys the paginator reads, as captured while the body was read: a sparse
     /// document (see `ProbeSink`). `Null` when the paginator reads no response key.
@@ -350,6 +353,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                 .decoder
                 .decode_each(&mut reader, &limits, &expanded, &mut |item| {
                     let mut emitted = state.emitted;
+                    state.items += 1;
                     item_permit.grow_forced(retained_value_bytes(&item))?;
                     let result = stream.extraction.extract_each(
                         item,
@@ -465,6 +469,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             page_records,
             last_record: state.last_record,
             response_record_count: state.emitted,
+            response_item_count: state.items,
             headers,
             response_probe: sink.map_or(Value::Null, execution::response_probe::ProbeSink::take),
         })
@@ -589,6 +594,8 @@ struct PageState {
     batch_output_bytes: usize,
     /// What the extractor yielded so far.
     emitted: usize,
+    /// The items the decoder handed the extractor so far, before an expander.
+    items: usize,
     page_records: usize,
     last_record: Value,
     /// The stream's cursor after the batches taken so far.
