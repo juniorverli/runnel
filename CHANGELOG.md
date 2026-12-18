@@ -7,6 +7,12 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-17
+
+### Changed
+
+- Every reference to the other tool and its component kit is gone from code, docs, notices and tests; the manifest is Runnel's own contract. No behaviour change.
+
 ## [0.1.2] - 2026-12-17
 
 ### Added
