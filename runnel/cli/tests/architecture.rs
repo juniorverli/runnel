@@ -779,7 +779,6 @@ const RAW_DIGEST_SITES: &[(&str, usize)] = &[
     ("runnel/core/src/commit/continuation/maintenance.rs", 2),
     ("runnel/core/src/commit/publish.rs", 1),
     ("runnel/core/src/commit/recovery.rs", 2),
-    ("runnel/core/src/commit/repartition.rs", 2),
     ("runnel/core/src/commit/repartition/resumable.rs", 2),
     ("runnel/core/src/commit/view_segments.rs", 1),
     ("runnel/core/src/digest.rs", 1),

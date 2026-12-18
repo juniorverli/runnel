@@ -2,6 +2,7 @@
 //! single swap, the live cursor left alone (R1), the crash cases with exact multiplicities, and
 //! abandon.
 use super::*;
+use crate::commit::ObjectRef;
 use crate::commit::tests::*;
 use crate::commit::{
     CommitControlPort, REPAIR_YIELD_SCHEMA_VERSION, TerminalStatus, YieldRequest,

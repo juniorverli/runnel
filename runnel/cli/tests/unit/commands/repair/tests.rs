@@ -203,6 +203,7 @@ fn the_run_json_has_the_fields_of_the_reference_and_no_other() {
             "skipped_unchanged": 0,
             "outside_range": 0,
             "existing_without_key": 0,
+            "removed": 0,
         })
     );
     assert_eq!(value["checkpoint_outputs"], json!([]));

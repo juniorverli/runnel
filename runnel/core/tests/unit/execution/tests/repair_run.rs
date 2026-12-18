@@ -2310,8 +2310,9 @@ fn view_of_tenant(rows: &[Value], tenant: &str) -> Vec<(i64, i64)> {
 /// The view a replacing repair leaves of one tenant: the live run's rows of days 1 to `live`, and
 /// for each day of `repaired` the source's row in place of the live one (or alone, after `live`).
 fn replaced_tenant_view(live: i64, repaired: std::ops::RangeInclusive<i64>) -> Vec<(i64, i64)> {
+    let replaced = repaired.clone();
     let mut view: Vec<(i64, i64)> = (1..=live)
-        .filter(|day| !repaired.contains(day))
+        .filter(|day| !replaced.contains(day))
         .map(|day| (day, 0))
         .chain(repaired.map(|day| (day, 1)))
         .collect();

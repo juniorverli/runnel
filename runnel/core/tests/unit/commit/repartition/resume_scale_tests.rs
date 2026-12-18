@@ -173,7 +173,7 @@ impl CommitControlPort for SegmentReadMeter<'_> {
     }
 }
 
-fn fixture(count: usize) -> (MemoryStore, RepartitionPlan, CommitPointer) {
+pub(super) fn fixture(count: usize) -> (MemoryStore, RepartitionPlan, CommitPointer) {
     fixture_with(count, "", false)
 }
 

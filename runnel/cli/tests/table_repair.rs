@@ -2642,7 +2642,7 @@ fn proof_partitioned_replace(db: &mut dyn Db) {
 }
 
 macro_rules! table_proof_cells {
-    ($(#[$meta:meta])* $new:expr) => {
+    ($(#[$meta:meta])* server: $new:expr) => {
         $(#[$meta])*
         #[test]
         fn cell_1_replace_leaves_exactly_the_sources_rows_of_the_day() {
@@ -2698,7 +2698,7 @@ macro_rules! table_proof_cells {
 mod duckdb_repair_proof {
     use super::*;
 
-    table_proof_cells!(DuckDb::new());
+    table_proof_cells!(server: DuckDb::new());
 }
 
 #[cfg(feature = "postgres-destination")]
@@ -2707,7 +2707,7 @@ mod postgres_repair_proof {
 
     table_proof_cells!(
         #[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
-        postgres_server::Postgres::new()
+        server: postgres_server::Postgres::new()
     );
 }
 
@@ -2717,7 +2717,7 @@ mod mysql_repair_proof {
 
     table_proof_cells!(
         #[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
-        mysql_server::Mysql::new()
+        server: mysql_server::Mysql::new()
     );
 }
 
@@ -2727,6 +2727,6 @@ mod mssql_repair_proof {
 
     table_proof_cells!(
         #[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
-        mssql_server::Mssql::new()
+        server: mssql_server::Mssql::new()
     );
 }

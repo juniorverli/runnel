@@ -2910,7 +2910,7 @@ fn proof_telemetry(kind: StoreKind, endpoint: &str) {
 /// The eight cells of one destination as tests. `$endpoint` is an `Option<String>`: `None` when the
 /// emulator is not configured, which the test reports as skipped and the Gate counts as a failure.
 macro_rules! proof_cells {
-    ($(#[$meta:meta])* $kind:expr, $endpoint:expr) => {
+    ($(#[$meta:meta])* store: $kind:expr, $endpoint:expr) => {
         $(#[$meta])*
         #[test]
         fn cell_1_replace_leaves_exactly_the_sources_rows_of_the_period() {
@@ -2990,7 +2990,7 @@ macro_rules! proof_cells {
 mod local_repair_proof {
     use super::*;
 
-    proof_cells!(StoreKind::Local, Some(String::new()));
+    proof_cells!(store: StoreKind::Local, Some(String::new()));
 
     /// A crash between the commit and the delete: the same proof the three emulators have
     /// (`*_emulator_repair_replace_crash_before_delete`), on a directory.
@@ -3052,7 +3052,7 @@ mod gcs_emulator_repair_proof {
 
     proof_cells!(
         #[ignore = "needs the floci-gcp emulator (RUNNEL_TEST_FLOCI_GCP=1)"]
-        StoreKind::Gcs,
+        store: StoreKind::Gcs,
         gcs_endpoint()
     );
 }
@@ -3063,7 +3063,7 @@ mod s3_emulator_repair_proof {
 
     proof_cells!(
         #[ignore = "needs the floci AWS S3 emulator (RUNNEL_TEST_FLOCI_AWS=1)"]
-        StoreKind::S3,
+        store: StoreKind::S3,
         s3_endpoint()
     );
 }
@@ -3074,7 +3074,7 @@ mod azure_blob_emulator_repair_proof {
 
     proof_cells!(
         #[ignore = "needs the floci-az Azure Blob emulator (RUNNEL_TEST_FLOCI_AZ=http://127.0.0.1:4577)"]
-        StoreKind::Azure,
+        store: StoreKind::Azure,
         azure_endpoint()
     );
 }

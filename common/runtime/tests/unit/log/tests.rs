@@ -181,7 +181,7 @@ const PROCESS_SCOPED_EVENTS: [(&str, &str); 36] = [
 
 /// Calls of the emitter in non-test CLI and runtime source. A new call site must be reviewed:
 /// its event is run-scoped or listed in `PROCESS_SCOPED_EVENTS`, and this count changes with it.
-const EMIT_SITES: usize = 55;
+const EMIT_SITES: usize = 54;
 
 #[test]
 fn resolve_level_prefers_the_flag_then_the_variable_then_info() {

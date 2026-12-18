@@ -442,7 +442,7 @@ fn stop_diagnostic(stop: &StopReason, stage: &str) -> Diagnostic {
     let diagnostic = Diagnostic::new(
         code,
         "pipeline",
-        &crate::limits::stage_pointer(stage),
+        crate::limits::stage_pointer(stage),
         message,
     )
     .in_stage(stage);
