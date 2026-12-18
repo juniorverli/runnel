@@ -345,6 +345,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
                         coordinator.report.partitions += output.report.partitions;
                         coordinator.report.retries += output.report.retries;
                         coordinator.report.merge_credentials(&output.report);
+                        coordinator.report.merge_ignored(&output.report);
                         coordinator.report.schemas_validated += output.report.schemas_validated;
                         coordinator
                             .report
@@ -371,6 +372,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             self.report.partitions += report.partitions;
             self.report.retries += report.retries;
             self.report.merge_credentials(&report);
+            self.report.merge_ignored(&report);
             self.report.schemas_validated += report.schemas_validated;
             self.report
                 .merge_schema_observations(&report.source_schema_observations);
@@ -431,6 +433,8 @@ fn window_report_snapshot(report: &ExecutionReport) -> ExecutionReport {
         partition_states_evicted: report.partition_states_evicted,
         partition_states_evicted_by_stream: report.partition_states_evicted_by_stream.clone(),
         partition_evictions_by_stream: report.partition_evictions_by_stream.clone(),
+        ignored_responses: report.ignored_responses,
+        ignored_responses_by_stream: report.ignored_responses_by_stream.clone(),
         ..ExecutionReport::default()
     }
 }

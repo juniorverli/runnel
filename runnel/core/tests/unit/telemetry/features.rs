@@ -141,6 +141,72 @@ fn partition_state_evictions_count_by_closed_reason_and_pipeline() {
 }
 
 #[test]
+fn ignored_responses_count_by_closed_status_class_and_position() {
+    let exporter = InMemoryMetricExporter::default();
+    let provider = SdkMeterProvider::builder()
+        .with_periodic_exporter(exporter.clone())
+        .build();
+    let metrics = FeatureMetrics::new(&provider.meter("runnel"));
+    let _guard = with_feature_metrics(Context::new(), Arc::new(metrics)).attach();
+
+    responses_ignored("pipeline-a", "4xx", true, 4);
+    responses_ignored("pipeline-a", "4xx", true, 1);
+    responses_ignored("pipeline-a", "5xx", false, 1);
+    responses_ignored("pipeline-a", "arbitrary text", true, 9);
+    responses_ignored("pipeline-b", "4xx", true, 0);
+    provider.force_flush().unwrap();
+    let batches = exporter.get_finished_metrics().unwrap();
+    let metric = batches[0]
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .find(|metric| metric.name() == "runnel.responses.ignored")
+        .expect("the counter is exported");
+    let AggregatedMetrics::U64(MetricData::Sum(data)) = metric.data() else {
+        panic!("counter")
+    };
+    let mut series = data
+        .data_points()
+        .map(|point| {
+            let attribute = |name: &str| {
+                point
+                    .attributes()
+                    .find(|attribute| attribute.key.as_str() == name)
+                    .map(|attribute| attribute.value.to_string())
+                    .unwrap()
+            };
+            (
+                attribute("pipeline_id"),
+                attribute("status_class"),
+                attribute("position"),
+                point.value(),
+                point.attributes().count(),
+            )
+        })
+        .collect::<Vec<_>>();
+    series.sort();
+    // A class outside the closed list and a count of nothing leave no series.
+    assert_eq!(
+        series,
+        vec![
+            (
+                "pipeline-a".to_owned(),
+                "4xx".to_owned(),
+                "first_page".to_owned(),
+                5,
+                3
+            ),
+            (
+                "pipeline-a".to_owned(),
+                "5xx".to_owned(),
+                "later_page".to_owned(),
+                1,
+                3
+            ),
+        ]
+    );
+}
+
+#[test]
 fn feature_metrics_carry_the_pipeline_of_the_run_and_stay_apart_between_pipelines() {
     let exporter = InMemoryMetricExporter::default();
     let provider = SdkMeterProvider::builder()

@@ -15,6 +15,7 @@ fn the_list_carries_the_events_the_relay_added_once_each() {
         "runnel_store_etag_unreadable",
         "runnel_partition_states_evicted",
         "runnel_partition_state_budget_exceeded",
+        "runnel_response_ignored",
         "runnel_file_retry",
         "runnel_secret_rotation_failed",
         "runnel_telemetry_exporter_failed",
@@ -368,6 +369,52 @@ fn the_partition_state_eviction_event_is_forwarded_with_every_field() {
     );
     assert!(event.get("partition").is_none());
     assert!(!event.to_string().contains("canary"));
+}
+
+#[test]
+fn the_ignored_response_event_is_forwarded_with_its_closed_fields_only() {
+    let event = forwarded(&json!({
+        "severity": "WARNING",
+        "message": "runnel_response_ignored",
+        "pipeline_id": "orders",
+        "run_id": "r1",
+        "stream": "orders",
+        "stream_index": 2,
+        "status_class": "4xx",
+        "position": "first_page",
+        "count": 12,
+        "warning": "A response filter of IGNORE dropped these responses at the first page.",
+        "partition": "canary-partition"
+    }))
+    .unwrap();
+    assert_eq!(event["stream"], "orders");
+    assert_eq!(event["status_class"], "4xx");
+    assert_eq!(event["position"], "first_page");
+    assert_eq!(event["count"], 12);
+    assert!(event.get("partition").is_none());
+    assert!(!event.to_string().contains("canary"));
+    // A value of another shape is dropped, and no other event carries the three fields.
+    let wrong = forwarded(&json!({
+        "message": "runnel_response_ignored",
+        "status_class": "four hundred",
+        "position": "x y",
+        "count": "12"
+    }))
+    .unwrap();
+    for key in ["status_class", "position", "count"] {
+        assert!(wrong.get(key).is_none(), "{key}: {wrong}");
+    }
+    let other = forwarded(&json!({
+        "message": "runnel_run_lifecycle",
+        "run_id": "r1",
+        "status_class": "4xx",
+        "position": "first_page",
+        "count": 12
+    }))
+    .unwrap();
+    for key in ["status_class", "position", "count"] {
+        assert!(other.get(key).is_none(), "{key}: {other}");
+    }
 }
 
 #[test]

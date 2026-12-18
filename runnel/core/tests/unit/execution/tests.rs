@@ -22,6 +22,8 @@ mod freshness;
 mod hidden_parent_reuse;
 #[path = "tests/idle_runs.rs"]
 mod idle_runs;
+#[path = "tests/ignored_responses.rs"]
+mod ignored_responses;
 #[path = "tests/insecure_http.rs"]
 mod insecure_http;
 #[path = "tests/nested_auth.rs"]
@@ -38,6 +40,8 @@ mod parallel_delivery;
 mod parent_rows;
 #[path = "tests/partition_composition_selection.rs"]
 mod partition_composition_selection;
+#[path = "tests/partition_values.rs"]
+mod partition_values;
 #[path = "tests/preparation.rs"]
 mod preparation;
 #[path = "tests/repair_run.rs"]
@@ -124,6 +128,9 @@ struct Sink {
     evictions: Vec<(usize, crate::execution::PartitionEvictions)>,
     /// The cursor states that did not fit: stream index, state bytes, limit bytes.
     state_budgets: Vec<(usize, usize, usize)>,
+    /// The ignored responses the runner reported: stream index, status class, whether the read
+    /// had not started paginating, and the count.
+    ignored: Vec<(usize, String, bool, usize)>,
 }
 impl RecordSink for Sink {
     fn page(&mut self, i: usize, r: &[Value]) -> Result<()> {
@@ -142,6 +149,10 @@ impl RecordSink for Sink {
     }
     fn budget_refused(&mut self, _: usize, refusal: &crate::execution::BudgetRefusal) {
         self.refusals.push(refusal.clone());
+    }
+    fn response_ignored(&mut self, stream: usize, class: &str, first_page: bool, count: usize) {
+        self.ignored
+            .push((stream, class.to_owned(), first_page, count));
     }
 }
 impl crate::execution::DestinationRecordSink for Sink {

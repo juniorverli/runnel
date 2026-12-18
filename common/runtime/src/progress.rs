@@ -18,6 +18,14 @@ const PARTITION_STATES_EVICTED_WARNING: &str = "Cursor entries were evicted to k
 /// What `runnel_partition_state_budget_exceeded` says to the operator.
 const PARTITION_STATE_BUDGET_WARNING: &str = "The stream's cursor state does not fit its size bound (one cursor value, or what must be kept, is larger than the bound, even with every evictable entry dropped), so the run failed. Narrow incremental.step or split the stream so fewer partitions are tracked at once.";
 
+/// What `runnel_response_ignored` says when the read had not started paginating: the partition or
+/// window was skipped and gave no record.
+const RESPONSE_IGNORED_FIRST_PAGE_WARNING: &str = "A response filter of IGNORE dropped these responses at the first page, so the partitions or windows they answered were skipped and gave no record. A parent that answers 404 for good stays missing from the data until the source or the manifest changes.";
+
+/// What `runnel_response_ignored` says when the read had started paginating: the window is
+/// incomplete and the run fails.
+const RESPONSE_IGNORED_LATER_PAGE_WARNING: &str = "A response filter of IGNORE dropped a response after pagination had started, so the window is incomplete and the run fails with RNL-EXECUTION-INCOMPLETE-PAGINATION.";
+
 /// How often a stream reports without a checkpoint.
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -466,6 +474,48 @@ impl<S: RecordSink> RecordSink for ProgressSink<S> {
         );
         event["limit_bytes"] = serde_json::json!(limit_bytes);
         event["warning"] = Value::String(PARTITION_STATE_BUDGET_WARNING.into());
+        (self.emit)(event);
+    }
+
+    fn response_ignored(
+        &mut self,
+        stream_index: usize,
+        status_class: &str,
+        first_page: bool,
+        count: usize,
+    ) {
+        self.inner
+            .response_ignored(stream_index, status_class, first_page, count);
+        if count == 0 {
+            return;
+        }
+        #[cfg(feature = "otel")]
+        runnel_core::telemetry::responses_ignored(
+            &self.pipeline_id,
+            status_class,
+            first_page,
+            count,
+        );
+        let mut event = serde_json::json!({
+            "severity": "WARNING",
+            "message": "runnel_response_ignored",
+            "run_id": self.run_id,
+            "pipeline_id": self.pipeline_id,
+            "stream_index": stream_index,
+            "stream_sha256": self.stream_sha256.get(&stream_index),
+            "status_class": status_class,
+            "position": if first_page { "first_page" } else { "later_page" },
+            "count": count,
+        });
+        if let Some((stream, _, _)) = self.stream_context.get(&stream_index) {
+            event["stream"] = serde_json::json!(stream);
+        }
+        let warning = if first_page {
+            RESPONSE_IGNORED_FIRST_PAGE_WARNING
+        } else {
+            RESPONSE_IGNORED_LATER_PAGE_WARNING
+        };
+        event["warning"] = Value::String(warning.into());
         (self.emit)(event);
     }
 

@@ -7,6 +7,15 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **`partitions.values` can be a template over the config.** The key takes a list written in the manifest (as before) or a template such as `"{{ config.queue_ids }}"` that renders to a list of strings or numbers when the run starts, so the list stays in the Pipeline and the manifest stays reusable. `group_size` and `deduplicate` work with either form. The schema accepts a string with a template in it beside the list (`minItems` 1, at most 10,000 values). Default behaviour is unchanged for a list. Written without a build or a test run.
+- **An ignored response is counted and said.** A response an `ignore` rule drops at the first page of a read skipped its partition or window with no sign anywhere. The run now reports `ignored_responses` (a total, left out when zero), writes the WARNING event `runnel_response_ignored` (`run_id`, `pipeline_id`, `stream`, `stream_index`, `stream_sha256`, `status_class`, `position`, `count`, `warning`) once for each stream and status class after a successful extraction, and counts `runnel.responses.ignored` (`pipeline_id`, `status_class`, `position`). A response ignored after pagination started, which fails the read with `RNL-EXECUTION-INCOMPLETE-PAGINATION`, writes the same event at once with `position` `later_page`. A `304 Not Modified` to a conditional request is not counted (it stays `not_modified`). `runnel serve` forwards the event with its three new fields in their closed shapes. `RecordSink` gains the defaulted method `response_ignored`. See [Observability](docs/operations/observability.md#ignored-responses). Written without a build or a test run.
+
+### Changed
+
+- **A list of partition values that is empty, or has a value that is neither a string nor a number, is refused.** A `partitions.values` list (written or rendered from the config), or the list of a list partition router, with nothing in it read no partition and said nothing. The manifest is refused at load (`RNL-MANIFEST-INVALID` at `…/partitions/values`) when its list is empty, and the run is refused (`RNL-EXECUTION-CONFIGURATION`) when a list rendered from the config is empty or holds a boolean, null, list or object. Written without a build or a test run.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

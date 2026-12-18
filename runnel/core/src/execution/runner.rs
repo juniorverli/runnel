@@ -389,6 +389,7 @@ impl ExecutionPlan {
                             report.retries += output.report.retries;
                             report.merge_credentials(&output.report);
                             report.merge_conditional(&output.report);
+                            report.merge_ignored(&output.report);
                             report.incomplete_sampling |= output.report.incomplete_sampling;
                             report.checked_streams += output.report.checked_streams;
                             report.schemas_validated += output.report.schemas_validated;
@@ -1154,6 +1155,11 @@ impl ExecutionPlan {
             for (index, evictions) in &report.partition_evictions_by_stream {
                 sink.partition_states_evicted(*index, evictions.total());
                 sink.partition_state_evictions(*index, *evictions);
+            }
+            for (index, classes) in &report.ignored_responses_by_stream {
+                for (class, count) in classes {
+                    sink.response_ignored(*index, class, true, *count);
+                }
             }
             Ok((
                 ExecutionOutcome {

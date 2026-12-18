@@ -236,6 +236,17 @@ impl RecordSink for QualitySink<'_> {
             .partition_state_budget_exceeded(stream_index, state_bytes, limit_bytes);
     }
 
+    fn response_ignored(
+        &mut self,
+        stream_index: usize,
+        status_class: &str,
+        first_page: bool,
+        count: usize,
+    ) {
+        self.inner
+            .response_ignored(stream_index, status_class, first_page, count);
+    }
+
     fn budget_refused(&mut self, stream_index: usize, refusal: &super::BudgetRefusal) {
         self.inner.budget_refused(stream_index, refusal);
     }

@@ -152,7 +152,11 @@ already did before the run. Tests
 
 An `IGNORE` rule in a manifest error handler can treat the first response of a
 read as empty, for example a 404 for a resource that has no data. That read
-succeeds with no records. One exception: with `commit_granularity: window`, a
+succeeds with no records, and the run says so: the WARNING event
+`runnel_response_ignored` and the counter `runnel.responses.ignored` count the
+responses ignored by stream and status class, and `ignored_responses` in the run
+report is their total (see [Ignored responses](../operations/observability.md#ignored-responses)).
+One exception: with `commit_granularity: window`, a
 child stream reads its incremental parent window by window, and an `IGNORE`
 rule that matches even the first response of that parent read fails the read
 with `RNL-EXECUTION-RESPONSE`.

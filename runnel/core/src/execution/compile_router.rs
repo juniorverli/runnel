@@ -110,16 +110,29 @@ pub(super) fn compile_router(
 
 /// `ListPartitionRouter.values`: a list written in the manifest, or a template that
 /// evaluates to one.
+///
+/// The list is never empty (a stream with no partition would read nothing and say nothing), has at
+/// most 10,000 values, and every value is a string or a number.
 pub(super) fn partition_values(router: &Value, context: &Context<'_>) -> Result<Vec<Value>> {
-    match router.get("values") {
-        Some(Value::Array(items)) if items.len() <= 10_000 => Ok(items.clone()),
-        Some(Value::Array(_)) => Err(ExecutionError::Budget),
+    let values = match router.get("values") {
+        Some(Value::Array(items)) => items.clone(),
         _ => Template::parse(&string(router, "values")?)?
             .value(context)?
             .as_array()
             .cloned()
-            .ok_or(ExecutionError::Configuration),
+            .ok_or(ExecutionError::Configuration)?,
+    };
+    if values.len() > 10_000 {
+        return Err(ExecutionError::Budget);
     }
+    if values.is_empty()
+        || !values
+            .iter()
+            .all(|value| matches!(value, Value::String(_) | Value::Number(_)))
+    {
+        return Err(ExecutionError::Configuration);
+    }
+    Ok(values)
 }
 
 /// The parents of a `SubstreamPartitionRouter`, in order: the field and request option they

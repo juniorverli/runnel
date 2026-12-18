@@ -507,6 +507,22 @@ pub trait RecordSink {
     ) {
     }
 
+    /// A response filter of `IGNORE` dropped `count` responses of this stream whose status was of
+    /// `status_class` (`1xx` to `5xx`, or `other`). `first_page` says whether the read had not
+    /// started paginating, so the partition or window was skipped with no record, or had, so
+    /// the read stopped incomplete and the run fails. The first kind is called once for each
+    /// class after a successful extraction, with the count; the second at once, with a count
+    /// of one, from the thread that reads the page. No partition key or response value is
+    /// passed. A sink that does not report keeps the default.
+    fn response_ignored(
+        &mut self,
+        _stream_index: usize,
+        _status_class: &str,
+        _first_page: bool,
+        _count: usize,
+    ) {
+    }
+
     /// A budget ended the run while this stream was read: its memory, a record's size, or a quota
     /// of requests, pages, records or partitions. The failed run's outcome code is the same
     /// `execution_failed` for every failure, so this is where a process can say which limit it was

@@ -296,6 +296,8 @@ streams:
         - secret.token
 ```
 
+`partitions.values` is a list written in the manifest, or a template over the config that renders to a list of strings or numbers, for example `values: "{{ config.queue_ids }}"` with `queue_ids` declared as an array in `config_schema`. The list then stays in the Pipeline and the manifest stays reusable. A list with no value is refused, as is a value that is neither a string nor a number: a stream never reads zero partitions in silence. A list has at most 10,000 values. `group_size` and `deduplicate` work with either form.
+
 ### 9. Retry Rules and Backoff Strategies
 `retry` describes one handler: `max_attempts`, an ordered `backoff` list (the first strategy that yields a wait decides), and `rules`, which are matched in order against each response. Each backoff item has one key: `constant`, `exponential`, `from_header`, `until_header` or `from_response`. A rule `action` is `success`, `fail`, `retry`, `ignore`, `rate_limited`, `refresh_token_then_retry`, `reset_pagination`, `reduce_page_size` or `split_request_window`. `retry.handlers` replaces the three keys with a list of such handlers, tried in order.
 ```yaml

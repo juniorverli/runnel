@@ -20,6 +20,7 @@ pub struct FeatureMetrics {
     cdc_lag: Histogram<f64>,
     commit_conflicts: Counter<u64>,
     partition_states_evicted: Counter<u64>,
+    responses_ignored: Counter<u64>,
     secret_fetches: Counter<u64>,
     destination_retries: Counter<u64>,
     destination_swallowed: Counter<u64>,
@@ -50,6 +51,13 @@ impl FeatureMetrics {
                 .with_description("Control pointer writes that lost to another writer, by stage")
                 .build(),
             partition_states_evicted: counter("runnel.partition_states.evicted", "{state}"),
+            responses_ignored: meter
+                .u64_counter("runnel.responses.ignored")
+                .with_unit("{response}")
+                .with_description(
+                    "Responses a response filter of IGNORE dropped, by status class and position in the read",
+                )
+                .build(),
             secret_fetches: meter
                 .u64_counter("runnel.secret.fetches")
                 .with_unit("{fetch}")
@@ -216,6 +224,43 @@ pub fn partition_states_evicted(pipeline_id: &str, unresolved: usize, oldest: us
                 );
             }
         }
+    });
+}
+
+/// Count the responses an `IGNORE` response filter dropped. `status_class` is `1xx` to `5xx` or
+/// `other` (any other value counts nothing) and `first_page` says whether the read had not started
+/// paginating (`first_page`, a partition or window skipped) or had (`later_page`, the read stops
+/// incomplete). `pipeline_id` is the pipeline's own identifier; no stream, partition key or value
+/// of the source is a label.
+pub fn responses_ignored(pipeline_id: &str, status_class: &str, first_page: bool, count: usize) {
+    let status_class = match status_class {
+        "1xx" => "1xx",
+        "2xx" => "2xx",
+        "3xx" => "3xx",
+        "4xx" => "4xx",
+        "5xx" => "5xx",
+        "other" => "other",
+        _ => return,
+    };
+    if count == 0 {
+        return;
+    }
+    observe(|m, _| {
+        m.responses_ignored.add(
+            count as u64,
+            &[
+                KeyValue::new("pipeline_id", pipeline_id.to_owned()),
+                KeyValue::new("status_class", status_class),
+                KeyValue::new(
+                    "position",
+                    if first_page {
+                        "first_page"
+                    } else {
+                        "later_page"
+                    },
+                ),
+            ],
+        );
     });
 }
 

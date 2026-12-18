@@ -199,6 +199,48 @@ fn evicted_and_unfit_cursor_states_are_events_with_their_fields_at_the_top_level
     assert_eq!(exceeded["limit_bytes"], 65_536);
 }
 
+/// A response an `IGNORE` rule dropped is an event with its closed fields at the top level of the
+/// line, the first page and a later one apart, and a count of nothing reports nothing.
+#[cfg(feature = "gcs")]
+#[test]
+fn ignored_responses_are_events_with_their_fields_at_the_top_level() {
+    use runnel_core::execution::RecordSink;
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let captured = Rc::clone(&events);
+    let mut sink = progress::ProgressSink::new(
+        Discard,
+        "run-1",
+        "conn",
+        [(3, "[null,\"items\"]")],
+        Box::new(move |event| captured.borrow_mut().push(event)),
+    )
+    .with_stream_context([(3, "items".to_owned(), "path".to_owned(), "raw".to_owned())]);
+    sink.response_ignored(3, "4xx", true, 12);
+    sink.response_ignored(3, "4xx", true, 0);
+    sink.response_ignored(3, "5xx", false, 1);
+    let events = events.borrow();
+    assert_eq!(events.len(), 2, "one event each: {events:?}");
+    assert_run_id(&events[0], "runnel_response_ignored");
+    let first = runnel_runtime::log::format_event(&events[0]);
+    assert_eq!(first["event"], "runnel_response_ignored");
+    assert_eq!(first["severity"], "WARNING");
+    assert_eq!(first["pipeline_id"], "conn");
+    assert_eq!(first["stream"], "items");
+    assert_eq!(first["status_class"], "4xx");
+    assert_eq!(first["position"], "first_page");
+    assert_eq!(first["count"], 12);
+    let later = runnel_runtime::log::format_event(&events[1]);
+    assert_eq!(later["status_class"], "5xx");
+    assert_eq!(later["position"], "later_page");
+    assert_eq!(later["count"], 1);
+    assert!(
+        later["warning"]
+            .as_str()
+            .unwrap()
+            .contains("RNL-EXECUTION-INCOMPLETE-PAGINATION")
+    );
+}
+
 #[test]
 fn at_error_level_a_successful_run_is_silent_and_a_failed_run_is_kept() {
     let succeeded = lifecycle("succeeded", None);
