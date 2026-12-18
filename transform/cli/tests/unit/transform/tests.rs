@@ -57,7 +57,7 @@ fn core_takes_stream_name(name: &str) -> bool {
     }
 }
 
-/// Runnel Transform and the core transform block agree on relation names: both take a lower-case identifier. The core
+/// Runnel Transform and the core's check of a transform stage agree on relation names: both take a lower-case identifier. The core
 /// also caps a name at 64 bytes, so every name the core takes, Runnel Transform takes too.
 #[test]
 fn transform_and_the_core_agree_on_relation_names() {

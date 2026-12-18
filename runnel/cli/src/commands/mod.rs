@@ -88,16 +88,17 @@ pub(crate) fn load_pipeline_for_source(
     runnel_core::load_pipeline_for_source(&pipeline, runnel_core::LoadScope::All, None)
 }
 
-/// `validate`, `run` and `serve` refuse a pipeline with a `transform` block or an `enrich` block.
-/// Runnel does not transform or enrich: the `transform` block belongs to Runnel Transform, and `runnel-transform run` runs
-/// the pipeline that carries it; the `enrich` block belongs to Runnel Enrich, and `runnel-enrich run` runs it.
-/// The refusal comes before any source or commit effect, from the one reading of the block the
+/// `validate`, `run` and `serve` refuse a pipeline whose `transform` or `enrich` stage reads its
+/// source as it is (a `view` or `files` source, so the pipeline extracts nothing).
+/// Runnel does not transform or enrich: a `transform` stage belongs to Runnel Transform, and `runnel-transform run --stage` runs
+/// it; an `enrich` stage belongs to Runnel Enrich, and `runnel-enrich run --stage` runs it. A pipeline that
+/// extracts keeps its stages beside the extraction, which `runnel run` runs alone.
+/// The refusal comes before any source or commit effect, from the one reading of the pipeline the
 /// core's `pipeline_document` gives, so the three commands refuse the same configurations. A
 /// command that never runs a pipeline (`state`, `read`, `discover`, ...) does not call this. A
-/// serve project reads a pipeline with a `transform` block before this check and runs it as a
-/// `runnel-transform run` child instead (`serve::runnel-transform`); it still refuses an `enrich` block here. A
-/// block the core refuses for its own reason (an invalid block, a source other than `runnel-view`)
-/// surfaces from the load first.
+/// serve project reads an entry with a transform stage before this check and runs it as a
+/// `runnel-transform run --stage` child instead (`serve::runnel-transform`); it still refuses an `enrich` stage here. A
+/// stage the core refuses for its own reason (an invalid stage) surfaces from the load first.
 pub(crate) fn check_transform(
     loaded: &runnel_core::ValidatedConfiguration,
 ) -> Result<(), runnel_core::ValidationFailure> {
@@ -133,10 +134,10 @@ pub(crate) fn check_transform(
 }
 
 /// The message of `RNL-ENRICH-NOT-IN-RUNNEL`.
-const ENRICH_NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not enrich. A pipeline with an enrich block is run by `runnel-enrich run`, and the origin pipeline it reads is run by `runnel run`.";
+const ENRICH_NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not enrich. A pipeline with an enrich stage on a view or files source is run by `runnel-enrich run --stage`, and the origin pipeline it reads is run by `runnel run`.";
 
 /// The message of `RNL-TRANSFORM-NOT-IN-RUNNEL`.
-const NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not transform. A pipeline with a transform block is run by `runnel-transform run`, and the origin pipeline it reads is run by `runnel run`.";
+const NOT_IN_RUNNEL_MESSAGE: &str = "Runnel does not transform. A pipeline with a transform stage on a view or files source is run by `runnel-transform run --stage`, and the origin pipeline it reads is run by `runnel run`.";
 
 /// Load the full configuration and check linked adapters for maintenance.
 #[cfg(feature = "iceberg-rest")]

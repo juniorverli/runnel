@@ -4,7 +4,7 @@ id: pollination-check-analysis
 # The population of the pollination-check pipeline: every memo of the last 30 days, with a media floor and
 # no list. It reads the same source as growth-cause-analysis.yaml and selects only the survey_memos stream.
 #
-# This example keeps six of the growth fields to show the population options. The legacy membership pipeline asks
+# This example keeps six of the growth fields to show the population options. The growth cause pipeline asks
 # the full growth schema: copy the fields of growth-cause-analysis.yaml for the full set.
 source:
   manifest: survey-memos-listed-files
@@ -17,105 +17,104 @@ streams:
   - name: survey_memos
     sync_mode: incremental
 enrich:
-  stream: survey_memos
-  # Rows whose started_at is older than 30 days are left out (too_old), as the legacy 30-day window.
-  recency:
-    column: started_at
-    max_age_days: 30
-  audio:                       # defaults shown; they match the Runnel raw-file row
-    path: _runnel_file_path
-    sha256: _runnel_file_sha256
-    content_type: _runnel_file_content_type
-    size: _runnel_file_bytes
-    status: _runnel_file_status
-    status_in: [stored, reused]
-    # A starting value, not a measured one: see growth-cause-analysis.yaml.
-    min_bytes: 51200
-    max_bytes: 104857600
-    max_seconds: 3600
-  model:
-    provider: vertex
-    project: example-project
-    location: us-central1
-    name: gemini-2.5-flash     # placeholder until the Vertex adapter pins the newest GA Flash model
-    thinking_budget: 0
-    pricing:                   # USD per million tokens, maintained by the operator
-      input_text: 0.30
-      input_audio: 1.00
-      output: 2.50
-  rate:
-    max_concurrency: 8
-    requests_per_minute: 120
-    tokens_per_minute: 2000000
-    max_attempts: 4
-    request_timeout_seconds: 300
-  budget:
-    # The most tokens (input plus output) this stage may use in a day, over all its runs.
-    max_tokens: 50000000
-    period: day
-  limits:
-    # The most model calls one run may make; a bigger window waits for the next runs.
-    max_calls_per_run: 200
-  outputs:
-    memo_analysis:
-      primary_key: [survey_id, memo_id]
-      order_by: _runnel_enrich_enriched_at
-      operations:
-        analysis:
-          kind: analysis
-          from: audio
-          automatic: [summary]
-          fields:
-            sentiment_score:
-              type: number
-              minimum: -1
-              maximum: 1
-              description: "Overall emotional tone from -1.0 (very negative) to 1.0 (very positive)"
-              instructions: "Score the visitor's and the curator's tone over the exchange, from -1.0 to 1.0."
-            had_survey:
-              type: boolean
-              description: "True only if the two parties exchanged turns about a request"
-              instructions: "False when there was no exchange of turns: an automated message only, silence only or a recorded message."
-            survey_outcome:
-              type: string
-              enum: [acquired, follow_up, declined, no_response]
-              instructions: "The result of the exchange for the membership offer. Use no_response when no one spoke."
-            visit_intent:
-              type: string
-              enum: [new_membership, upgrade, renewal, pricing, information, other]
-              instructions: "Primary reason the applicant got in touch."
-            visitor_type:
-              type: string
-              enum: [applicant, member, collector, third_party, unknown]
-              instructions: "Who the other party is. Use unknown when the audio does not show it."
-            objection_stated:
-              type: boolean
-              description: "The applicant raised an objection to the offer"
-              instructions: "True only when the applicant stated a reason not to proceed."
-          groups:
-            tone: [sentiment_score]
-            survey: [had_survey]
-            outcome: [survey_outcome, visit_intent, visitor_type, objection_stated]
-output:
-  prefix: enrich/
-  write_mode: append_deduped
-  schema: {type: object}
-  stream_schemas:
-    memo_analysis:
-      type: object
-      required: [survey_id, memo_id, _runnel_enrich_status]
-      properties:
-        survey_id: {type: string}
-        memo_id: {type: string}
-        _runnel_file_path: {type: string}
-        analysis_summary: {type: string}
-        analysis_sentiment_score: {type: number}
-        analysis_had_survey: {type: boolean}
-        analysis_survey_outcome: {type: string}
-        analysis_visit_intent: {type: string}
-        analysis_visitor_type: {type: string}
-        analysis_objection_stated: {type: boolean}
-        _runnel_enrich_status: {type: string}
-        _runnel_enrich_errors_json: {type: string}
-        _runnel_enrich_cost_usd: {type: number}
-        _runnel_enrich_enriched_at: {type: string, format: date-time}
+  pollination-check-analysis:
+    input: {stream: survey_memos}
+    output:
+      prefix: enrich/
+    # Rows whose started_at is older than 30 days are left out (too_old), the same 30-day window as the growth cause pipeline.
+    recency:
+      column: started_at
+      max_age_days: 30
+    audio:                       # defaults shown; they match the Runnel raw-file row
+      path: _runnel_file_path
+      sha256: _runnel_file_sha256
+      content_type: _runnel_file_content_type
+      size: _runnel_file_bytes
+      status: _runnel_file_status
+      status_in: [stored, reused]
+      # A starting value, not a measured one: see growth-cause-analysis.yaml.
+      min_bytes: 51200
+      max_bytes: 104857600
+      max_seconds: 3600
+    model:
+      provider: vertex
+      project: example-project
+      location: us-central1
+      name: gemini-2.5-flash     # placeholder until the Vertex adapter pins the newest GA Flash model
+      thinking_budget: 0
+      pricing:                   # USD per million tokens, maintained by the operator
+        input_text: 0.30
+        input_audio: 1.00
+        output: 2.50
+    rate:
+      max_concurrency: 8
+      requests_per_minute: 120
+      tokens_per_minute: 2000000
+      max_attempts: 4
+      request_timeout_seconds: 300
+    budget:
+      # The most tokens (input plus output) this stage may use in a day, over all its runs.
+      max_tokens: 50000000
+      period: day
+    limits:
+      # The most model calls one run may make; a bigger window waits for the next runs.
+      max_calls_per_run: 200
+    outputs:
+      memo_analysis:
+        primary_key: [survey_id, memo_id]
+        order_by: _runnel_enrich_enriched_at
+        operations:
+          analysis:
+            kind: analysis
+            from: audio
+            automatic: [summary]
+            fields:
+              sentiment_score:
+                type: number
+                minimum: -1
+                maximum: 1
+                description: "Overall emotional tone from -1.0 (very negative) to 1.0 (very positive)"
+                instructions: "Score the visitor's and the curator's tone over the exchange, from -1.0 to 1.0."
+              had_survey:
+                type: boolean
+                description: "True only if the two parties exchanged turns about a request"
+                instructions: "False when there was no exchange of turns: an automated message only, silence only or a recorded message."
+              survey_outcome:
+                type: string
+                enum: [acquired, follow_up, declined, no_response]
+                instructions: "The result of the exchange for the membership offer. Use no_response when no one spoke."
+              visit_intent:
+                type: string
+                enum: [new_membership, upgrade, renewal, pricing, information, other]
+                instructions: "Primary reason the applicant got in touch."
+              visitor_type:
+                type: string
+                enum: [applicant, member, collector, third_party, unknown]
+                instructions: "Who the other party is. Use unknown when the audio does not show it."
+              objection_stated:
+                type: boolean
+                description: "The applicant raised an objection to the offer"
+                instructions: "True only when the applicant stated a reason not to proceed."
+            groups:
+              tone: [sentiment_score]
+              survey: [had_survey]
+              outcome: [survey_outcome, visit_intent, visitor_type, objection_stated]
+        schema:
+          type: object
+          required: [survey_id, memo_id, _runnel_enrich_status]
+          properties:
+            survey_id: {type: string}
+            memo_id: {type: string}
+            _runnel_file_path: {type: string}
+            analysis_summary: {type: string}
+            analysis_sentiment_score: {type: number}
+            analysis_had_survey: {type: boolean}
+            analysis_survey_outcome: {type: string}
+            analysis_visit_intent: {type: string}
+            analysis_visitor_type: {type: string}
+            analysis_objection_stated: {type: boolean}
+            _runnel_enrich_status: {type: string}
+            _runnel_enrich_errors_json: {type: string}
+            _runnel_enrich_cost_usd: {type: number}
+            _runnel_enrich_enriched_at: {type: string, format: date-time}
+  

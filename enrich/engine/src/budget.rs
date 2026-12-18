@@ -102,8 +102,8 @@ impl Level {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LimitReached {
     pub level: Level,
-    /// The key to change: `enrich.budget.max_tokens` (with the stage id in it once stages exist) or
-    /// `RUNNEL_TOKEN_LIMIT`.
+    /// The key to change: `enrich.budget.max_tokens` (the stage's `budget.max_tokens`, held at
+    /// `enrich.<stage>.budget.max_tokens`) or `RUNNEL_TOKEN_LIMIT`.
     pub key: String,
     /// The pointer into the Pipeline document of a stage's key; empty for the global limit.
     pub pointer: String,

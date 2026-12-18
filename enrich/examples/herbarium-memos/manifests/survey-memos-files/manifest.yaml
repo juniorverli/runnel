@@ -14,7 +14,7 @@ streams:
       - {name: _runnel_file_bytes, type: integer}
       - {name: _runnel_file_status, type: string}
   - name: memo_skip
-    path: gs://example-bucket/raw/legacy/analyzed_survey_memos/
+    path: gs://example-bucket/raw/skip_lists/analyzed_survey_memos/
     primary_key: [pipeline, unit_id, survey_date]
     columns:
       - {name: pipeline, type: string, nullable: false}

@@ -297,8 +297,12 @@ fn enrich_schema() -> jsonschema::Validator {
 #[test]
 fn the_json_schema_accepts_structured_and_metadata_and_rejects_a_misplaced_key() {
     let validator = enrich_schema();
-    let good = edited(|c| {
-        let ops = c.pointer_mut(OPS).unwrap();
+    let stage_ops = format!(
+        "/enrich/{}/outputs/memo_enrichment/operations",
+        common::STAGE
+    );
+    let good = common::edited_document(|c| {
+        let ops = c.pointer_mut(&stage_ops).unwrap();
         ops["analysis"] = structured();
         ops["summary"]["metadata"] = json!("Visitor {{ visitor_name }}");
     });
@@ -320,8 +324,8 @@ fn the_json_schema_accepts_structured_and_metadata_and_rejects_a_misplaced_key()
         |ops: &mut Value| ops["analysis"]["zzz"] = json!(1),
         |ops: &mut Value| ops["summary"]["instructions"] = json!(["a.md"]),
     ] {
-        let bad = edited(|c| {
-            let ops = c.pointer_mut(OPS).unwrap();
+        let bad = common::edited_document(|c| {
+            let ops = c.pointer_mut(&stage_ops).unwrap();
             ops["analysis"] = structured();
             edit(ops);
         });

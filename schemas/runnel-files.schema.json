@@ -41,7 +41,7 @@
         "additionalProperties": false,
         "properties": {
           "name": {
-            "description": "The stream, and the relation its SQL reads. 1 to 512 characters without control characters; a transform block also requires a lower-case identifier.",
+            "description": "The stream, and the relation its SQL reads. 1 to 512 characters without control characters; a transform stage also requires a lower-case identifier.",
             "type": "string",
             "minLength": 1,
             "maxLength": 512

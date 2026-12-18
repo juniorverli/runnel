@@ -194,7 +194,7 @@ runnel-ops export --pipeline pipelines/pokeapi-raw/pipeline.yaml --out ./exporte
 
 ## Derived: Runnel Transform reads that directory and writes more tables
 
-A Runnel Transform stage is a block of the same Pipeline. `runnel run` ignores it; `runnel-transform run` reads what `runnel run` committed to the directory and writes its output tables through the same commit protocol to the same destination. `runnel pipeline add` writes the stage and one starter SQL file for each table; the check it runs on the new stage is skipped when no `runnel-transform` executable is installed.
+A Runnel Transform stage is held by the same Pipeline, under its `transform` key. `runnel run` ignores it; `runnel-transform run` reads what `runnel run` committed to the directory and writes its output tables through the same commit protocol to the same destination. `runnel pipeline add` writes the stage and one starter SQL file for each table; the check it runs on the new stage is skipped when no `runnel-transform` executable is installed.
 
 ```sh
 # 4. Add a Runnel Transform stage to the Pipeline. The default is one output table for the one selected stream.

@@ -46,25 +46,23 @@ streams:
   - name: memo_enrichment
     sync_mode: incremental
 transform:
-  outputs:
-    survey_facts:
-      sql: survey_facts.sql
-      primary_key: [survey_id, memo_id]
-      order_by: _runnel_enrich_enriched_at
-output:
-  write_mode: append_deduped
-  schema: {{type: object}}
-  stream_schemas:
-    survey_facts:
-      type: object
-      required: [survey_id, memo_id]
-      properties:
-        survey_id: {{type: string}}
-        memo_id: {{type: string}}
-        sentiment: {{type: string}}
-        visit_reason: {{type: string}}
-        visit_reason_taxonomy_version: {{type: string}}
-        _runnel_enrich_enriched_at: {{type: string, format: date-time}}
+  survey-facts:
+    inputs: [{{stream: memo_enrichment}}]
+    outputs:
+      survey_facts:
+        sql: survey_facts.sql
+        primary_key: [survey_id, memo_id]
+        order_by: _runnel_enrich_enriched_at
+        schema:
+          type: object
+          required: [survey_id, memo_id]
+          properties:
+            survey_id: {{type: string}}
+            memo_id: {{type: string}}
+            sentiment: {{type: string}}
+            visit_reason: {{type: string}}
+            visit_reason_taxonomy_version: {{type: string}}
+            _runnel_enrich_enriched_at: {{type: string, format: date-time}}
 ",
             derived.display()
         ),

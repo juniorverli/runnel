@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{edited, pipeline, yaml_file};
+use common::{STAGE, document, edited_document as edited, yaml_file};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -24,7 +24,7 @@ fn validator(name: &str) -> jsonschema::Validator {
 #[test]
 fn the_enrich_schema_accepts_the_example_block() {
     let validator = validator("enrich.schema.json");
-    let pipeline = pipeline();
+    let pipeline = document();
     let errors: Vec<String> = validator
         .iter_errors(&pipeline["enrich"])
         .map(|e| e.to_string())
@@ -37,13 +37,16 @@ fn the_enrich_schema_rejects_an_unknown_key_at_each_level() {
     let validator = validator("enrich.schema.json");
     for pointer in [
         "/enrich/zzz",
-        "/enrich/model/zzz",
-        "/enrich/audio/zzz",
-        "/enrich/rate/zzz",
-        "/enrich/budget/zzz",
-        "/enrich/outputs/memo_enrichment/zzz",
-        "/enrich/outputs/memo_enrichment/operations/transcript/zzz",
+        "/enrich/STAGE/zzz",
+        "/enrich/STAGE/model/zzz",
+        "/enrich/STAGE/audio/zzz",
+        "/enrich/STAGE/rate/zzz",
+        "/enrich/STAGE/budget/zzz",
+        "/enrich/STAGE/input/zzz",
+        "/enrich/STAGE/outputs/memo_enrichment/zzz",
+        "/enrich/STAGE/outputs/memo_enrichment/operations/transcript/zzz",
     ] {
+        let pointer = pointer.replace("STAGE", STAGE);
         let (parent, key) = pointer.rsplit_once('/').unwrap();
         let pipeline = edited(|c| {
             c.pointer_mut(parent).unwrap()[key] = json!(1);
@@ -56,12 +59,12 @@ fn the_enrich_schema_rejects_an_unknown_key_at_each_level() {
 fn the_enrich_schema_rejects_a_bad_kind_and_a_bad_operation_name() {
     let validator = validator("enrich.schema.json");
     let pipeline = edited(|c| {
-        c["enrich"]["outputs"]["memo_enrichment"]["operations"]["sentiment"]["kind"] =
+        c["enrich"][STAGE]["outputs"]["memo_enrichment"]["operations"]["sentiment"]["kind"] =
             json!("translation");
     });
     assert!(!validator.is_valid(&pipeline["enrich"]));
     let pipeline = edited(|c| {
-        let operations = c["enrich"]["outputs"]["memo_enrichment"]["operations"]
+        let operations = c["enrich"][STAGE]["outputs"]["memo_enrichment"]["operations"]
             .as_object_mut()
             .unwrap();
         let sentiment = operations.remove("sentiment").unwrap();
@@ -93,17 +96,17 @@ fn the_taxonomy_schema_accepts_the_example_and_rejects_bad_ones() {
 fn the_enrich_schema_takes_mode_and_the_token_limits() {
     let validator = validator("enrich.schema.json");
     let pipeline = edited(|c| {
-        c["enrich"]["mode"] = json!("batch");
-        c["enrich"]["budget"]["max_input_tokens_per_item"] = json!(200000);
-        c["enrich"]["budget"]["max_output_tokens_per_item"] = json!(8192);
-        c["enrich"]["budget"]["max_tokens"] = json!(200000000);
-        c["enrich"]["budget"]["period"] = json!("day");
-        c["enrich"]["limits"] = json!({"max_calls_per_run": 500});
+        c["enrich"][STAGE]["mode"] = json!("batch");
+        c["enrich"][STAGE]["budget"]["max_input_tokens_per_item"] = json!(200000);
+        c["enrich"][STAGE]["budget"]["max_output_tokens_per_item"] = json!(8192);
+        c["enrich"][STAGE]["budget"]["max_tokens"] = json!(200000000);
+        c["enrich"][STAGE]["budget"]["period"] = json!("day");
+        c["enrich"][STAGE]["limits"] = json!({"max_calls_per_run": 500});
     });
     assert!(validator.is_valid(&pipeline["enrich"]));
-    let bad = edited(|c| c["enrich"]["mode"] = json!("turbo"));
+    let bad = edited(|c| c["enrich"][STAGE]["mode"] = json!("turbo"));
     assert!(!validator.is_valid(&bad["enrich"]));
-    let bad = edited(|c| c["enrich"]["budget"]["max_tokens"] = json!(0));
+    let bad = edited(|c| c["enrich"][STAGE]["budget"]["max_tokens"] = json!(0));
     assert!(!validator.is_valid(&bad["enrich"]));
 }
 
@@ -112,9 +115,9 @@ fn the_enrich_schema_requires_opt_in_for_a_custom_https_origin() {
     let validator = validator("enrich.schema.json");
     let enrich = |endpoint, opt_in| {
         edited(|c| {
-            c["enrich"]["model"]["endpoint"] = json!(endpoint);
+            c["enrich"][STAGE]["model"]["endpoint"] = json!(endpoint);
             if opt_in {
-                c["enrich"]["model"]["allow_custom_endpoint"] = json!(true);
+                c["enrich"][STAGE]["model"]["allow_custom_endpoint"] = json!(true);
             }
         })["enrich"]
             .clone()
@@ -134,8 +137,8 @@ fn the_enrich_schema_requires_opt_in_for_a_custom_https_origin() {
 fn the_enrich_schema_takes_the_batch_block_with_batch_mode_only() {
     let validator = validator("enrich.schema.json");
     let ok = edited(|c| {
-        c["enrich"]["mode"] = json!("batch");
-        c["enrich"]["batch"] = json!({
+        c["enrich"][STAGE]["mode"] = json!("batch");
+        c["enrich"][STAGE]["batch"] = json!({
             "submit_interval_seconds": 900,
             "poll_interval_seconds": 30,
             "min_items": 500,
@@ -144,7 +147,7 @@ fn the_enrich_schema_takes_the_batch_block_with_batch_mode_only() {
         });
     });
     assert!(validator.is_valid(&ok["enrich"]));
-    let online = edited(|c| c["enrich"]["batch"] = json!({"poll_interval_seconds": 30}));
+    let online = edited(|c| c["enrich"][STAGE]["batch"] = json!({"poll_interval_seconds": 30}));
     assert!(
         !validator.is_valid(&online["enrich"]),
         "batch needs mode: batch"
@@ -156,14 +159,14 @@ fn the_enrich_schema_takes_the_batch_block_with_batch_mode_only() {
         ("max_open_jobs", 0),
     ] {
         let bad = edited(|c| {
-            c["enrich"]["mode"] = json!("batch");
-            c["enrich"]["batch"] = json!({ key: value });
+            c["enrich"][STAGE]["mode"] = json!("batch");
+            c["enrich"][STAGE]["batch"] = json!({ key: value });
         });
         assert!(!validator.is_valid(&bad["enrich"]), "{key} = {value}");
     }
     let unknown = edited(|c| {
-        c["enrich"]["mode"] = json!("batch");
-        c["enrich"]["batch"] = json!({"zzz": 1});
+        c["enrich"][STAGE]["mode"] = json!("batch");
+        c["enrich"][STAGE]["batch"] = json!({"zzz": 1});
     });
     assert!(!validator.is_valid(&unknown["enrich"]));
 }

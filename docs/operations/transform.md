@@ -6,7 +6,7 @@ directory, and writes output tables to GCS or a local directory through the comm
 any Parquet under a storage prefix, written by anything, so Runnel Transform runs alone; or a
 [`view` source](../reference/sources/view.md), the committed view of a Runnel pipeline, with the commit
 guarantees that come with it. The `runnel` binary never embeds the transform. It has no
-dependency on Runnel Transform or DataFusion in any build, and it refuses a Pipeline with a `transform` block with
+dependency on Runnel Transform or DataFusion in any build, and it refuses a Pipeline with a `transform` stage with
 `RNL-TRANSFORM-NOT-IN-RUNNEL` in `validate`, `run` and `serve`, before any request or store access. A serve project
 (`runnel serve --serve-project`) is the one exception: it runs such a pipeline as a `runnel-transform run` child, see
 [Runnel Transform in a serve project](#runnel-transform-in-a-serve-project).
@@ -29,7 +29,7 @@ cargo build -p runnel-transform-cli --release --features events,iceberg # with P
 
 A transform pipeline with a `files` source reads the Parquet objects under each stream's prefix that it has
 not consumed yet, runs one SQL file per output table over them, and commits each output table. Nothing else has
-to run first. A complete bundle is a manifest for the files source and a Pipeline that holds the destination, the output and the `transform` block, side by side:
+to run first. A complete bundle is a manifest for the files source and a Pipeline that holds the destination and one stage under `transform`, side by side:
 
 ```text
 manifests/raw-orders/manifest.yaml
@@ -69,27 +69,23 @@ streams:
   - name: orders
     sync_mode: incremental
 transform:
-  outputs:
-    orders_clean:
-      sql: sql/orders_clean.sql
-      primary_key: [order_id]
-      order_by: updated_at        # optional: the greatest value of a key wins
-output:
-  prefix: derived/
-  write_mode: append_deduped
-  schema:                         # the input stream's own schema; it is never written
-    type: object                  # (the `columns` of the files document take precedence over it in `runnel-transform validate`)
-    properties:
-      order_id: {type: integer}
-  stream_schemas:
-    orders_clean:
-      type: object
-      properties:
-        order_id: {type: integer}
-        customer: {type: string}
-        amount: {type: number}
-        updated_at: {type: string, format: date-time}
-      required: [order_id]
+  orders-derived:                 # the stage id: over a files or view source it may be the Pipeline's own id
+    inputs: [{stream: orders}]    # the streams the stage reads, each a relation of the same name
+    outputs:
+      orders_clean:
+        sql: sql/orders_clean.sql
+        primary_key: [order_id]
+        order_by: updated_at      # optional: the greatest value of a key wins
+        schema:                   # the table's own schema; its rows are written to match it
+          type: object
+          properties:
+            order_id: {type: integer}
+            customer: {type: string}
+            amount: {type: number}
+            updated_at: {type: string, format: date-time}
+          required: [order_id]
+    output:
+      prefix: derived/            # where the stage writes its tables
 ```
 
 ```sql
@@ -132,9 +128,9 @@ run.
 ## The Runnel-then-Transform chain: a `view` source
 
 A transform has two pipelines. The *origin pipeline* is a plain Runnel pipeline: a source, a GCS
-destination, no `transform` block. The *transform pipeline* has a `view` source, whose manifest
+destination, no `transform` stage. The *transform pipeline* has a `view` source, whose manifest
 (`kind: runnel-view`) names the origin pipeline (its ID, its bucket and its format), a GCS destination, and a
-`transform` block. The orchestrator runs
+`transform` stage. The orchestrator runs
 them in order, and the second reads the committed view of the first:
 
 ```sh
@@ -208,7 +204,7 @@ name, not a column (the rows carry `_runnel_partition_date`). The rows keep the 
 plain columns. Only objects already published are read: a commit whose publication has not run yet is read by a
 later run.
 
-`runnel pipeline create` writes the raw Pipeline only. Write the Pipeline with the `transform` block
+`runnel pipeline create` writes the raw Pipeline only. Write the Pipeline with its `transform` stage
 by hand, next to the raw one, with `source.manifest` naming the view or files manifest above, and check it with
 `runnel-transform validate`.
 
@@ -259,11 +255,12 @@ checks the shape of every stage and runs `runnel-transform validate --stage` as 
 stage's lines, keeps every other byte, writes one starter SQL file for each table, and writes nothing when a check
 fails. In a serve project, an entry with `stage: <stage id>` runs that stage.
 
-A Pipeline whose source is a `view` or a `files` source (the sections above) may write its block as a map with one
-stage too; the stage then reads the source as it is, and its id is the Pipeline's `id`. Inside one bundle, a `view`
-Pipeline with a stage whose origin is another Pipeline of the bundle on the same store is refused with
-`RNL-STAGE-BELONGS-IN-ORIGIN`: the stage is written in the Pipeline it reads. The single block of the sections
-above still loads.
+A Pipeline whose source is a `view` or a `files` source (the sections above) holds its stage the same way; the stage
+then reads the source as it is, and its id may be the Pipeline's `id`. Its `inputs` name streams of that source, which
+the Pipeline selects in `streams`, and may not name another Pipeline. The schema of an input stream is optional: a stream
+item of `streams` may carry a `schema`, which `runnel-transform validate` plans the SQL against when it is complete.
+Inside one bundle, a `view` Pipeline with a stage whose origin is another Pipeline of the bundle on the same store is
+refused with `RNL-STAGE-BELONGS-IN-ORIGIN`: the stage is written in the Pipeline it reads.
 
 ## `runnel-transform run`
 
@@ -273,7 +270,7 @@ runnel-transform run --pipeline pipelines/pokeapi-derived/pipeline.yaml --idempo
 
 It takes the same document as `runnel run`: `--pipeline`, a Pipeline whose `source` and `destination` blocks name
 their manifests in the bundle. The Pipeline must hold a
-`transform` block on a `files` or `view` source with a GCS destination.
+`transform` stage on a `files` or `view` source with a GCS destination.
 
 | Flag | Meaning |
 | --- | --- |
@@ -284,14 +281,14 @@ their manifests in the bundle. The Pipeline must hold a
 | `--max-runs` | Run again, up to this many runs in all (1 to 1000, default 1), while each succeeds leaving windows for the next (`windows_remaining`): a backlog continues in this process. The first run has the ID of the key, the next ones IDs derived from it, so the same key retried later finds every run of the chain; the `--json` result of a chain adds `runs`. |
 | `--log-level` | `error`, `warn`, `info` (default) or `debug`; overrides `RUNNEL_TRANSFORM_LOG_LEVEL`. |
 
-It refuses, with exit code 2 and a registered code before any effect: a pipeline without a `transform` block
-(`RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`), or a destination type that has no writer for
+It refuses, with exit code 2 and a registered code before any effect: a pipeline without a `transform` stage
+(`RNL-TRANSFORM-STAGE-REQUIRED`, which names `runnel run`), or a destination type that has no writer for
 stage outputs yet (`RNL-DESTINATION-OPERATION-UNSUPPORTED`).
 
 The result and the exit codes are `runnel run`'s. The JSON result has the same keys (`run_id`, `status`, `reused`,
 `manifest`, `outputs`, `error_code`, and the optional ones). The run is the *input run*, which commits no object of
 its own, so `outputs` is empty; each output table is committed by its own run of the pipeline
-`<pipeline>--<table>`, reported on standard error as `transform output <table>: committed by run <id>`. A failed
+`<stage>--<table>`, reported on standard error as `transform output <table>: committed by run <id>`. A failed
 run also prints where it stopped, in text and JSON modes, as `Failure: <component> step=<step> code=<code>`: the
 component is the source type (`view`, `files`) or the `derived` stage, the step a closed label (for
 example `origin_schema`, `object_read`, `query`, `output_run`) and the code the error's (`RNL-EXECUTION-SINK`), never
@@ -334,7 +331,7 @@ Where `runnel` looks for the executable, to name it in that message and to start
 
 A serve project (`runnel serve --serve-project`, see
 [several pipelines in one service](cloud-run-scheduling.md#several-pipelines-in-one-service)) may list a
-Pipeline document with a `transform` block (the Pipeline holds its own source and destination blocks). Each run of it is a `runnel-transform run` child of the serve process:
+Pipeline document with a `transform` stage (the Pipeline holds its own source and destination blocks). Each run of it is a `runnel-transform run` child of the serve process:
 the `runnel-transform` executable found as above (`RUNNEL_TRANSFORM_BIN`, or beside `runnel`), with the document, the run's invocation
 key and `--json`. Runnel Transform takes the run's lease and commits as it does from the command line, and its exit code is the
 run's outcome: `0` succeeded, idle or reused, `3` failed, `4` cancelled, `2` refused. Add `after` to run it right
@@ -369,7 +366,7 @@ pipelines:
   its class, so it counts against the process cap and is never started twice. Its memory is one run's share of the
   process, `memory_bytes / max_concurrent_runs` (else the instance memory split the same way): the share is its
   `--memory-limit-bytes` (the input run's envelope) and its `RUNNEL_INSTANCE_MEMORY_BYTES`, so each of its three stage
-  buffers is a quarter of the share (see [how a run applies the block](#how-a-run-applies-the-block)). These are
+  buffers is a quarter of the share (see [how a run applies a stage](#how-a-run-applies-a-stage)). These are
   estimates of retained heap, as for every run; the child also has its own process overhead (the `runnel-transform` binary, its
   allocator and DataFusion), outside the estimate, which a `runnel run` child pays too and an in-process run does not.
   Size the instance for it, or lower `max_concurrent_runs`.
@@ -398,7 +395,7 @@ an ignored test that is no longer in the repository, so the figures cannot be re
 
 The serve project holds the raw stage of a Orbital Herbarium pipeline in its shape (stream
 `survey_details_query` with its output columns, incremental, over a fake API on loopback) and a
-derived pipeline (its transform block, its `survey_readings.sql` and its table schema), after it, both on local
+derived pipeline (its transform stage, its `survey_readings.sql` and its table schema), after it, both on local
 destinations. Each of 20 iterations adds one
 survey (two observers, one session each, two segments each) and asks for one raw run; the time is
 `since_commit_ms` of `runnel_serve_after_finished`, from the end of the committed raw run to the end of the derived run.
@@ -470,8 +467,8 @@ It checks, in order:
 1. The Pipeline and the manifest of its source load exactly as `runnel-transform run` loads them at its start, with the
    same diagnostics: the document rules, the Iceberg table rules and the `events` declaration of the destination
    (`RNL-DESTINATION-ICEBERG-NOT-COMPILED` and `RNL-DESTINATION-EVENTS-NOT-COMPILED` in a build without those features).
-2. The pipeline has a `transform` block (`RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`, as for `runnel-transform run`), its
-   destination is GCS or local, and the block reads: its SQL files, its table schemas and its `order_by` columns.
+2. The pipeline has a `transform` stage (`RNL-TRANSFORM-STAGE-REQUIRED`, which names `runnel run`, as for `runnel-transform run`), its
+   destination is GCS or local, and the stage reads: its SQL files, its table schemas and its `order_by` columns.
 3. Every output's SQL, by the Runnel Transform library (`RNL-TRANSFORM-SQL-SYNTAX` for SQL that does not parse as one `SELECT`,
    `RNL-TRANSFORM-INPUT-INVALID` for a table that is not an input stream, `RNL-TRANSFORM-SQL-PLAN` for an unknown
    column or function or a type error), and then each output's columns: every `primary_key` column is a column of the
@@ -483,12 +480,12 @@ names the output and carries the engine's message (the parser's or the planner's
 no value, because no row is read). The diagnostics are `runnel validate`'s, an array on standard error:
 
 ```json
-[{"code":"RNL-TRANSFORM-SQL-PLAN","detail":"output `orders_clean`: Schema error: No field named custmer. Valid fields are orders.amount, orders.customer, orders.order_id, orders.updated_at.","document":"pipeline","message":"The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error.","path":"/transform/outputs/orders_clean/sql"}]
+[{"code":"RNL-TRANSFORM-SQL-PLAN","detail":"output `orders_clean`: Schema error: No field named custmer. Valid fields are orders.amount, orders.customer, orders.order_id, orders.updated_at.","document":"pipeline","message":"The SQL of an output parses but does not plan over the input columns: an unknown column or function, or a type error.","path":"/transform/orders-derived/outputs/orders_clean/sql"}]
 ```
 
 Without `--json` the same failure prints as `<code> [pipeline] <message> at <path>`, then the detail line.
 
-A valid pipeline prints the report of `runnel validate`, with a `transform` block: for each output, `sql_check`
+A valid pipeline prints the report of `runnel validate`, with its `transform` stage: for each output, `sql_check`
 (`plan` or `syntax`) and, for a planned SQL, its `columns`. `warnings` lists what could not be checked.
 
 ### What the SQL is planned against
@@ -504,11 +501,11 @@ columns included, which a run learns when it reads. A `files` source has them wh
   `RNL-TRANSFORM-SQL-PLAN`; the planned result must hold the `primary_key` columns (`RNL-TRANSFORM-PRIMARY-KEY-NOT-IN-OUTPUT`)
   and the `order_by` column (`RNL-TRANSFORM-ORDER-NOT-IN-OUTPUT`), and `order_by` must be an integer or a timestamp
   (`RNL-TRANSFORM-ORDER-TYPE-INVALID`). The report lists the planned columns. The declared columns take precedence over
-  anything in the destination for that stream. A `columns` declaration that is not valid is refused offline
+  anything the stream's item of `streams` declares. A `columns` declaration that is not valid is refused offline
   with its own code (`RNL-FILES-COLUMN-DUPLICATE` and the others in the [files source](../reference/sources/files.md)).
-- **`files` stream without `columns`.** The one typed declaration of the input offline is the destination's JSON schema
-  for the input stream: `stream_schemas.<stream>`, or `schema` (a `stream_schemas` entry named like an output table is that
-  table's, not the input's). `runnel-transform validate` trusts it as the whole input only when it says so: `properties` with
+- **`files` stream without `columns`.** The one typed declaration of the input offline is the JSON schema of the
+  stream's own item of `streams` (`schema`). A stage's output table named like the input stream has its own `schema`, which
+  is never the input's. `runnel-transform validate` trusts it as the whole input only when it says so: `properties` with
   `additionalProperties: false`, every column a scalar. Then each SQL is planned over empty tables with those columns and
   their types and nullability, and the planned result must hold the key and order columns. A schema that is a sample of the
   columns (no `additionalProperties: false`), or that has an object or array column, is not trusted: `validate` falls back
@@ -546,7 +543,7 @@ deduplication keeps the newest row per key and does not retract rows.
 ## Post-commit publications and build features
 
 When built with `--features "events,iceberg"`, `runnel-transform run` publishes Iceberg table snapshots (for a transform with one
-output) and domain events (an `events` block on the destination) after each output run commits:
+output) and domain events (`events` in the stage's `output`) after each output run commits:
 
 - **Iceberg tables (`iceberg` feature):** Catalogs and credentials are checked before the input run starts. Each output
   writes Parquet with the table's pre-run Iceberg field IDs and commits its snapshot after the GCS commit succeeds. If
@@ -568,54 +565,53 @@ one SQL file, a printed table or a Parquet file out. It reads no pipeline and to
 runnel-transform develop --input raw.parquet --sql transform/engine/sql/survey_readings.sql [--output out.parquet]
 ```
 
-## The transform block
+## A transform stage
 
-The core always parses the block, so every product that reads a Pipeline document checks it the same way. The
-block names one or more output tables (1 to 16), each with a `sql` file relative to the document, a
+The core always parses a stage, so every product that reads a Pipeline document checks it the same way. The
+stage names one or more output tables (1 to 16), each with a `sql` file relative to the document, a
 `primary_key`, the columns that a retry deduplicates the output on, and an optional `order_by`: one column the
 output's stream schema types as an `integer` or a `date-time` string. With `order_by`, the row with the greatest
 value of a key wins, in the run and against the rows already committed; without it, a row of the run wins over
 a committed one, and within the run the row the SQL gives last (`RNL-TRANSFORM-ORDER-INVALID` for a column of
-another type). Changing an output's `order_by` changes its definition, and so its output run keys. The inputs are the pipeline's streams, each
-read as a relation named by the stream. The core checks the block offline, with transform diagnostic codes listed
+another type). Changing an output's `order_by` changes its definition, and so its output run keys. The inputs are the streams the stage names in `inputs`, each
+read as a relation named by the stream (or by `as`). The core checks the stage offline, with transform diagnostic codes listed
 in the diagnostic reference. `runnel-transform run` runs the SQL through the
 [Runnel Transform library](../../transform/engine/README.md), which reads no file and opens no connection, and checks every
-output against its destination table schema: names, types and nullability. Outputs may carry the known `_runnel_file_*` reference columns for downstream audio processing and the `_runnel_enrich_*` row columns of an enriched view; other `_runnel_*` output columns remain reserved for the writer.
+output against the `schema` of its table: names, types and nullability. Outputs may carry the known `_runnel_file_*` reference columns for downstream audio processing and the `_runnel_enrich_*` row columns of an enriched view; other `_runnel_*` output columns remain reserved for the writer.
 Either every output passes or none does, so a failure leaves nothing for a commit.
 
 What `runnel-transform run` accepts:
 
 - **Source.** A `files` source (Parquet under a GCS prefix) or a `view` source (the committed view of
   another pipeline, in GCS or a local directory).
-- **Destination.** An object store (GCS, Amazon S3, Azure Blob Storage or a local directory, see [Run locally](run-locally.md)) or a database (DuckDB, PostgreSQL or MySQL), in a build that compiles it in. On a database each output is a table of its own, written by the destination as it writes any run, and the stream the stage reads gets no table. SQL Server, BigQuery and Databricks refuse the block with `RNL-DESTINATION-OPERATION-UNSUPPORTED` until they have a writer for stage outputs. The origin a stage reads is always in an object store.
+- **Destination.** An object store (GCS, Amazon S3, Azure Blob Storage or a local directory, see [Run locally](run-locally.md)) or a database (DuckDB, PostgreSQL or MySQL), in a build that compiles it in. On a database each output is a table of its own, written by the destination as it writes any run, and the stream the stage reads gets no table. SQL Server, BigQuery and Databricks refuse the stage with `RNL-DESTINATION-OPERATION-UNSUPPORTED` until they have a writer for stage outputs. The origin a stage reads is always in an object store.
   An Iceberg table (`--features iceberg`) writes each output to its own Iceberg table named for the output;
   domain events (`--features events`) publish after commit and snapshot publication.
 - **Outputs.** One to 16 output tables. Every output names a non-empty `primary_key` of distinct columns, each
-  a property of the output's `output.stream_schemas.<table>` when that schema declares properties. A missing or
-  empty key refuses the block with `RNL-TRANSFORM-PRIMARY-KEY-REQUIRED`. A key column that is not distinct, or not
+  a property of the output's `schema` when that schema declares properties. A missing or
+  empty key refuses the stage with `RNL-TRANSFORM-PRIMARY-KEY-REQUIRED`. A key column that is not distinct, or not
   in the declared schema, refuses it with `RNL-TRANSFORM-PRIMARY-KEY-INVALID`. Every output declares its table in
-  `output.stream_schemas.<table>` (`RNL-TRANSFORM-TARGET-MISSING` otherwise): the SQL result must match it. The
-  `sql` file must be readable and at most 1 MiB (`RNL-TRANSFORM-SQL-UNREADABLE`). The pipeline's own
-  `output.schema` and stream schema for the input stream are still required, though the input stream is never
-  written.
-- **Run.** `runnel-transform run` applies the block. A pipeline without a block is refused with
-  `RNL-TRANSFORM-BLOCK-REQUIRED`, which names `runnel run`.
+  `schema` (`RNL-STAGE-OUTPUT-INVALID` when it is missing): the SQL result must match it. The
+  `sql` file must be readable and at most 1 MiB (`RNL-TRANSFORM-SQL-UNREADABLE`). The input stream is never
+  written, so a stage needs no schema for it.
+- **Run.** `runnel-transform run` applies the stage. A pipeline without a `transform` stage is refused with
+  `RNL-TRANSFORM-STAGE-REQUIRED`, which names `runnel run`.
 
 
 `dev/scripts/check-transform-tree.sh` proves the dependency rules: `runnel` and `runnel-ops` never list `runnel-transform`,
 `runnel-transform-cli` or `datafusion`, default `runnel-transform-cli` and `runnel-runtime --features gcs` never list `runnel-http`, and
 with `--all-features` neither lists `runnel` (`runnel-runtime` also never lists `runnel-transform`, `runnel-transform-cli` or `datafusion`).
-The engine and the block were run against real GCS with PokeAPI data, and every output was compared with an
+The engine and the stage were run against real GCS with PokeAPI data, and every output was compared with an
 independent oracle. The live proof of 2026-11-18 found zero differences in any output (DataFusion against the Python oracle and against the DuckDB twin). Its full record is in the archived `datafusion-live-proof.md`.
 
-### How a run applies the block
+### How a run applies a stage
 
 The run is the *input run*: it reads its source as any run of that source does, and its sink keeps every page
 instead of writing it. A `files` source hands the sink Arrow batches decoded from the Parquet objects (typed pages,
 `RecordSink::typed_page`), which it keeps as they are, so the SQL reads the files' own columns, or only the stream's declared `columns`, cast to their declared types. A `runnel-view`
 source hands it rows, which the sink types with the origin stream's own schema, announced by the source
 (`RecordSink::origin_schema`), so the SQL reads the origin's columns, `_runnel_data_json` and `_runnel_*` columns
-included. Neither needs the block to declare an input schema. The window digest is over the rows in the order the
+included. Neither needs the stage to declare an input schema. The window digest is over the rows in the order the
 source read them. The SQL sees the rows the source cursor has not consumed
 yet, not the whole view. A run with no new rows in any stream runs no SQL. A stream with no new rows in a run that
 has rows in another is an empty relation with the stream's origin schema, so SQL that names it plans and runs, and
@@ -647,10 +643,10 @@ registered code and a pointer that names the output (and column):
   already succeeded.
 
 Then each output table is written, in table order, by a nested run of its
-own. The nested run is a normal run of a synthetic pipeline `<pipeline>--<table>` (checked against the
+own. The nested run is a normal run of a synthetic pipeline `<stage>--<table>` (checked against the
 pipeline ID pattern, `RNL-TRANSFORM-OUTPUT-PIPELINE-INVALID`): one stream named for the table, from a
 source family that reads the table's rows from the run's spool a page at a time, written with `append_deduped` on the output's `primary_key`, to the pipeline's own
-destination and control store, with the table's `output.stream_schemas` entry as its schema. The input run commits
+destination and control store, with the output's `schema` as its schema. The input run commits
 last, with no object of its own, and its commit advances the source cursor (the origin cursor of a `runnel-view`
 source, the consumed objects of a `files` source).
 
@@ -679,7 +675,7 @@ nanoseconds without a zone, so write `arrow_cast(x, 'Timestamp(Microsecond, Some
   ([Orchestrators](orchestrators.md#keys-and-retries)). A succeeded output is not run again under its key: the
   run finds it and moves on, so it is not committed twice while the window and definition are unchanged. A run
   whose instance was killed keeps its key, as for any run.
-- The output pipeline ID `<pipeline>--<table>` belongs to the transform. Before anything commits, the input run
+- The output pipeline ID `<stage>--<table>` belongs to the transform. Before anything commits, the input run
   marks each ID in the control store (`derived-outputs/<id>.json`, which names the input pipeline). An ID whose
   pointer exists with no mark, because a plain pipeline already has that name, or that another transform marked,
   is refused with `RNL-TRANSFORM-OUTPUT-PIPELINE-IN-USE`. Outputs written before the mark existed are refused the

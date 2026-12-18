@@ -237,7 +237,7 @@ fn stages_exit(pipeline: Option<&Path>) -> ExitCode {
 }
 
 /// `runnel validate --serve-project`: the serve project and every Pipeline document it lists,
-/// offline, with the resource options at their defaults. A pipeline with a `transform` block is
+/// offline, with the resource options at their defaults. An entry with a transform stage is
 /// checked by `runnel-transform validate` as a child, or skipped with a warning when Runnel Transform is not installed.
 pub(crate) fn validate_serve_project(path: &Path, json: bool) -> ExitCode {
     let resources = super::resources::ResourceArgs::default();

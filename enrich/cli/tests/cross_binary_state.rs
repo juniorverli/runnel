@@ -173,21 +173,19 @@ streams:
   - name: memo_enrichment
     sync_mode: incremental
 transform:
-  outputs:
-    survey_facts:
-      sql: survey_facts.sql
-      primary_key: [survey_id, memo_id]
-output:
-  write_mode: append_deduped
-  schema: {{type: object}}
-  stream_schemas:
-    survey_facts:
-      type: object
-      required: [survey_id, memo_id]
-      properties:
-        survey_id: {{type: string}}
-        memo_id: {{type: string}}
-        sentiment: {{type: string}}
+  survey-facts:
+    inputs: [{{stream: memo_enrichment}}]
+    outputs:
+      survey_facts:
+        sql: survey_facts.sql
+        primary_key: [survey_id, memo_id]
+        schema:
+          type: object
+          required: [survey_id, memo_id]
+          properties:
+            survey_id: {{type: string}}
+            memo_id: {{type: string}}
+            sentiment: {{type: string}}
 ",
             world.dir.join("facts").display()
         ),

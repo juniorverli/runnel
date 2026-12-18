@@ -106,12 +106,14 @@ The profiles say nothing about the stability of a destination. `runnel destinati
 each destination of a build, and the [destination index](../reference/destinations/README.md) shows it next
 to the evidence. No experimental destination is in the `default` profile; `everything` compiles all of them.
 
-## The transform block
+## Transform stages
 
-The `runnel` binary does not transform and has no feature for it: a Pipeline with a `transform` block is
+The `runnel` binary does not transform and has no feature for it: a Pipeline whose `transform` stage reads a
+`view` or `files` source as it is (so the pipeline extracts nothing) is
 refused with `RNL-TRANSFORM-NOT-IN-RUNNEL` in `validate`, `run` and `serve`, before any request or store access.
-The block belongs to Runnel Transform, a separate tool: `runnel-transform run` applies it (see [Runnel Transform](transform.md)). A block that the
-core refuses for its own reason (an invalid block, or a source other than `view`) is reported with that code
+A Pipeline that extracts keeps its stages beside the extraction, which `runnel run` runs alone.
+The stages belong to Runnel Transform, a separate tool: `runnel-transform run` applies them (see [Runnel Transform](transform.md#stages-in-the-pipeline)). A stage that the
+core refuses for its own reason (an invalid stage) is reported with that code
 first. `dev/scripts/check-transform-tree.sh` proves that no `runnel` build lists `runnel-transform`, `runnel-transform-cli` or `datafusion`.
 
 ## Source concurrency is not a Cargo feature

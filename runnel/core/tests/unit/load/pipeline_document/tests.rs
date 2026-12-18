@@ -249,7 +249,7 @@ fn prefixes_belong_to_the_output_block_alone() {
                     && error.path == format!("/output/{field}"))
         );
         let mut misplaced = pipeline.clone();
-        misplaced["destination"]["config"][field] = json!("legacy");
+        misplaced["destination"]["config"][field] = json!("elsewhere");
         let errors = crate::documents::check_pipeline_blocks(&misplaced).unwrap_err();
         assert!(
             errors
@@ -282,12 +282,13 @@ fn what_a_stream_is_written_with_moves_to_the_merged_destination() {
         json!([{"name": "surveys", "sync_mode": "full_refresh"}])
     );
 
-    // The per-stream maps are no field of a document: only a transform or enrich pipeline
-    // names its output tables in `output.stream_schemas`.
+    // The per-stream maps are no field of a document: only a pipeline that holds a transform or
+    // enrich stage (and the Pipeline a companion reads, rebuilt from the stage) names its output
+    // tables in `output.stream_schemas`.
     for field in ["stream_schemas", "stream_overrides"] {
-        let mut old = pipeline.clone();
-        old["output"][field] = json!({"surveys": {}});
-        let errors = crate::documents::check_pipeline_blocks(&old).unwrap_err();
+        let mut misplaced = pipeline.clone();
+        misplaced["output"][field] = json!({"surveys": {}});
+        let errors = crate::documents::check_pipeline_blocks(&misplaced).unwrap_err();
         assert!(
             errors
                 .iter()
@@ -297,7 +298,8 @@ fn what_a_stream_is_written_with_moves_to_the_merged_destination() {
         );
     }
     let mut derived = pipeline.clone();
-    derived["transform"] = json!({"outputs": {}});
+    derived["transform"] =
+        json!({"surveys-derived": {"inputs": [{"stream": "surveys"}], "outputs": {}}});
     derived["output"]["stream_schemas"] = json!({"surveys_derived": schema});
     crate::documents::check_pipeline_blocks(&derived).unwrap();
     let composed = crate::documents::merge_pipeline_blocks(&derived, DESTINATION);

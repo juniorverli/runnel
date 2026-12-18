@@ -467,7 +467,7 @@ fn selected(pipeline: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// The Pipeline value the Runnel Transform block is parsed against: the stage's streams and output schemas.
+/// The Pipeline value the stage's own keys are parsed against: the stage's streams and output schemas.
 fn parse_context(flat: &Flat) -> Value {
     json!({
         "streams": flat.streams(),

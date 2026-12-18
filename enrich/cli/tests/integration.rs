@@ -39,8 +39,8 @@ mod object_store_destinations;
 mod otlp_tests;
 #[path = "run.rs"]
 mod run;
-#[path = "stage_equality.rs"]
-mod stage_equality;
+#[path = "stage_output.rs"]
+mod stage_output;
 #[path = "status.rs"]
 mod status;
 #[path = "table_destinations.rs"]

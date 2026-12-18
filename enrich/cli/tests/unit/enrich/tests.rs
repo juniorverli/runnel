@@ -131,7 +131,7 @@ fn analysis_documents(dir: &std::path::Path, mode: &str) -> std::path::PathBuf {
     .unwrap();
     let destination = dest.display().to_string();
     let batch = if mode == "batch" {
-        "  mode: batch\n  batch:\n    submit_interval_seconds: 60\n    poll_interval_seconds: 10\n    min_items: 1\n    max_wait_seconds: 60\n"
+        "    mode: batch\n    batch:\n      submit_interval_seconds: 60\n      poll_interval_seconds: 10\n      min_items: 1\n      max_wait_seconds: 60\n"
     } else {
         ""
     };
@@ -153,36 +153,33 @@ streams:
   - name: survey_memos
     sync_mode: incremental
 enrich:
-  stream: survey_memos
-{batch}  model:
-    provider: vertex
-    project: example-project
-    location: us-central1
-    name: gemini-2.5-flash
-    thinking_budget: 0
-  budget:
-    max_tokens: 1000000000
-  outputs:
-    memo_analysis:
-      primary_key: [memo_id]
-      operations:
-        analysis:
-          kind: analysis
-          from: audio
-          automatic: [summary]
-output:
-  write_mode: append_deduped
-  schema: {{type: object}}
-  stream_schemas:
-    memo_analysis:
-      type: object
-      required: [memo_id, _runnel_enrich_status]
-      properties:
-        memo_id: {{type: string}}
-        analysis_summary: {{type: [string, "null"]}}
-        _runnel_enrich_status: {{type: string}}
-        _runnel_enrich_errors_json: {{type: string}}
-        _runnel_enrich_enriched_at: {{type: string, format: date-time}}
+  surveys-test:
+    input: {{stream: survey_memos}}
+{batch}    model:
+      provider: vertex
+      project: example-project
+      location: us-central1
+      name: gemini-2.5-flash
+      thinking_budget: 0
+    budget:
+      max_tokens: 1000000000
+    outputs:
+      memo_analysis:
+        primary_key: [memo_id]
+        operations:
+          analysis:
+            kind: analysis
+            from: audio
+            automatic: [summary]
+        schema:
+          type: object
+          required: [memo_id, _runnel_enrich_status]
+          properties:
+            memo_id: {{type: string}}
+            analysis_summary: {{type: [string, "null"]}}
+            _runnel_enrich_status: {{type: string}}
+            _runnel_enrich_errors_json: {{type: string}}
+            _runnel_enrich_enriched_at: {{type: string, format: date-time}}
 "#
         ),
     )
