@@ -78,7 +78,7 @@ pub(super) fn validate_oauth(
                     )
                     .err(),
                 );
-                issues.extend(oauth_headers(&auth, &is_secret).err());
+                issues.extend(oauth_headers(&auth, config, &is_secret).err());
                 issues.extend(oauth_scopes(&auth).err());
                 issues.extend(oauth_templates(&auth, "refresh_request_body").err());
             }

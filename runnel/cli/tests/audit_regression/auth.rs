@@ -51,7 +51,8 @@ struct ApiState {
 ///   `/bearer`    `Authorization: Bearer TOKEN_SINTETICO_F3`
 ///   `/apikey-h`  `X-Api-Key: CHAVE_SINTETICA_F3`      `/apikey-q`  `?api_key=CHAVE_SINTETICA_F3`
 ///   `/basic`     Basic `usuario_f3:SENHA_SINTETICA_F3`
-///   `/cc`, `/rt` a bearer issued by `POST /oauth/token`, valid for the configured time
+///   `/cc`, `/rt` a bearer issued by `POST /oauth/token`, valid for the configured time;
+///                `POST /oauth/basic-token` issues it too, but accepts the client only by Basic
 ///   `/sess`      `X-Session-Token` issued by `POST /session/login`
 ///   `/path/<CHAVE_NO_CAMINHO_F3>/items`  the credential is a path segment
 ///   `/redir/items`  302 to `/bearer/items`
@@ -135,14 +136,21 @@ fn serve(state: &Mutex<ApiState>, mut request: tiny_http::Request) {
         let field = |name: &str| fields.get(name).map(String::as_str);
         let mut state = state.lock().unwrap();
         return match path {
-            "/oauth/token" => {
+            "/oauth/token" | "/oauth/basic-token" => {
+                let basic_only = path == "/oauth/basic-token";
                 let basic = authorization
                     .strip_prefix("Basic ")
                     .and_then(|encoded| STANDARD.decode(encoded).ok())
                     .and_then(|bytes| String::from_utf8(bytes).ok());
+                if basic_only && (field("client_id").is_some() || field("client_secret").is_some())
+                {
+                    state.bump("client_in_form");
+                    return respond(request, 400, &json!({"error": "invalid_request"}));
+                }
                 let (client, secret) = match basic.as_deref().and_then(|pair| pair.split_once(':'))
                 {
                     Some((client, secret)) => (Some(client), Some(secret)),
+                    None if basic_only => (None, None),
                     None => (field("client_id"), field("client_secret")),
                 };
                 if client != Some("cliente_f3") || secret != Some(CLIENT_SECRET) {
@@ -323,6 +331,8 @@ enum Mechanism {
     ApiKeyQuery,
     Basic,
     ClientCredentials,
+    /// Client credentials at a token endpoint that takes the client only by HTTP Basic.
+    ClientCredentialsBasic,
     RefreshToken,
     Session,
     Hmac,
@@ -341,7 +351,7 @@ impl Mechanism {
             Self::ApiKeyHeader => "apikey-h",
             Self::ApiKeyQuery => "apikey-q",
             Self::Basic => "basic",
-            Self::ClientCredentials => "cc",
+            Self::ClientCredentials | Self::ClientCredentialsBasic => "cc",
             Self::RefreshToken => "rt",
             Self::Session => "sess",
             Self::Hmac => "hmac",
@@ -410,6 +420,17 @@ impl Mechanism {
                 vec![("client_secret", CLIENT_SECRET)],
                 vec![("client_id", "cliente_f3")],
             ),
+            Self::ClientCredentialsBasic => {
+                let mut auth = oauth("oauth2_client_credentials");
+                auth["token_url"] = json!(format!("{base}oauth/basic-token"));
+                auth["client_auth"] = json!("basic");
+                (
+                    auth,
+                    items,
+                    vec![("client_secret", CLIENT_SECRET)],
+                    vec![("client_id", "cliente_f3")],
+                )
+            }
             Self::RefreshToken => {
                 let mut auth = oauth("oauth2_refresh_token");
                 auth["refresh_token"] = json!("{{ config.refresh_token }}");
@@ -674,6 +695,55 @@ fn every_mechanism_fails_closed_with_a_wrong_credential() {
             "{name}"
         );
     }
+}
+
+/// Case `24`: `client_auth: basic` against a token endpoint that takes the client only by HTTP
+/// Basic, with a client ID that is plain config. The right secret reads the 25 rows after one
+/// token request and sends no client in the form; a wrong secret is refused once, with no record.
+#[test]
+fn oauth_client_auth_basic_reaches_a_basic_only_token_endpoint() {
+    let name = "24-oauth-cc-basic";
+    let finished = run_case(
+        name,
+        Mechanism::ClientCredentialsBasic,
+        None,
+        LONG_LIVED,
+        NO_DELAY,
+        false,
+    );
+    assert_read_everything(&finished, "cc", name);
+    assert_eq!(
+        finished.api.stat("token_issued"),
+        1,
+        "{:?}",
+        finished.api.stats()
+    );
+    assert_eq!(
+        finished.api.stat("client_in_form"),
+        0,
+        "{:?}",
+        finished.api.stats()
+    );
+    let name = "24-oauth-cc-basic-wrong";
+    let finished = run_case(
+        name,
+        Mechanism::ClientCredentialsBasic,
+        Some(WRONG),
+        LONG_LIVED,
+        NO_DELAY,
+        false,
+    );
+    finished
+        .outcome
+        .assert_failed_with("execution_failed", name);
+    assert_eq!(finished.outcome.records(), 0, "{name}");
+    assert_eq!(
+        finished.api.stat("token_denied"),
+        1,
+        "{:?}",
+        finished.api.stats()
+    );
+    assert_eq!(finished.api.stat("cc_200"), 0, "{name}");
 }
 
 /// Case `23`: `hmac_sha256` is in the manifest schema and the runtime refuses it as invalid

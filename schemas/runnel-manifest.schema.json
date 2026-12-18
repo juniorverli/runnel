@@ -527,6 +527,15 @@
           }
         },
         "refresh_request_body": { "type": "object" },
+        "client_auth": {
+          "description": "OAuth token request: where the client ID and secret go. `body` (default) sends them in the form; `basic` sends them as an HTTP Basic Authorization header.",
+          "enum": ["body", "basic"]
+        },
+        "token_headers": {
+          "description": "OAuth token request: extra non-secret headers. Authorization collides with client_auth: basic.",
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
         "access_token_name": { "type": "string" },
         "expires_in_name": { "type": "string" },
         "token_expiry_date_format": { "type": "string" }

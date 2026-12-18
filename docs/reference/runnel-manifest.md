@@ -99,6 +99,9 @@ auth:
   token_url: https://auth.example.com/oauth/token
   client_id: "{{ config.client_id }}"
   client_secret: "{{ config.client_secret }}"
+  # client_auth: basic          # send the client as an HTTP Basic header, not in the form
+  # token_headers:              # extra non-secret headers on the token request
+  #   X-Tenant: "{{ config.tenant }}"
 streams:
   - name: surveys
     path: surveys
@@ -117,6 +120,8 @@ streams:
         param: survey_id
         inject_into: path
 ```
+
+`oauth2_client_credentials`, `oauth2_refresh_token` and `oauth2_password` send the client ID and secret in the token request's form by default (`client_auth: body`). `client_auth: basic` sends them instead as an HTTP Basic `Authorization` header (RFC 6749 section 2.3.1), for token endpoints that accept the client only that way; `client_id` and `client_secret` must then each be one `config` reference. The client ID may be a plain config value; the secret stays a secret reference. `token_headers` adds non-secret headers (names and string values; `config` templates allowed) to the token request. An `Authorization` header in `token_headers` together with `client_auth: basic` is refused with `RNL-AUTH-OPTION-COLLISION`. Both keys are refused on any other `auth.type`.
 
 ### 4. Asynchronous Jobs
 
