@@ -504,6 +504,34 @@ What the run retries before it stops:
 - Any other landing failure stops the run at once. A run that stopped leaves its uploaded objects,
   and the next run adopts them without a source call.
 
+## Records the mapper refuses
+
+A record that cannot be written under the stream's schema (a required field it lacks, a value that
+does not fit its column, a field named like a Runnel column, a record that is not an object) stops
+the run. The run's outcome code is the refusal's own registered code, one of `RNL-MAPPING-REQUIRED`,
+`RNL-MAPPING-INCOMPATIBLE`, `RNL-MAPPING-PAYLOAD-COLLISION`, `RNL-MAPPING-METADATA-COLLISION`,
+`RNL-MAPPING-PAYLOAD-INVALID`, `RNL-MAPPING-METADATA-INVALID` or `RNL-MAPPING-RECORD-INVALID`, not
+`execution_failed`; the run record stores it, so `runnel status` and a replay of the same idempotency
+key report it too. The cursor does not move.
+
+The failed `runnel_run_terminal` and `runnel_run_lifecycle` events and the `Failure:` line of the text output say where it stopped, and never the value:
+
+- `stream`, the stream's name.
+- `field`, the JSON pointer of the column the refusal names (`/id`, `/items/0/id`; a `/` in a name is
+  written `~1`). It is absent when the whole record is refused. A pointer longer than 256 bytes or not
+  printable ASCII is left out.
+- `record_ordinal`, the record's zero-based position among the records of its stream, as the run numbers them.
+
+```bash
+jq -R -c 'fromjson? | select(.event == "runnel_run_terminal" and (.error_code // "" | startswith("RNL-MAPPING-"))) | {run_id, error_code, stream, field, record_ordinal}' run.log
+```
+
+Only the `RNL-MAPPING-*` codes become the outcome code. A record that the date partitioning or a
+deduplicating write refuses keeps its own outcome (`execution_failed`, or the deduplication code a
+repair reports) and names its code in `diagnostic`; the same three fields say where it stopped. A run
+that ends on a mapping code counts under `error_class` `other` (see
+[Observability](observability.md)).
+
 ## Reset one stream cursor
 
 Use `runnel state reset` only when you intend to replay an incremental stream, or to let it continue under a

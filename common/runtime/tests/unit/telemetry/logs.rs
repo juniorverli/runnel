@@ -104,6 +104,7 @@ fn failed_lifecycle_event(file_key: Option<String>) -> Value {
         file_key,
         storage_class: None,
         worker_errors: 0,
+        record: None,
     };
     let mut event = crate::result::run_lifecycle_event(
         "orders-sync",

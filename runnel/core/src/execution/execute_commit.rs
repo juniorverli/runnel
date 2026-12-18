@@ -41,6 +41,19 @@ pub enum CommittedExecutionError {
 }
 
 impl ExecutionPlan {
+    /// Adds the stream's name to the failure noted for a record the mapper refused, so the run's
+    /// terminal event says which stream, field and record stopped it (never the value).
+    fn note_record_location(&self, error: &ExecutionError) {
+        if let ExecutionError::Mapping(mapping) = error.primary_error()
+            && let Some(stream) = self
+                .selected_stream_descriptors()
+                .into_iter()
+                .find(|stream| stream.source_index == mapping.stream_index())
+        {
+            crate::sources::failure::note_record(&stream.stream_key, error);
+        }
+    }
+
     /// Run every selected stream to completion before atomically publishing any of them.
     #[allow(clippy::too_many_arguments)]
     pub fn execute_and_commit_selected_streams<S: CompletingRecordSink>(
@@ -360,6 +373,7 @@ impl ExecutionPlan {
             );
             if let Err(error) = &result {
                 crate::sources::failure::note_failure("source", "extract", error);
+                self.note_record_location(error);
             }
             #[cfg(feature = "otel")]
             extract_span.finish(result.is_err());
@@ -428,6 +442,15 @@ impl ExecutionPlan {
                         crate::commit::TerminalStatus::Failed,
                         crate::quality::CODE_CHECK_FAILED,
                     ),
+                    ExecutionError::Mapping(mapping)
+                        if mapping.run_code().is_some()
+                            && error.source_http_diagnostic().is_none() =>
+                    {
+                        (
+                            crate::commit::TerminalStatus::Failed,
+                            mapping.run_code().unwrap_or("execution_failed"),
+                        )
+                    }
                     _ => (crate::commit::TerminalStatus::Failed, "execution_failed"),
                 };
                 crate::commit::finish_failed_run_with_diagnostic(
@@ -710,12 +733,22 @@ impl ExecutionPlan {
                     failed_step.map_or("finish", crate::execution::FailureStep::as_str),
                     &error,
                 );
+                self.note_record_location(&error);
                 let (status, safe_code) = match error.primary_error() {
                     ExecutionError::Cancelled => {
                         (crate::commit::TerminalStatus::Cancelled, "cancelled")
                     }
                     ExecutionError::CheckpointCommit => {
                         (crate::commit::TerminalStatus::Failed, "commit_failed")
+                    }
+                    ExecutionError::Mapping(mapping)
+                        if mapping.run_code().is_some()
+                            && error.source_http_diagnostic().is_none() =>
+                    {
+                        (
+                            crate::commit::TerminalStatus::Failed,
+                            mapping.run_code().unwrap_or("execution_failed"),
+                        )
                     }
                     _ => (crate::commit::TerminalStatus::Failed, "execution_failed"),
                 };

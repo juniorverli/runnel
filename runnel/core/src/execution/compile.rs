@@ -748,9 +748,11 @@ pub(super) fn compile_with_declarations(
             })
             .transpose()?
             .flatten();
-        // A stream's schema is passed on as written and records are never validated against it, so
-        // a schema that is not valid JSON Schema (a provider writes `int` and
-        // `timestamp_without_timezone` as types) leaves the stream with no record validator.
+        // The stream's schema document is passed on as written; the destination's mapper checks
+        // each record against it and refuses one that does not fit (`RNL-MAPPING-*`). Here the
+        // document compiles to a validator only when it is valid JSON Schema, so a schema that is
+        // not (a provider writes `int` and `timestamp_without_timezone` as types) leaves the
+        // stream with no compiled validator.
         let schema = schema_document
             .as_ref()
             .and_then(|schema| jsonschema::validator_for(schema).ok().map(Arc::new));

@@ -254,6 +254,7 @@ fn failed_lifecycle_event_carries_component_step_and_diagnostic_without_values()
         file_key: None,
         storage_class: None,
         worker_errors: 0,
+        record: None,
     };
     let with_step = run_lifecycle_event(
         "conn",
@@ -318,6 +319,7 @@ fn run_terminal_event_emits_counts_duration_and_transport_kind() {
         file_key: None,
         storage_class: None,
         worker_errors: 0,
+        record: None,
     };
     let failed = run_terminal_event(
         "conn",
@@ -391,6 +393,7 @@ fn landing_failure(
         file_key: file_key.map(str::to_owned),
         storage_class: None,
         worker_errors: 0,
+        record: None,
     }
 }
 
@@ -501,4 +504,29 @@ fn a_terminal_event_leaves_out_a_class_that_is_not_a_token_and_a_count_of_zero()
     assert!(!failed.to_string().contains("canary"), "{failed}");
     let other = failed_terminal(Some(&landing_failure(None, None)));
     assert!(other.get("storage_class").is_none(), "{other}");
+}
+
+#[test]
+fn a_refused_record_names_its_stream_field_and_ordinal_and_no_value() {
+    let mut noted = landing_failure(None, None);
+    noted.code = "RNL-MAPPING-INCOMPATIBLE".to_owned();
+    noted.record = Some(runnel_core::sources::failure::RecordLocation {
+        stream: "orders".to_owned(),
+        field: "/items/0/id".to_owned(),
+        ordinal: 41,
+    });
+    let failed = failed_terminal(Some(&noted));
+    assert_eq!(failed["diagnostic"], "RNL-MAPPING-INCOMPATIBLE");
+    assert_eq!(failed["stream"], "orders");
+    assert_eq!(failed["field"], "/items/0/id");
+    assert_eq!(failed["record_ordinal"], 41);
+    // A refusal of the whole record has no field; any other failure has none of the three.
+    noted.record.as_mut().expect("a record").field.clear();
+    let whole = failed_terminal(Some(&noted));
+    assert!(whole.get("field").is_none(), "{whole}");
+    assert_eq!(whole["record_ordinal"], 41);
+    let other = failed_terminal(Some(&landing_failure(None, None)));
+    for key in ["stream", "field", "record_ordinal"] {
+        assert!(other.get(key).is_none(), "{key}: {other}");
+    }
 }

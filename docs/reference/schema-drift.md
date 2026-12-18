@@ -87,7 +87,7 @@ An applied change appears in the run's status output as a `schema_changes` array
 
 ## Typed columns
 
-A stream with a declared schema lands in one typed column for each top-level field in every destination that has columns: the SQL destinations and the columnar file formats. A nested value (object or array) is a JSON column in a database that has a JSON type, and a JSON string elsewhere. The four metadata columns of the [output contract](output-contract.md) are unchanged, and `_runnel_data_json` still holds the whole record.
+A stream with a declared schema lands in one typed column for each top-level field in every destination that has columns: the SQL destinations and the columnar file formats. A nested value (object or array) is a JSON column in a database that has a JSON type, and a JSON string elsewhere. The five control columns of the [output contract](output-contract.md) (`_runnel_raw_id`, `_runnel_extracted_at`, `_runnel_loaded_at`, `_runnel_generation_id` and `_runnel_metadata_json`) are unchanged, and `_runnel_data_json` still holds the whole record.
 
 A value that does not fit its column follows the existing rule for `field_changes` in `_runnel_metadata_json`. There is no new quarantine.
 

@@ -7,6 +7,14 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Changed
+
+- **A record the mapper refuses ends the run under its own code and says where.** A run that stops on a record that cannot be written (`RNL-MAPPING-REQUIRED`, `RNL-MAPPING-INCOMPATIBLE`, `RNL-MAPPING-PAYLOAD-COLLISION`, `RNL-MAPPING-METADATA-COLLISION`, `RNL-MAPPING-PAYLOAD-INVALID`, `RNL-MAPPING-METADATA-INVALID`, `RNL-MAPPING-RECORD-INVALID`) now reports and records that code as its outcome code instead of `execution_failed`; the run record accepts these seven codes. The failed `runnel_run_terminal` and `runnel_run_lifecycle` events carry `stream` (the name), `field` (the JSON pointer, absent when the whole record is refused) and `record_ordinal` (zero-based), never the value, and the `Failure:` line of the text output names them; the `runnel serve` relay keeps `field` and `record_ordinal` in their closed shapes. This replaces the free-text line `run <id>: <code> stream <index> record <index> at <path>` on stderr. A record that the date partitioning or the deduplication key refuses keeps its outcome code and names its own code in `diagnostic`. A run record written by an earlier version is read as before; a run record with one of the new codes is not readable by an earlier version. Written without a build or a test run.
+
+### Fixed
+
+- **The output contract page matches the validation.** The page said a stream's own schema column with the prefix `_runnel_` is refused when the document is validated; only the payload column and the five control columns are (`RNL-DESTINATION-PAYLOAD-RESERVED`, `RNL-DESTINATION-METADATA-COLLISION`), so a column such as `_runnel_scope_interval_start` stays allowed. The schema drift page said four control columns where the contract has five, the destination pages of BigQuery and DuckDB no longer list `jsonl` as a format (no key chooses it; the manifests list none, as for the other table destinations), and an obsolete comment on the stream schema in the plan compiler is corrected.
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

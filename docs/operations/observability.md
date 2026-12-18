@@ -232,6 +232,8 @@ its closed shape or the field is dropped (the event stays):
 | `pointer` | a JSON pointer: starts with `/`, printable ASCII with no space, 1 to 256 bytes; only on `runnel_enrich_stopped` |
 | `column` | printable ASCII with no space, 1 to 128 bytes; only on `runnel_enrich_stopped` |
 | `count`, `needed` | an unsigned whole number; only on `runnel_enrich_stopped` |
+| `field` | a JSON pointer, as `pointer` above; on the failed `runnel_run_terminal` and `runnel_run_lifecycle` events of a refused record |
+| `record_ordinal` | an unsigned whole number; on the same events |
 
 `unresolved`, `oldest`, `state_bytes`, `limit_bytes` and `warning` are kept only on the two
 partition-state events; `signal`, `failures`, `items_lost`, `dropped` and `suppressed` only on
@@ -658,6 +660,17 @@ The values `error_class` of `runnel.runs` takes are `none`, `other` and these co
 `view_materialization_limit_exceeded`, `source_adapter_unavailable`,
 `destination_adapter_unavailable`, `destination_invalid`, `empty_overwrite_rejected` and
 `terminal_outcome_mismatch`.
+
+A run that stops on a record the mapper refuses ends with that refusal's own code, one of the
+`RNL-MAPPING-*` codes of the [diagnostics reference](../reference/diagnostics.md), instead of
+`execution_failed`: its `runnel_run_terminal` event carries it as `error_code`, the run record stores
+it, and `runnel.runs` counts it under `error_class` `other` with the span attribute
+`runnel.error_code`. The failed `runnel_run_terminal` and `runnel_run_lifecycle` events of that run
+also say where it stopped: `stream` (the stream's name), `field` (the JSON pointer of the column
+the refusal names, made of schema property names and array indices, at most 256 bytes; absent when
+the whole record is refused) and `record_ordinal` (the record's zero-based position in its stream).
+Never the value: a pointer that is not printable ASCII is left out. The same three are on the
+`Failure:` line of the text output.
 
 ### File landing signals
 

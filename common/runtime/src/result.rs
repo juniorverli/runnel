@@ -222,6 +222,7 @@ pub fn run_lifecycle_event(
         event["step"] = serde_json::json!(failure.step);
         event["diagnostic"] = serde_json::json!(failure.code);
         add_landing_fault(&mut event, failure);
+        add_record_location(&mut event, failure);
     }
     event
 }
@@ -250,6 +251,20 @@ fn add_landing_fault(event: &mut Value, failure: &runnel_core::sources::failure:
     if failure.worker_errors > 0 {
         event["worker_errors"] = serde_json::json!(failure.worker_errors);
     }
+}
+
+/// Adds where the mapper refused a record to a failed run's event: the `stream` by name, the
+/// `field` as a JSON pointer (left out when the whole record is refused), and the zero-based
+/// `record_ordinal` in its stream. Nothing is added for any other failure, and never a value.
+fn add_record_location(event: &mut Value, failure: &runnel_core::sources::failure::StepFailure) {
+    let Some(record) = &failure.record else {
+        return;
+    };
+    event["stream"] = serde_json::json!(record.stream);
+    if !record.field.is_empty() {
+        event["field"] = serde_json::json!(record.field);
+    }
+    event["record_ordinal"] = serde_json::json!(record.ordinal);
 }
 
 /// Payload fields for emitting one `runnel_run_terminal` log event per run.
@@ -357,6 +372,7 @@ pub fn run_terminal_event(
         payload["step"] = serde_json::json!(failure.step);
         payload["diagnostic"] = serde_json::json!(failure.code);
         add_landing_fault(&mut payload, failure);
+        add_record_location(&mut payload, failure);
         payload["transport_kind"] = serde_json::json!(classify_transport_kind(
             event.error_code,
             event.http_error,

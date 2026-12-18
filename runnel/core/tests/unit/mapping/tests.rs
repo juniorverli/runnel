@@ -449,6 +449,9 @@ fn mapping_failures_are_safe_and_located() {
         assert_eq!(error.stream_index(), 2);
         assert_eq!(error.record_index(), 4);
         assert!(!error.to_string().contains("secret-canary"));
+        // A run records the refusal under its own code, never the generic one.
+        assert_eq!(error.run_code(), Some(code));
+        assert!(is_run_code(code));
     }
     let slash_field = Mapper::compile(
         &json!({
@@ -680,4 +683,18 @@ fn a_nulled_value_is_added_to_the_field_changes_the_meta_already_lists() {
         serde_json::from_str(mapped["_runnel_metadata_json"].as_str().unwrap()).unwrap();
     assert_eq!(meta["field_changes"].as_array().unwrap().len(), 2);
     assert_eq!(meta["field_changes"][1]["field_name"], "amount");
+}
+
+#[test]
+fn only_the_mapping_codes_are_recorded_as_a_run_outcome() {
+    let error = MappingError::new("RNL-PARTITION-DATE-INVALID", 0, 0, "/at");
+    assert_eq!(error.run_code(), None);
+    let error = MappingError::new("RNL-DEDUP-PRIMARY-KEY-MISSING", 0, 0, "/id");
+    assert_eq!(error.run_code(), None);
+    assert_eq!(RUN_CODES.len(), 7);
+    assert!(
+        RUN_CODES
+            .iter()
+            .all(|code| code.starts_with("RNL-MAPPING-"))
+    );
 }

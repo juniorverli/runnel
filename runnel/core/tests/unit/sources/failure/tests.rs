@@ -16,6 +16,7 @@ fn the_first_note_of_a_run_wins_and_a_take_clears_it() {
             file_key: None,
             storage_class: None,
             worker_errors: 0,
+            record: None,
         }
     );
     assert_eq!(
@@ -101,6 +102,7 @@ fn a_landing_refusal_notes_its_reason_and_its_key_beside_the_step() {
             file_key: Some("c1/r1.opus".to_owned()),
             storage_class: None,
             worker_errors: 0,
+            record: None,
         }
     );
     // The line printed beside the outcome keeps its shape.
@@ -272,4 +274,52 @@ fn a_port_error_maps_to_a_reason_and_a_cancellation_to_none() {
     );
     assert_eq!(port_error_reason(&ExecutionError::Http), Some("transport"));
     assert_eq!(port_error_reason(&ExecutionError::Cancelled), None);
+}
+
+#[test]
+fn a_refused_record_adds_its_stream_field_and_ordinal_to_the_note() {
+    let _ = take_failure();
+    let error = ExecutionError::Mapping(crate::mapping::MappingError::new(
+        "RNL-MAPPING-INCOMPATIBLE",
+        3,
+        41,
+        "/items/0/id",
+    ));
+    // Nothing noted yet: nothing to add to.
+    note_record("orders", &error);
+    assert_eq!(take_failure(), None);
+    note_failure("source", "extract", &error);
+    note_record("orders", &error);
+    let noted = take_failure().expect("a note");
+    assert_eq!(noted.code, "RNL-MAPPING-INCOMPATIBLE");
+    assert_eq!(
+        noted.record,
+        Some(RecordLocation {
+            stream: "orders".to_owned(),
+            field: "/items/0/id".to_owned(),
+            ordinal: 41,
+        })
+    );
+    assert_eq!(
+        noted.to_string(),
+        "Failure: source step=extract code=RNL-MAPPING-INCOMPATIBLE stream=orders field=/items/0/id record=41"
+    );
+}
+
+#[test]
+fn a_note_of_another_failure_keeps_no_record_location() {
+    let _ = take_failure();
+    let error = ExecutionError::Mapping(crate::mapping::MappingError::new(
+        "RNL-MAPPING-REQUIRED",
+        0,
+        1,
+        "/id",
+    ));
+    note_failure("source", "extract", &ExecutionError::Sink);
+    note_record("orders", &error);
+    assert_eq!(take_failure().expect("a note").record, None);
+    // A stream name that is not printable ASCII is not forwarded.
+    note_failure("sink", "finish", &error);
+    note_record("or\u{e9}ders", &error);
+    assert_eq!(take_failure().expect("a note").record, None);
 }
