@@ -70,6 +70,8 @@ pub(super) struct Stream {
     /// The stream sends the validators of its last committed response and ends its read on a `304`.
     pub(super) conditional_get: bool,
     pub(super) partition: Option<Partition>,
+    /// How many partitions the stream reads at once (`partitions.concurrency`); 1 reads them in turn.
+    pub(super) partition_concurrency: usize,
     pub(super) cursor: Option<Cursor>,
     pub(super) primary_key: Vec<Vec<String>>,
     pub(super) schema: Option<Arc<jsonschema::Validator>>,

@@ -442,7 +442,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
 }
 
 // Reports from later workers still count even when their records are discarded.
-fn window_report_snapshot(report: &ExecutionReport) -> ExecutionReport {
+pub(super) fn window_report_snapshot(report: &ExecutionReport) -> ExecutionReport {
     ExecutionReport {
         requests: report.requests,
         pages: report.pages,

@@ -1728,7 +1728,7 @@
           }
         },
         "partitions": {
-          "description": "Compact parent-child resolve, or static partition values (optionally grouped).",
+          "description": "Compact parent-child resolve, or static partition values; either may be grouped (group_size) and read several partitions at once (concurrency).",
           "oneOf": [
             {
               "type": "object",
@@ -1781,8 +1781,21 @@
                 "inject_into": {
                   "enum": ["request_parameter", "header", "body_json", "body_data", "path"]
                 },
-                "group_size": { "type": "integer", "minimum": 1 },
-                "deduplicate": { "type": "boolean" }
+                "group_size": {
+                  "description": "Send this many values together as one partition (the last group may be shorter). With resolve, the parent values of a group go in one request, and the stream is read in full on every run: no incremental or incremental_dependency, and not inject_into path.",
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "deduplicate": {
+                  "description": "Drop repeated values inside each group. Needs group_size.",
+                  "type": "boolean"
+                },
+                "concurrency": {
+                  "description": "How many partitions to read at once, from 1 (one after the other, the default) to 32. Their records reach the destination in partition order, as when they are read in turn. The api_budget bounds the request rate of all of them together. A stream that retries its partitions (partition_retry), runs a job, files, a streaming read or a session login, has a stepped, data-feed, client-side or sync-token cursor, or is read as the parent of another stream reads its partitions in turn.",
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                }
               }
             }
           ]

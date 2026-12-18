@@ -610,6 +610,11 @@ fn lower_stream(
             stream,
             &format!("{path}/partitions"),
         )?;
+        copy_fields(
+            partitions,
+            &mut retriever,
+            &[("concurrency", "partition_concurrency")],
+        );
     }
     let mut lowered = json!({"type": "DeclarativeStream", "retriever": retriever});
     copy_fields(
@@ -2170,6 +2175,124 @@ mod tests {
             router["underlying_partition_router"]["type"],
             "ListPartitionRouter"
         );
+    }
+
+    /// The name of the one stream of `golden(1)`.
+    fn parent_name() -> String {
+        golden(1)["streams"][0]["name"].as_str().unwrap().to_owned()
+    }
+
+    /// `golden(1)` with a second stream that reads one partition per record of the first.
+    fn grouped_child(partitions: serde_json::Value) -> serde_json::Value {
+        let mut manifest = golden(1);
+        let mut child = manifest["streams"][0].clone();
+        child["name"] = json!("details");
+        child["partitions"] = partitions;
+        manifest["streams"].as_array_mut().unwrap().push(child);
+        manifest
+    }
+
+    #[test]
+    fn lower_grouped_resolve_wraps_the_substream_router() {
+        let parent = parent_name();
+        let manifest = grouped_child(json!({
+            "resolve": {"parent_stream": parent, "parent_key": "id", "param": "ids",
+                        "extra_fields": [["name"]]},
+            "group_size": 100,
+            "deduplicate": true
+        }));
+        let router = &lower(&manifest).unwrap()["streams"][1]["retriever"]["partition_router"];
+        assert_eq!(router["type"], "GroupingPartitionRouter");
+        assert_eq!(router["group_size"], json!(100));
+        assert_eq!(router["deduplicate"], json!(true));
+        let underlying = &router["underlying_partition_router"];
+        assert_eq!(underlying["type"], "SubstreamPartitionRouter");
+        assert_eq!(
+            underlying["parent_stream_configs"][0]["extra_fields"],
+            json!([["name"]])
+        );
+        // Without `group_size` the router is the plain substream router, as before.
+        let manifest = grouped_child(json!({
+            "resolve": {"parent_stream": parent, "parent_key": "id", "param": "ids"}
+        }));
+        assert_eq!(
+            lower(&manifest).unwrap()["streams"][1]["retriever"]["partition_router"]["type"],
+            "SubstreamPartitionRouter"
+        );
+    }
+
+    #[test]
+    fn lower_grouped_resolve_refuses_what_a_group_cannot_do() {
+        let parent = parent_name();
+        let resolve = |extra: serde_json::Value| {
+            let mut resolve = json!({"parent_stream": parent, "parent_key": "id", "param": "ids"});
+            for (key, value) in extra.as_object().unwrap() {
+                resolve[key] = value.clone();
+            }
+            resolve
+        };
+        for (partitions, path) in [
+            (
+                json!({"resolve": resolve(json!({})), "deduplicate": true}),
+                "/streams/1/partitions/deduplicate",
+            ),
+            (
+                json!({"resolve": resolve(json!({"inject_into": "path"})), "group_size": 2}),
+                "/streams/1/partitions/group_size",
+            ),
+            (
+                json!({"resolve": resolve(json!({"incremental_dependency": true})), "group_size": 2}),
+                "/streams/1/partitions/group_size",
+            ),
+            (
+                json!({"resolve": resolve(json!({})), "values": ["a"], "group_size": 2}),
+                "/streams/1/partitions",
+            ),
+        ] {
+            let error = lower(&grouped_child(partitions)).unwrap_err();
+            assert_eq!(error.0[0].path, path);
+        }
+        let mut manifest = grouped_child(json!({
+            "resolve": resolve(json!({})), "group_size": 2
+        }));
+        manifest["streams"][1]["incremental"] =
+            json!({"cursor_field": "date", "format": "%Y-%m-%d", "start": "2026-01-01"});
+        assert_eq!(
+            lower(&manifest).unwrap_err().0[0].path,
+            "/streams/1/partitions/group_size"
+        );
+    }
+
+    #[test]
+    fn lower_partition_concurrency_to_the_retriever() {
+        let parent = parent_name();
+        let manifest = grouped_child(json!({
+            "resolve": {"parent_stream": parent, "parent_key": "id", "param": "id"},
+            "concurrency": 4
+        }));
+        let ir = lower(&manifest).unwrap();
+        assert_eq!(
+            ir["streams"][1]["retriever"]["partition_concurrency"],
+            json!(4)
+        );
+        assert!(
+            ir["streams"][0]["retriever"]
+                .get("partition_concurrency")
+                .is_none()
+        );
+        let manifest = grouped_child(json!({
+            "values": ["a", "b"], "param": "kind", "concurrency": 2
+        }));
+        assert_eq!(
+            lower(&manifest).unwrap()["streams"][1]["retriever"]["partition_concurrency"],
+            json!(2)
+        );
+        for level in [json!(0), json!(33), json!("4")] {
+            let manifest = grouped_child(json!({
+                "values": ["a"], "param": "kind", "concurrency": level
+            }));
+            assert!(lower(&manifest).is_err());
+        }
     }
 
     #[test]

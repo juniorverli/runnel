@@ -27,7 +27,7 @@ pub(super) use super::compile_common::{
 #[path = "compile/helpers.rs"]
 mod helpers;
 use super::compile_groups::compile_stream_groups;
-use super::compile_router::{MAX_PRODUCT_ROUTERS, compile_router};
+use super::compile_router::{MAX_PRODUCT_ROUTERS, compile_router, partition_concurrency};
 use helpers::{client_certificate, synthesize_manifest_inputs};
 
 #[cfg(test)]
@@ -897,6 +897,7 @@ pub(super) fn compile_with_declarations(
             pagination_reset,
             request_window_splitting,
             conditional_get: super::conditional_get::declared(r)?,
+            partition_concurrency: partition_concurrency(r, partition.is_some())?,
             partition,
             cursor,
             // Unused or unsupported key forms compile as "no key". Dedup modes

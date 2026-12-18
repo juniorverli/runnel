@@ -1746,6 +1746,10 @@ fn cases() -> BTreeMap<String, Value> {
             ),
         ),
         (
+            format!("{PARTITIONS}/0/properties/concurrency"),
+            child(json!({"values": ["a", "b"], "param": "kind", "concurrency": 2})),
+        ),
+        (
             format!("{PARTITIONS}/0/properties/inject_into"),
             child(json!({"values": ["a"], "param": "kind", "inject_into": "header"})),
         ),

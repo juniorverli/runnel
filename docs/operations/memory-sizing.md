@@ -127,7 +127,7 @@ either; the figures above are the only ones.
 
 ## Parallel reader queues
 
-Independent stream and datetime-window workers each have an 8 MiB queue of
+Independent stream, datetime-window and partition workers (`partitions.concurrency`) each have an 8 MiB queue of
 serialized record chunks, with at most 64 queued chunks per worker to bound
 queue metadata even for empty pages. The hard limit of 32 workers therefore permits at
 most 256 MiB of queued record bytes. This cap is independent of
@@ -143,6 +143,12 @@ than 8 MiB are split between records; an indivisible serialized record larger
 than the cap fails with a budget error. Streams sharing a `StreamGroup` run in
 separate batches to prevent a blocked producer from holding the resource needed
 by an earlier stream.
+
+A stream that sets `partitions.concurrency` reads that many of its partitions at once, in batches of
+that size, each batch taken in partition order. The workers borrow the parent rows the children share
+(they are neither cloned nor charged again), so a pool adds queue bytes and one decoded response for
+each worker, not a copy of the parent. The pool is limited by the handles the run preflights (at most 32,
+shared with the datetime-window pool) and does not apply to a stream read as a parent.
 
 The coordinator stages pages in stream/window order while requests are still
 running. It checkpoints each successfully completed contiguous window without
@@ -178,7 +184,8 @@ above, and from `max_partitions` (the count of partitions).
   not a pipeline option. Streams with a parent run serially:
   `parallel_streams_supported` (`runnel/core/src/execution/runner.rs`) refuses
   the parallel path for any stream that resolves a parent, so one run never holds two
-  copies of a parent for concurrent children. A number is charged for its retained digits too (the
+  copies of a parent for concurrent children. The partitions of one such child can be
+  read at once (`partitions.concurrency`), over the one copy of the parent. A number is charged for its retained digits too (the
   JSON number text, which `arbitrary_precision` keeps as a string), rounded up to a
   multiple of 16 bytes as a conservative allowance; real allocator overhead varies by
   allocator and platform.

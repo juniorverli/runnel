@@ -49,6 +49,7 @@ const MIGRATED_LITERALS: &[(&str, &[&str])] = &[
             "request_window_splitting",
             "page_size_reduction",
             "conditional_get",
+            "partition_concurrency",
         ],
     ),
     // compile.rs: the request body wrapper; the four body types share this list.
