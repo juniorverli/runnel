@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-874 codes in 106 families.
+875 codes in 106 families.
 
 ## adapter
 
@@ -219,7 +219,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-COMMIT-LEASE-ALREADY-HELD` | Another run holds the pipeline's lease. | Wait for that run to end, or for its lease to expire. |
 | `RNL-COMMIT-LEASE-EXPIRED` | The run's lease expired before its commit, so the commit is refused. | Run again; the next run starts from the committed state. |
 | `RNL-COMMIT-OUTCOME-UNKNOWN` | A conditional commit pointer write may have landed, but its result could not be verified. | Verify the run with `runnel status` before retrying. |
-| `RNL-COMMIT-POINTER-TOO-LARGE` | The commit pointer would exceed its size limit. | When it fails at the preflight step, before any request, standard error names the bytes the pointer holds and the selected streams with the largest cursor states: select fewer incremental streams in this pipeline, or split them across pipelines. |
+| `RNL-COMMIT-POINTER-TOO-LARGE` | The commit pointer would exceed its size limit. | At preflight, standard error names the pointer's bytes and the streams with the largest cursor states: select fewer incremental streams, or split the pipeline. |
 | `RNL-COMMIT-PROVIDER-RECONCILIATION-REQUIRED` | The destination holds the effect of an earlier run that control state does not record yet; it must be reconciled first. |  |
 | `RNL-COMMIT-RENEWAL-TOO-EARLY` | A lease renewal was requested before its renewal interval had passed. |  |
 | `RNL-COMMIT-RUN-ALREADY-TERMINAL` | The run already has a terminal outcome, which a later write cannot change. |  |
@@ -479,7 +479,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-EXECUTION-COLLISION` | Two values claim the same request field, secret, pin, or state, so the run refuses to merge them. |  |
 | `RNL-EXECUTION-CONCURRENCY` | A worker task panicked during a bounded concurrent run, so the run stops. |  |
 | `RNL-EXECUTION-CONFIGURATION` | A source or pipeline field has a value Runnel does not accept, such as a wrong type, an out-of-range value, or a missing required option. |  |
-| `RNL-EXECUTION-CURSOR-BEYOND-CEILING` | A record is dated after the stream's cursor ceiling (the earlier of the window end and the run clock) and the stream says incremental.beyond: fail, so the run stops before it moves the cursor. | Set incremental.end to the real end of the data, fix the source's date, or choose incremental.beyond: clamp or drop. |
+| `RNL-EXECUTION-CURSOR-BEYOND-CEILING` | A record is dated after the cursor ceiling (the earlier of the window end and the run clock); incremental.beyond is fail, so the run stops. | Set incremental.end to the real end of the data, fix the source's date, or choose incremental.beyond: clamp or drop. |
 | `RNL-EXECUTION-DEADLINE` | The run's time limit ran out before its work finished, so the run stops. |  |
 | `RNL-EXECUTION-DEDUP-BUFFER-EXCEEDED` | The in-memory dedup buffer is full: the rows of a deduplicating stream passed its budget (64 MiB at 512 MiB of instance memory) with no spill directory set. | Set RUNNEL_DEDUP_SPILL_DIR to an absolute writable directory on a mounted volume or disk, so the deduplicating merge spills to disk instead of memory. |
 | `RNL-EXECUTION-DEDUP-SPILL-CAP-EXCEEDED` | The opt-in dedup spill files would pass their byte cap, so the run stops before publishing; the spill directory is removed. | Raise RUNNEL_DEDUP_SPILL_MAX_BYTES within the disk the spill directory has, or append and deduplicate in the warehouse. |
@@ -1021,7 +1021,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-QUALITY-MIN-RECORDS-FAILED` | The commit unit holds fewer records than min_records. | Check why the source returned fewer records, or lower min_records, or set on_fail to warn. |
 | `RNL-QUALITY-NOT-NULL-FAILED` | At least one record of the commit unit leaves a not_null field null or absent. | Fix the source data, or remove the field from not_null, or set on_fail to warn. |
 | `RNL-QUALITY-SOURCE-UNSUPPORTED` | A stream of a source with its own document format, such as a files source, declares a quality block, which that source does not run. | Remove the quality block from the stream, or read the data through a manifest source. |
-| `RNL-QUALITY-VALID-RECORDS-FAILED` | The share of records of the commit unit that do not match the stream's declared schema or had a value written as null is above valid_records.max_invalid_ratio. | Read the counts in the runnel_quality_checks and runnel_schema_validation events, fix the source or the declared schema, or raise max_invalid_ratio, or set on_fail to warn. |
+| `RNL-QUALITY-VALID-RECORDS-FAILED` | The share of records of the commit unit that do not match the stream's declared schema or had a value written as null is above valid_records.max_invalid_ratio. | Read the runnel_quality_checks and runnel_schema_validation events, fix the source or the declared schema, raise max_invalid_ratio, or set on_fail to warn. |
 
 ## read
 

@@ -55,7 +55,7 @@ RNL-COMMIT-INVALID-POINTER	commit	runnel-core	The commit pointer cannot be decod
 RNL-COMMIT-INVALID-PREPARED-OUTPUT	commit	runnel-core	What the run staged does not match what it declared to commit, so nothing is committed and the state does not move.	
 RNL-COMMIT-LEASE-ALREADY-HELD	commit	runnel-core	Another run holds the pipeline's lease.	Wait for that run to end, or for its lease to expire.
 RNL-COMMIT-LEASE-EXPIRED	commit	runnel-core	The run's lease expired before its commit, so the commit is refused.	Run again; the next run starts from the committed state.
-RNL-COMMIT-POINTER-TOO-LARGE	commit	runnel-core	The commit pointer would exceed its size limit.	When it fails at the preflight step, before any request, standard error names the bytes the pointer holds and the selected streams with the largest cursor states: select fewer incremental streams in this pipeline, or split them across pipelines.
+RNL-COMMIT-POINTER-TOO-LARGE	commit	runnel-core	The commit pointer would exceed its size limit.	At preflight, standard error names the pointer's bytes and the streams with the largest cursor states: select fewer incremental streams, or split the pipeline.
 RNL-COMMIT-PROVIDER-RECONCILIATION-REQUIRED	commit	runnel-core	The destination holds the effect of an earlier run that control state does not record yet; it must be reconciled first.	
 RNL-COMMIT-RENEWAL-TOO-EARLY	commit	runnel-core	A lease renewal was requested before its renewal interval had passed.	
 RNL-COMMIT-RUN-ALREADY-TERMINAL	commit	runnel-core	The run already has a terminal outcome, which a later write cannot change.	
