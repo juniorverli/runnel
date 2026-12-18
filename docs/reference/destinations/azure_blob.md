@@ -151,6 +151,12 @@ The Cloud Storage destination's other features do not work for `azure_blob` in t
   the service discards it on its own schedule. That the probe proves write permission is not
   verified against the service.
 
+## Leftover staged parts
+
+A run that stops after it uploaded its parts and before the pointer names them (a killed process, a lost lease) leaves those parts under `[<prefix>/]_runnel/staging/<pipeline>/<run>/<attempt>/`. No reader sees them, because no commit references them, but they take space and nothing collects them: `runnel-ops gc` does not handle `azure_blob`.
+
+Do not put an age-based lifecycle management rule on `_runnel/staging/`. Committed views and history reference the staged blobs in place, so such a rule deletes data that is live. Blocks that were uploaded and never committed into a blob need no rule: the service discards them on its own schedule. Committed staged blobs are removed by hand: list `_runnel/staging/<pipeline>/`, keep every blob that a committed view or the history of the pipeline names, and delete the attempts that nothing names once their run is no longer active (`runnel status`). Until `gc` covers `azure_blob`, that is the whole of the cleanup.
+
 ## Tests
 
 - **Unit tests** (`providers/azure/blob-client/tests/unit/`, `providers/azure/blob/tests/unit/`)

@@ -7,6 +7,15 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+### Added
+
+- **`incremental.delay` ends a datetime window behind the clock.** `delay: PT10M` (an ISO 8601 duration, not negative) sets the end of the window to the run clock minus that span, so records the API has not indexed yet are read by the next run. It is the short form of `end: "{{ now_utc() - duration('PT10M') }}"` and cannot be combined with `end`. Without it nothing changes. Written without a build or a test run.
+- **`--max-runs` with `--json` names every run.** The one JSON object of a chain adds `run_ids`, the id of each run in order, beside `runs`; a chain that fails prints the error object of the failing run with the same `run_ids`, so the earlier runs are not hidden. A single run prints what it printed before. Written without a build or a test run.
+
+### Documentation
+
+- **Leftover staged parts on S3 and Azure Blob.** The destination pages say what a crash between publish and pointer leaves, that `runnel-ops gc` does not collect it there, and that an age-based lifecycle rule on `_runnel/staging/` is not safe because committed views reference those objects in place (only incomplete multipart uploads can be aborted by rule, and Azure discards uncommitted blocks itself).
+
 ## [0.1.5] - 2026-12-17
 
 ### Added

@@ -255,9 +255,12 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         args.max_runs
     };
     let mut runs = 0;
+    // Every run of the chain, in order: `--json` prints one object for the chain, which lists them.
+    let mut run_ids: Vec<String> = Vec::new();
     loop {
         runs += 1;
         let run_id = chained_run_id(&loaded.pipeline_id, &idempotency_key, runs);
+        run_ids.push(run_id.clone());
         if host.process_context {
             super::panic_hook::set_run(&run_id);
         }
@@ -474,6 +477,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                     super::quality::mark_result(&mut value, quality.as_ref());
                     mark_not_modified(&mut value, &manifest, &not_modified);
                     value["runs"] = serde_json::json!(runs);
+                    value["run_ids"] = serde_json::json!(run_ids);
                     console.out(&value.to_string());
                 } else {
                     print_run_result(
@@ -510,6 +514,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                     runnel_core::execution::quality_failure(&loaded.plan)
                         .filter(|_| failure.safe_code() == runnel_core::quality::CODE_CHECK_FAILED),
                     failure.history_diagnostic(),
+                    &run_ids,
                 );
                 return failure_exit;
             }
@@ -644,8 +649,9 @@ fn print_run_error_with_history(
     code: &str,
     details: Option<runnel_core::ValidationFailure>,
     history_error: Option<&runnel_core::commit::HistoryReadDiagnostic>,
+    run_ids: &[String],
 ) {
-    result::print_run_error_with_history(
+    result::print_run_error_in_chain(
         console,
         json,
         run_id,
@@ -653,6 +659,7 @@ fn print_run_error_with_history(
         code,
         details,
         history_error,
+        run_ids,
     );
 }
 

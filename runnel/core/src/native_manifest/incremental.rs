@@ -123,6 +123,15 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
             };
         }
     }
+    if let Some(delay) = incremental.get("delay") {
+        if incremental.get("end").is_some() {
+            return Err(invalid(
+                format!("{path}/delay"),
+                "delay is the end of the window as the run clock minus a span; set delay or end, not both.",
+            ));
+        }
+        cursor["end_datetime"] = delay_end(delay, &format!("{path}/delay"))?;
+    }
     let location = incremental["inject_into"]
         .as_str()
         .unwrap_or("request_parameter");
@@ -135,4 +144,24 @@ pub(super) fn lower_incremental(incremental: &Value, path: &str) -> Result<Value
         }
     }
     Ok(cursor)
+}
+
+/// The window's end for `delay`: the run clock minus an ISO 8601 span, so a record the API has
+/// not indexed yet stays outside the window. Only a span that parsed reaches the template.
+fn delay_end(delay: &Value, path: &str) -> Result<Value, Diagnostic> {
+    let span = delay.as_str().ok_or_else(|| {
+        invalid(
+            path.to_owned(),
+            "delay is an ISO 8601 duration such as PT10M.",
+        )
+    })?;
+    match crate::time::parse_iso_duration(span) {
+        Ok(parsed) if parsed.months >= 0 && parsed.micros >= 0 => {
+            Ok(json!(format!("{{{{ now_utc() - duration('{span}') }}}}")))
+        }
+        _ => Err(invalid(
+            path.to_owned(),
+            "delay is an ISO 8601 duration such as PT10M, not negative.",
+        )),
+    }
 }
