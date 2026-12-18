@@ -63,7 +63,7 @@ impl VertexModel {
 }
 
 impl VertexModel {
-    /// ADC like [`Self::production`], with the origin of `enrich.model.endpoint` when one is set.
+    /// ADC like [`Self::production`], with the origin of `model.endpoint` when one is set.
     /// Loopback HTTP uses [`Self::loopback`] with a placeholder token instead of ADC.
     pub fn with_endpoint(
         config: VertexConfig,

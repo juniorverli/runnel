@@ -35,20 +35,6 @@ fn mysql_identifiers_and_statement_shapes() {
 }
 
 #[test]
-fn an_earlier_contract_layout_has_another_format_identity() {
-    let config = crate::config::Config::parse(&json!({
-        "type":"mysql", "host":"localhost", "database":"warehouse", "user":"loader",
-        "password_secret":"env:DB_PASSWORD",
-        "schema":{"type":"object","properties":{"id":{"type":"integer"}}}
-    }))
-    .unwrap();
-    assert_ne!(
-        config.identity().unwrap().format,
-        crate::digest("mysql-innodb-columns-v1")
-    );
-}
-
-#[test]
 fn mysql_exact_decimals_and_timestamps() {
     let exact = "123456789012345678901234567890.000000000000000000000000000001";
     let value = serde_json::from_str(exact).unwrap();

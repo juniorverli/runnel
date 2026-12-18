@@ -133,6 +133,17 @@ pub struct RepairRequest<'a> {
     pub now: DateTime<Utc>,
 }
 
+/// Choices a repair makes besides its request. Each is explicit: nothing here is a default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RepairOptions {
+    /// The API sends no window end, no window start, or neither, so a window cannot bound what the
+    /// API returns. The repair then reads the stream to the present, in one window for the whole
+    /// range, and keeps the rows whose cursor lies in `[from, to)`; the rest are counted and
+    /// dropped. Without this choice such a stream is refused, because the request count of a read
+    /// to the present cannot be bounded in advance.
+    pub client_side_range: bool,
+}
+
 /// What the pointer says about the repair the request names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RepairDisposition {
@@ -182,12 +193,15 @@ pub struct RepairResolution {
     /// The `--step` of this invocation.
     pub step: String,
     pub key: String,
-    /// The key of the open or complete repair written by 0.1.5 that this one continues, when there
-    /// is one; the claim rewrites that entry under `key`.
-    pub replaces: Option<String>,
     pub cursor_identity: CursorIdentity,
     pub output_identity: OutputIdentity,
     pub disposition: RepairDisposition,
+    /// The stream has partitions (a child of a parent stream, a list, partition routers): the
+    /// repair reads each window through every partition the live run would read.
+    pub partitioned: bool,
+    /// The range is read in one window per partition, whatever the step: the stream was resolved
+    /// with [`RepairOptions::client_side_range`].
+    pub whole_range: bool,
     /// The ID the next run of this repair takes (`repair-<id>-<n>`), as the pointer read for the
     /// resolution derives it; `None` for a complete repair, which takes no run. The caller names its
     /// staging area with it before the claim, and the claim refuses a pointer that derives another.
@@ -203,6 +217,37 @@ impl RepairResolution {
     /// `StepInvalid` when the window cannot be written in the cursor's format.
     pub fn window_from(&self, done_through: DateTime<Utc>) -> Refusal<Option<RepairWindow>> {
         cut(&self.cursor, self.span, done_through, self.to)
+    }
+
+    /// The window that starts at `begin`, cut where the range ends or at `limit` if that comes
+    /// first, or `None` when nothing is left before it. A partition whose live cursor lies inside
+    /// the range is read up to where [`Self::read_limit`] says: the live run reads everything after. A last
+    /// window shorter than the cursor's granularity holds nothing the cursor could name, so it is
+    /// not read.
+    ///
+    /// # Errors
+    /// `StepInvalid` when a window cannot be written in the cursor's format.
+    pub fn window_before(
+        &self,
+        begin: DateTime<Utc>,
+        limit: DateTime<Utc>,
+    ) -> Refusal<Option<RepairWindow>> {
+        let end = limit.min(self.to);
+        match cut(&self.cursor, self.span, begin, end) {
+            Err(_) if end < self.to => Ok(None),
+            result => result,
+        }
+    }
+
+    /// Where the reads of a partition whose live cursor stands at `live` end: one granularity after
+    /// it, so that the rows dated at the cursor, which the live run reads again, are read too, or
+    /// the range's end when that comes first. A partition read to here holds every row the live
+    /// run committed for it inside the range, so a window that replaces its period replaces them
+    /// all.
+    pub fn read_limit(&self, live: DateTime<Utc>) -> DateTime<Utc> {
+        live.checked_add_months(Months::new(self.cursor.granularity_months))
+            .and_then(|at| at.checked_add_signed(self.cursor.granularity))
+            .map_or(self.to, |at| at.min(self.to))
     }
 
     /// Every window from `done_through` to the end of the range, in order.
@@ -713,6 +758,19 @@ impl ExecutionPlan {
         request: &RepairRequest<'_>,
         pointer: Option<&CommitPointer>,
     ) -> Refusal<RepairResolution> {
+        self.resolve_repair_with(request, pointer, RepairOptions::default())
+    }
+
+    /// [`Self::resolve_repair`] with the choices of [`RepairOptions`].
+    ///
+    /// # Errors
+    /// As [`Self::resolve_repair`].
+    pub fn resolve_repair_with(
+        &self,
+        request: &RepairRequest<'_>,
+        pointer: Option<&CommitPointer>,
+        options: RepairOptions,
+    ) -> Refusal<RepairResolution> {
         use RepairRefusalCode as Code;
         let refuse = |code: Code, detail: &str| Err(RepairRefusal::new(code, detail));
 
@@ -748,18 +806,6 @@ impl ExecutionPlan {
         let Some(compiled) = self.streams.get(index) else {
             return refuse(Code::StreamUnsupported, "the stream is not compiled");
         };
-        if compiled.partition.is_some() {
-            return refuse(
-                Code::StreamUnsupported,
-                "a child of a parent stream or a stream with partition routers cannot be repaired in this release",
-            );
-        }
-        if compiled.async_retriever.is_some() {
-            return refuse(
-                Code::StreamUnsupported,
-                "an asynchronous job stream cannot be repaired in this release",
-            );
-        }
         if self.file_landing.of(index).is_some() {
             return refuse(
                 Code::StreamUnsupported,
@@ -800,24 +846,34 @@ impl ExecutionPlan {
             }
         }
         let span = parse_step(cursor, request.step)?;
-        check_windows(cursor, span, from, to)?;
-        check_formats(cursor)?;
-
-        if !compiled.requests_interval_end() {
-            return refuse(
-                Code::NoEndBound,
-                "the stream sends no window end to the API; declare the end option on the incremental block if the API takes one",
-            );
+        // A stream that sends both bounds is read window by window. One that sends fewer cannot
+        // bound what the API returns: with the explicit choice it is read to the present in one
+        // window and keeps the range's rows; without it the repair is refused.
+        let bounded =
+            compiled.repair_requests_interval_start() && compiled.repair_requests_interval_end();
+        if !bounded && !options.client_side_range {
+            return if compiled.repair_requests_interval_end() {
+                refuse(
+                    Code::NoStartBound,
+                    "the stream sends no window start to the API; declare the start option on the incremental block, or add --client-side-range to read each partition to the present and keep only the rows of the range",
+                )
+            } else {
+                refuse(
+                    Code::NoEndBound,
+                    "the stream sends no window end to the API; declare the end option on the incremental block if the API takes one, or add --client-side-range to read to the present and keep only the rows of the range",
+                )
+            };
         }
-        if !compiled.requests_interval_start() {
-            return refuse(
-                Code::NoStartBound,
-                "the stream sends no window start to the API; declare the start option on the incremental block",
-            );
-        }
+        let span = if bounded {
+            check_windows(cursor, span, from, to)?;
+            check_formats(cursor)?;
+            span
+        } else {
+            whole_range_step()
+        };
         let bound_keys = config_keys_of_bounds(cursor);
         if let Some(shared) = compiled
-            .request_config_keys()
+            .repair_request_config_keys()
             .into_iter()
             .find(|key| bound_keys.contains(key))
         {
@@ -943,14 +999,14 @@ impl ExecutionPlan {
         let current = repairs.and_then(|repairs| repairs.entry_by_key(&key));
         let existing = current;
         let checkpoint = pointer.and_then(|pointer| pointer.cursor_states.get(&stream));
+        // A stream whose cursor is kept per partition has one value for each: its live cursor is the
+        // greatest of them, and a partition is repaired only behind its own (see `read_repair`).
         let live = checkpoint.and_then(|checkpoint| {
-            parse_cursor_datetime(cursor, &checkpoint.value)
-                .ok()
+            self.live_cursor_instant(index, cursor, &checkpoint.value)
                 .map(|at| (at, checkpoint))
         });
-        let live_text = |checkpoint: &crate::commit::CursorCheckpoint| match &checkpoint.value {
-            Value::String(text) => text.clone(),
-            other => other.to_string(),
+        let live_text = |checkpoint: &crate::commit::CursorCheckpoint| {
+            crate::commit::live_cursor_text(&checkpoint.value)
         };
 
         if let Some(entry) = existing
@@ -970,6 +1026,7 @@ impl ExecutionPlan {
                     id: entry.id.clone(),
                 },
                 (cursor.clone(), span),
+                (compiled.partition.is_some(), !bounded),
             );
             return Ok(resolution);
         }
@@ -984,8 +1041,13 @@ impl ExecutionPlan {
             return Err(RepairRefusal::new(
                 Code::ToAheadOfCursor,
                 format!(
-                    "--to is after the live cursor {}; use the live cursor as --to, or abandon the repair",
-                    live_cursor.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+                    "--to is after the live cursor {}{}; use the live cursor as --to, or abandon the repair",
+                    live_cursor.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
+                    if compiled.partitioned_state() {
+                        " (the greatest of the partitions' cursors)"
+                    } else {
+                        ""
+                    }
                 ),
             ));
         }
@@ -1040,6 +1102,7 @@ impl ExecutionPlan {
             (cursor_identity, output_identity),
             disposition,
             (cursor.clone(), span),
+            (compiled.partition.is_some(), !bounded),
         );
         resolution.run_id = run_id;
         Ok(resolution)
@@ -1062,6 +1125,7 @@ impl ExecutionPlan {
         (cursor_identity, output_identity): (CursorIdentity, OutputIdentity),
         disposition: RepairDisposition,
         (cursor, span): (Cursor, CursorStep),
+        (partitioned, whole_range): (bool, bool),
     ) -> RepairResolution {
         let write_mode = self
             .selected
@@ -1082,15 +1146,50 @@ impl ExecutionPlan {
             write_mode,
             step: request.step.to_owned(),
             key,
-            replaces: None,
             cursor_identity,
             output_identity,
             disposition,
+            partitioned,
+            whole_range,
             run_id: None,
             cursor,
             span,
         }
     }
+
+    /// The stream's live cursor as one instant. A stream whose cursor is kept per partition holds
+    /// an object of values keyed by partition, with the cursor of each parent and the owed set among
+    /// them: its live cursor is the greatest value of a partition. `None` when no value reads.
+    pub(super) fn live_cursor_instant(
+        &self,
+        index: usize,
+        cursor: &Cursor,
+        value: &Value,
+    ) -> Option<DateTime<Utc>> {
+        let compiled = self.streams.get(index)?;
+        if !compiled.partitioned_state() {
+            return parse_cursor_datetime(cursor, value).ok();
+        }
+        value
+            .as_object()?
+            .iter()
+            .filter(|(key, _)| {
+                key.len() == 64
+                    && !super::cursor::is_parent_state_key(
+                        compiled.partition.as_ref(),
+                        key,
+                        &self.available_stream_keys,
+                    )
+                    && !self.is_owed_state_key(index, key)
+            })
+            .filter_map(|(_, value)| parse_cursor_datetime(cursor, value).ok())
+            .max()
+    }
+}
+
+/// The step of a stream read in one window per partition: longer than any range a repair names.
+fn whole_range_step() -> CursorStep {
+    CursorStep::Fixed(Duration::days(3_650_000))
 }
 
 #[cfg(test)]

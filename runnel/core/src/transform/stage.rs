@@ -6,14 +6,12 @@
 //! and rebuilds, from the stage and the Pipeline that holds it, the Pipeline a companion
 //! reads: the id of the stage, a `runnel-view` source over the Pipeline's own committed rows,
 //! and the destination the Pipeline writes. That rebuilt value is what the separate companion
-//! Pipeline of the old form held, so every key a companion derives its state from (the commit
+//! Pipeline a companion reads, so every key a companion derives its state from (the commit
 //! pointer, the output ids, the run keys, the ownership markers, the family digest) is computed
 //! from the same strings.
 //!
-//! A block that holds one of the tool's own keys (`outputs`, `stream`, ...) is the old form: one
-//! block, whose stage id is the Pipeline's id. It still loads until the old form is removed, and
-//! its own checks (`check_block`) apply. Any other key of the block is a stage id, so those names
-//! are not stage ids.
+//! Every key of the block is a stage id. The keys of the tool's own block (`outputs`, `stream`,
+//! ...) are not stage ids, so a block that holds one is refused (`RNL-STAGE-ID-INVALID`).
 
 use crate::diagnostics::{Diagnostic, diagnostic};
 use crate::documents::{pointer_segment, valid_document_id};
@@ -46,8 +44,8 @@ impl Tool {
         format!("{pipeline_id}-{}", self.key())
     }
 
-    /// The keys of the old single block: a block that holds one is the old form.
-    const fn legacy_keys(self) -> &'static [&'static str] {
+    /// The keys of the tool's own block, which a stage holds: a stage id is never one of them.
+    const fn block_keys(self) -> &'static [&'static str] {
         match self {
             Self::Transform => &["outputs"],
             Self::Enrich => &[
@@ -85,78 +83,35 @@ impl Tool {
     }
 }
 
-/// Which shape a tool's key has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Form {
-    /// One block with the tool's own keys; the stage id is the Pipeline's id.
-    Legacy,
-    /// A map from stage id to stage.
-    Mapped,
-}
-
 /// One stage found in a Pipeline.
 #[derive(Clone, Copy, Debug)]
 pub struct Entry<'a> {
-    pub form: Form,
-    /// The stage id; `None` for the old form, whose stage is named by the Pipeline's id.
-    pub id: Option<&'a str>,
+    /// The stage id.
+    pub id: &'a str,
     pub value: &'a Value,
 }
 
-/// The stages of `tool` in `pipeline`: none when the key is absent, one for the old form, one
-/// for each key of a map.
+/// The stages of `tool` in `pipeline`: none when the key is absent or is not a map, one for each
+/// key of a map.
 #[must_use]
 pub fn stages(pipeline: &Value, tool: Tool) -> Vec<Entry<'_>> {
-    let Some(block) = pipeline.get(tool.key()) else {
-        return Vec::new();
-    };
-    match form_of(block, tool) {
-        Form::Legacy => vec![Entry {
-            form: Form::Legacy,
-            id: None,
-            value: block,
-        }],
-        Form::Mapped => block
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(id, value)| Entry {
-                form: Form::Mapped,
-                id: Some(id.as_str()),
-                value,
-            })
-            .collect(),
-    }
+    pipeline
+        .get(tool.key())
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(id, value)| Entry {
+            id: id.as_str(),
+            value,
+        })
+        .collect()
 }
 
-fn form_of(block: &Value, tool: Tool) -> Form {
-    match block.as_object() {
-        Some(map)
-            if map.is_empty()
-                || map
-                    .keys()
-                    .all(|key| !tool.legacy_keys().contains(&key.as_str())) =>
-        {
-            if map.is_empty() {
-                Form::Legacy
-            } else {
-                Form::Mapped
-            }
-        }
-        _ => Form::Legacy,
-    }
-}
-
-/// Removes each tool's key from `pipeline` when it is a map of stages. The Pipeline a run of
-/// the extraction reads holds no stage, so editing a stage cannot change what identifies the
-/// extraction. The old form stays: its Pipeline is the companion itself.
-pub fn strip_mapped(pipeline: &mut Value) {
-    for tool in Tool::ALL {
-        if pipeline
-            .get(tool.key())
-            .is_some_and(|block| form_of(block, tool) == Form::Mapped)
-            && let Some(map) = pipeline.as_object_mut()
-        {
+/// Removes each tool's key from `pipeline`. The Pipeline a run of the extraction reads holds no
+/// stage, so editing a stage cannot change what identifies the extraction.
+pub fn strip_stages(pipeline: &mut Value) {
+    if let Some(map) = pipeline.as_object_mut() {
+        for tool in Tool::ALL {
             map.remove(tool.key());
         }
     }
@@ -174,14 +129,14 @@ pub fn select<'a>(
     match wanted {
         Some(wanted) => found
             .into_iter()
-            .find(|entry| entry.id == Some(wanted))
+            .find(|entry| entry.id == wanted)
             .ok_or("RNL-STAGE-NOT-FOUND"),
         None if found.len() > 1 => Err("RNL-STAGE-REQUIRED"),
         None => found.pop().ok_or("RNL-STAGE-NOT-FOUND"),
     }
 }
 
-/// The Pipeline and the documents a companion reads, as the old form wrote them in four files.
+/// The Pipeline and the documents a companion reads.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Companion {
     /// The Pipeline document: `source` and `destination` name the two documents below.
@@ -206,7 +161,7 @@ const OUTPUT_PLACEMENT: &[&str] = &[
 
 /// What the checks and the rebuild take from one stage.
 struct Flat {
-    /// The tool's own block, as the old form wrote it: the stage without the keys of the envelope.
+    /// The tool's own block: the stage without the keys of the envelope.
     block: Value,
     /// `output` of the companion: the stage's placement and the schema of each output table.
     output: Map<String, Value>,
@@ -512,7 +467,7 @@ fn selected(pipeline: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// The Pipeline value the Runnel Transform block is parsed against: the stage's streams and output schemas.
+/// The Pipeline value the stage's own keys are parsed against: the stage's streams and output schemas.
 fn parse_context(flat: &Flat) -> Value {
     json!({
         "streams": flat.streams(),
@@ -520,7 +475,7 @@ fn parse_context(flat: &Flat) -> Value {
     })
 }
 
-/// Checks every mapped stage of `pipeline`. The checks that need the stage's source type take
+/// Checks every stage of `pipeline`. The checks that need the stage's source type take
 /// `source_type`, the type the Pipeline's source resolves to when it is known.
 pub fn check(pipeline: &Value, source_type: Option<&str>, errors: &mut Vec<Diagnostic>) {
     let own_streams = selected(pipeline);
@@ -531,12 +486,17 @@ pub fn check(pipeline: &Value, source_type: Option<&str>, errors: &mut Vec<Diagn
         let Some(block) = pipeline.get(tool.key()) else {
             continue;
         };
-        if form_of(block, tool) != Form::Mapped {
+        if !block.is_object() {
+            errors.push(problem(
+                "RNL-STAGE-ID-INVALID",
+                format!("/{}", tool.key()),
+                "The key holds a map from stage id to stage.",
+            ));
             continue;
         }
         for entry in stages(pipeline, tool) {
-            let id = entry.id.unwrap_or_default();
-            if !valid_document_id(id) || tool.legacy_keys().contains(&id) {
+            let id = entry.id;
+            if !valid_document_id(id) || tool.block_keys().contains(&id) {
                 errors.push(problem(
                     "RNL-STAGE-ID-INVALID",
                     at(tool, id, ""),
@@ -632,7 +592,7 @@ fn names_taken(pipeline: &Value) -> Vec<String> {
         .collect();
     for tool in Tool::ALL {
         for entry in stages(pipeline, tool) {
-            let Some(id) = entry.id else { continue };
+            let id = entry.id;
             names.push(id.to_owned());
             for table in entry
                 .value
@@ -686,7 +646,7 @@ fn reads_same_store(
         && files().any(|file| {
             Tool::ALL.into_iter().any(|tool| {
                 stages(file, tool).into_iter().any(|entry| {
-                    entry.id == Some(stage)
+                    entry.id == stage
                         && entry
                             .value
                             .pointer(&format!("/outputs/{}", pointer_segment(table)))
@@ -716,7 +676,7 @@ pub fn check_bundle(
         .flat_map(|tool| {
             stages(pipeline, tool)
                 .into_iter()
-                .filter_map(move |entry| Some((tool, entry.id?, entry.value)))
+                .map(move |entry| (tool, entry.id, entry.value))
         })
         .collect();
     if mapped.is_empty() {
@@ -830,7 +790,7 @@ pub fn retarget(path: &str) -> String {
     })
 }
 
-/// Moves the pointer of a diagnostic of the old block (`/transform/...`) to the stage's.
+/// Moves the pointer of a diagnostic of the rebuilt block (`/transform/...`) to the stage's.
 fn remap(tool: Tool, id: &str, mut error: Diagnostic) -> Diagnostic {
     let old = format!("/{}", tool.key());
     if error.path == old || error.path.starts_with(&format!("{old}/")) {
@@ -863,7 +823,7 @@ pub fn companion(
     let mut errors = Vec::new();
     let Some(entry) = stages(pipeline, tool)
         .into_iter()
-        .find(|entry| entry.id == Some(id))
+        .find(|entry| entry.id == id)
     else {
         return Err(vec![problem(
             "RNL-STAGE-NOT-FOUND",
@@ -951,12 +911,12 @@ pub fn companion(
 
 /// The Pipeline value a companion reads when the Pipeline's source is a `view` or `files`
 /// source, which the stage reads as it is: the Pipeline with its id replaced by the stage's, its
-/// stream selection and `output` replaced by the stage's, and the stage written as the old block.
+/// stream selection and `output` replaced by the stage's, and the stage's own block under the tool's key.
 pub fn in_place(pipeline: &Value, tool: Tool, id: &str) -> Result<Value, Vec<Diagnostic>> {
     let mut errors = Vec::new();
     let Some(entry) = stages(pipeline, tool)
         .into_iter()
-        .find(|entry| entry.id == Some(id))
+        .find(|entry| entry.id == id)
     else {
         return Err(vec![problem(
             "RNL-STAGE-NOT-FOUND",
@@ -967,7 +927,7 @@ pub fn in_place(pipeline: &Value, tool: Tool, id: &str) -> Result<Value, Vec<Dia
     let flat = flatten(tool, id, entry.value, &mut errors).ok_or_else(|| errors.clone())?;
     let relations = flat.streams();
     let mut value = pipeline.clone();
-    strip_mapped(&mut value);
+    strip_stages(&mut value);
     let map = value.as_object_mut().expect("a Pipeline is an object");
     map.insert("id".to_owned(), json!(id));
     let mut output = flat.output;

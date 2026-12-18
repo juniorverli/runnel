@@ -86,7 +86,6 @@ impl World {
     fn target(&self) -> RepairClaimTarget<'_> {
         RepairClaimTarget {
             key: &self.key,
-            replaces: None,
             stream: KEY,
             from: self.from,
             to: self.to,
@@ -313,56 +312,6 @@ fn the_next_run_continues_the_entry_at_its_last_boundary() {
 }
 
 #[test]
-fn a_claim_of_a_repair_written_by_0_1_5_continues_its_entry_and_rewrites_the_key() {
-    let mut store = seeded();
-    let world = World::new();
-    let (run, fence, id, _) = claimed(&world, &mut store);
-    commit(
-        &mut store,
-        window(&run, 1, 2),
-        &progress(&id, day(1), 1, 2),
-        fence,
-    )
-    .unwrap();
-    end_run(&mut store, &run, fence);
-    // The entry holds the key 0.1.5 computed; the resolution computes the new one.
-    let old_key = "a".repeat(64);
-    let mut stored = pointer(&store);
-    stored
-        .repairs
-        .as_mut()
-        .unwrap()
-        .entries
-        .get_mut("r1")
-        .unwrap()
-        .key = old_key.clone();
-    store.objects.get_mut(POINTER).unwrap().bytes = serde_json::to_vec(&stored).unwrap();
-    let mut request = world.request();
-    request.target.replaces = Some(&old_key);
-    let RepairClaim::Claimed {
-        repair_id,
-        done_through,
-        created,
-        ..
-    } = claim_repair_run(&mut store, &request).unwrap()
-    else {
-        panic!("claimed")
-    };
-    assert_eq!(
-        (repair_id.as_str(), done_through, created),
-        ("r1", day(1), false)
-    );
-    let continued = pointer(&store).repairs.unwrap();
-    assert_eq!(
-        continued.entries.len(),
-        1,
-        "no second entry for the same repair"
-    );
-    let entry = &continued.entries["r1"];
-    assert_eq!((entry.key.as_str(), entry.runs), (world.key.as_str(), 2));
-}
-
-#[test]
 fn a_complete_repair_is_answered_without_a_claim_or_a_write() {
     let mut store = seeded();
     let world = World::new();
@@ -577,6 +526,18 @@ fn the_last_window_completes_the_entry_in_its_own_swap() {
     assert!(ended.active_run.is_none());
     assert_eq!(entry(&ended, "r1"), done);
     assert_eq!(view_windows(&ended), [3]);
+}
+
+#[test]
+fn the_live_cursor_a_claim_records_is_a_text_as_it_is_and_a_map_as_its_digest() {
+    use serde_json::json;
+    assert_eq!(live_cursor_text(&json!("2026-05-01")), "2026-05-01");
+    let one = live_cursor_text(&json!({"x": "2026-05-01", "y": "2026-04-01"}));
+    let same = live_cursor_text(&json!({"y": "2026-04-01", "x": "2026-05-01"}));
+    let moved = live_cursor_text(&json!({"x": "2026-05-02", "y": "2026-04-01"}));
+    assert_eq!(one.len(), 64);
+    assert_eq!(one, same, "the order of the keys is not the cursor's");
+    assert_ne!(one, moved, "a partition that moved is a cursor that moved");
 }
 
 #[test]

@@ -8,15 +8,16 @@ use runnel_core::commit::{
     read_pointer_snapshot, stream_label,
 };
 use runnel_core::execution::{
-    DEFAULT_REPAIR_STEP, RepairDataCountError, RepairDefaults, RepairDisposition, RepairRefusal,
-    RepairRefusalCode, RepairRequest, RepairSourceCount, SystemClock, count_view_by_data,
+    DEFAULT_REPAIR_STEP, RepairDataCountError, RepairDefaults, RepairDisposition, RepairOptions,
+    RepairRefusal, RepairRefusalCode, RepairRequest, RepairSourceCount, SystemClock,
+    count_view_by_data,
 };
 use runnel_runtime::cancellation::{self, SignalCancellation};
 use runnel_runtime::exit::EXIT_SUCCESS;
 use runnel_runtime::resources::ResourceArgs;
 use runnel_runtime::result::{Console, Process};
 
-use super::report::{CountReport, PlanDisposition, PlanReport};
+use super::report::{CountReport, PartitionsReport, PlanDisposition, PlanReport};
 use super::shared::{
     READ_TIMEOUT, RunArguments, dedup_refusal_detail, open_failed, open_refusal_detail, open_store,
     refuse, rfc, snapshot_pipeline,
@@ -56,6 +57,10 @@ pub(crate) struct PlanArgs {
     /// Allow a range that starts before the stream's start date.
     #[arg(long)]
     allow_before_start_date: bool,
+    /// For an API that takes no window start or end: read each partition to the present in one
+    /// window and keep only the rows of the range. The plan cannot bound that read's requests.
+    #[arg(long)]
+    client_side_range: bool,
     /// Where the counts per day come from.
     #[arg(long, value_enum, default_value = "metadata")]
     count: CountArg,
@@ -165,7 +170,13 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         destination_supported: supported,
         now,
     };
-    let resolution = match loaded.plan.resolve_repair(&request, pointer.as_ref()) {
+    let options = RepairOptions {
+        client_side_range: args.client_side_range,
+    };
+    let resolution = match loaded
+        .plan
+        .resolve_repair_with(&request, pointer.as_ref(), options)
+    {
         Ok(resolution) => resolution,
         Err(refusal) => return refused(console, refusal),
     };
@@ -390,15 +401,22 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         counted_through: source_count.as_ref().and_then(|s| s.counted_through),
         source_days: source_count.map(|s| s.days),
     };
-    let windows = loaded
+    let windows = resolution
+        .windows_from(resolution.from)
+        .map_or(0, |windows| windows.len() as u64);
+    let partitions = loaded
         .plan
-        .repair_window_count(
-            &resolution.stream,
-            resolution.from,
-            resolution.to,
-            &resolution.step,
-        )
-        .unwrap_or(0);
+        .repair_partitions(resolution.stream_index)
+        .map(|partitions| PartitionsReport {
+            known: partitions.known,
+            parents: partitions
+                .parents
+                .iter()
+                .map(|parent| stream_label(parent))
+                .collect(),
+            cursor_per_partition: partitions.cursor_per_partition,
+            async_job: partitions.async_job,
+        });
     let repairs: Vec<&RepairEntry> = pointer
         .as_ref()
         .and_then(|pointer| pointer.repairs.as_ref())
@@ -424,6 +442,7 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         dedup: resolution.dedup,
         step: resolution.step.clone(),
         allow_before_start_date: args.allow_before_start_date,
+        client_side_range: resolution.whole_range,
     };
     let plan = PlanReport {
         pipeline_id: loaded.pipeline_id.clone(),
@@ -438,6 +457,8 @@ fn execute(mut args: PlanArgs, console: &mut dyn Console) -> u8 {
         step: resolution.step.clone(),
         step_basis: basis.step,
         windows,
+        whole_range: resolution.whole_range,
+        partitions,
         dedup: resolution.dedup.as_str(),
         dedup_basis: basis.dedup,
         primary_key: (!defaults.primary_key.is_empty()).then(|| {

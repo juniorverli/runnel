@@ -194,7 +194,7 @@ fn transform_entry(id: &str, after: Option<&str>) -> ProjectEntry {
         sha256: None,
         runner: EntryRunner::Transform(TransformEntry {
             pipeline_id: id.to_owned(),
-            stage: None,
+            stage: id.to_owned(),
             pipeline_sha256: "00".repeat(32),
         }),
         trigger: after.map_or(
@@ -277,21 +277,22 @@ fn chain_depth_counts_the_links_to_a_timed_pipeline() {
     assert_eq!(chain_depth("x", &BTreeMap::from([("x", "x")])), None);
 }
 
-/// A Pipeline document with a `transform` block is read, not loaded: the loader is never called,
-/// and its ID, digest and cadence come from the document itself.
+/// An entry that names a stage is read, not loaded: the loader is never called, and its ID, digest
+/// and cadence come from the document itself.
 #[test]
 fn a_transform_pipeline_is_read_without_the_loader() {
     let dir = std::env::temp_dir().join(format!("runnel-serve-project-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let pipeline = dir.join("derived.yaml");
-    let text = "api_version: runnel/v1\nkind: pipeline\nid: example-derived\nschedule: \"* * * * *\"\ninterval_seconds: 30\nsource:\n  manifest: origin\ndestination:\n  manifest: local\n  config:\n    path: out\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean: {sql: items.sql, primary_key: [id]}\n";
+    let text = "api_version: runnel/v1\nkind: pipeline\nid: example-derived\nschedule: \"* * * * *\"\ninterval_seconds: 30\nsource:\n  manifest: origin\ndestination:\n  manifest: local\n  config:\n    path: out\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  example-stage:\n    inputs: [{stream: items}]\n";
+    let stage = || Some("example-stage".to_owned());
     std::fs::write(&pipeline, text).unwrap();
     let load: &Loader = &|_| unreachable!("a transform pipeline is not loaded");
-    let (runner, trigger) = load_entry(0, &pipeline, None, None, load).unwrap();
+    let (runner, trigger) = load_entry(0, &pipeline, None, stage(), load).unwrap();
     let EntryRunner::Transform(transform) = runner else {
         panic!("a transform pipeline runs in Runnel Transform");
     };
-    assert_eq!(transform.pipeline_id, "example-derived");
+    assert_eq!(transform.pipeline_id, "example-stage");
     assert_eq!(
         transform.pipeline_sha256,
         runnel_core::digest::sha256_hex(text.as_bytes())
@@ -303,14 +304,10 @@ fn a_transform_pipeline_is_read_without_the_loader() {
             phase: Duration::ZERO
         }
     );
-    let (_, trigger) = load_entry(0, &pipeline, Some("raw".into()), None, load).unwrap();
+    let (_, trigger) = load_entry(0, &pipeline, Some("raw".into()), stage(), load).unwrap();
     assert_eq!(trigger, Trigger::After("raw".into()));
-    assert_eq!(
-        transform_pipeline_id(&pipeline).as_deref(),
-        Some("example-derived")
-    );
     std::fs::write(&pipeline, text.replace("example-derived", "Not An Id")).unwrap();
-    let failure = load_entry(3, &pipeline, None, None, load).err().unwrap();
+    let failure = load_entry(3, &pipeline, None, stage(), load).err().unwrap();
     assert_eq!(
         codes(failure),
         [(TRANSFORM_INVALID, "/pipelines/3".to_owned())]
@@ -320,7 +317,7 @@ fn a_transform_pipeline_is_read_without_the_loader() {
         text.replace("interval_seconds: 30", "interval_seconds: 7"),
     )
     .unwrap();
-    let failure = load_entry(1, &pipeline, None, None, load).err().unwrap();
+    let failure = load_entry(1, &pipeline, None, stage(), load).err().unwrap();
     assert_eq!(
         codes(failure),
         [(
@@ -351,7 +348,7 @@ fn an_entry_that_names_a_stage_runs_that_stage_of_an_extraction() {
         panic!("a stage runs in Runnel Transform");
     };
     assert_eq!(transform.pipeline_id, "pokemon-transform");
-    assert_eq!(transform.stage.as_deref(), Some("pokemon-transform"));
+    assert_eq!(transform.stage, "pokemon-transform");
     assert_eq!(trigger, Trigger::After("pokemon".into()));
     assert_eq!(
         transform_stage_id(&pipeline, "pokemon-transform").as_deref(),

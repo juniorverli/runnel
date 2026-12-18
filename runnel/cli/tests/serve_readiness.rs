@@ -3,8 +3,8 @@
 //! references of the pipeline and the control store, and `GET /healthz` stays liveness only.
 //! The service runs as a child process on a loopback port, with a local destination and no cloud.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
@@ -100,7 +100,7 @@ impl Service {
         );
         let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
         command
-            .args(legacy_args::expand(&[
+            .args(document_args::expand(&[
                 "serve".to_owned(),
                 "--bind".to_owned(),
                 "127.0.0.1".to_owned(),

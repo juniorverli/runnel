@@ -200,13 +200,6 @@ impl Repairs {
     pub fn entry_by_key(&self, key: &str) -> Option<&RepairEntry> {
         self.entries.values().find(|entry| entry.key == key)
     }
-
-    /// The entry with this key, or else the entry a repair written by 0.1.5 holds under the key
-    /// `replaces` (see `state_identity_legacy`).
-    pub fn entry_by_key_or(&self, key: &str, replaces: Option<&str>) -> Option<&RepairEntry> {
-        self.entry_by_key(key)
-            .or_else(|| replaces.and_then(|old| self.entry_by_key(old)))
-    }
 }
 
 impl RepairEntry {

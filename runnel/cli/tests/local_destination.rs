@@ -7,8 +7,8 @@
 //! `runnel-transform run` reads that raw through `runnel-view` and writes a deduplicated output to
 //! another directory. An idle rerun leaves the output's pointer as it was but for its epoch.
 
-#[path = "support/legacy_args.rs"]
-mod legacy_args;
+#[path = "support/document_args.rs"]
+mod document_args;
 use std::{
     io::{Read, Write},
     net::TcpListener,
@@ -108,7 +108,7 @@ fn validate(workspace: &Workspace, destination: &str) -> (Option<i32>, Value) {
     let pipeline = workspace.write("pipeline.yaml", PIPELINE_FOR_VALIDATION);
     let destination = workspace.write("destination.yaml", destination);
     let output = Command::new(env!("CARGO_BIN_EXE_runnel"))
-        .args(legacy_args::expand(&[
+        .args(document_args::expand(&[
             "validate".to_owned(),
             "--json".to_owned(),
             "--source".to_owned(),
@@ -271,7 +271,7 @@ fn destination_check_creates_the_directory_and_refuses_one_it_cannot_use() {
         );
         // The command takes the Pipeline alone; the destination it names is the one checked.
         Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(legacy_args::expand(&[
+            .args(document_args::expand(&[
                 "destination".to_owned(),
                 "check".to_owned(),
                 "--source".to_owned(),
@@ -426,7 +426,7 @@ streams:
 // ---------------------------------------------------------------------------------------------
 
 fn runnel_run(workspace: &Workspace, key: &str) -> Output {
-    let args = legacy_args::expand_in(
+    let args = document_args::expand_in(
         &[
             "run".to_owned(),
             "--json".to_owned(),
@@ -659,7 +659,7 @@ fn raw_then_derived_on_a_laptop_with_no_cloud_account() {
     );
     workspace.write(
         "derived-pipeline.yaml",
-        &format!("api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: derived-origin\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  outputs:\n    items_clean:\n      sql: items_clean.sql\n      primary_key: [id]\noutput:\n  write_mode: append_deduped\n  schema:\n    type: object\n    properties:\n      value: {{type: integer}}\n  stream_schemas:\n    items_clean:\n      type: object\n      properties:\n        id: {{type: integer}}\n        name: {{type: string}}\n        updated_at: {{type: string}}\n", workspace.derived().display()),
+        &format!("api_version: runnel/v1\nkind: pipeline\nid: derived-items\nsource:\n  manifest: derived-origin\ndestination:\n  manifest: local\n  config:\n    path: {}\n    format: parquet\nstreams:\n  - name: items\n    sync_mode: incremental\ntransform:\n  derived-items:\n    inputs: [{{stream: items}}]\n    outputs:\n      items_clean:\n        sql: items_clean.sql\n        primary_key: [id]\n        schema:\n          type: object\n          properties:\n            id: {{type: integer}}\n            name: {{type: string}}\n            updated_at: {{type: string}}\n", workspace.derived().display()),
     );
     workspace.write("items_clean.sql", "SELECT id, name, updated_at FROM items");
     let transform = transform_binary();
@@ -766,7 +766,7 @@ fn a_csv_destination_runs_twice_through_the_binary() {
     names.sort();
     assert_eq!(names, ["alpha", "alpha-renamed", "beta", "gamma"]);
 
-    let (_, pipeline) = legacy_args::last_documents().expect("the Pipeline used for the run");
+    let (_, pipeline) = document_args::last_documents().expect("the Pipeline used for the run");
     let status = Command::new(env!("CARGO_BIN_EXE_runnel"))
         .args(["status", "--pipeline"])
         .arg(&pipeline)

@@ -41,7 +41,7 @@ fn repository_manifests_need_no_engine() {
     reset();
     crate::load_source_execution(
         &repo_path("sources/pokeapi/manifest.yaml"),
-        pipeline("runnel/core/tests/fixtures/legacy-project/pokeapi/pipeline.yaml"),
+        pipeline("runnel/core/tests/fixtures/kindless-pokeapi/pokeapi/pipeline.yaml"),
     )
     .unwrap_or_else(|error| panic!("the checked-in PokeAPI example must load: {error}"));
     assert_engine_sources("sources/pokeapi/manifest.yaml", POKEAPI_ENGINE_SOURCES);

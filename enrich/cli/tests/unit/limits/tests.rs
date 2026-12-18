@@ -32,7 +32,7 @@ fn without_usage_the_view_is_the_limits_only() {
     let valid = example();
     let view = View {
         block: &valid.block,
-        key: "enrich.budget.max_tokens".to_owned(),
+        key: "enrich.surveys.budget.max_tokens".to_owned(),
         stage_usage: None,
         global: None,
         global_usage: None,
@@ -42,7 +42,7 @@ fn without_usage_the_view_is_the_limits_only() {
         json!({
             "call": {"max_input_tokens_per_item": null, "max_output_tokens_per_item": 8192},
             "pipeline": {
-                "key": "enrich.budget.max_tokens",
+                "key": "enrich.surveys.budget.max_tokens",
                 "max_tokens": 50000000,
                 "period": "day",
                 "used": null,
@@ -55,7 +55,7 @@ fn without_usage_the_view_is_the_limits_only() {
         view.lines(),
         [
             "Per call: input not limited, output at most 8,192 tokens a call.",
-            "Stage (enrich.budget.max_tokens): 50,000,000 tokens, period day.",
+            "Stage (enrich.surveys.budget.max_tokens): 50,000,000 tokens, period day.",
             "Installation: no total set (RUNNEL_TOKEN_LIMIT is not set).",
         ]
     );
@@ -71,7 +71,7 @@ fn with_usage_each_total_shows_what_is_used_and_what_remains() {
     };
     let view = View {
         block: &valid.block,
-        key: "enrich.budget.max_tokens".to_owned(),
+        key: "enrich.surveys.budget.max_tokens".to_owned(),
         stage_usage: Some(StageUsage {
             tokens: 1_250_000,
             usd: 0.5,
@@ -84,7 +84,7 @@ fn with_usage_each_total_shows_what_is_used_and_what_remains() {
         json!({
             "call": {"max_input_tokens_per_item": null, "max_output_tokens_per_item": 8192},
             "pipeline": {
-                "key": "enrich.budget.max_tokens",
+                "key": "enrich.surveys.budget.max_tokens",
                 "max_tokens": 50000000,
                 "period": "day",
                 "used": 1250000,
@@ -105,7 +105,7 @@ fn with_usage_each_total_shows_what_is_used_and_what_remains() {
         view.lines(),
         [
             "Per call: input not limited, output at most 8,192 tokens a call.",
-            "Stage (enrich.budget.max_tokens): 50,000,000 tokens, period day; used 1,250,000, remaining 48,750,000 (about USD 0.50 used).",
+            "Stage (enrich.surveys.budget.max_tokens): 50,000,000 tokens, period day; used 1,250,000, remaining 48,750,000 (about USD 0.50 used).",
             "Installation (RUNNEL_TOKEN_LIMIT): 200,000,000 tokens, period month, ledger gs://shared/ledgers; used 4,980,000, remaining 195,020,000.",
         ]
     );

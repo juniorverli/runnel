@@ -54,11 +54,11 @@ fn refuse(console: &mut dyn Console, json: bool, diagnostics: &[runnel_enrich::D
     EXIT_NOT_STARTED
 }
 
-fn store_failed(detail: String) -> runnel_enrich::Diagnostic {
+fn store_failed(stage: &str, detail: String) -> runnel_enrich::Diagnostic {
     runnel_enrich::Diagnostic::new(
         "ENR-SPEND-STORE-FAILED",
         "destination",
-        "/enrich/budget",
+        format!("{}/budget", limits::stage_pointer(stage)),
         "The store that records billed model usage cannot be read, so the stage's status is unknown.",
     )
     .with_detail(detail)
@@ -269,15 +269,16 @@ pub fn execute(args: &StatusArgs, console: &mut dyn Console) -> u8 {
             return refuse(
                 console,
                 args.json,
-                &[store_failed(format!(
-                    "the destination cannot be opened: {code}"
-                ))],
+                &[store_failed(
+                    &stage,
+                    format!("the destination cannot be opened: {code}"),
+                )],
             );
         }
     };
     let found = match read_found(results.as_ref(), &stage) {
         Ok(found) => found,
-        Err(detail) => return refuse(console, args.json, &[store_failed(detail)]),
+        Err(detail) => return refuse(console, args.json, &[store_failed(&stage, detail)]),
     };
     let stage_usage = match &results {
         Some(results) => {
@@ -288,7 +289,7 @@ pub fn execute(args: &StatusArgs, console: &mut dyn Console) -> u8 {
                 now,
             ) {
                 Ok(usage) => Some(usage),
-                Err(detail) => return refuse(console, args.json, &[store_failed(detail)]),
+                Err(detail) => return refuse(console, args.json, &[store_failed(&stage, detail)]),
             }
         }
         None => None,
@@ -325,7 +326,7 @@ pub fn execute(args: &StatusArgs, console: &mut dyn Console) -> u8 {
     };
     let view = limits::View {
         block: &valid.block,
-        key: "enrich.budget.max_tokens".to_owned(),
+        key: limits::stage_key(&stage),
         stage_usage,
         global: global.as_ref(),
         global_usage: global_usage.as_ref(),

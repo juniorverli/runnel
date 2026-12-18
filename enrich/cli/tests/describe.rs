@@ -191,7 +191,7 @@ fn a_store_that_cannot_be_read_is_refused_with_a_registered_code() {
     assert_eq!(stdout, "");
     assert!(
         stderr.starts_with(
-            "ENR-SPEND-STORE-FAILED [destination] The store that records billed model usage cannot be read, so the stage's use is unknown. at /enrich/budget ("
+            "ENR-SPEND-STORE-FAILED [destination] The store that records billed model usage cannot be read, so the stage's use is unknown. at /enrich/herbarium-memos-enriched/budget ("
         ),
         "{stderr}"
     );

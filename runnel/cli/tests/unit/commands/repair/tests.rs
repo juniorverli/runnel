@@ -23,6 +23,7 @@ fn arguments() -> RunArguments {
         dedup: RepairDedup::Replace,
         step: "P10D".into(),
         allow_before_start_date: false,
+        client_side_range: false,
     }
 }
 
@@ -375,6 +376,8 @@ fn plan_with<'a>(
         step: "P10D".into(),
         step_basis: "manifest",
         windows: 3,
+        whole_range: false,
+        partitions: None,
         dedup: "replace",
         dedup_basis: "no_primary_key",
         primary_key: None,

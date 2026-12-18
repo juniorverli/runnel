@@ -199,7 +199,7 @@ pub(super) fn header_name_ok(name: &str) -> bool {
 /// A header an authenticator may set its credential in: a sendable name
 /// ([`header_name_ok`]) that is not one the request body or connection
 /// framing owns. Every auth injection path (static API keys, JWT, session
-/// tokens, login requests, legacy sessions) uses this one check.
+/// tokens, login requests) uses this one check.
 pub(crate) fn credential_header_ok(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     header_name_ok(&name) && !matches!(name.as_str(), "content-type" | "connection")
@@ -291,6 +291,34 @@ impl Stream {
             || self.query.iter().any(|(_, query)| matches!(
                 query, QueryParameter::Template(template) if template.interpolates_interval_bound(bound)
             ))
+    }
+
+    /// A repair's view of [`Self::requests_interval_end`]: an asynchronous job stream sends its
+    /// window with the request that creates the job only (the window options of its cursor belong
+    /// to no request of the job).
+    pub(super) fn repair_requests_interval_end(&self) -> bool {
+        match &self.async_retriever {
+            Some(job) => job.creation.requests_interval_end(),
+            None => self.requests_interval_end(),
+        }
+    }
+
+    /// A repair's view of [`Self::requests_interval_start`], as above.
+    pub(super) fn repair_requests_interval_start(&self) -> bool {
+        match &self.async_retriever {
+            Some(job) => job.creation.requests_interval_start(),
+            None => self.requests_interval_start(),
+        }
+    }
+
+    /// The configuration keys a repair's requests read: the stream's own and, for an asynchronous
+    /// job stream, those of the request that creates the job.
+    pub(super) fn repair_request_config_keys(&self) -> std::collections::BTreeSet<String> {
+        let mut keys = self.request_config_keys();
+        if let Some(job) = &self.async_retriever {
+            keys.extend(job.creation.request_config_keys());
+        }
+        keys
     }
 
     /// The configuration keys the request's URL, path, body, headers and query read.
@@ -787,7 +815,6 @@ impl Stream {
                 | RequestAuth::OAuth(_)
                 | RequestAuth::Jwt(_)
                 | RequestAuth::Session(_)
-                | RequestAuth::Legacy(_)
                 // Signed just before the send, by `Runner::authorize`; a pool's credential is
                 // set just before the send, by `Runner::acquire_pooled_call`.
                 | RequestAuth::Sigv4(_)

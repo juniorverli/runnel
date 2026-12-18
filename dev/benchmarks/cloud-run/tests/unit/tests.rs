@@ -199,23 +199,17 @@ fn baseline_absence_is_pending_and_estimates_are_not_accepted_as_baselines() {
     );
 }
 
-/// Where the reference Terraform module's `variables.tf` is read from, in order:
+/// Where the reference Terraform module's `variables.tf` is read from:
 /// `<deploy_dir>/gcp/variables.tf` when `deploy_dir` is given (the file must be readable),
-/// then `infrastructure/terraform/variables.tf` under `repository_root` when it exists, and
 /// otherwise nothing: `require` turns the missing file into a panic.
 fn locate_terraform_variables(
     deploy_dir: Option<&std::path::Path>,
-    repository_root: &std::path::Path,
     require: bool,
 ) -> Option<String> {
     if let Some(directory) = deploy_dir {
         let path = directory.join("gcp/variables.tf");
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()));
-        return Some(text);
-    }
-    let legacy = repository_root.join("infrastructure/terraform/variables.tf");
-    if let Ok(text) = std::fs::read_to_string(&legacy) {
         return Some(text);
     }
     assert!(!require, "deployment repository not available");
@@ -230,22 +224,16 @@ fn locate_terraform_variables(
 fn terraform_variables() -> Option<String> {
     let deploy_dir = std::env::var_os("RUNNEL_DEPLOY_DIR");
     let require = std::env::var("RUNNEL_REQUIRE_DEPLOY_CONTRACT").is_ok_and(|v| v == "1");
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    locate_terraform_variables(
-        deploy_dir.as_deref().map(std::path::Path::new),
-        &root,
-        require,
-    )
+    locate_terraform_variables(deploy_dir.as_deref().map(std::path::Path::new), require)
 }
 
 #[test]
 fn terraform_helper_requires_the_file_when_asked() {
     let missing = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("no-such-checkout");
-    assert!(locate_terraform_variables(None, &missing, false).is_none());
-    let result = std::panic::catch_unwind(|| locate_terraform_variables(None, &missing, true));
+    assert!(locate_terraform_variables(None, false).is_none());
+    let result = std::panic::catch_unwind(|| locate_terraform_variables(None, true));
     assert!(result.is_err(), "a required file must not be skipped");
-    let unreadable =
-        std::panic::catch_unwind(|| locate_terraform_variables(Some(&missing), &missing, false));
+    let unreadable = std::panic::catch_unwind(|| locate_terraform_variables(Some(&missing), false));
     assert!(
         unreadable.is_err(),
         "an explicit deploy dir must be readable"

@@ -102,7 +102,6 @@ fn validate_refuses_the_retired_form_with_what_to_do() {
             );
             let message = diagnostic["message"].as_str().unwrap();
             assert!(message.contains("runnel pipeline create"), "{message}");
-            assert!(message.contains("convert-three-documents.py"), "{message}");
         }
     }
 }

@@ -189,15 +189,6 @@ fn only_one_top_level_segment_that_is_not_json_can_be_a_key() {
     assert_eq!(config.key_column(&["missing".to_owned()]), None);
 }
 
-#[test]
-fn an_earlier_contract_layout_has_another_format_identity() {
-    let config = DestinationConfig::parse(&document()).unwrap();
-    assert_ne!(
-        config.output_identity().unwrap().format,
-        runnel_core::digest::sha256_hex("postgres-typed-row-v1")
-    );
-}
-
 fn repair_document(write_mode: &str) -> Value {
     json!({
         "type": "postgres",

@@ -570,7 +570,7 @@ fn schema_identity_and_metadata_are_required_for_admission() {
     let target_document = policy().identity_document(&target);
     let target_identity = policy().output_identity(&target).unwrap();
     let mut tampered = source.identity_document().clone();
-    tampered["record_layout"] = json!("legacy_raw");
+    tampered["record_layout"] = json!("direct");
     assert!(
         RepartitionMapping::new(
             &tampered,

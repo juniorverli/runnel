@@ -18,6 +18,7 @@ pub struct FeatureMetrics {
     repair_objects_deleted: Counter<u64>,
     repair_replace_failures: Counter<u64>,
     repair_replace_kept: Counter<u64>,
+    repair_partitions: Counter<u64>,
     quality: Counter<u64>,
     drift: Counter<u64>,
     definition_changes: Counter<u64>,
@@ -76,6 +77,13 @@ impl FeatureMetrics {
                 .with_unit("{window}")
                 .with_description(
                     "Windows of a replacing repair whose source read returned no rows, so their period was kept",
+                )
+                .build(),
+            repair_partitions: meter
+                .u64_counter("runnel.repair.partitions")
+                .with_unit("{partition}")
+                .with_description(
+                    "Partitions a repair run passed, by what it did with each: read in every window it took, stopped before the windows that were left, or skipped (it has no live cursor, or its cursor lies before the range)",
                 )
                 .build(),
             quality: counter("runnel.quality.checks", "{check}"),
@@ -238,6 +246,23 @@ pub(crate) fn repair_replace_failure(step: &str) {
 /// A window of a replacing repair whose source read succeeded with no rows: its period was kept.
 pub(crate) fn repair_replace_kept() {
     observe(|m, run| m.repair_replace_kept.add(1, run));
+}
+
+/// Counts one partition a repair run passed. `outcome` is one of the closed names `read`,
+/// `stopped`, `no_live_cursor`, `before_range`; any other value counts nothing. No
+/// partition key or value of the source is a label.
+pub(crate) fn repair_partition(outcome: &str) {
+    let outcome = match outcome {
+        "read" => "read",
+        "stopped" => "stopped",
+        "no_live_cursor" => "no_live_cursor",
+        "before_range" => "before_range",
+        _ => return,
+    };
+    observe(|m, run| {
+        m.repair_partitions
+            .add(1, &labelled(run, [KeyValue::new("outcome", outcome)]))
+    });
 }
 
 pub(crate) fn quality_check(kind: &str, status: crate::quality::CheckStatus) {

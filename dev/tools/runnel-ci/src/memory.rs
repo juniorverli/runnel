@@ -147,7 +147,7 @@ pub fn judge(evidence: &Path, workload: &Workload, pages: u64, limit: u64, margi
         ));
     }
     // These are required evidence, not optional measurements: malformed/missing values fail closed.
-    // Legacy Python could pass missing record counts in single workloads; this is intentional hardening.
+    // A missing record count fails even in single workloads: nothing is assumed.
     if result_line.is_some() {
         for key in ["records", "heap_peak_bytes", "process_peak_rss_kib"] {
             if number(&result, key).is_none() {

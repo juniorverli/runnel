@@ -115,8 +115,8 @@ pub struct Settings {
     pub stream_schema: Option<Value>,
     /// The `on_version_change` of the smart classification, as YAML.
     pub on_version_change: &'static str,
-    /// Lines of the `enrich` block that set the mode and the `batch` cadence, as YAML (two-space
-    /// indent, each line ending in a newline).
+    /// Lines of the stage that set the mode and the `batch` cadence, as YAML (indented two spaces,
+    /// each line ending in a newline).
     pub mode: &'static str,
     /// The `destination:` block of the pipeline, as YAML ending in a newline, in place of the
     /// local directory the fixture writes by default.
@@ -402,27 +402,19 @@ impl World {
                 "[survey_id, memo_id, _runnel_enrich_status, growth_topic_taxonomy_version]",
             ),
         };
-        let stream_schema = match &settings.stream_schema {
-            Some(schema) => format!("    memo_enrichment: {schema}\n"),
+        let schema = match &settings.stream_schema {
+            Some(schema) => format!("      schema: {schema}\n"),
             None => format!(
-                "    memo_enrichment:\n      type: object\n      required: {required}\n      properties:\n{properties}"
+                "      schema:\n        type: object\n        required: {required}\n        properties:\n{}",
+                shifted(&properties, 2)
             ),
         };
         let destination = settings.destination.clone().unwrap_or_else(|| {
             format!("destination:\n  manifest: local\n  config:\n    path: {destination}\n    format: parquet\n")
         });
-        let text = format!(
-            "api_version: runnel/v1
-kind: pipeline
-id: {id}
-source:
-  manifest: origin-view
-{destination}streams:
-  - name: survey_memos
-    sync_mode: incremental
-enrich:
-  stream: survey_memos
-{mode}  model:
+        // The stage's keys, written one level up and shifted under the stage id below.
+        let stage = format!(
+            "{mode}  model:
     provider: vertex
     project: example-project
     location: us-central1
@@ -444,15 +436,26 @@ enrich:
       primary_key: [survey_id, memo_id]
       order_by: _runnel_enrich_enriched_at
       operations:
-{operations}output:
-  write_mode: append_deduped
-  schema: {{type: object}}
-  stream_schemas:
-{stream_schema}",
+{operations}{schema}",
             mode = settings.mode,
             endpoint = settings.endpoint,
             concurrency = settings.max_concurrency,
             attempts = settings.max_attempts,
+        );
+        let text = format!(
+            "api_version: runnel/v1
+kind: pipeline
+id: {id}
+source:
+  manifest: origin-view
+{destination}streams:
+  - name: survey_memos
+    sync_mode: incremental
+enrich:
+  {id}:
+    input: {{stream: survey_memos}}
+{}",
+            shifted(&stage, 2)
         );
         let file = self.pipeline_file(id);
         std::fs::write(&file, text).expect("write the pipeline");
@@ -481,6 +484,20 @@ enrich:
             .expect("run runnel-enrich");
         parsed(output)
     }
+}
+
+/// `text` with every line that is not blank indented `by` more spaces.
+fn shifted(text: &str, by: usize) -> String {
+    let pad = " ".repeat(by);
+    text.split_inclusive('\n')
+        .map(|line| {
+            if line.trim().is_empty() {
+                line.to_owned()
+            } else {
+                format!("{pad}{line}")
+            }
+        })
+        .collect()
 }
 
 /// The exit code, the JSON result (`Null` when there is none) and the standard error.

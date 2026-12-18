@@ -21,7 +21,7 @@
     "selected_stream_names": [
       "items"
     ],
-    "cloud_run_execution": null
+    "runtime_execution_id": null
   },
   "cursor_boundaries": {},
   "resolved_secret_versions": {},

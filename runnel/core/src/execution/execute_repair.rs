@@ -143,7 +143,6 @@ pub(super) fn claim_repair<S: CommitControlPort>(
         manifest_inputs,
         target: RepairClaimTarget {
             key: &resolution.key,
-            replaces: resolution.replaces.as_deref(),
             stream: &resolution.stream,
             from: resolution.from,
             to: resolution.to,

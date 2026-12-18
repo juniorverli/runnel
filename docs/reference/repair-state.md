@@ -76,9 +76,9 @@ every binary that runs, inspects or collects that pipeline must know version 11.
 | `dedup` | string | `replace`, `skip_existing` or `when_changed` for an `append` stream, or `merge` for an `append_deduped` stream (the command line takes no value for it). |
 | `cursor_identity` | object | The stream's cursor identity when the repair was created: `manifest_version`, `manifest_sha256`, `cursor_definition_sha256`, the same object as a cursor checkpoint's `identity`, with the optional `cursor_meaning` the digest was computed from. |
 | `output_identity` | object | The output identity the repair appends under: `schema` and `format`, the same object as a stream view's `identity`. |
-| `live_cursor_at_creation` | string | The value of `cursor_states[<stream>].value` that the first claim read, as stored. It bounds `to` and is kept for audit. |
+| `live_cursor_at_creation` | string | The value of `cursor_states[<stream>].value` that the first claim read, as stored. It bounds `to` and is kept for audit. A cursor kept for each partition is a map of values: the entry then holds the SHA-256 of the map's canonical JSON, 64 lowercase hex digits, so no partition's value is in the entry. |
 | `status` | string | `open` while windows remain, `complete` once every window of the range is committed. |
-| `done_through` | string | RFC 3339 in UTC. Every window that ends at or before this instant is committed. It equals `from` before the first window commits and `to` when the repair is complete. |
+| `done_through` | string | RFC 3339 in UTC. Every window that ends at or before this instant is committed. It equals `from` before the first window commits and `to` when the repair is complete. For a stream with partitions it is the same instant for every partition: a window is read through all of them and committed once. |
 | `windows_committed` | integer | Windows committed so far, in all runs. |
 | `last_step` | string | The `--step` of the latest run, an ISO 8601 duration such as `P1D`. Informational: the step is not part of the identity. |
 | `counts` | object | Totals over all runs: `rows_written`, `rows_skipped_existing`, `rows_skipped_unchanged`, `rows_outside_range`, `existing_rows_without_key`. Each a non-negative integer. |
@@ -296,7 +296,8 @@ No code path may break these rules. Each has a test in the design note's plan.
   are equal, so a repair never starts under a cursor nobody judged; the first claim records it in
   `live_cursor_at_creation`. Nothing else reads it: the windows are cut from `from`, `to`, `--step` and
   `done_through` alone. A stream with no committed cursor has no live position, and its repair is refused
-  (`RNL-REPAIR-NO-LIVE-CURSOR`).
+  (`RNL-REPAIR-NO-LIVE-CURSOR`). For a stream whose cursor is kept for each partition, a run also reads each
+  partition's own value, to read that partition only up to it, and never writes one.
 - **R3. Progress and rows commit together.** A window's objects join the stream's view in the same
   compare-and-swap that moves `done_through` past the window. There is no second write that could be lost
   between them.
@@ -312,7 +313,8 @@ No code path may break these rules. Each has a test in the design note's plan.
   claim to its terminal record, like any run.
 - **R6. No overlap.** Two `open` entries of one stream never have overlapping ranges.
 - **R7. Monotonic progress.** `done_through` never goes back, and `complete` is final until the entry is
-  abandoned.
+  abandoned. A stream with partitions has no position of its own for each of them: a window is read through
+  every partition the live run would read for it and committed once, so `done_through` is the one position.
 - **R8. No configuration is changed.** No repair writes a Pipeline, and
   the window bounds never pass through `config`: they are given to the runner directly, so the stream's output
   identity is the live one.

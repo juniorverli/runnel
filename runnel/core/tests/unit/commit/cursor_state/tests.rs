@@ -27,8 +27,8 @@ fn sync_state_validates_opaque_strings_empty_markers_and_size() {
 }
 
 #[test]
-fn checkpoint_boundary_counts_are_bounded_and_preserve_legacy_encoding() {
-    let legacy = json!({
+fn checkpoint_boundary_counts_are_bounded_and_preserve_the_plain_encoding() {
+    let plain = json!({
         "schema_version": CURSOR_STATE_SCHEMA_VERSION,
         "kind": "datetime",
         "identity": {
@@ -39,9 +39,9 @@ fn checkpoint_boundary_counts_are_bounded_and_preserve_legacy_encoding() {
         "sync_mode": "incremental",
         "value": "2026-09-01"
     });
-    let mut checkpoint: CursorCheckpoint = serde_json::from_value(legacy.clone()).unwrap();
+    let mut checkpoint: CursorCheckpoint = serde_json::from_value(plain.clone()).unwrap();
     assert!(checkpoint.boundary_records.is_empty());
-    assert_eq!(serde_json::to_value(&checkpoint).unwrap(), legacy);
+    assert_eq!(serde_json::to_value(&checkpoint).unwrap(), plain);
     assert!(validate_checkpoint(&checkpoint).is_ok());
 
     checkpoint.boundary_records.insert("c".repeat(64), 2);

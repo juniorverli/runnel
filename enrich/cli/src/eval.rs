@@ -279,6 +279,7 @@ fn set_invalid(detail: impl Into<String>) -> Diagnostic {
 }
 
 fn refuse(console: &mut dyn Console, json: bool, diagnostic: &Diagnostic) -> u8 {
+    let diagnostic = &crate::validate::in_stage(diagnostic.clone());
     if json {
         console.err(&serde_json::to_string(&[diagnostic]).expect("diagnostics serialize"));
     } else {
@@ -583,6 +584,7 @@ pub fn execute(args: &EvalArgs, console: &mut dyn Console) -> u8 {
         // What the stage has paid so far in its period, read again for each model: the previous model's
         // answers were recorded before this one starts.
         let mut options = RunOptions::new(loaded.pipeline_id.clone(), at.clone());
+        options.limit_pointer = crate::limits::stage_pointer(&loaded.pipeline_id);
         if block
             .budget
             .as_ref()

@@ -11,7 +11,7 @@ pub use features::{
 };
 pub(crate) use features::{
     cdc_record, commit_conflict, definition_change, destination_retry, destination_swallowed,
-    quality_check, repair_commit, repair_objects_deleted, repair_replace_failure,
+    quality_check, repair_commit, repair_objects_deleted, repair_partition, repair_replace_failure,
     repair_replace_kept, repair_rows_removed, schema_coerced, schema_drift, schema_undeclared,
     schema_validation, streaming_commit, streaming_reconnect,
 };
@@ -38,6 +38,29 @@ impl RepairWindow {
     pub(crate) fn complete(&mut self) {
         if let Some(phase) = self.0.take() {
             phase.finish(false);
+        }
+    }
+}
+
+/// The span of one partition of a repair: ended as failed unless [`Self::complete`] was called.
+pub(crate) struct RepairPartition(Option<Phase>);
+
+impl RepairPartition {
+    pub(crate) fn start() -> Self {
+        Self(Some(Phase::start("runnel.repair.partition")))
+    }
+
+    pub(crate) fn complete(&mut self) {
+        if let Some(phase) = self.0.take() {
+            phase.finish(false);
+        }
+    }
+}
+
+impl Drop for RepairPartition {
+    fn drop(&mut self) {
+        if let Some(phase) = self.0.take() {
+            phase.finish(true);
         }
     }
 }

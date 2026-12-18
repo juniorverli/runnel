@@ -66,36 +66,36 @@ fn namespace_presence_and_pointer_version_must_agree() {
         bound.object_namespace = namespace;
         assert!(decode_pointer(&serde_json::to_vec(&bound).unwrap()).is_err());
     }
-    let legacy = CommitPointer::empty();
-    let bytes = serde_json::to_vec(&legacy).unwrap();
+    let unbound = CommitPointer::empty();
+    let bytes = serde_json::to_vec(&unbound).unwrap();
     assert!(!String::from_utf8_lossy(&bytes).contains("object_namespace"));
-    assert_eq!(decode_pointer(&bytes).unwrap(), legacy);
-    assert_eq!(legacy.schema_version, POINTER_SCHEMA_VERSION);
+    assert_eq!(decode_pointer(&bytes).unwrap(), unbound);
+    assert_eq!(unbound.schema_version, POINTER_SCHEMA_VERSION);
 }
 
 #[test]
-fn absent_legacy_corrupt_and_zero_generation_authority_are_not_adopted() {
+fn absent_unbound_corrupt_and_zero_generation_authority_are_not_adopted() {
     let mut absent = MemoryStore::default();
     assert_eq!(
         verify_object_namespace(&mut absent, PIPELINE, NAMESPACE, TIMEOUT),
         Err(CommitError::ManifestIntegrity)
     );
     assert_eq!(absent.cas_calls, 0);
-    let mut legacy = MemoryStore::default();
-    legacy
+    let mut unbound = MemoryStore::default();
+    unbound
         .create_immutable(
             PATH,
             serde_json::to_vec(&CommitPointer::empty()).unwrap(),
             TIMEOUT,
         )
         .unwrap();
-    let before = legacy.objects[PATH].clone();
+    let before = unbound.objects[PATH].clone();
     assert_eq!(
-        ensure_object_namespace(&mut legacy, PIPELINE, NAMESPACE, TIMEOUT),
+        ensure_object_namespace(&mut unbound, PIPELINE, NAMESPACE, TIMEOUT),
         Err(CommitError::ManifestIntegrity)
     );
-    assert_eq!(legacy.objects[PATH], before);
-    assert_eq!(legacy.cas_calls, 0);
+    assert_eq!(unbound.objects[PATH], before);
+    assert_eq!(unbound.cas_calls, 0);
     for bytes in [
         b"invalid JSON".to_vec(),
         vec![b' '; crate::commit::MAX_POINTER_BYTES + 1],

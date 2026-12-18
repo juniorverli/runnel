@@ -57,7 +57,6 @@ pub(crate) const SUPPORTED_COMPONENTS: &[&str] = &[
     "GzipDecode",
     "ZipfileDecode",
     "JwtAuth",
-    "LegacySessionTokenAuth",
     "ListPartitions",
     "DatetimeLimits",
     "MovingWindowRate",

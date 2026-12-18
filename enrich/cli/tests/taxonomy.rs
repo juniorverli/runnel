@@ -516,7 +516,10 @@ fn a_proposal_counts_against_the_stage_total_and_is_refused_before_a_call_that_w
     assert_ne!(code, Some(0), "{result} {stderr}");
     let text = format!("{result} {stderr}");
     assert!(text.contains("ENR-TOKEN-LIMIT-REACHED"), "{text}");
-    assert!(text.contains("enrich.budget.max_tokens"), "{text}");
+    assert!(
+        text.contains("enrich.surveys-topic.budget.max_tokens"),
+        "{text}"
+    );
     assert_eq!(generate_calls(&fake), 0, "no call was made");
     assert_eq!(spent(&world), before);
 

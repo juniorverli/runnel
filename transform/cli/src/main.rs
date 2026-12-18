@@ -38,7 +38,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Apply a pipeline's transform block to what Runnel committed, and write each output table
+    /// Apply a pipeline's transform stage to what Runnel committed, and write each output table
     /// to the GCS destination.
     Run(Box<RunArgs>),
     /// Run a transform when an upstream commit notification matches its rules.

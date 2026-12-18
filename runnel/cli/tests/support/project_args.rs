@@ -5,12 +5,12 @@
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
-#[path = "legacy_args.rs"]
-mod legacy_args;
+#[path = "document_args.rs"]
+mod document_args;
 
 /// The three paths a project manifest names, read without the adapter registry (the test process
-/// has not registered the build's adapters): the source manifest, the legacy pipeline and the
-/// legacy destination, all relative to the project's directory.
+/// has not registered the build's adapters): the source manifest, the pipeline settings and the
+/// destination settings, all relative to the project's directory.
 fn paths(project: &Path) -> (PathBuf, PathBuf, PathBuf) {
     let text = std::fs::read_to_string(project)
         .unwrap_or_else(|error| panic!("read {}: {error}", project.display()));
@@ -37,7 +37,7 @@ fn paths(project: &Path) -> (PathBuf, PathBuf, PathBuf) {
 /// --destination <file>`.
 pub(crate) fn triple(project: &Path) -> Vec<String> {
     let (source, pipeline, destination) = paths(project);
-    legacy_args::expand(&[
+    document_args::expand(&[
         "--source".to_owned(),
         source.to_string_lossy().into_owned(),
         "--pipeline".to_owned(),
@@ -91,6 +91,6 @@ pub(crate) fn expand_str(args: &[&str]) -> Vec<String> {
 /// argument list itself.
 pub(crate) fn command(args: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_runnel"));
-    command.args(legacy_args::expand(&expand_str(args)));
+    command.args(document_args::expand(&expand_str(args)));
     command
 }

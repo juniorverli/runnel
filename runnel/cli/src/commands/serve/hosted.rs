@@ -743,7 +743,7 @@ fn build(args: &ServeArgs, project: &ServeProject, parts: Parts<'_>) -> (Arc<Hos
             let probes = transform::TransformProbes {
                 pipeline: entry.pipeline.clone(),
                 pipeline_id: id.clone(),
-                stage: entry.stage().map(str::to_owned),
+                stage: entry.stage().unwrap_or_default().to_owned(),
             };
             readiness.push((
                 id,

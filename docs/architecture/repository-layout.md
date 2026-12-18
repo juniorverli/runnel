@@ -50,7 +50,7 @@ The core, `runnel-core`, is provider-agnostic. It must not depend on an adapter 
 
 The transform crates hold the conversion from raw batches to derived batches. Today the only one is `runnel-transform` (`transform/engine`). A transform crate depends on third-party crates only, never on a workspace crate, so it has no route to the core or to an adapter. Core and adapters never depend on a transform crate. The one composition root that depends on one is `runnel-transform-cli`, the `runnel-transform` binary: `runnel-transform run` reads what Runnel committed, runs the SQL with Runnel Transform, writes the output tables through the core's commit protocol, and publishes any declared Iceberg snapshots (`iceberg` feature) and domain events (`events` feature); `runnel-transform develop` runs one SQL file over a local Parquet file. Neither `runnel-transform-cli` nor `runnel-runtime` ever depends on the `runnel` package (and `runnel-runtime` never depends on `runnel-transform`, `runnel-transform-cli` or DataFusion), and both reach `runnel-http` only behind the opt-in `events` (Pub/Sub) or `iceberg` (Iceberg REST/BigLake) features. The `runnel` package and `runnel-ops` never depend on `runnel-transform`, `runnel-transform-cli` or DataFusion, under any feature set, and `runnel` has no `transform` feature. See [Runnel Transform](../operations/transform.md).
 
-Runnel Enrich follows the same pattern. `runnel-enrich-engine` (`enrich/engine`, the library `runnel-enrich`) is classified with the transform crates for every edge rule: it depends on third-party crates only, core, adapters and the shared runtime never depend on it, and only `runnel-enrich-cli` does. `runnel-enrich-cli` is a composition root. It never depends on the `runnel` package, `runnel-ops`, `runnel-transform`, `runnel-transform-cli` or DataFusion, and none of those depends on a Runnel Enrich crate. Its workspace dependencies are a recorded list in `runnel/cli/tests/architecture.rs`; the edge to `runnel-core` is a recorded exception that the core split removes. The Pipeline document gains an `enrich` block that the core keeps opaque and gates like `transform` (a `files` or `runnel-view` source, and not together with `transform`); `runnel` and `runnel-transform` refuse it with `RNL-ENRICH-NOT-IN-RUNNEL`, and `runnel-enrich validate` checks it offline. The `ENR-*` diagnostic codes are registered in `enrich/engine/registry/diagnostics.tsv`.
+Runnel Enrich follows the same pattern. `runnel-enrich-engine` (`enrich/engine`, the library `runnel-enrich`) is classified with the transform crates for every edge rule: it depends on third-party crates only, core, adapters and the shared runtime never depend on it, and only `runnel-enrich-cli` does. `runnel-enrich-cli` is a composition root. It never depends on the `runnel` package, `runnel-ops`, `runnel-transform`, `runnel-transform-cli` or DataFusion, and none of those depends on a Runnel Enrich crate. Its workspace dependencies are a recorded list in `runnel/cli/tests/architecture.rs`; the edge to `runnel-core` is a recorded exception that the core split removes. The Pipeline document gains an `enrich` key, a map of stages whose own keys the core keeps opaque, and gates like `transform` (a `files` or `runnel-view` source, and not together with `transform`); `runnel` and `runnel-transform` refuse it with `RNL-ENRICH-NOT-IN-RUNNEL`, and `runnel-enrich validate` checks it offline. The `ENR-*` diagnostic codes are registered in `enrich/engine/registry/diagnostics.tsv`.
 
 ## Unit tests
 
@@ -100,7 +100,7 @@ mod tests;
 | `fuzz/` | `dev/fuzz/` |
 | `tools/` | `dev/tools/` |
 | `scripts/` | `dev/scripts/` |
-| `runnel.yaml` | Removed from `examples/`; the legacy project form survives only as `runnel/core/tests/fixtures/legacy-project/pokeapi/runnel.yaml` for the `transform` project loader. |
+| `runnel.yaml` | Removed. |
 | `data/` | Removed; the DuckDB example uses `target/pokeapi.duckdb`. |
 
 There was no root `tests/` directory in the starting tree. Dated architecture records retain the paths they used when written.
@@ -121,7 +121,7 @@ These moves happened before the product layout.
 | (new) | `examples/pokeapi/{source,destination,pipeline}.yaml` |
 | (new) | `deploy/example/README.md` |
 | `infrastructure/terraform/**` | `runnel-deploy/gcp/**`, in the deployment repository that sits next to this one |
-| `pipelines/pokeapi.yaml` | `examples/pokeapi/pipeline.yaml` (single-file fixture under `runnel/core/tests/fixtures/legacy-project/`) |
+| `pipelines/pokeapi.yaml` | `examples/pokeapi/pipeline.yaml` (single-file fixture under `runnel/core/tests/fixtures/kindless-pokeapi/`) |
 | `destinations/gcs/destination.yaml` | `examples/pokeapi/destination.yaml` |
 | `destinations/duckdb/pokeapi.yaml` | `examples/pokeapi/destination-duckdb.yaml` |
 | The Fleetio example pipelines and destinations, in the two top-level folders | Deleted with their tests. Fleetio is a source, so its example documents are not kept. |

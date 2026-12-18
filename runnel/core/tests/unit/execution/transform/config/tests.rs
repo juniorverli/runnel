@@ -26,7 +26,7 @@ mod config_add_fields_tests {
 
     #[test]
     fn a_condition_that_excludes_a_field_keeps_its_unset_value_from_failing() {
-        // QuickBooks flattens a legacy nested `credentials` object; Runnel keeps secrets out
+        // QuickBooks flattens a nested `credentials` object; Runnel keeps secrets out
         // of the config, so `client_secret` reads null and must not fail a field whose
         // condition is false.
         let source = json!({

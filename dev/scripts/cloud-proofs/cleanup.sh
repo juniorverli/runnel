@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deletes what the cloud proof wrote: the control prefix and the data prefix of each
+# Deletes what the cloud proof wrote: the prefix of each (its data and its `_runnel/control/` records)
 # pipeline in CLOUD_PROOF_OWN_PIPELINES, or of the subset named in CLOUD_PROOF_ONLY (a space-separated list
 # of those ids). Nothing else is deleted. Other proofs' objects under the same prefixes are listed
 # and left in place. The script lists first, saves the list, deletes, then checks that each prefix
@@ -46,22 +46,6 @@ EOF
 } >"$LISTING"
 objects="$(grep -c -v '^#' "$LISTING" || true)"
 echo "proof: $objects objects listed under $(echo "$prefixes" | wc -l | tr -d ' ') prefixes, saved to $LISTING" >&2
-
-# Other proofs' state under the same families: listed for the record, never deleted here.
-others="$(gcloud storage ls --project "$CLOUD_PROOF_PROJECT" "gs://$CLOUD_PROOF_BUCKET/pipelines/" 2>/dev/null | sed "s#gs://$CLOUD_PROOF_BUCKET/##" |
-    grep "^pipelines/$CLOUD_PROOF_PIPELINE_PREFIX" || true)"
-while IFS= read -r prefix; do
-    [[ -n "$prefix" ]] || continue
-    own=0
-    for id in $CLOUD_PROOF_OWN_PIPELINES; do
-        [[ "$prefix" == "pipelines/$id/" ]] && own=1
-    done
-    if [[ $own -eq 0 ]]; then
-        echo "proof: left in place, not this proof's: $prefix" >&2
-    fi
-done <<EOF
-$others
-EOF
 
 if [[ "$dry_run" == 1 ]]; then
     echo "proof: dry run, nothing deleted"

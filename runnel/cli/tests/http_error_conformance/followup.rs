@@ -57,7 +57,7 @@ fn parallel_read(fixture: &Fixture, authenticator: Option<Value>, args: &[&str])
     }
     bounded_output(
         Command::new(env!("CARGO_BIN_EXE_runnel"))
-            .args(super::legacy_args::expand(&[
+            .args(super::document_args::expand(&[
                 "read".to_owned(),
                 "--source".to_owned(),
                 fixture

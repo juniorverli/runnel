@@ -4,7 +4,7 @@ Stage herbarium-memos-enriched
   Model: vertex gemini-2.5-flash (example-project, us-central1)
   Limits:
     Per call: input not limited, output at most 8,192 tokens a call.
-    Stage (enrich.budget.max_tokens): 50,000,000 tokens, period day; used 0, remaining 50,000,000.
+    Stage (enrich.herbarium-memos-enriched.budget.max_tokens): 50,000,000 tokens, period day; used 0, remaining 50,000,000.
     Installation (RUNNEL_TOKEN_LIMIT): 1,000,000 tokens, period month, ledger <LEDGER>; used 0, remaining 1,000,000.
   Output memo_enrichment -> pipeline herbarium-memos-enriched--memo_enrichment
     Primary key: survey_id, memo_id

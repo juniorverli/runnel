@@ -22,20 +22,18 @@ streams:
   - name: pokemon
     sync_mode: incremental
 transform:
-  outputs:
-    pokemon:
-      sql: sql/pokemon.sql
-      primary_key: [name, url]
-output:
-  write_mode: append_deduped
-  schema: {type: object}
-  stream_schemas:
-    pokemon:
-      type: object
-      properties:
-        name: {type: string}
-        url: {type: string, format: uri}
-      required: [name, url]
+  pokemon-transform:
+    inputs: [{stream: pokemon}]
+    outputs:
+      pokemon:
+        sql: sql/pokemon.sql
+        primary_key: [name, url]
+        schema:
+          type: object
+          properties:
+            name: {type: string}
+            url: {type: string, format: uri}
+          required: [name, url]
 "#;
 
 const VIEW: &str = r#"api_version: runnel/v1

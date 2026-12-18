@@ -26,11 +26,7 @@ fn native_contract_matches_resolution_and_rejects_metadata() {
             );
         }
     }
-    for (field, value) in [
-        ("column_profile", "runnel"),
-        ("column_profile", "legacy"),
-        ("record_layout", "legacy_raw"),
-    ] {
+    for (field, value) in [("column_profile", "runnel"), ("record_layout", "direct")] {
         let mut document = base.clone();
         document[field] = serde_json::json!(value);
         assert!(
@@ -48,7 +44,7 @@ fn native_contract_matches_resolution_and_rejects_metadata() {
 }
 
 #[test]
-fn empty_overwrite_default_preserves_the_legacy_commit_identity() {
+fn empty_overwrite_default_matches_an_explicit_false_commit_identity() {
     let mut document = serde_json::json!({
         "type": "duckdb",
         "path": "capability-test.duckdb",

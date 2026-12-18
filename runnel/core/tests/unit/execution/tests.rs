@@ -6641,7 +6641,7 @@ fn a_request_parameter_that_reads_a_list_repeats_its_key_as_requests_does() {
 }
 
 #[test]
-fn a_spec_may_carry_a_changelog_url_and_the_legacy_auth_specification() {
+fn a_spec_may_carry_a_changelog_url_and_the_auth_specification() {
     // lever-hiring: neither is in the `Spec`, both are dropped; the compiler must too.
     let compiled = |extra: (&str, Value)| {
         let (mut source, pipeline) = documents();

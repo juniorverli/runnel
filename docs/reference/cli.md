@@ -273,13 +273,15 @@ command, and a missing subcommand is an error (exit 64):
 
 | Command | What it does |
 | --- | --- |
-| `runnel repair plan --pipeline <file> --stream <name> [--from] [--to] [--dedup] [--step] [--count] [--low-ratio] [--json]` | Resolves the defaults, prints the repair and its `run` arguments, and writes nothing. The only command that resolves a default. |
-| `runnel repair run --pipeline <file> --stream <name> --from <instant> --to <instant> --dedup <value> --step <duration> [--max-runs <n>] [--json]` | Reads the range one window at a time, commits each window with its progress, and leaves the live cursor alone. Every argument is required. |
+| `runnel repair plan --pipeline <file> --stream <name> [--from] [--to] [--dedup] [--step] [--client-side-range] [--count] [--low-ratio] [--json]` | Resolves the defaults, prints the repair and its `run` arguments, and writes nothing. The only command that resolves a default. |
+| `runnel repair run --pipeline <file> --stream <name> --from <instant> --to <instant> --dedup <value> --step <duration> [--client-side-range] [--max-runs <n>] [--json]` | Reads the range one window at a time (for a stream with partitions, one partition after the other), commits each window with its progress, and leaves the live cursor alone. Every argument is required. |
 | `runnel repair list --pipeline <file> [--json]` | Lists the repairs of the pipeline with their progress. |
 | `runnel repair abandon --pipeline <file> <id> [--json]` | Ends a repair and keeps the windows it committed. |
 
 `plan` and `run` take the limit and resource flags of `runnel run`. A refusal exits 2 and names a
 `RNL-REPAIR-*` code; `run` exits 3 when its run failed and 4 when it was cancelled.
+
+`runnel repair` works for every incremental stream with a datetime cursor: a child, a stream with a partition router, a stream whose partitions share one cursor and an asynchronous job stream included (see [Streams with partitions](repair.md#streams-with-partitions)). `--client-side-range` is for an API that takes no window start or end: each partition is read to the present in one window and only the rows of the range are kept. Incrementing and sync-token cursors, full refresh, `files` blocks and sources that are not APIs are refused with `RNL-REPAIR-CURSOR-UNSUPPORTED` or `RNL-REPAIR-STREAM-UNSUPPORTED`.
 
 `--dedup` takes `replace`, `skip_existing` or `when_changed` on a stream with `write_mode: append`, and defaults to `skip_existing` with a primary key and `replace` without. On a stream with `write_mode: append_deduped` it takes no value: the stream's own rule decides which rows win, `plan` reports `merge` and leaves `--dedup` out of `run_arguments`, and any value is refused with `RNL-REPAIR-DEDUP-NOT-APPLICABLE`. See [Replacing the period](repair.md#replacing-the-period).
 

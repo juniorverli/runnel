@@ -103,22 +103,22 @@ fn codes(findings: &[Value]) -> Vec<&str> {
 }
 
 #[test]
-fn a_drift_policy_is_accepted_in_the_pipeline_output() {
+fn a_drift_policy_is_accepted_in_the_stage_output() {
     let project = Project::new("drift-policy");
     project.edit(
-        "output:\n  prefix: enrich/\n",
-        "output:\n  schema_drift: {additive: refuse}\n  prefix: enrich/\n",
+        "    output:\n      prefix: enrich/\n",
+        "    output:\n      schema_drift: {additive: refuse}\n      prefix: enrich/\n",
     );
     let report = succeeded(&project.validate_json());
     assert_eq!(report["enrich"]["stream"], "survey_memos");
 }
 
 #[test]
-fn a_drift_policy_value_that_is_not_one_is_refused_in_the_pipeline_output() {
+fn a_drift_policy_value_that_is_not_one_is_refused_in_the_stage_output() {
     let project = Project::new("drift-policy-invalid");
     project.edit(
-        "output:\n  prefix: enrich/\n",
-        "output:\n  schema_drift: {additive: sometimes}\n  prefix: enrich/\n",
+        "    output:\n      prefix: enrich/\n",
+        "    output:\n      schema_drift: {additive: sometimes}\n      prefix: enrich/\n",
     );
     let findings = failure(&project.validate_json());
     assert!(
@@ -208,8 +208,8 @@ fn a_valid_pipeline_prints_a_summary_without_json() {
 #[test]
 fn describe_prints_the_complete_table_schema_and_skips_the_schema_check() {
     let project = Project::new("describe-schema");
-    // A pipeline whose stream_schemas would fail the check still describes the schema to copy.
-    project.edit("      required: [survey_id, memo_id, _runnel_enrich_status, visit_reason_taxonomy_version, growth_topic_taxonomy_version]\n", "      required: [survey_id]\n");
+    // A stage whose table schema would fail the check still describes the schema to copy.
+    project.edit("          required: [survey_id, memo_id, _runnel_enrich_status, visit_reason_taxonomy_version, growth_topic_taxonomy_version]\n", "          required: [survey_id]\n");
     assert_eq!(project.validate_json().status.code(), Some(2));
     let output = project.enrich(&["describe", "--json", "--table", "memo_enrichment"]);
     let description = succeeded(&output);
@@ -231,23 +231,29 @@ fn describe_for_an_unknown_table_fails() {
 #[test]
 fn an_unknown_key_fails_with_its_code_pointer_and_exit_code_2() {
     let project = Project::new("unknown-key");
-    project.edit("  model:\n", "  surprise: true\n  model:\n");
+    project.edit("    model:\n", "    surprise: true\n    model:\n");
     let findings = failure(&project.validate_json());
     assert_eq!(codes(&findings), ["ENR-UNKNOWN-KEY"]);
-    assert_eq!(findings[0]["path"], "/enrich/surprise");
+    assert_eq!(
+        findings[0]["path"],
+        "/enrich/herbarium-memos-enriched/surprise"
+    );
     assert_eq!(findings[0]["document"], "pipeline");
 }
 
 #[test]
 fn a_failure_prints_the_diagnostics_as_text_without_json() {
     let project = Project::new("text");
-    project.edit("  model:\n", "  surprise: true\n  model:\n");
+    project.edit("    model:\n", "    surprise: true\n    model:\n");
     let output = project.enrich(&["validate"]);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(text(&output.stdout), "");
     let stderr = text(&output.stderr);
     assert!(stderr.contains("ENR-UNKNOWN-KEY [pipeline]"), "{stderr}");
-    assert!(stderr.contains("at /enrich/surprise"), "{stderr}");
+    assert!(
+        stderr.contains("at /enrich/herbarium-memos-enriched/surprise"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -272,16 +278,11 @@ fn a_classification_that_lacks_its_taxonomy_version_column_fails() {
 }
 
 #[test]
-fn a_pipeline_without_an_enrich_block_fails_and_names_the_other_tools() {
+fn a_pipeline_without_an_enrich_stage_fails_and_names_the_other_tools() {
     let project = Project::new("no-block");
     let before = project.read(PIPELINE);
     let cut = before.find("enrich:\n").unwrap();
-    // Without the block, `output.stream_schemas` has no table to describe either.
-    let without = format!(
-        "{}output:\n  write_mode: append_deduped\n  schema: {{type: object}}\n",
-        &before[..cut]
-    );
-    project.write(PIPELINE, &without);
+    project.write(PIPELINE, &before[..cut]);
     let findings = failure(&project.validate_json());
     assert_eq!(codes(&findings), ["ENR-BLOCK-REQUIRED"]);
     assert!(
@@ -289,20 +290,6 @@ fn a_pipeline_without_an_enrich_block_fails_and_names_the_other_tools() {
             .as_str()
             .unwrap()
             .contains("`runnel run`")
-    );
-}
-
-#[test]
-fn a_pipeline_with_both_blocks_is_refused_by_the_loader() {
-    let project = Project::new("both");
-    project.edit(
-        "output:\n",
-        "transform:\n  outputs:\n    t:\n      sql: t.sql\n      primary_key: [a]\noutput:\n",
-    );
-    let findings = failure(&project.validate_json());
-    assert!(
-        codes(&findings).contains(&"RNL-ENRICH-WITH-TRANSFORM"),
-        "{findings:?}"
     );
 }
 
@@ -325,7 +312,7 @@ fn a_missing_prompt_file_fails_at_the_operation() {
     assert_eq!(codes(&findings), ["ENR-PROMPT-FILE-UNREADABLE"]);
     assert_eq!(
         findings[0]["path"],
-        "/enrich/outputs/memo_enrichment/operations/summary/prompt"
+        "/enrich/herbarium-memos-enriched/outputs/memo_enrichment/operations/summary/prompt"
     );
 }
 
@@ -458,17 +445,20 @@ fn the_population_examples_validate_with_their_lists_recency_media_floor_and_run
 fn a_stage_without_max_tokens_is_refused_and_the_refusal_names_the_key() {
     let project = Project::new("no-total");
     project.edit(
-        "    max_tokens: 50000000\n    period: day\n",
-        "    max_output_tokens_per_item: 8192\n",
+        "      max_tokens: 50000000\n      period: day\n",
+        "      max_output_tokens_per_item: 8192\n",
     );
     let findings = failure(&project.validate_json());
     assert_eq!(codes(&findings), ["ENR-TOKEN-LIMIT-REQUIRED"]);
-    assert_eq!(findings[0]["path"], "/enrich/budget/max_tokens");
+    assert_eq!(
+        findings[0]["path"],
+        "/enrich/herbarium-memos-enriched/budget/max_tokens"
+    );
     assert!(
         findings[0]["message"]
             .as_str()
             .unwrap()
-            .contains("enrich.budget.max_tokens"),
+            .contains("enrich.herbarium-memos-enriched.budget.max_tokens"),
         "{findings:?}"
     );
 }
@@ -477,7 +467,7 @@ fn a_stage_without_max_tokens_is_refused_and_the_refusal_names_the_key() {
 fn a_stage_without_a_budget_block_is_refused_the_same_way() {
     let project = Project::new("no-budget");
     project.edit(
-        "  budget:\n    # The most tokens (input plus output) this stage may use in a day, over all its runs.\n    max_tokens: 50000000\n    period: day\n",
+        "    budget:\n      # The most tokens (input plus output) this stage may use in a day, over all its runs.\n      max_tokens: 50000000\n      period: day\n",
         "",
     );
     assert_eq!(
@@ -490,8 +480,8 @@ fn a_stage_without_a_budget_block_is_refused_the_same_way() {
 fn run_and_plan_load_through_the_same_check() {
     let project = Project::new("no-total-run");
     project.edit(
-        "    max_tokens: 50000000\n    period: day\n",
-        "    max_output_tokens_per_item: 8192\n",
+        "      max_tokens: 50000000\n      period: day\n",
+        "      max_output_tokens_per_item: 8192\n",
     );
     for command in [["plan", "--json"], ["run", "--json"]] {
         let output = project.enrich(&command);
@@ -508,10 +498,13 @@ fn run_and_plan_load_through_the_same_check() {
 fn the_removed_caps_are_refused_and_say_where_they_went() {
     let project = Project::new("removed-caps");
     project.edit(
-        "    max_tokens: 50000000\n    period: day\n",
-        "    max_tokens: 50000000\n    max_usd_per_day: 100\n",
+        "      max_tokens: 50000000\n      period: day\n",
+        "      max_tokens: 50000000\n      max_usd_per_day: 100\n",
     );
     let findings = failure(&project.validate_json());
     assert_eq!(codes(&findings), ["ENR-UNKNOWN-KEY"]);
-    assert_eq!(findings[0]["path"], "/enrich/budget/max_usd_per_day");
+    assert_eq!(
+        findings[0]["path"],
+        "/enrich/herbarium-memos-enriched/budget/max_usd_per_day"
+    );
 }

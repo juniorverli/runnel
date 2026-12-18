@@ -211,7 +211,7 @@ pub fn finish_failed_run(
 }
 
 /// Publish a failed outcome with safe source HTTP evidence under the same fence.
-/// Existing callers and legacy records retain the diagnostic-free contract.
+/// Existing callers and records without diagnostics retain the diagnostic-free contract.
 #[allow(clippy::too_many_arguments)]
 pub fn finish_failed_run_with_diagnostic(
     store: &mut impl CommitControlPort,

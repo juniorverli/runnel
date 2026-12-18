@@ -111,20 +111,27 @@ pub struct Files {
 
 /// Runs every check and returns the first failing stage's diagnostics.
 pub fn check(args: &ValidateArgs) -> Result<Valid, Failure> {
-    // A refusal or a warning names the pointer of the stage, not of the old block.
-    let retarget = |d: Diagnostic| Diagnostic {
-        path: runnel_core::transform::retarget(&d.path),
-        ..d
-    };
     check_stage(args)
         .map(|mut valid| {
             valid.warnings = std::mem::take(&mut valid.warnings)
                 .into_iter()
-                .map(retarget)
+                .map(in_stage)
                 .collect();
             valid
         })
-        .map_err(|Failure(found)| Failure(found.into_iter().map(retarget).collect()))
+        .map_err(|Failure(found)| Failure(found.into_iter().map(in_stage).collect()))
+}
+
+/// A refusal or a warning of the rebuilt block, as the person reads it: at the pointer of the stage,
+/// not of the block, and naming the keys of the stage (`enrich.<stage>.model.pricing`).
+pub(crate) fn in_stage(d: Diagnostic) -> Diagnostic {
+    let path = runnel_core::transform::retarget(&d.path);
+    let stage = runnel_enrich::diagnostics::stage_of_path(&path).map(str::to_owned);
+    let d = Diagnostic { path, ..d };
+    match stage {
+        Some(stage) => d.in_stage(&stage),
+        None => d,
+    }
 }
 
 fn check_stage(args: &ValidateArgs) -> Result<Valid, Failure> {
@@ -143,6 +150,53 @@ fn check_stage(args: &ValidateArgs) -> Result<Valid, Failure> {
 /// block whose schemas are still to be written. Also returns the input columns the pipeline
 /// declares, when it does.
 pub(crate) fn check_block(
+    pipeline: Option<&Path>,
+    stage: Option<&str>,
+) -> Result<(Valid, Option<BTreeSet<String>>), Failure> {
+    read_block(pipeline, stage)
+        .map(|(mut valid, input)| {
+            remember_stage(&valid.loaded.pipeline_id);
+            valid.warnings = std::mem::take(&mut valid.warnings)
+                .into_iter()
+                .map(in_stage)
+                .collect();
+            (valid, input)
+        })
+        .map_err(|Failure(found)| Failure(found.into_iter().map(in_stage).collect()))
+}
+
+/// The id of the stage this process loaded last: a command runs one stage, and a stop it reports
+/// later, from another thread, names that stage's pointer.
+static STAGE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn remember_stage(id: &str) {
+    *STAGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(id.to_owned());
+}
+
+/// `pointer` of the rebuilt block (`/enrich/model`) at the stage the process loaded
+/// (`/enrich/<stage>/model`). A pointer that is not in the block, or is in a stage already, is
+/// returned as it is.
+pub(crate) fn at_stage(pointer: &str) -> String {
+    let stage = STAGE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let Some(stage) = stage else {
+        return pointer.to_owned();
+    };
+    if pointer == "/enrich"
+        || (pointer.starts_with("/enrich/")
+            && runnel_enrich::diagnostics::stage_of_path(pointer).is_none())
+    {
+        format!("/enrich/{stage}{}", &pointer["/enrich".len()..])
+    } else {
+        pointer.to_owned()
+    }
+}
+
+fn read_block(
     pipeline: Option<&Path>,
     stage: Option<&str>,
 ) -> Result<(Valid, Option<BTreeSet<String>>), Failure> {
@@ -243,9 +297,9 @@ fn require_token_limit(block: &EnrichBlock) -> Result<(), Failure> {
             "ENR-TOKEN-LIMIT-REQUIRED",
             "pipeline",
             "/enrich/budget/max_tokens",
-            "This stage sets no token total, so nothing bounds what it may spend. Set enrich.budget.max_tokens, with an optional enrich.budget.period (day or month).",
+            "This stage sets no token total, so nothing bounds what it may spend. Set enrich.<stage>.budget.max_tokens, with an optional enrich.<stage>.budget.period (day or month).",
         )
-        .with_detail("key `enrich.budget.max_tokens`"),
+        .with_detail("key `enrich.<stage>.budget.max_tokens`"),
     ]))
 }
 

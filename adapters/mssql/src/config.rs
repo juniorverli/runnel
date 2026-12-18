@@ -527,7 +527,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn empty_overwrite_default_preserves_the_legacy_commit_identity() {
+    fn empty_overwrite_default_matches_an_explicit_false_commit_identity() {
         let mut document = serde_json::json!({
             "type": "mssql",
             "host": "db.example.test",

@@ -3,14 +3,14 @@
 # Required: GCP_REGION, PROOF_IMAGE (digest-pinned release image with Runnel Transform events), PROOF_RUNTIME_SA,
 # PROOF_PUSH_SA (existing service accounts in GCP_PROJECT). The caller needs actAs on both.
 # Pub/Sub's service agent must already be able to mint tokens for PROOF_PUSH_SA.
-# Required parity inputs: SURVEY_READINGS_PIPELINE (local Runnel Transform bundle for one day of real
-# raw data), SURVEY_READINGS_DBT_PARQUET (local legacy dbt export of that same day), and
+# Required parity inputs: SURVEY_READINGS_PIPELINE (the Pipeline document, inside a local bundle with
+# `manifests/` and `pipelines/`, whose one Runnel Transform stage reads one day of real raw data), SURVEY_READINGS_DBT_PARQUET (local dbt export of that same day), and
 # SURVEY_READINGS_COLUMNS (comma-separated business columns, including keys, in both results).
 # The bundle must name the generated output bucket/prefix, supplied as @PROOF_BUCKET@
-# in its YAML files. It reads raw through its existing origin configuration.
+# in its YAML files; its Pipeline holds a single `transform` stage (else name it in SURVEY_READINGS_STAGE). It reads raw through its existing origin configuration.
 # Optional: PROOF_POKE_PROXY (HTTPS URL ending /) and PROOF_POKE_SECRET (pinned Secret
 # Manager version accessible by the runtime SA); these exercise authenticated PokeAPI input.
-# Requires gcloud, curl, jq, duckdb, python3, and RUNNEL_BIN (default runnel).
+# Requires gcloud, curl, jq, duckdb, python3, and RUNNEL_TRANSFORM_BIN (default runnel-transform).
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=dev/scripts/live-proofs/prove-gcp-gcs-bq.sh
@@ -30,8 +30,16 @@ if [[ -n "${PROOF_POKE_PROXY:-}${PROOF_POKE_SECRET:-}" ]]; then
     [[ "${PROOF_POKE_PROXY:-}" =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?/$ ]]
     [[ "${PROOF_POKE_SECRET:-}" =~ ^projects/[A-Za-z0-9-]+/secrets/[A-Za-z0-9_-]+/versions/[1-9][0-9]*$ ]]
 fi
-RUNNEL_BIN=${RUNNEL_BIN:-runnel}
-for command_name in gcloud curl jq duckdb python3 "$RUNNEL_BIN"; do command -v "$command_name" >/dev/null; done
+RUNNEL_TRANSFORM_BIN=${RUNNEL_TRANSFORM_BIN:-runnel-transform}
+# The bundle of the parity Pipeline: the folder that holds `pipelines/`, which the manifests are read from.
+survey_pipeline=$(cd -- "$(dirname -- "$SURVEY_READINGS_PIPELINE")" && pwd)/$(basename -- "$SURVEY_READINGS_PIPELINE")
+survey_bundle=$(dirname -- "$survey_pipeline")
+while [[ "$survey_bundle" != / && "$(basename -- "$survey_bundle")" != pipelines ]]; do
+    survey_bundle=$(dirname -- "$survey_bundle")
+done
+[[ "$(basename -- "$survey_bundle")" == pipelines ]]
+survey_bundle=$(dirname -- "$survey_bundle")
+for command_name in gcloud curl jq duckdb python3 "$RUNNEL_TRANSFORM_BIN"; do command -v "$command_name" >/dev/null; done
 proof_init
 scheduler_location=${GCP_SCHEDULER_LOCATION:-$GCP_REGION}
 extract="$tag-extract" derived="$tag-derived"
@@ -78,83 +86,69 @@ for topic in "$dlq" "$event_topic"; do
     subscriptions+=("$topic-read")
 done
 
-mkdir -p "$out/config"
-write_poke_manifest >"$out/config/manifest.yaml"
+# The bundle the two services mount: one manifest, and one Pipeline that extracts and holds the
+# Runnel Transform stage that reads what it committed. `runnel run` ignores the stage; the serve
+# project below runs it with `runnel-transform run --stage`.
+mkdir -p "$out/config/manifests/proof-poke" "$out/config/pipelines/$extract"
+write_poke_manifest >"$out/config/manifests/proof-poke/manifest.yaml"
 if [[ -n "${PROOF_POKE_PROXY:-}" ]]; then
-    python3 - "$out/config/manifest.yaml" "$PROOF_POKE_PROXY" <<'PY'
+    python3 - "$out/config/manifests/proof-poke/manifest.yaml" "$PROOF_POKE_PROXY" <<'PY'
 from pathlib import Path
 import sys
 
 manifest = Path(sys.argv[1])
-manifest.write_text(manifest.read_text().replace("https://pokeapi.co/api/v2/", sys.argv[2])
-                    .replace("auth: {type: none}", 'auth: {type: bearer, token: "{{ config.proof_token }}"}'))
+text = (manifest.read_text().replace("https://pokeapi.co/api/v2/", sys.argv[2])
+        .replace("auth: {type: none}", 'auth: {type: bearer, token: "{{ config.proof_token }}"}'))
+schema = ("config_schema:\n  type: object\n  additionalProperties: false\n  properties:\n"
+          "    proof_token: {type: string, minLength: 1, secret: true}\n")
+manifest.write_text(text.replace("version: 1.0.0\n", "version: 1.0.0\n" + schema, 1))
 PY
 fi
 
-cat >"$out/config/extract.yaml" <<YAML
+cat >"$out/config/pipelines/$extract/pipeline.yaml" <<YAML
 api_version: runnel/v1
 kind: pipeline
 id: $extract
 source:
-  api_version: runnel/v1
-  kind: source
-  id: proof-poke
-  manifest: manifest.yaml
+  manifest: proof-poke
 $(if [[ -n "${PROOF_POKE_SECRET:-}" ]]; then printf '  secrets:\n    proof_token: %s\n' "$PROOF_POKE_SECRET"; fi)
 destination:
-  api_version: runnel/v1
-  kind: destination
-  id: proof-raw
-  type: gcs
-  bucket: $bucket
-  prefix: raw
-  format: parquet
-output:
-  write_mode: append
-  record_layout: direct
-  column_profile: runnel
-  schema: {type: object, properties: {name: {type: string}, url: {type: string}}, required: [name, url]}
+  manifest: gcs
+  config:
+    bucket: $bucket
+    format: parquet
 streams: [{name: pokemon, sync_mode: full_refresh}]
+output:
+  prefix: raw
+  write_mode: append
+  schema: {type: object, properties: {name: {type: string}, url: {type: string}}, required: [name, url]}
 schedule: '* * * * *'
 interval_seconds: 30
 limits: {max_requests: 2, max_pages: 2, max_records: 20, deadline_seconds: 25}
-YAML
-cat >"$out/config/view.yaml" <<YAML
-api_version: runnel/v1
-kind: runnel-view
-origin: {pipeline_id: $extract, bucket: $bucket, prefix: raw, format: parquet}
-streams: [{name: pokemon}]
-YAML
-cat >"$out/config/derived.yaml" <<YAML
-api_version: runnel/v1
-kind: pipeline
-id: $derived
-source: {api_version: runnel/v1, kind: source, id: proof-view, type: view, manifest: view.yaml}
-destination: {api_version: runnel/v1, kind: destination, id: proof-derived, type: gcs, bucket: $bucket, prefix: derived, format: parquet}
-streams: [{name: pokemon, sync_mode: incremental}]
-output:
-  write_mode: append_deduped
-  record_layout: direct
-  column_profile: runnel
-  schema: {type: object, properties: {name: {type: string}, url: {type: string}}, required: [name, url]}
-  stream_schemas:
-    pokemon: {type: object, properties: {name: {type: string}, url: {type: string}}, required: [name, url]}
-  events:
-    topic: projects/$GCP_PROJECT/topics/$event_topic
-    source: urn:runnel:proof:$derived
-    key: "{{ record['name'] }}"
-    commit_notifications: true
 transform:
-  outputs:
-    pokemon: {sql: pokemon.sql, primary_key: [name]}
+  $derived:
+    inputs: [{stream: pokemon}]
+    output:
+      prefix: derived
+      events:
+        topic: projects/$GCP_PROJECT/topics/$event_topic
+        source: urn:runnel:proof:$derived
+        key: "{{ record['name'] }}"
+        commit_notifications: true
+    outputs:
+      pokemon:
+        sql: pokemon.sql
+        primary_key: [name]
+        schema: {type: object, properties: {name: {type: string}, url: {type: string}}, required: [name, url]}
 YAML
-printf 'SELECT name, url FROM pokemon\n' >"$out/config/pokemon.sql"
-cat >"$out/config/serve.yaml" <<'YAML'
+printf 'SELECT name, url FROM pokemon\n' >"$out/config/pipelines/$extract/pokemon.sql"
+cat >"$out/config/serve.yaml" <<YAML
 api_version: runnel/v1
 kind: serve
 limits: {max_concurrent_runs: 1, memory_bytes: 536870912, shutdown_seconds: 9}
 pipelines:
-  - pipeline: derived.yaml
+  - pipeline: pipelines/$extract/pipeline.yaml
+    stage: $derived
 YAML
 gcp storage cp --recursive "$out/config" "gs://$bucket/"
 deploy() {
@@ -168,7 +162,7 @@ deploy() {
     gcp run services add-iam-policy-binding "$name" --region "$GCP_REGION" \
         --member="serviceAccount:$PROOF_PUSH_SA" --role=roles/run.invoker
 }
-deploy "$extract" 'serve,--pipeline,/mnt/proof/config/extract.yaml,--port,8080'
+deploy "$extract" "serve,--pipeline,/mnt/proof/config/pipelines/$extract/pipeline.yaml,--port,8080"
 deploy "$derived" 'serve,--serve-project,/mnt/proof/config/serve.yaml,--port,8080'
 url() { gcp run services describe "$1" --region "$GCP_REGION" --format='value(status.url)'; }
 extract_url=$(url "$extract")
@@ -212,7 +206,7 @@ gcp storage cat "$derived_pointer" >"$out/derived-pointer.json"
 jq -e '[.streams[].objects[].records] | add == 20' "$out/derived-pointer.json" >/dev/null
 
 # Compare multisets in both directions, including duplicate multiplicity. Do not save row data.
-cp -R -- "$(dirname -- "$SURVEY_READINGS_PIPELINE")" "$out/survey-readings"
+cp -R -- "$survey_bundle" "$out/survey-readings"
 python3 - "$out/survey-readings" "$bucket" <<'PY'
 from pathlib import Path
 import sys
@@ -222,8 +216,10 @@ for file in Path(sys.argv[1]).rglob("*.yaml"):
     if "@PROOF_BUCKET@" in text:
         file.write_text(text.replace("@PROOF_BUCKET@", sys.argv[2]))
 PY
-"$RUNNEL_BIN" transform --pipeline "$out/survey-readings/$(basename -- "$SURVEY_READINGS_PIPELINE")" \
-    --idempotency-key "$tag-parity" --json >"$out/survey-readings.json" 2>"$out/survey-readings.log"
+survey_stage=()
+if [[ -n "${SURVEY_READINGS_STAGE:-}" ]]; then survey_stage=(--stage "$SURVEY_READINGS_STAGE"); fi
+"$RUNNEL_TRANSFORM_BIN" run --pipeline "$out/survey-readings/${survey_pipeline#"$survey_bundle"/}" \
+    ${survey_stage[@]+"${survey_stage[@]}"} --idempotency-key "$tag-parity" --json >"$out/survey-readings.json" 2>"$out/survey-readings.log"
 python3 - "$out/survey-readings.json" "$SURVEY_READINGS_DBT_PARQUET" "$SURVEY_READINGS_COLUMNS" "$bucket" <<'PY'
 import json
 from pathlib import Path

@@ -139,6 +139,9 @@ pub(super) struct RunArguments {
     pub dedup: RepairDedup,
     pub step: String,
     pub allow_before_start_date: bool,
+    /// The API sends no window bound the repair could rely on: each partition is read to the
+    /// present in one window and keeps the rows of the range.
+    pub client_side_range: bool,
 }
 
 impl RunArguments {
@@ -155,6 +158,10 @@ impl RunArguments {
         // A stream that merges by its own rule takes no `--dedup`, and the arguments leave it out.
         if self.dedup != RepairDedup::Merge {
             value["dedup"] = json!(self.dedup.as_str());
+        }
+        // Named only when the repair needs it, so a plan that does not is unchanged.
+        if self.client_side_range {
+            value["client_side_range"] = json!(true);
         }
         value
     }
@@ -177,6 +184,9 @@ impl RunArguments {
         );
         if self.allow_before_start_date {
             line.push_str(" --allow-before-start-date");
+        }
+        if self.client_side_range {
+            line.push_str(" --client-side-range");
         }
         line
     }
