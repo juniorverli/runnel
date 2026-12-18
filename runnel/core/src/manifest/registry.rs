@@ -383,9 +383,12 @@ pub(crate) fn component_fields(
             "min_datetime_format",
             "max_datetime_format",
         ]),
-        Some("DefaultErrorHandler") => {
-            Some(&["response_filters", "backoff_strategies", "max_retries"])
-        }
+        Some("DefaultErrorHandler") => Some(&[
+            "response_filters",
+            "backoff_strategies",
+            "max_retries",
+            "max_total_wait_seconds",
+        ]),
         Some("CompositeErrorHandler") => Some(&["error_handlers"]),
         Some("HttpResponseFilter") => Some(&[
             "action",

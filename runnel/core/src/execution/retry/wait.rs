@@ -43,6 +43,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             return Err(exhausted());
         }
         let (delay, constant, reason) = self.retry_wait(rule, *attempts, response)?;
+        let budget = self.limits.wait_budget(rule.wait_budget);
         let mut retry_delay = self
             .retry_delay
             .lock()
@@ -50,7 +51,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
         let total = retry_delay.checked_add(delay);
         if constant {
             let total = total.ok_or(ExecutionError::Budget)?;
-            if total > self.limits.retry_delay {
+            if total > budget {
                 return Err(ExecutionError::Budget);
             }
             if delay >= self.work_remaining()? {
@@ -59,7 +60,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
             *retry_delay = total;
         } else {
             let total = total
-                .filter(|total| *total <= self.limits.retry_delay)
+                .filter(|total| *total <= budget)
                 .ok_or(ExecutionError::WaitExceedsBudget)?;
             if delay >= self.work_remaining()? {
                 return Err(ExecutionError::WaitExceedsBudget);

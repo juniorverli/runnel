@@ -258,19 +258,20 @@ pub(super) fn bounded_send<H: HttpPort + ?Sized, C: Clock + ?Sized>(
                 usage.memory(),
                 &mut || clock.jitter_unit(),
             )?;
+            let wait_budget = limits.wait_budget(rule.wait_budget);
             let mut retry_delay_total = retry_delay_total
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let total = retry_delay_total.checked_add(delay);
             if constant {
                 let total = total.ok_or(ExecutionError::Budget)?;
-                if total > limits.retry_delay {
+                if total > wait_budget {
                     return Err(ExecutionError::Budget);
                 }
                 *retry_delay_total = total;
             } else {
                 *retry_delay_total = total
-                    .filter(|total| *total <= limits.retry_delay)
+                    .filter(|total| *total <= wait_budget)
                     .ok_or(ExecutionError::WaitExceedsBudget)?;
             }
             drop(retry_delay_total);

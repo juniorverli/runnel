@@ -754,6 +754,7 @@
       "additionalProperties": false,
       "properties": {
         "max_attempts": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "max_total_wait_seconds": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "The most a run waits between retries in all, when the Pipeline's limits.max_retry_delay_seconds does not say: the larger of this and the engine's 30 seconds. The run deadline still bounds every wait." },
         "backoff": {
           "type": "array",
           "minItems": 1,
@@ -767,11 +768,12 @@
       }
     },
     "retry": {
-      "description": "One retry handler (max_attempts, backoff, rules), or handlers: several of them, tried in order. handlers excludes the other keys.",
+      "description": "One retry handler (max_attempts, max_total_wait_seconds, backoff, rules), or handlers: several of them, tried in order. handlers excludes the other keys.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "max_attempts": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "max_total_wait_seconds": { "type": "integer", "minimum": 1, "maximum": 3600, "description": "The most a run waits between retries in all, when the Pipeline's limits.max_retry_delay_seconds does not say: the larger of this and the engine's 30 seconds. The run deadline still bounds every wait." },
         "backoff": {
           "type": "array",
           "minItems": 1,

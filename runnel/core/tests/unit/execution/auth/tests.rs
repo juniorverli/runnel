@@ -47,6 +47,8 @@ struct Sent {
 /// Scripted replies; each send advances the clock by `step` seconds and
 /// the run's elapsed time by `elapsed_step` seconds.
 struct Http {
+    /// The headers of the replies, in order; a reply past the end has none.
+    reply_headers: VecDeque<BTreeMap<String, String>>,
     replies: VecDeque<(u16, Vec<u8>)>,
     sent: Vec<Sent>,
     clock: TestClock,
@@ -65,6 +67,7 @@ impl Http {
     }
     fn raw(clock: &TestClock, replies: Vec<(u16, Vec<u8>)>) -> Self {
         Self {
+            reply_headers: VecDeque::new(),
             replies: replies.into(),
             sent: Vec::new(),
             clock: clock.clone(),
@@ -106,7 +109,7 @@ impl HttpPort for Http {
         let (status, body) = self.replies.pop_front().ok_or(ExecutionError::Http)?;
         Ok(HttpResponse {
             status,
-            headers: BTreeMap::new(),
+            headers: self.reply_headers.pop_front().unwrap_or_default(),
             body,
         })
     }
@@ -1242,10 +1245,8 @@ fn oauth_token_endpoint_retries_429_5xx_and_transport_failures() {
     let report = outcome.unwrap().report;
     assert_eq!((report.requests, report.retries), (3, 1));
     assert_eq!(sink.0.len(), 1);
-    assert_eq!(
-        clock.now.get(),
-        crate::execution::retry::TOKEN_RETRY_DELAY.as_secs() as i64
-    );
+    // The first retry waits the default backoff's first step: one second.
+    assert_eq!(clock.now.get(), 1);
     assert_eq!(http.authorization()[2], Some("Bearer CANARY-ACCESS-1"));
 
     // A 429 and a transport failure retry too.
@@ -1288,7 +1289,7 @@ fn oauth_token_endpoint_retries_429_5xx_and_transport_failures() {
     };
     let (outcome, _) = run(&plan, &mut http, &clock, &limits);
     let error = outcome.err().unwrap();
-    assert_eq!(error.primary_error(), &ExecutionError::Budget);
+    assert_eq!(error.primary_error(), &ExecutionError::WaitExceedsBudget);
     let diagnostic = error.source_http_diagnostic().unwrap();
     assert_eq!((diagnostic.status, diagnostic.attempts), (Some(503), 2));
     assert!(!diagnostic.retry_exhausted);
@@ -1299,7 +1300,7 @@ fn oauth_token_endpoint_retries_429_5xx_and_transport_failures() {
     let (outcome, _) = run(&plan, &mut http, &clock, &Limits::default());
     assert_eq!(
         outcome.err().map(|error| error.primary_error().clone()),
-        Some(ExecutionError::Deadline)
+        Some(ExecutionError::WaitExceedsBudget)
     );
     assert_eq!(http.sent.len(), 1);
 }
@@ -2242,3 +2243,5 @@ fn a_pin_may_name_the_project_by_number_when_the_reference_names_it_by_id() {
 
 #[path = "tests/classification.rs"]
 mod classification;
+#[path = "tests/token_wait.rs"]
+mod token_wait;

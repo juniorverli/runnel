@@ -25,7 +25,8 @@ resolved values and recorded pins advance together. An ordinary reference to an
 explicit numbered version remains pinned; sharing the secret name does not
 implicitly make that configuration path a rotating updater.
 The provider exchange makes one attempt, including on transport errors, 429, or
-5xx. Once a response supplies a replacement refresh token, persistence still
+5xx (the retry with `Retry-After` and backoff of the other token exchanges does
+not apply to it). Once a response supplies a replacement refresh token, persistence still
 precedes cancellation, deadline, lease-stop, and access-token validation.
 
 The guard lives at
