@@ -67,14 +67,12 @@ const FILE_KEYS: [&str; 4] = ["path", "file", "prompt", "sql"];
 /// Runnel Enrich operation, a list of paths that Runnel Enrich joins to the pipeline's directory and reads.
 const FILE_LIST_KEY: &str = "instructions";
 
-/// Whether `document` writes a `runnel-transform` or `enrich` key as a map of stages.
+/// Whether `document` writes a `runnel-transform` or `enrich` key with a stage.
 fn holds_stages(document: &Value) -> bool {
-    use runnel_core::transform::{Form, Tool, stages};
-    Tool::ALL.into_iter().any(|tool| {
-        stages(document, tool)
-            .iter()
-            .any(|entry| entry.form == Form::Mapped)
-    })
+    use runnel_core::transform::{Tool, stages};
+    Tool::ALL
+        .into_iter()
+        .any(|tool| !stages(document, tool).is_empty())
 }
 
 /// Every string under one of [`FILE_KEYS`], and every string of a [`FILE_LIST_KEY`] list, anywhere

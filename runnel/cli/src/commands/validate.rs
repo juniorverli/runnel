@@ -211,7 +211,7 @@ fn stages_exit(pipeline: Option<&Path>) -> ExitCode {
     };
     for (tool, program) in [(Tool::Transform, &TRANSFORM), (Tool::Enrich, &ENRICH)] {
         for entry in stages(&document, tool) {
-            let Some(id) = entry.id else { continue };
+            let id = entry.id;
             let arguments = [
                 "--pipeline".into(),
                 path.as_os_str().to_owned(),

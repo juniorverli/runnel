@@ -1,4 +1,7 @@
-//! The Pipeline document's `transform` block.
+//! The `transform` block of the Pipeline a companion reads.
+//!
+//! A Pipeline document holds a map of stages under `transform` (see [`stage`]); the block checked
+//! here is the one stage's own block, which the stage is rebuilt into before it runs.
 //!
 //! The block names one SQL file per output table. Its inputs are the pipeline's streams, each read
 //! as a named Arrow batch by the composition root. This module checks the block offline: it reads no
@@ -20,8 +23,8 @@ mod stage;
 pub use block::{MAX_OUTPUTS, TransformBlock, TransformOutput, order_column_is_typed, parse};
 /// Stages: the `runnel-transform` and `enrich` keys as maps from a stage id to a stage.
 pub use stage::{
-    Companion, Entry, Form, Tool, check as check_stages, check_bundle, companion, in_place,
-    note_stage, remap_all, retarget, select, stages, strip_mapped,
+    Companion, Entry, Tool, check as check_stages, check_bundle, companion, in_place, note_stage,
+    remap_all, retarget, select, stages, strip_stages,
 };
 
 use crate::diagnostics::{Diagnostic, diagnostic};
@@ -33,12 +36,6 @@ use serde_json::Value;
 #[must_use]
 pub fn pipeline_document(bytes: &[u8]) -> Option<Value> {
     crate::document::parse_document(bytes, "pipeline", std::path::Path::new("pipeline")).ok()
-}
-
-fn is_legacy(pipeline: &Value, tool: Tool) -> bool {
-    stages(pipeline, tool)
-        .first()
-        .is_some_and(|entry| entry.form == Form::Legacy)
 }
 
 /// Source types whose records a transform block may read.
@@ -53,8 +50,7 @@ pub(crate) fn check_pipeline(source: &Value, pipeline: &Value, errors: &mut Vec<
 /// `transform` block, and its source must be one a transform block may read. The block's own shape
 /// is `runnel-enrich-engine`'s to check.
 fn check_enrich(adapter: Option<&str>, pipeline: &Value, errors: &mut Vec<Diagnostic>) {
-    // A map of stages reads its source by its own rules; only the old single block is gated.
-    if pipeline.get("enrich").is_none() || !is_legacy(pipeline, Tool::Enrich) {
+    if pipeline.get("enrich").is_none() {
         return;
     }
     if pipeline.get("transform").is_some() {
@@ -80,10 +76,7 @@ fn check_enrich(adapter: Option<&str>, pipeline: &Value, errors: &mut Vec<Diagno
 /// manifest, so it does not reach [`check_pipeline`].
 pub(crate) fn check_block(adapter: Option<&str>, pipeline: &Value, errors: &mut Vec<Diagnostic>) {
     check_enrich(adapter, pipeline, errors);
-    let Some(block) = pipeline
-        .get("transform")
-        .filter(|_| is_legacy(pipeline, Tool::Transform))
-    else {
+    let Some(block) = pipeline.get("transform") else {
         return;
     };
     match block::parse(block, pipeline) {

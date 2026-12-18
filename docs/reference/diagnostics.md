@@ -920,7 +920,6 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-PIPELINE-ADD-FLOW-STYLE` | pipeline add found the tool's stages written in flow style, which it does not extend line by line. | Add the stage by hand, or rewrite the tool's stages as a block. |
-| `RNL-PIPELINE-ADD-OLD-BLOCK` | pipeline add found the tool's block in the old single form, which names no stage to add beside. | Rewrite the block as a map of stage ids, then add. |
 | `RNL-PIPELINE-ADD-REFUSED` | pipeline add refused its flags or the result: nothing was written. | Read the message, fix the flag, and run the command again. |
 | `RNL-PIPELINE-BUNDLE-MISSING` | A Pipeline document lives in a folder named pipelines, beside the manifests folder that holds its manifest. | Move the Pipeline file to <bundle>/pipelines/<id>/pipeline.yaml, with its manifest at <bundle>/manifests/<id>/manifest.yaml. |
 | `RNL-PIPELINE-CLIENT-CERTIFICATE-INVALID` | network.client_certificate must be the name of one secrets key, at most 128 bytes. |  |
@@ -1245,7 +1244,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-STAGE-BELONGS-IN-ORIGIN` | A view Pipeline with a stage reads a Pipeline of the same bundle on the same store, so the stage has two places to be written. | Write the stage in the Pipeline it reads, under its transform or enrich key, and remove the view Pipeline. |
 | `RNL-STAGE-DESTINATION-UNSUPPORTED` | A stage's Pipeline writes to a destination type a stage cannot be rebuilt for; stages support gcs and local. | Use a gcs or local destination for the Pipeline, or keep the companion as its own Pipeline. |
-| `RNL-STAGE-ID-INVALID` | A stage id is not a valid document id, or is one of the reserved keys of the old single block. | Use lower-case letters, digits and hyphens, starting with a letter, and not a tool's block key. |
+| `RNL-STAGE-ID-INVALID` | A stage id is not a valid document id or is a key of the tool's own block, or the tool's key is not a map from stage id to stage. | Use lower-case letters, digits and hyphens, starting with a letter, and not a tool's block key. |
 | `RNL-STAGE-ID-TAKEN` | A stage id, or an output id <stage>--<table>, is already the id of a Pipeline, a stage or an output in the same bundle. | Rename one stage; a stage id also names its state. |
 | `RNL-STAGE-INPUT-ELSEWHERE` | A stage input names a Pipeline outside the bundle, without the stream, or in another store or prefix; or the stage reads a view or files source. | Name a Pipeline of the same bundle that writes to this Pipeline's store and prefix, or an output <stage>--<table> of the bundle. |
 | `RNL-STAGE-INPUT-INVALID` | A stage input is not a stream name with an optional pipeline and relation name, or names a stream the Pipeline does not select. | Name a stream listed under the Pipeline's streams, or another Pipeline's stream with pipeline. |

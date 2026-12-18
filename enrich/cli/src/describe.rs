@@ -58,7 +58,7 @@ struct Stage<'a> {
 }
 
 /// The Pipeline read once for each stage to describe: the stage `--stage` names, else every stage
-/// of the map of stages, else the one stage of the old single block.
+/// of the map of stages.
 fn read_stages(args: &DescribeArgs) -> Result<Vec<Valid>, crate::validate::Failure> {
     let ids = runnel_runtime::load::stage_ids(
         args.pipeline.as_deref(),
@@ -69,28 +69,21 @@ fn read_stages(args: &DescribeArgs) -> Result<Vec<Valid>, crate::validate::Failu
         None if ids.len() > 1 => ids.iter().map(|id| Some(id.as_str())).collect(),
         None => vec![None],
     };
-    if let Some(named) = &args.stage {
-        // The old single block is one stage, named by the id of its Pipeline.
-        let held = if ids.is_empty() {
-            let (valid, _) = check_block(args.pipeline.as_deref(), None)?;
-            vec![valid.loaded.pipeline_id]
-        } else {
-            ids.clone()
-        };
-        if !held.contains(named) {
-            return Err(crate::validate::Failure(vec![
-                runnel_enrich::Diagnostic::new(
-                    "RNL-STAGE-NOT-FOUND",
-                    "pipeline",
-                    "/enrich",
-                    "--stage names a stage the pipeline does not hold.",
-                )
-                .with_detail(format!(
-                    "stage `{named}`; the pipeline's stage is `{}`",
-                    held.join("`, `")
-                )),
-            ]));
-        }
+    if let Some(named) = &args.stage
+        && !ids.contains(named)
+    {
+        return Err(crate::validate::Failure(vec![
+            runnel_enrich::Diagnostic::new(
+                "RNL-STAGE-NOT-FOUND",
+                "pipeline",
+                "/enrich",
+                "--stage names a stage the pipeline does not hold.",
+            )
+            .with_detail(format!(
+                "stage `{named}`; the pipeline's stage is `{}`",
+                ids.join("`, `")
+            )),
+        ]));
     }
     wanted
         .into_iter()

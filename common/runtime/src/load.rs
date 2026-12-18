@@ -74,8 +74,7 @@ pub fn load_executable_stream(
 }
 
 /// Registers via `register` and loads the stage `stage` of `tool` (the only one when none is named)
-/// of the Pipeline document, offline: the configuration the tool's companion reads. A Pipeline
-/// that holds the old single block loads as it does, and `stage` may only name its id.
+/// of the Pipeline document, offline: the configuration the tool's companion reads.
 pub fn load_stage(
     pipeline: Option<&Path>,
     tool: runnel_core::transform::Tool,
@@ -86,9 +85,9 @@ pub fn load_stage(
     runnel_core::load_stage(required_pipeline(pipeline)?, tool, stage)
 }
 
-/// The ids of the stages of `tool` that the Pipeline document holds in a map of stages, in the
-/// order of the document. Empty when it holds the old single block or none, and when the document
-/// cannot be read: the load that follows reports that.
+/// The ids of the stages of `tool` that the Pipeline document holds, in the order of the document.
+/// Empty when it holds none, and when the document cannot be read: the load that follows reports
+/// that.
 #[must_use]
 pub fn stage_ids(pipeline: Option<&Path>, tool: runnel_core::transform::Tool) -> Vec<String> {
     let Ok(path) = required_pipeline(pipeline) else {
@@ -102,7 +101,7 @@ pub fn stage_ids(pipeline: Option<&Path>, tool: runnel_core::transform::Tool) ->
     };
     runnel_core::transform::stages(&document, tool)
         .into_iter()
-        .filter_map(|entry| entry.id.map(str::to_owned))
+        .map(|entry| entry.id.to_owned())
         .collect()
 }
 
