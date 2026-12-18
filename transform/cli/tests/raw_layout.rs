@@ -42,6 +42,8 @@ const ORIGIN_PREFIX: &str = "surveys";
 const RAW_PATH: &str = "surveys";
 const STREAM: &str = "survey_details";
 const RAW_NAME: &str = "surveys";
+/// The id of the derived pipeline and of its one stage in the example.
+const ORIGINAL_STAGE: &str = "herbarium-surveys-derived";
 /// The derived pipeline's bucket.
 const DERIVED_BUCKET: &str = "derived-bucket";
 
@@ -51,12 +53,34 @@ streams:
   - name: survey_details
     sync_mode: incremental
 transform:
-  outputs:
-    survey_readings:
-      sql: survey_readings.sql
-      # The origin keeps every read of a survey; the newest read of a leg wins.
-      primary_key: [survey_id, reading_id, segment_type, segment_start]
-      order_by: extracted_at
+  herbarium-surveys-derived:
+    inputs: [{stream: survey_details}]
+    output:
+      prefix: herbarium-surveys-derived/
+    outputs:
+      survey_readings:
+        sql: survey_readings.sql
+        # The origin keeps every read of a survey; the newest read of a leg wins.
+        primary_key: [survey_id, reading_id, segment_type, segment_start]
+        order_by: extracted_at
+        schema:
+          type: object
+          properties:
+            survey_id: {type: string}
+            survey_direction: {type: string}
+            observer_id: {type: string}
+            observer_role: {type: string}
+            reading_id: {type: string}
+            instrument: {type: string}
+            reading_direction: {type: string}
+            segment_type: {type: string}
+            segment_start: {type: string}
+            segment_end: {type: string}
+            bed_id: {type: string}
+            disconnect_type: {type: string}
+            outcome_code: {type: string}
+            extracted_at: {type: string, format: date-time}
+          required: [survey_id, reading_id, segment_type, segment_start]
 ";
 
 const DERIVED_SQL: &str = r#"-- survey_readings: one row per segment of each reading of each observer of each survey.
@@ -114,32 +138,7 @@ FROM segments_present
 const DERIVED_DESTINATION_YAML: &str = "\
 type: gcs
 bucket: example-bucket
-prefix: herbarium-surveys-derived/
 format: parquet
-write_mode: append_deduped
-schema:
-  type: object
-  properties:
-    surveyId: {type: string}
-stream_schemas:
-  survey_readings:
-    type: object
-    properties:
-      survey_id: {type: string}
-      survey_direction: {type: string}
-      observer_id: {type: string}
-      observer_role: {type: string}
-      reading_id: {type: string}
-      instrument: {type: string}
-      reading_direction: {type: string}
-      segment_type: {type: string}
-      segment_start: {type: string}
-      segment_end: {type: string}
-      bed_id: {type: string}
-      disconnect_type: {type: string}
-      outcome_code: {type: string}
-      extracted_at: {type: string, format: date-time}
-    required: [survey_id, reading_id, segment_type, segment_start]
 ";
 
 const DERIVED_ORIGIN_YAML: &str = "\
@@ -720,7 +719,7 @@ fn example(file: &str) -> String {
 /// pipeline, SQL and destination values (in the test bucket), over `source`: a `runnel-view` or
 /// `files` manifest, kept under the id of the project folder.
 fn write_project(dir: &Path, source: &str) {
-    use runnel_core::documents::{PIPELINE_OWNED_DESTINATION_FIELDS, read_document_value};
+    use runnel_core::documents::read_document_value;
     std::fs::write(dir.join("raw-pipeline.yaml"), example("pipeline.yaml")).unwrap();
     std::fs::write(
         dir.join("survey_readings.sql"),
@@ -743,11 +742,6 @@ fn write_project(dir: &Path, source: &str) {
         fields.insert("api_version".into(), json!("runnel/v1"));
         fields.insert("kind".into(), json!("pipeline"));
         fields.insert("source".into(), json!({"manifest": id}));
-        for field in PIPELINE_OWNED_DESTINATION_FIELDS {
-            if let Some(value) = settings.remove(*field) {
-                fields.entry("output").or_insert_with(|| json!({}))[field] = value;
-            }
-        }
         let manifest = settings.remove("type").unwrap_or(Value::Null);
         fields.insert(
             "destination".into(),
@@ -980,8 +974,12 @@ fn flat_parts_project_over(
     };
     edit("pipeline.json", &|pipeline| {
         pipeline["destination"]["config"]["layout"] = json!("flat_parts");
+        // The stage keeps the id of its Pipeline, so the state of the run is keyed by the new id.
+        let stages = pipeline["transform"].as_object_mut().unwrap();
+        let mut stage = stages.remove(ORIGINAL_STAGE).unwrap();
+        stage["output"]["raw_path"] = json!(raw_path);
+        stages.insert(pipeline_id.to_owned(), stage);
         pipeline["id"] = json!(pipeline_id);
-        pipeline["output"]["raw_path"] = json!(raw_path);
     });
 }
 
@@ -1548,16 +1546,11 @@ impl runnel_runtime::derived::publication::PublicationDriver for Timed {
     }
 }
 
-/// An input stream that is not deduplicated has the same lease as one that is: the outputs'
-/// publications end by the lease window, not by the hour the invocation has left. The capture
-/// of such a stream used to finish with no supervision, so no window reached the stage.
+/// The outputs' publications end by the lease window, not by the hour the invocation has left,
+/// whichever source the stage reads: no window may fail to reach the stage.
 #[test]
-fn a_non_deduplicating_input_still_bounds_each_publication_by_the_outer_lease() {
-    // A view source requires a deduplicating mode; a files source may write without one.
-    for (adapter, source, write_mode) in [
-        ("view", view_source(), "append_deduped"),
-        ("files", files_source(), "append"),
-    ] {
+fn each_publication_is_bounded_by_the_outer_lease_over_a_view_and_a_files_source() {
+    for (adapter, source) in [("view", view_source()), ("files", files_source())] {
         let world = world(&["2026-11-20", "2026-11-21"], 3);
         flat_parts_project_over(
             &world,
@@ -1568,9 +1561,6 @@ fn a_non_deduplicating_input_still_bounds_each_publication_by_the_outer_lease() 
             &source,
         );
         let path = world.dir.join("first").join("pipeline.json");
-        let mut pipeline: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        pipeline["output"]["write_mode"] = json!(write_mode);
-        std::fs::write(&path, serde_json::to_vec(&pipeline).unwrap()).unwrap();
         let given = Arc::new(Mutex::new(Vec::new()));
         let driver = Timed {
             inner: BucketPublication(world.derived.clone()),
@@ -1590,13 +1580,13 @@ fn a_non_deduplicating_input_still_bounds_each_publication_by_the_outer_lease() 
             &mut console,
             driver,
         );
-        assert_eq!(code, 0, "{write_mode}: {}", console.stderr);
+        assert_eq!(code, 0, "{adapter}: {}", console.stderr);
         let given = given.lock().unwrap().clone();
-        assert!(!given.is_empty(), "{write_mode}: the output published");
+        assert!(!given.is_empty(), "{adapter}: the output published");
         // A fresh 90 s lease leaves 60 s before the last third; the invocation has far more.
         assert!(
             given.iter().all(|left| *left <= Duration::from_secs(61)),
-            "{write_mode}: the publication was given {given:?}, not the lease window"
+            "{adapter}: the publication was given {given:?}, not the lease window"
         );
     }
 }

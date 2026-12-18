@@ -404,27 +404,27 @@ impl World {
                 "config": {"path": self.derived(), "format": "parquet"},
             },
             "streams": [{"name": "items", "sync_mode": "incremental"}],
-            "transform": {"outputs": {
-                "items_clean": {"sql": "transform/items_clean.sql", "primary_key": ["id"]},
-                "items_por_categoria": {
-                    "sql": "transform/items_por_categoria.sql", "primary_key": ["category"]
+            "transform": {(DERIVED_ID): {
+                "inputs": [{"stream": "items"}],
+                "outputs": {
+                    "items_clean": {
+                        "sql": "transform/items_clean.sql", "primary_key": ["id"],
+                        "schema": {"type": "object", "properties": {
+                            "id": {"type": "integer"}, "name_upper": {"type": "string"},
+                            "updated_at": {"type": "string"}, "status": {"type": "string"},
+                            "amount_dobro": {"type": "number"},
+                            "description_len": {"type": "integer"}
+                        }, "required": ["id"]}
+                    },
+                    "items_por_categoria": {
+                        "sql": "transform/items_por_categoria.sql", "primary_key": ["category"],
+                        "schema": {"type": "object", "properties": {
+                            "category": {"type": "string"}, "itens": {"type": "integer"},
+                            "amount_total": {"type": "number"}
+                        }, "required": ["category"]}
+                    }
                 }
-            }},
-            "output": {
-                "write_mode": "append_deduped",
-                "schema": {"type": "object", "properties": {"id": {"type": "integer"}}},
-                "stream_schemas": {
-                    "items_clean": {"type": "object", "properties": {
-                        "id": {"type": "integer"}, "name_upper": {"type": "string"},
-                        "updated_at": {"type": "string"}, "status": {"type": "string"},
-                        "amount_dobro": {"type": "number"}, "description_len": {"type": "integer"}
-                    }, "required": ["id"]},
-                    "items_por_categoria": {"type": "object", "properties": {
-                        "category": {"type": "string"}, "itens": {"type": "integer"},
-                        "amount_total": {"type": "number"}
-                    }, "required": ["category"]}
-                }
-            }
+            }}
         });
         write(&dir.join("pipeline.json"), &pipeline.to_string());
         write(&dir.join("transform/items_clean.sql"), PROJECTION);

@@ -148,7 +148,7 @@ pub fn publish(documents: &Path, root: &Path, run: &str, rows: Vec<Value>) {
 }
 
 /// Writes a stage over the origin in `root`: the view manifest of the bundle, and a pipeline `id`
-/// with a `transform` block whose one output `reading_totals` selects every reading. `destination` is
+/// with one stage of the same id under `transform`, whose one output `reading_totals` selects every reading. `destination` is
 /// the caller's `destination:` block, as YAML ending in a newline. `dir` is the `pipelines`
 /// folder of the bundle.
 pub fn write_stage(dir: &Path, root: &Path, id: &str, destination: &str) -> std::path::PathBuf {
@@ -178,20 +178,18 @@ source:
   - name: {STREAM}
     sync_mode: incremental
 transform:
-  outputs:
-    reading_totals:
-      sql: reading_totals.sql
-      primary_key: [reading_id]
-output:
-  write_mode: append_deduped
-  schema: {{type: object}}
-  stream_schemas:
-    reading_totals:
-      type: object
-      required: [reading_id]
-      properties:
-        reading_id: {{type: string}}
-        doubled: {{type: integer}}
+  {id}:
+    inputs: [{{stream: {STREAM}}}]
+    outputs:
+      reading_totals:
+        sql: reading_totals.sql
+        primary_key: [reading_id]
+        schema:
+          type: object
+          required: [reading_id]
+          properties:
+            reading_id: {{type: string}}
+            doubled: {{type: integer}}
 "
         ),
     )

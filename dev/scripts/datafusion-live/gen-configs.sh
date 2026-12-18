@@ -168,31 +168,37 @@ pokemon_type:
 EOF
 }
 
-# A runnel-view project with a transform block. $5 is corr or scale; $6 is the SQL directory.
+# The schema of one table: the lines of `schemas` (stdin) that are indented under the table's own line.
+table_schema() {
+    awk -v table="$1:" '$0 == table { found = 1; next } /^[^ ]/ { found = 0 } found'
+}
+
+# A runnel-view project whose pipeline holds one transform stage, named by the pipeline's id. $5 is
+# corr, live or scale; $6 is the SQL directory.
 write_derived() {
-    local dir="$1" id="$2" origin="$3" prefix="$4" kind="$5" sqldir="$6" streams blocks schemas
+    local dir="$1" id="$2" origin="$3" prefix="$4" kind="$5" sqldir="$6" streams blocks schemas inputs
     cloud_proof_require_pipeline_id "$id"
     cloud_proof_require_pipeline_id "$origin"
     mkdir -p -- "$dir/sql"
     if [[ "$kind" == corr ]]; then
         streams="pokemon type ability"
         schemas="$(corr_schemas)"
-        blocks='    ability_holder: {sql: sql/ability_holder.sql, primary_key: [ability_id, pokemon_id]}
-    type_membership: {sql: sql/type_membership.sql, primary_key: [type_id, pokemon_id]}
-    type_summary: {sql: sql/type_summary.sql, primary_key: [type_id]}'
+        blocks='ability_holder|ability_id, pokemon_id
+type_membership|type_id, pokemon_id
+type_summary|type_id'
         for table in $DF_CORR_TABLES; do cp -- "$sqldir/$table.sql" "$dir/sql/$table.sql"; done
     elif [[ "$kind" == live ]]; then
         streams="pokemon type"
         schemas="$(live_schemas)"
-        blocks='    hash_names: {sql: sql/hash_names.sql, primary_key: [source_raw_id]}
-    pokemon_type: {sql: sql/pokemon_type.sql, primary_key: [pokemon_name]}'
+        blocks='hash_names|source_raw_id
+pokemon_type|pokemon_name'
         for table in $DF_LIVE_TABLES; do cp -- "$sqldir/$table.sql" "$dir/sql/$table.sql"; done
     else
         streams="pokemon"
         schemas="$(scale_schemas)"
-        blocks='    pokemon_by_initial: {sql: sql/pokemon_by_initial.sql, primary_key: [initial]}
-    pokemon_rows: {sql: sql/pokemon_rows.sql, primary_key: [source_raw_id]}
-    pokemon_segments: {sql: sql/pokemon_segments.sql, primary_key: [source_raw_id, ordinal]}'
+        blocks='pokemon_by_initial|initial
+pokemon_rows|source_raw_id
+pokemon_segments|source_raw_id, ordinal'
         for table in $DF_SCALE_TABLES; do cp -- "$sqldir/$table.sql" "$dir/sql/$table.sql"; done
     fi
     cat >"$dir/runnel.yaml" <<EOF
@@ -221,20 +227,20 @@ EOF
     {
         printf 'id: %s\nstreams:\n' "$id"
         for stream in $streams; do printf '  - name: %s\n    sync_mode: incremental\n' "$stream"; done
-        printf 'transform:\n  outputs:\n%s\n' "$blocks"
+        inputs=""
+        for stream in $streams; do inputs="${inputs:+$inputs, }{stream: $stream}"; done
+        printf 'transform:\n  %s:\n    inputs: [%s]\n    output:\n      prefix: %s\n    outputs:\n' "$id" "$inputs" "$prefix"
+        while IFS='|' read -r table key; do
+            printf '      %s:\n        sql: sql/%s.sql\n        primary_key: [%s]\n        schema:\n' "$table" "$table" "$key"
+            printf '%s\n' "$schemas" | table_schema "$table" | indent '        '
+        done <<<"$blocks"
     } >"$dir/pipeline.yaml"
     cat >"$dir/destination.yaml" <<EOF
 type: gcs
 bucket: $CLOUD_PROOF_BUCKET
-prefix: $prefix
 format: parquet
-write_mode: append_deduped
 column_profile: runnel
 record_layout: direct
-schema:
-$(printf '%s\n' "$ORIGIN_SCHEMA" | indent '  ')
-stream_schemas:
-$(printf '%s\n' "$schemas" | indent '  ')
 EOF
 }
 
@@ -276,11 +282,11 @@ cmp -s "$SQL/type_membership.sql" "$CONFIGS/derived-fail/sql/type_membership.sql
 
 # The mismatch variant: type_membership declares type_key required, but the SQL cannot prove it so.
 write_derived "$CONFIGS/derived-mismatch" "$DF_DERIVED" "$DF_ORIGIN" e2e-datafusion/derived/ corr "$SQL"
-sed -i.bak 's/^  type_summary:$/    required: [type_key]\n  type_summary:/' \
-    "$CONFIGS/derived-mismatch/destination.yaml"
-grep -q 'required: \[type_key\]' "$CONFIGS/derived-mismatch/destination.yaml" ||
-    cloud_proof_die "the mismatch variant did not change destination.yaml"
-rm -f -- "$CONFIGS/derived-mismatch/destination.yaml.bak"
+sed -i.bak 's/^      type_summary:$/          required: [type_key]\n      type_summary:/' \
+    "$CONFIGS/derived-mismatch/pipeline.yaml"
+grep -q 'required: \[type_key\]' "$CONFIGS/derived-mismatch/pipeline.yaml" ||
+    cloud_proof_die "the mismatch variant did not change pipeline.yaml"
+rm -f -- "$CONFIGS/derived-mismatch/pipeline.yaml.bak"
 
 # The changed-SQL pass: substr, md5 and a join with an idle side, over the correctness origin.
 write_derived "$CONFIGS/derived-live" "$DF_LIVE" "$DF_ORIGIN" e2e-datafusion/live/ live "$SQL"
