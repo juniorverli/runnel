@@ -646,8 +646,20 @@ fn the_first_run_reads_only_its_own_pointer_before_it_takes_the_lease() {
         .collect();
     let control = format!("{}/_runnel/control/pipelines/", scenario.prefix());
     let reads: Vec<_> = reads.into_iter().collect();
+    // Its pointer, and the records of the output contract version of its own data: nothing of
+    // another pipeline, and nothing is there yet.
+    let own = |object: &str| {
+        object.strip_prefix(&control).is_some_and(|rest| {
+            rest.ends_with("/commit-pointer.json") || rest.contains("/output-contract/v")
+        })
+    };
     assert!(
-        matches!(reads.as_slice(), [(object, 404)] if object.starts_with(&control) && object.ends_with("/commit-pointer.json")),
+        reads
+            .iter()
+            .any(|(object, _)| object.ends_with("/commit-pointer.json"))
+            && reads
+                .iter()
+                .all(|(object, status)| *status == 404 && own(object)),
         "{reads:?}"
     );
 }

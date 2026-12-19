@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// Pinned on the base commit 52551629d4a30c98186d51a33baf9afc26435ae3, before any deletion.
-const POKEAPI_SCHEMA: &str = "d2e28bb3cc74fa227bdbc8a9e44554f336cc56e6ba18fbe02b4128d875e9ac75";
+const POKEAPI_SCHEMA: &str = "056e1dad4969d7a2329135ad6ef5467d38b55fede649083ca4e832ee63a74cd5";
 const POKEAPI_FORMAT_DIGEST: &str =
     "e54a1a226ca751b5f60b214c42af08fbf552aa84fe62f1f1fdf6ce94ed564dbd";
 

@@ -100,8 +100,22 @@ pub fn read_data_version(
     if !valid_segment(pipeline_id) {
         return Err(CommitError::InvalidPipelineId);
     }
-    // The version above the current one first, so data a newer build wrote is not taken for current.
-    for version in (1..=CONTRACT_VERSION + 1).rev() {
+    // The current version first: a destination this build already writes answers with one read, on
+    // every run. Only a miss looks further, and then the version above the current one comes
+    // first, so data a newer build wrote is not taken for older data.
+    if store
+        .read(
+            &output_contract_version_path(pipeline_id, CONTRACT_VERSION),
+            timeout,
+        )?
+        .is_some()
+    {
+        return Ok(DataVersion::Version(CONTRACT_VERSION));
+    }
+    for version in (1..=CONTRACT_VERSION + 1)
+        .rev()
+        .filter(|version| *version != CONTRACT_VERSION)
+    {
         if store
             .read(&output_contract_version_path(pipeline_id, version), timeout)?
             .is_some()

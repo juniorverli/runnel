@@ -230,7 +230,7 @@ impl HttpPort for Network {
                 .send(request, max_bytes, timeout)
                 .map(HttpStreamResponse::buffered);
         };
-        self.0.requests.fetch_add(1, Ordering::AcqRel);
+        // A file download is not a request of the API: `limits.requests` does not count it.
         self.0
             .media
             .lock()
@@ -534,7 +534,10 @@ fn the_requests_of_every_worker_count_against_one_limit() {
     };
     let _ = run(&load(4), &world, &Objects::default(), &limits, false);
     let sent = world.requests.load(Ordering::Acquire);
-    assert!(sent <= 5, "{sent} requests were sent against a limit of 5");
+    assert!(
+        sent <= 5,
+        "{sent} API requests were sent against a limit of 5"
+    );
 }
 
 #[test]

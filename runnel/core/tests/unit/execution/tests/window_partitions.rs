@@ -178,6 +178,7 @@ fn window_plan(pool: u64, limits: Option<Value>) -> ExecutionPlan {
             "incremental_dependency":true
         }]
     });
+    source["check"]["stream_names"] = json!(["child"]);
     source["streams"] = json!([parent, child]);
     pipeline["streams"] = json!([{"name":"child","sync_mode":"incremental"}]);
     let mut plan = compile(&source, &pipeline).unwrap();

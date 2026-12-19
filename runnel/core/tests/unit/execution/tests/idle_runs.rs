@@ -440,6 +440,15 @@ fn without_epoch(mut pointer: crate::commit::CommitPointer) -> crate::commit::Co
 /// A store holding one committed data run, with `segments` archive segments behind it.
 fn seeded(loaded: &crate::ValidatedConfiguration, segments: u64) -> Counting {
     let mut store = Counting::default();
+    // The fillers below claim the pipeline directly, so the version a first run records is
+    // recorded here: a pointer that holds data and no record reads as contract version 2.
+    crate::commit::record_version(
+        &mut store,
+        "test",
+        crate::output_contract::CONTRACT_VERSION,
+        Duration::from_secs(10),
+    )
+    .unwrap();
     let mut inputs = loaded.plan.manifest_inputs.clone();
     inputs.selected_stream_names = loaded.plan.selected_stream_keys().to_vec();
     let policy = crate::commit::object_run_lease_policy(60).unwrap();
@@ -509,12 +518,13 @@ fn a_run_with_nothing_new_only_claims_and_releases_the_lease() {
         // page, whatever the chain's length. 7 + 2S before both. The schema drift check reads the
         // pointer and the stream's definition record once more, constant reads whatever the
         // chain's length. An incremental stream adds one read of the pointer, its capacity check
-        // before the first request: 8 + 2S.
+        // before the first request: 8 + 2S. The output contract version check reads the record of
+        // the current version, one read on every run: 9 + 2S.
         let index = if segments > 0 { 2 } else { 0 };
         assert_eq!(
             store.take(),
             Ops {
-                reads: 8 + index,
+                reads: 9 + index,
                 writes: 2,
                 output_reads: 0
             },
@@ -578,7 +588,7 @@ fn a_run_with_data_writes_what_it_wrote_before_the_idle_path() {
     assert_eq!(
         store.take(),
         Ops {
-            reads: 10,
+            reads: 11,
             writes: 4,
             output_reads: 2
         }
@@ -672,7 +682,7 @@ fn an_idle_run_after_a_failed_run_still_leaves_the_failure_as_the_last_outcome()
     assert_eq!(
         store.take(),
         Ops {
-            reads: 8,
+            reads: 9,
             writes: 2,
             output_reads: 0
         }

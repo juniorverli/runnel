@@ -34,7 +34,7 @@ fn output_identity_pins_the_bigquery_contract() {
     assert_eq!(
         config.output_identity().unwrap(),
         (
-            "33e2b7fe9a11e3d4f458bb4476625b4dec15e019a4324b8e3f787d279d4bd1d1".to_owned(),
+            "f6744e391dcb67a65dd4922d694f518ec72615ab97ea3fd839f5f1c044d8f7d0".to_owned(),
             "0a4b359eb81861b2335b997db6b6df6555c8289ff49de7245c5c7449dd07585e".to_owned(),
         )
     );

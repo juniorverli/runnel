@@ -655,18 +655,36 @@ fn recover_before_run_guarded_with_history(
     observed: Option<crate::commit::VersionedObject>,
 ) -> Result<(), RunFailure> {
     // Before anything is recovered or claimed: data of an older output contract version is not
-    // written to, and the version of a new destination is recorded.
-    super::contract_version::require_current_contract(store, pipeline_id, Duration::from_secs(10))?;
+    // written to. The version of a new destination is recorded only once recovery has accepted
+    // the control store, so a store this run may not use is left exactly as it was.
+    use super::contract_version::{
+        DataVersion, MIGRATION_REQUIRED, read_data_version, record_version,
+    };
+    use crate::output_contract::CONTRACT_VERSION;
+    let timeout = Duration::from_secs(10);
+    let new = match read_data_version(store, pipeline_id, timeout)? {
+        DataVersion::New => true,
+        DataVersion::Version(version) if version == CONTRACT_VERSION => false,
+        DataVersion::Version(version) if version < CONTRACT_VERSION => {
+            return Err(RunFailure::Execution(MIGRATION_REQUIRED));
+        }
+        DataVersion::Version(_) => return Err(RunFailure::Execution("control_state_invalid")),
+    };
     match super::recovery::recover_expired_run_guarded_with_history(
         store,
         pipeline_id,
         now,
-        Duration::from_secs(10),
+        timeout,
         history,
         expected,
         observed,
     ) {
-        Ok(_) => Ok(()),
+        Ok(_) => {
+            if new {
+                record_version(store, pipeline_id, CONTRACT_VERSION, timeout)?;
+            }
+            Ok(())
+        }
         Err(crate::commit::CommitError::LeaseAlreadyHeld) => {
             Err(RunFailure::Execution("pipeline_active"))
         }

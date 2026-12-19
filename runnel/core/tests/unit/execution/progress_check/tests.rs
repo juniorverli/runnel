@@ -155,17 +155,6 @@ fn a_partitioned_state_is_read_through_its_newest_partition() {
 /// A plan of a child stream that reads the stream `parents`, read incrementally by an unstepped
 /// datetime cursor of its own. The parent's cursor is stepped by `parent_step` when given.
 fn child_plan(parent_step: Option<&str>) -> ExecutionPlan {
-    let mut child = stream("kids");
-    child["reader"]["partition_by"] = json!({
-        "type":"ParentPartitions",
-        "parent_links":[parent_config("parents", "id", "pid")]
-    });
-    child["cursor_sync"] = json!({
-        "type":"DatetimeCursor",
-        "cursor_field":"date",
-        "datetime_format":"%Y-%m-%d",
-        "start_datetime":"2026-09-01"
-    });
     let mut parents = stream("parents");
     if let Some(step) = parent_step {
         parents["cursor_sync"] = json!({
@@ -176,7 +165,23 @@ fn child_plan(parent_step: Option<&str>) -> ExecutionPlan {
             "step":step,
             "cursor_granularity":"P1D"
         });
+        parents["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
     }
+    // The link carries the parent's own definition: the stepped one, not a plain copy by name.
+    let mut link = parent_config("parents", "id", "pid");
+    link["stream"] = parents.clone();
+    let mut child = stream("kids");
+    child["reader"]["partition_by"] = json!({
+        "type":"ParentPartitions",
+        "parent_links":[link]
+    });
+    child["cursor_sync"] = json!({
+        "type":"DatetimeCursor",
+        "cursor_field":"date",
+        "datetime_format":"%Y-%m-%d",
+        "start_datetime":"2026-09-01"
+    });
+    child["schema_source"]["schema"]["properties"]["date"] = json!({"type":"string"});
     let source = json!({
         "type":"ManifestSource","version":"original-version",
         "check":{"type":"StreamCheck","stream_names":["kids"]},

@@ -452,6 +452,15 @@ fn a_committed_table_other_than_the_derived_target_is_refused_at_the_first_stage
         .unwrap()
         .to_utc();
     let mut store = GcsObjectStore::new("example-bucket".into(), FakeStorage::default());
+    // The earlier run below is committed directly, so the version a first run records is recorded
+    // here: a pointer that holds data and no record reads as contract version 2.
+    runnel_core::commit::record_version(
+        &mut store,
+        "test",
+        runnel_core::output_contract::CONTRACT_VERSION,
+        Duration::from_secs(2),
+    )
+    .unwrap();
     let mut inputs = test_manifest_inputs();
     inputs.destination_type = "bigquery".into();
     inputs.destination_bucket.clear();

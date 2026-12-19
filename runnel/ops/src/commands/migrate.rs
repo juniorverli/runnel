@@ -592,6 +592,7 @@ fn open_store(
     loaded: &runnel_core::ValidatedConfiguration,
     prefix: &str,
     bucket: &str,
+    access: StoreAccess,
 ) -> Result<Option<runnel_core::destinations::DestinationStore>, Failure> {
     let runtime =
         runnel_core::destinations::runtime(&loaded.destination_type).ok_or_else(|| {
@@ -606,7 +607,7 @@ fn open_store(
             destination_bytes: &loaded.destination_bytes,
             bucket,
             prefix,
-            access: StoreAccess::ExistingOnly,
+            access,
             secrets: &secrets,
         })
         .map_err(|refusal| match refusal {
@@ -691,10 +692,21 @@ fn objects(
     }
     // The control records live under the prefix's hidden root; the data objects are written and
     // read by their full names, as a run does.
-    let Some(mut control) = open_store(loaded, &prefix, &bucket)? else {
+    // Nothing is created for a destination that holds nothing: the first opening only looks. A
+    // store opened that way is read-only where the type tells the two apart (a local directory),
+    // so a migration that writes opens the existing store again for writing.
+    if open_store(loaded, &prefix, &bucket, StoreAccess::ExistingOnly)?.is_none() {
+        return Err(nothing_stored(loaded));
+    }
+    let access = if args.dry_run {
+        StoreAccess::ExistingOnly
+    } else {
+        StoreAccess::Create
+    };
+    let Some(mut control) = open_store(loaded, &prefix, &bucket, access)? else {
         return Err(nothing_stored(loaded));
     };
-    let Some(mut objects) = open_store(loaded, "", &bucket)? else {
+    let Some(mut objects) = open_store(loaded, "", &bucket, access)? else {
         return Err(nothing_stored(loaded));
     };
     walk(

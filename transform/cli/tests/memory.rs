@@ -499,10 +499,20 @@ fn a_run_with_default_settings_does_not_grow_with_its_input() {
         N * SCALE,
         mib(large)
     );
+    // When the threshold trips, the shape says whether rows are held (the peak keeps rising with
+    // the rows) or the last sort buffer was fuller (it moves within a band): print it with the
+    // failure.
+    let shape = if ratio > PEAK_RATIO {
+        [2, 3, 6, 8]
+            .map(|times| format!("{} rows {:.2} MiB", N * times, mib(measure(N * times))))
+            .join("; ")
+    } else {
+        String::new()
+    };
     assert!(
         ratio <= PEAK_RATIO,
         "the peak grew {ratio:.2} times while the input grew {SCALE} times (limit {PEAK_RATIO}): \
-         {:.2} MiB at {N} rows, {:.2} MiB at {} rows",
+         {:.2} MiB at {N} rows, {:.2} MiB at {} rows; the shape: {shape}",
         mib(small),
         mib(large),
         N * SCALE
