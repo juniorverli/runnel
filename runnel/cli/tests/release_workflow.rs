@@ -301,8 +301,11 @@ fn only_checksum_reviewed_manifests_enter_the_image_context() {
         .skip(1)
     {
         if let Some(path) = rule.strip_prefix("!sources/") {
-            // A directory re-included on the way to a file names no manifest itself.
-            if path != "image-manifest-allowlist.sha256" && !path.ends_with('/') {
+            // A directory re-included on the way to a file names no manifest itself, and the index
+            // is the list of digests, not a manifest: `shipped_sources` checks it against the files.
+            if !["image-manifest-allowlist.sha256", "index.json"].contains(&path)
+                && !path.ends_with('/')
+            {
                 exceptions.insert(format!("sources/{path}"));
             }
         } else if rule.starts_with('!') {

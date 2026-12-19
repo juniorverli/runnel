@@ -237,14 +237,19 @@ impl HttpPort for Network {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(name.to_owned());
         let in_flight = self.0.downloads_active.fetch_add(1, Ordering::AcqRel) + 1;
-        self.0.downloads_maximum.fetch_max(in_flight, Ordering::AcqRel);
+        self.0
+            .downloads_maximum
+            .fetch_max(in_flight, Ordering::AcqRel);
         std::thread::sleep(Duration::from_millis(150));
         self.0.downloads_active.fetch_sub(1, Ordering::AcqRel);
         let body = format!("bytes-of-{name}").into_bytes();
         Ok(HttpStreamResponse {
             status: 200,
             headers: BTreeMap::from([
-                ("content-type".to_owned(), "application/octet-stream".to_owned()),
+                (
+                    "content-type".to_owned(),
+                    "application/octet-stream".to_owned(),
+                ),
                 ("content-length".to_owned(), body.len().to_string()),
             ]),
             body: Box::new(Cursor::new(body)),
@@ -458,7 +463,9 @@ fn files_land_under_the_names_a_serial_read_gives_whether_partitions_are_read_in
     requested.sort();
     assert_eq!(
         requested,
-        ["g1-1.bin", "g2-1.bin", "g3-1.bin", "g4-1.bin", "g5-1.bin", "g6-1.bin"]
+        [
+            "g1-1.bin", "g2-1.bin", "g3-1.bin", "g4-1.bin", "g5-1.bin", "g6-1.bin"
+        ]
     );
     assert_eq!(pooled.state, serial.state);
 }
@@ -472,7 +479,10 @@ fn a_run_that_dies_after_its_workers_landed_files_finds_them_again() {
     assert!(died.result.is_err(), "the failed page ends the run");
     assert!(died.state.is_empty(), "a failed run committed state");
     let landed = objects.lock().unwrap().len();
-    assert!(landed >= 1, "no worker landed a file before the page failed");
+    assert!(
+        landed >= 1,
+        "no worker landed a file before the page failed"
+    );
     let requests_before = world.media.lock().unwrap().len();
 
     let rerun = run(&loaded, &world, &objects, &limits(), false);
@@ -480,7 +490,11 @@ fn a_run_that_dies_after_its_workers_landed_files_finds_them_again() {
     assert_eq!(rerun.rows.len(), 6);
     assert_eq!(objects.lock().unwrap().len(), 6);
     assert_eq!(
-        rerun.rows.iter().filter(|row| status(row) == "reused").count(),
+        rerun
+            .rows
+            .iter()
+            .filter(|row| status(row) == "reused")
+            .count(),
         landed,
         "a file that landed was fetched again"
     );
@@ -489,14 +503,24 @@ fn a_run_that_dies_after_its_workers_landed_files_finds_them_again() {
         requests_before + (6 - landed)
     );
     // Whatever the first run landed, the rows are those of a read that never failed.
-    let clean = run(&load(1), &Arc::new(World::default()), &Objects::default(), &limits(), false);
+    let clean = run(
+        &load(1),
+        &Arc::new(World::default()),
+        &Objects::default(),
+        &limits(),
+        false,
+    );
     assert_eq!(
         rerun
             .rows
             .iter()
             .map(|row| row["id"].clone())
             .collect::<Vec<_>>(),
-        clean.rows.iter().map(|row| row["id"].clone()).collect::<Vec<_>>()
+        clean
+            .rows
+            .iter()
+            .map(|row| row["id"].clone())
+            .collect::<Vec<_>>()
     );
     assert_eq!(rerun.state, clean.state);
 }
@@ -546,7 +570,11 @@ fn files_in_flight(pool: usize, files: usize, per_group: usize) -> (usize, Ran, 
     let objects = Objects::default();
     let ran = run(&load_with(pool, files), &world, &objects, &limits(), false);
     ran.result.as_ref().unwrap();
-    (world.downloads_maximum.load(Ordering::Acquire), ran, objects)
+    (
+        world.downloads_maximum.load(Ordering::Acquire),
+        ran,
+        objects,
+    )
 }
 
 #[test]

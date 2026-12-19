@@ -326,7 +326,7 @@ fn check_target(bundle: &Path, id: &str) -> Result<(), Refusal> {
 
 /// Pulls one manifest into `bundle`. `fetch` returns the body of a URL, at most the given bytes.
 /// Reads one URL with a byte ceiling.
-pub(crate) type Fetch = dyn Fn(&str, usize) -> Result<Vec<u8>, FetchFault>;
+pub(crate) type Fetch<'a> = dyn Fn(&str, usize) -> Result<Vec<u8>, FetchFault> + 'a;
 
 /// `replace` allows replacing a manifest that differs.
 pub(crate) fn pull(
@@ -335,7 +335,7 @@ pub(crate) fn pull(
     replace: bool,
     base: &str,
     running: Version,
-    fetch: &Fetch,
+    fetch: &Fetch<'_>,
 ) -> Result<Pulled, Refusal> {
     check_target(bundle, &request.id)?;
     let index_bytes = fetch(&format!("{base}/index.json"), MAX_INDEX_BYTES)

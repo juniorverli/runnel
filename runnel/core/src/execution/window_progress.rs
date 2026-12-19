@@ -27,9 +27,7 @@ use sha2::Digest;
 /// run committed in part: a digest like a partition key, never one (a partition key digests a
 /// partition object).
 pub(super) fn window_state_key(stream_key: &str) -> String {
-    hex::encode(sha2::Sha256::digest(
-        format!("runnel-window-progress:{stream_key}").as_bytes(),
-    ))
+    crate::digest::sha256_hex(format!("runnel-window-progress:{stream_key}"))
 }
 
 /// A running digest of partition keys, in the order the window yields them.

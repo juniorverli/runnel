@@ -1913,7 +1913,7 @@ fn the_migration_renames_the_payload_column_and_is_idempotent() {
             },
         ),
     ];
-    let mut migrate = |dry_run: bool| {
+    let migrate = |dry_run: bool| {
         runnel_mssql::MssqlRuntime
             .rename_contract_columns(ContractRenameRequest {
                 loaded: &loaded,

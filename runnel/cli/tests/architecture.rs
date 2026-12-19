@@ -246,6 +246,11 @@ const IO_SDK_PREFIXES: &[&str] = &[
 /// `permanent:` and the reason).
 const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     (
+        "runnel-sheets",
+        "runnel-http",
+        "permanent: the header migration calls the Sheets API through the shared hardened HTTP client",
+    ),
+    (
         "runnel-clickhouse",
         "runnel-http",
         "permanent: the ClickHouse client sends its statements through the shared hardened HTTP client",
@@ -4180,6 +4185,7 @@ const SPLIT_CONTRACT: &[&str] = &[
     "quality",
     "execution::quality_sink",
     "raw_names",
+    "run_progress",
     "secret_paths",
     "schema_drift",
     "secrets",
@@ -4230,6 +4236,7 @@ const SPLIT_INTERPRETER: &[&str] = &[
     "execution::numeric_identity",
     "execution::pagination",
     "execution::plan",
+    "execution::progress_check",
     "execution::repair_defaults",
     "execution::repair_range",
     "execution::request",
@@ -4243,6 +4250,7 @@ const SPLIT_INTERPRETER: &[&str] = &[
     "execution::streaming_webhook",
     "execution::sync_token",
     "execution::transform",
+    "execution::window_progress",
     "extensions",
     "fuzz_api",
     "load",
