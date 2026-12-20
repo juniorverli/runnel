@@ -251,9 +251,16 @@ fn avro_sink_output_is_pinned() {
             .collect::<Vec<_>>(),
         [534, 554, 524]
     );
-    assert_eq!(run.output.buffer_metrics.peak_buffered_bytes, 1876);
-    assert_eq!(run.output.buffer_metrics.buffered_bytes, 0);
-    assert_eq!(run.output.buffer_metrics.limit_bytes, 64 * 1024 * 1024);
+    // The peak estimate moved from 1876 to 1884 with the parts, which are 2 bytes longer each in
+    // contract version 3 (the longer payload column name); the three values are compared together.
+    assert_eq!(
+        (
+            run.output.buffer_metrics.peak_buffered_bytes,
+            run.output.buffer_metrics.buffered_bytes,
+            run.output.buffer_metrics.limit_bytes,
+        ),
+        (1884, 0, 64 * 1024 * 1024)
+    );
     let expected = expected_records();
     assert_eq!(run.stored.len(), expected.len());
     for ((object, (path, stored)), records) in
@@ -348,9 +355,9 @@ fn parquet_sink_output_is_pinned_and_deterministic() {
             .map(|object| object.sha256.as_str())
             .collect::<Vec<_>>(),
         [
-            "262ab748409a30df38a4fdaf5ec0294b18eaea755238bf21988b762d8bd7764c",
-            "9016249b02c9f7f523a010e5b873e36ad4f357f12f3aa63d750f03977eb698a7",
-            "ffd7bac28f2fa830b6a8ebe12c4c82055705f4df3bee526290aa5d7e5caaeb6f",
+            "f1aae1af2340e29529935bb0b84fabc5418191dd085fe8779c53ff3dc5f76f85",
+            "36e0d613b024927161d7fcf1d5f1c64827137a06d1a5dc0ca09ac631e3990896",
+            "d2d4df46ccf1f6ab723727300f21c2cc8703477aec39b04fdef71a5024490b5f",
         ]
     );
     // The peak is an estimate of the memory the writers retain: the output buffers and the
@@ -426,9 +433,9 @@ const CSV_SHA256: [&str; 3] = [
 /// The stored size and SHA-256 of each ORC object of the scenario, in staging order.
 const ORC_BYTES: [usize; 3] = [287, 283, 269];
 const ORC_SHA256: [&str; 3] = [
-    "8e03c2c19945650d3afc936d2050ef4c5d62873e42b7d57be09f1044bc90369a",
-    "060e305a829ecb47ae55e009161c14c2bea6abedeb643493e0f8e0d80b0f42a0",
-    "383a1123075d340d8d8bf5ebb396c0603bd44075a2bec5f8ec4de74a02103dc0",
+    "94c883e27f3747d14334bd3d1d0cfcddbda3ae5c4a3193c1cf52a6a750f2af5c",
+    "df5c0d704891d83f66a14a76af7d29142f8bcd59ff521211f63947289d9f35a8",
+    "86bcd174fec9987b49c1f74c875c67c86aa131c21cc4f86df16244ba7ccea794",
 ];
 
 #[test]

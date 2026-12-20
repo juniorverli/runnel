@@ -139,13 +139,21 @@ fn command_count_and_trace_use_bounded_operation_labels() {
     let AggregatedMetrics::U64(MetricData::Sum(sum)) = start_failures.data() else {
         panic!("start failure counter")
     };
-    let point = sum.data_points().next().unwrap();
-    assert_eq!(point.value(), 1);
-    assert_eq!(point.attributes().count(), 1);
-    assert!(
-        point
-            .attributes()
-            .any(|label| *label == KeyValue::new("class", "validation"))
+    // One series with its one closed label; the labels and the series count are in the message when
+    // this fails, because the failure was seen once in a workspace run and not again.
+    let series: Vec<_> = sum
+        .data_points()
+        .map(|point| {
+            (
+                point.value(),
+                point.attributes().cloned().collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        series,
+        vec![(1, vec![KeyValue::new("class", "validation")])],
+        "the start failure counter"
     );
     metrics.shutdown().unwrap();
 }

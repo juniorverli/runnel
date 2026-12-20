@@ -296,9 +296,9 @@ const AVRO_DEFAULT_CANONICAL_SHA256: [&str; 3] = [
 ];
 // Parquet 59 writer output, verified against the decoded rows and writer properties.
 const PARQUET_DEFAULT_SHA256: [&str; 3] = [
-    "262ab748409a30df38a4fdaf5ec0294b18eaea755238bf21988b762d8bd7764c",
-    "9016249b02c9f7f523a010e5b873e36ad4f357f12f3aa63d750f03977eb698a7",
-    "ffd7bac28f2fa830b6a8ebe12c4c82055705f4df3bee526290aa5d7e5caaeb6f",
+    "f1aae1af2340e29529935bb0b84fabc5418191dd085fe8779c53ff3dc5f76f85",
+    "36e0d613b024927161d7fcf1d5f1c64827137a06d1a5dc0ca09ac631e3990896",
+    "d2d4df46ccf1f6ab723727300f21c2cc8703477aec39b04fdef71a5024490b5f",
 ];
 
 fn format_name(format: DestinationFormat) -> &'static str {

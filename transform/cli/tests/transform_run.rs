@@ -2196,8 +2196,10 @@ FROM pokemon"#;
             "{refused:?}"
         );
         assert!(seen.lock().unwrap().is_empty(), "no output run started");
+        // Only the other output is read back: the faked output holds a part that is no real object, so
+        // its view is not resolvable, and the refusal must come before the first output anyway.
         assert!(
-            tables_written(&world).is_empty(),
+            table_rows(&world, "pokemon_abilities").is_empty(),
             "the output on version 3 stayed uncommitted"
         );
         assert!(!output_has_a_pointer(&world, "pokemon_abilities"));
