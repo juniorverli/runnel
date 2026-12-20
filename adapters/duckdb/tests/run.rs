@@ -2341,3 +2341,217 @@ fn the_rows_of_every_checkpointed_unit_carry_their_own_contract_values() {
         "{rows:?}"
     );
 }
+
+// ---- The winner rule shared with the other deduplicating destinations ----
+
+/// The fixture every deduplicating destination keeps: rows already committed, rows of the run, and
+/// the rows that must remain, for each write mode with and without a cursor.
+const WINNER_PARITY: &str =
+    include_str!("../../../runnel/core/tests/fixtures/dedup/winner-parity.json");
+
+/// A column the records of the fixture never carry. DuckDB deduplicates `append_deduped` only for an
+/// incremental stream, and an incremental stream declares a cursor field; a stream "without a
+/// cursor" declares this one, so that every row ranks as null, exactly as a stream with no cursor.
+const PARITY_UNUSED_CURSOR: &str = "position_marker";
+
+/// Answers every request with one fixed body, so the test chooses the records of a run.
+struct ParityHttp {
+    body: Vec<u8>,
+}
+
+impl HttpPort for ParityHttp {
+    fn send(
+        &mut self,
+        _: &HttpRequest,
+        _: usize,
+        _: Duration,
+    ) -> Result<HttpResponse, ExecutionError> {
+        Ok(HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: self.body.clone(),
+        })
+    }
+}
+
+/// The `incremental` block of a source stream that declares `field` as its cursor, read as a value
+/// of `kind` (the fixture's kind: `date-time`, `date` or `integer`). One window runs from the start
+/// to the clock, so a run reads its records once whatever their dates.
+fn parity_incremental(kind: &str, field: &str) -> serde_json::Value {
+    use serde_json::json;
+    match kind {
+        "date-time" => json!({
+            "cursor_field": field,
+            "format": "%Y-%m-%dT%H:%M:%S.%fZ",
+            "read_formats": ["%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"],
+            "start": {"datetime": "2024-01-01T00:00:00Z", "format": "%Y-%m-%dT%H:%M:%S%z"}
+        }),
+        "date" => json!({"cursor_field": field, "format": "%Y-%m-%d", "start": "2024-01-01"}),
+        "integer" => json!({"type": "incrementing_count", "cursor_field": field}),
+        other => panic!("the fixture declares a cursor kind this test does not know: {other}"),
+    }
+}
+
+/// Run `rows` as one run of the `items` stream and say it succeeded.
+fn parity_run(
+    loaded: &runnel_core::ValidatedConfiguration,
+    control: &mut runnel_duckdb::DuckDbControlStore,
+    run_id: &str,
+    rows: &serde_json::Value,
+    label: &str,
+) {
+    let mut http = ParityHttp {
+        body: serde_json::to_vec(&serde_json::json!({ "records": rows })).unwrap(),
+    };
+    let (manifest, _) = runnel_duckdb::run_duckdb_with_ports(
+        loaded,
+        run_id,
+        &format!("attempt-{run_id}"),
+        "owner",
+        &limits(),
+        control,
+        &mut http,
+        &mut NoSecrets,
+        &mut runnel_core::execution::SystemClock::default(),
+        &NotCancelled,
+        runnel_duckdb::duckdb_run_lease_policy(60).unwrap(),
+    )
+    .unwrap_or_else(|failure| panic!("{label}: {run_id} failed: {failure:?}"));
+    assert_eq!(
+        manifest.status,
+        TerminalStatus::Succeeded,
+        "{label}: {run_id}"
+    );
+}
+
+/// The `name` of every row that stays in a fresh table after the fixture's committed rows ran
+/// (run 1) and then its current-run rows (run 2) in `write_mode`, sorted. With `with_cursor` the
+/// stream declares the fixture's cursor field, a typed column of the fixture's schema; without it
+/// the stream ranks nothing: a full refresh declares no cursor, and an incremental stream, which
+/// always declares one, declares [`PARITY_UNUSED_CURSOR`].
+fn parity_remaining(case: &serde_json::Value, write_mode: &str, with_cursor: bool) -> Vec<String> {
+    use serde_json::json;
+    let case_name = case["name"].as_str().expect("a case has a name");
+    let field = case["cursor"]["field"]
+        .as_str()
+        .expect("a cursor has a field");
+    let kind = case["cursor"]["kind"]
+        .as_str()
+        .expect("a cursor has a kind");
+    let label = format!(
+        "case {case_name}, mode {write_mode}, {}",
+        if with_cursor {
+            "with_cursor"
+        } else {
+            "without_cursor"
+        }
+    );
+    let (sync_mode, incremental) = match (write_mode, with_cursor) {
+        ("append_deduped", true) => ("incremental", Some(parity_incremental(kind, field))),
+        ("append_deduped", false) => (
+            "incremental",
+            Some(parity_incremental("integer", PARITY_UNUSED_CURSOR)),
+        ),
+        ("overwrite_deduped", true) => ("full_refresh", Some(parity_incremental(kind, field))),
+        ("overwrite_deduped", false) => ("full_refresh", None),
+        other => panic!("the fixture has no winners for {other:?}"),
+    };
+
+    let workspace = Workspace::new("winner-parity");
+    let database = workspace.dir.join("out.duckdb");
+    runnel_duckdb::register().unwrap();
+    let mut properties = serde_json::Map::new();
+    properties.insert("id".to_owned(), json!({"type": "integer"}));
+    properties.insert("name".to_owned(), json!({"type": "string"}));
+    properties.insert(field.to_owned(), case["cursor"]["gcs_schema"].clone());
+    properties.insert(
+        PARITY_UNUSED_CURSOR.to_owned(),
+        json!({"type": ["null", "integer"]}),
+    );
+    let mut stream = json!({
+        "name": "items", "path": "items", "primary_key": ["id"], "records_path": ["records"],
+        "schema": {"type": "object", "properties": properties.clone(), "additionalProperties": true}
+    });
+    if let Some(incremental) = incremental {
+        stream["incremental"] = incremental;
+    }
+    let source = json!({"api_version": "runnel/v1", "kind": "manifest", "id": "fixture-source",
+        "version": "0.1.0", "base_url": "https://example.invalid/",
+        "config_schema": {"type": "object", "additionalProperties": false, "properties": {}},
+        "check": {"stream_names": ["items"]},
+        "streams": [stream]});
+    let pipeline = json!({"id": "winner-parity",
+        "streams": [{"name": "items", "sync_mode": sync_mode}], "config": {}});
+    let destination = json!({"type": "duckdb", "path": database, "table_prefix": "runnel",
+        "write_mode": write_mode,
+        "schema": {"type": "object", "properties": properties}});
+    let source_path = workspace.dir.join("source.json");
+    let pipeline_path = workspace.dir.join("pipeline.json");
+    let destination_path = workspace.dir.join("destination.json");
+    for (path, value) in [
+        (&source_path, source),
+        (&pipeline_path, pipeline),
+        (&destination_path, destination),
+    ] {
+        std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
+    }
+    let loaded = fixture_pipeline::load(&source_path, &pipeline_path, &destination_path)
+        .unwrap_or_else(|failure| panic!("{label}: configuration invalid: {failure:?}"));
+    let mut control = runnel_duckdb::DuckDbControlStore::open(&database).unwrap();
+    for (run_id, key) in [("run-1", "committed"), ("run-2", "current_run")] {
+        assert!(
+            case[key].is_array(),
+            "case {case_name}: {key} is a list of rows"
+        );
+        parity_run(&loaded, &mut control, run_id, &case[key], &label);
+    }
+    let connection = control.connection();
+    let connection = connection.lock().unwrap();
+    let mut names: Vec<String> = {
+        let mut statement = connection
+            .prepare("SELECT \"name\" FROM runnel_items")
+            .unwrap();
+        statement
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    names.sort();
+    names
+}
+
+#[test]
+fn the_winner_of_each_key_follows_the_shared_parity_fixture() {
+    let fixture: serde_json::Value =
+        serde_json::from_str(WINNER_PARITY).expect("the fixture is JSON");
+    assert_eq!(fixture["primary_key"].as_str(), Some("id"));
+    let cases = fixture["cases"].as_array().expect("the fixture has cases");
+    assert!(!cases.is_empty(), "the fixture has cases");
+    let mut mismatches = Vec::new();
+    for case in cases {
+        for write_mode in ["append_deduped", "overwrite_deduped"] {
+            for (label, with_cursor) in [("with_cursor", true), ("without_cursor", false)] {
+                let mut expected: Vec<String> = case["winners"][write_mode][label]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("the fixture has winners for {write_mode} {label}"))
+                    .iter()
+                    .map(|name| name.as_str().expect("a winner is a name").to_owned())
+                    .collect();
+                expected.sort();
+                let actual = parity_remaining(case, write_mode, with_cursor);
+                if actual != expected {
+                    mismatches.push(format!(
+                        "case {}, mode {write_mode}, {label}:\n  actual   {actual:?}\n  expected {expected:?}",
+                        case["name"].as_str().unwrap_or("?")
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "rows that remain differ from the fixture's winners:\n{}",
+        mismatches.join("\n")
+    );
+}

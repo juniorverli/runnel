@@ -129,6 +129,7 @@ destination_tests=(
   a_backfill_with_more_windows_than_the_partition_limit_finishes_over_chained_runs
   a_failure_in_a_later_chained_run_keeps_the_windows_of_the_runs_before_it
   the_migration_renames_the_payload_column_and_is_idempotent
+  the_winner_of_each_key_follows_the_shared_parity_fixture
 )
 for test in "${destination_tests[@]}"; do
   check destination "$test" cargo test --locked -p runnel-mysql --test destination "$test" -- --ignored --exact --nocapture

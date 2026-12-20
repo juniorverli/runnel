@@ -1235,6 +1235,205 @@ fn append_deduped_updates_by_key_and_lets_a_newer_cursor_win() {
     );
 }
 
+// ---- the shared winner-rule fixture ----------------------------------------------------------
+
+/// The fixture every deduplicating destination keeps: rows already in the table from an earlier
+/// run, the rows of this run, and the `name` of each row that must remain per write mode.
+const WINNER_PARITY_FIXTURE: &str =
+    include_str!("../../../runnel/core/tests/fixtures/dedup/winner-parity.json");
+
+/// The `incremental` block of the source stream that declares the cursor of a fixture case. The
+/// cursor reaches the destination as the stream's cursor field, and the destination ranks rows by
+/// the typed column of that name (a `datetimeoffset(6)`, a `date` or a `bigint`).
+fn parity_cursor_block(case: &Value) -> Value {
+    let field = case["cursor"]["field"]
+        .as_str()
+        .expect("the case names its cursor field");
+    match case["cursor"]["kind"].as_str() {
+        Some("date-time") => json!({
+            "cursor_field": field,
+            "format": "%Y-%m-%dT%H:%M:%S.%fZ",
+            "read_formats": ["%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"],
+            "start": {"datetime": "2024-01-01T00:00:00Z", "format": "%Y-%m-%dT%H:%M:%S%z"}
+        }),
+        Some("date") => json!({
+            "cursor_field": field,
+            "format": "%Y-%m-%d",
+            "start": "2024-01-01"
+        }),
+        Some("integer") => json!({
+            "type": "incrementing_count",
+            "cursor_field": field,
+            "start": 0
+        }),
+        other => panic!("the fixture has a cursor kind this test does not know: {other:?}"),
+    }
+}
+
+/// A source with one stream, `items`, keyed by `id`; `incremental` is the stream's cursor block, or
+/// none for a stream without one.
+fn parity_source_yaml(properties: &Value, incremental: Option<&Value>) -> String {
+    let incremental =
+        incremental.map_or_else(String::new, |block| format!("    incremental: {block}\n"));
+    format!(
+        r#"api_version: runnel/v1
+kind: manifest
+id: fixture-source
+version: 0.1.0
+base_url: https://fake.example/api/
+config_schema:
+  type: object
+  additionalProperties: false
+  properties: {{}}
+check:
+  stream_names: ["items"]
+streams:
+  - name: "items"
+    path: items
+    primary_key: ["id"]
+    records_path: [results]
+{incremental}    schema:
+      type: object
+      properties: {properties}
+      required: ["id", "name"]
+"#
+    )
+}
+
+/// Load the pipeline of one parity combination: the stream `items` into a table of the world's
+/// database in `mode`, read as `incremental` for `append_deduped` and as `full_refresh` for
+/// `overwrite_deduped`, which are the only source modes each of them accepts.
+fn parity_load(
+    world: &World,
+    mode: &str,
+    properties: &Value,
+    incremental: Option<&Value>,
+) -> Result<runnel_core::ValidatedConfiguration, String> {
+    let sync_mode = if mode == "append_deduped" {
+        "incremental"
+    } else {
+        "full_refresh"
+    };
+    let source = world.dir.join("source.yaml");
+    let pipeline = world.dir.join("pipeline.yaml");
+    let destination = world.dir.join("destination.yaml");
+    std::fs::write(&source, parity_source_yaml(properties, incremental)).unwrap();
+    std::fs::write(
+        &pipeline,
+        format!(
+            "id: items-pipeline\nstreams:\n  - name: \"items\"\n    sync_mode: {sync_mode}\nconfig: {{}}\n"
+        ),
+    )
+    .unwrap();
+    let schema = json!({"type": "object", "properties": properties, "required": ["id", "name"]});
+    std::fs::write(
+        &destination,
+        format!(
+            "type: mssql\nhost: 127.0.0.1\nport: {}\ndatabase: {}\nusername: sa\npassword_secret: {PASSWORD_REFERENCE}\nssl_mode: disable\ntable_prefix: runnel\nwrite_mode: {mode}\nschema: {schema}\n",
+            world.port, world.database
+        ),
+    )
+    .unwrap();
+    fixture_pipeline::load(&source, &pipeline, &destination)
+        .map_err(|failure| format!("configuration invalid: {failure:?}"))
+}
+
+/// The `name` of every row left in a fresh table after the `committed` rows of a fixture case were
+/// loaded as one run and its `current_run` rows as the next, in `mode`, sorted. With `with_cursor`
+/// the stream declares the case's cursor field (typed in the table in both variants); without it
+/// the stream declares none, and an `append_deduped` stream, which must be read as `incremental`,
+/// keeps a token cursor that has no field to rank by.
+fn parity_winners(case: &Value, mode: &str, with_cursor: bool) -> Result<Vec<String>, String> {
+    let world = World::new("parity");
+    let field = case["cursor"]["field"]
+        .as_str()
+        .expect("the case names its cursor field");
+    let mut properties = plain_properties();
+    properties[field] = case["cursor"]["gcs_schema"].clone();
+    let incremental = if with_cursor {
+        Some(parity_cursor_block(case))
+    } else if mode == "append_deduped" {
+        Some(json!({
+            "type": "sync_token",
+            "token_path": ["next_token"],
+            "token_param": "token"
+        }))
+    } else {
+        None
+    };
+    let loaded = parity_load(&world, mode, &properties, incremental.as_ref())?;
+    let rows = |key: &str| {
+        records(
+            case[key]
+                .as_array()
+                .expect("the case lists its rows")
+                .clone(),
+        )
+    };
+    run(&loaded, "run-1", &rows("committed"))
+        .map_err(|failure| format!("the run of the committed rows failed: {failure:?}"))?;
+    run(&loaded, "run-2", &rows("current_run"))
+        .map_err(|failure| format!("the run of the current rows failed: {failure:?}"))?;
+    let mut names: Vec<String> = world
+        .rows(&format!(
+            "SELECT CAST([name] AS nvarchar(max)) FROM {}",
+            world.table("runnel_items")
+        ))
+        .into_iter()
+        .map(|row| row[0].clone().expect("a row has a name"))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+#[test]
+#[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
+fn the_winner_of_each_key_follows_the_shared_parity_fixture() {
+    let fixture: Value =
+        serde_json::from_str(WINNER_PARITY_FIXTURE).expect("the parity fixture is JSON");
+    let cases = fixture["cases"]
+        .as_array()
+        .expect("the fixture lists cases");
+    assert!(!cases.is_empty(), "the parity fixture has no case");
+    let mut checked = 0;
+    let mut problems = Vec::new();
+    for case in cases {
+        let name = case["name"].as_str().expect("a case has a name");
+        for mode in ["append_deduped", "overwrite_deduped"] {
+            for (variant, with_cursor) in [("with_cursor", true), ("without_cursor", false)] {
+                let mut expected: Vec<String> = case["winners"][mode][variant]
+                    .as_array()
+                    .expect("the case lists the winners of each mode and variant")
+                    .iter()
+                    .map(|winner| winner.as_str().expect("a winner is a name").to_owned())
+                    .collect();
+                expected.sort();
+                checked += 1;
+                match parity_winners(case, mode, with_cursor) {
+                    Ok(actual) if actual == expected => {}
+                    Ok(actual) => problems.push(format!(
+                        "case {name}, {mode}, {variant}: the table holds {actual:?}, the fixture expects {expected:?}"
+                    )),
+                    Err(reason) => problems.push(format!(
+                        "case {name}, {mode}, {variant}: {reason} (the fixture expects {expected:?})"
+                    )),
+                }
+            }
+        }
+    }
+    assert_eq!(
+        checked,
+        4 * cases.len(),
+        "every case is checked in both modes, with and without a cursor"
+    );
+    assert!(
+        problems.is_empty(),
+        "{} of {checked} combinations differ from the fixture:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
 #[test]
 #[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
 fn deduplicating_modes_refuse_a_record_with_a_null_or_missing_key() {

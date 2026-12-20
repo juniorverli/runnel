@@ -104,6 +104,7 @@ destination_tests=(
   a_run_reports_its_table_and_record_count_in_the_manifest
   conforms_to_output_contract
   the_migration_renames_the_payload_column_and_is_idempotent
+  the_winner_of_each_key_follows_the_shared_parity_fixture
 )
 for test in "${destination_tests[@]}"; do
   check destination "$test" -p runnel-mssql --test destination

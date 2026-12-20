@@ -26,3 +26,5 @@ mod output_contract_conformance;
 mod publication;
 #[path = "run_context.rs"]
 mod run_context;
+#[path = "winner_parity.rs"]
+mod winner_parity;
