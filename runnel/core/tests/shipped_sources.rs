@@ -450,20 +450,49 @@ fn running_in_ci() -> bool {
     std::env::var("CI").is_ok_and(|value| !matches!(value.as_str(), "" | "0" | "false"))
 }
 
-/// The index of the base branch, read with git: `git show BASE:sources/index.json`. The error says
-/// why it could not be read: git is missing, the branch is missing or it has no index.
-fn base_index(root: &Path, base: &str) -> Result<Vec<u8>, String> {
-    let shown = std::process::Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["show", &format!("{base}:sources/index.json")])
-        .output()
-        .map_err(|error| format!("git did not run: {error}"))?;
-    if shown.status.success() {
-        Ok(shown.stdout)
-    } else {
-        Err(String::from_utf8_lossy(&shown.stderr).trim().to_owned())
+/// A file of the base branch, read with git. Two outcomes that `git show` reports alike are told
+/// apart here: `Err` says the base itself cannot be read (git is missing, the branch or commit does
+/// not exist), and `Ok(None)` says the base is readable and has no such path (nothing was published
+/// there). The path is looked up with `git ls-tree`, which succeeds with no output for an absent
+/// path.
+fn base_file(root: &Path, base: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .map_err(|error| format!("git did not run: {error}"))
+    };
+    let failed =
+        |output: &std::process::Output| String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let commit = git(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{base}^{{commit}}"),
+    ])?;
+    if !commit.status.success() {
+        return Err(format!("{base} is not a commit this checkout holds"));
     }
+    let listed = git(&["ls-tree", "--name-only", base, "--", path])?;
+    if !listed.status.success() {
+        return Err(failed(&listed));
+    }
+    if listed.stdout.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    let shown = git(&["show", &format!("{base}:{path}")])?;
+    if shown.status.success() {
+        Ok(Some(shown.stdout))
+    } else {
+        Err(failed(&shown))
+    }
+}
+
+/// The index of the base branch: see `base_file`.
+fn base_index(root: &Path, base: &str) -> Result<Option<Vec<u8>>, String> {
+    base_file(root, base, "sources/index.json")
 }
 
 /// Published versions never change. The index of the base branch (`RUNNEL_SOURCES_INDEX_BASE`,
@@ -475,6 +504,9 @@ fn base_index(root: &Path, base: &str) -> Result<Vec<u8>, String> {
 /// (somebody asked for that comparison), and `CI` is set (a hosted checkout holds only the commit
 /// under test, so the jobs fetch the base first, with `dev/scripts/fetch-sources-index-base.sh`).
 /// Only a local run without either says that there is nothing published to compare with and passes.
+///
+/// A base that can be read and has no index is a different case: the index did not exist there, so
+/// nothing was published and there is no entry to compare. That passes with a note, in CI too.
 #[test]
 fn the_published_entries_of_the_base_index_are_unchanged() {
     let named = std::env::var("RUNNEL_SOURCES_INDEX_BASE")
@@ -484,7 +516,13 @@ fn the_published_entries_of_the_base_index_are_unchanged() {
     let base = named.unwrap_or_else(|| "origin/main".into());
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let shown = match base_index(&root, &base) {
-        Ok(shown) => shown,
+        Ok(Some(shown)) => shown,
+        Ok(None) => {
+            eprintln!(
+                "{base} has no sources/index.json: nothing was published there, so no published entry is compared"
+            );
+            return;
+        }
         Err(reason) => {
             assert!(
                 !required,
@@ -492,9 +530,7 @@ fn the_published_entries_of_the_base_index_are_unchanged() {
                  In CI, fetch the base first: dev/scripts/fetch-sources-index-base.sh; elsewhere, name a base that has \
                  sources/index.json in RUNNEL_SOURCES_INDEX_BASE."
             );
-            eprintln!(
-                "no sources/index.json at {base} ({reason}): nothing published to compare with"
-            );
+            eprintln!("{base} cannot be read ({reason}): nothing published to compare with");
             return;
         }
     };
@@ -514,6 +550,30 @@ fn a_base_that_does_not_exist_cannot_be_read() {
     let reason = base_index(&root, "runnel-no-such-branch-for-the-index-check")
         .expect_err("a branch that does not exist has no index");
     assert!(!reason.is_empty(), "the failure carries git's reason");
+}
+
+/// A base that exists and lacks the path is not an error: it is the case of a base from before the
+/// index, and it must not be confused with a base that cannot be read.
+#[test]
+fn a_readable_base_without_the_path_has_nothing_published() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Without git or without a commit (a source archive) there is no base to read at all.
+    if base_file(&root, "HEAD", "Cargo.toml").is_err() {
+        eprintln!("no git history here: nothing to read a base from");
+        return;
+    }
+    assert_eq!(
+        base_file(
+            &root,
+            "HEAD",
+            "sources/runnel-no-such-file-in-the-tree.json"
+        ),
+        Ok(None)
+    );
+    assert!(
+        matches!(base_file(&root, "HEAD", "Cargo.toml"), Ok(Some(bytes)) if !bytes.is_empty()),
+        "a path the base holds is read"
+    );
 }
 
 #[test]

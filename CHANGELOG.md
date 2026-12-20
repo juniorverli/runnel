@@ -35,6 +35,9 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 - **`runnel-ops migrate` counted one command twice.** The child span `runnel.migrate` ended through `Operation::finish_with`, which added a second `runnel-ops.commands` count and a second `runnel_command_finished` event under another `operation` label. It ends with the new `Operation::finish_span` now: `outcome` and `mode` stay attributes of the span, and the command is counted once by `runnel-ops.migrate`, however many pipelines it moves (the Pipeline's own, each stage, each output).
   Written without a build or a test run.
+- **The base-index fetch and the published-index test tell an absent index from an unreadable base.** `dev/scripts/fetch-sources-index-base.sh` ended with `git show origin/main:sources/index.json`, which fails with 128 both when the branch is missing and when the branch has no index, so a base from before the index stopped every job that runs the workspace tests. The script now fetches the branch (a fetch that fails still fails), looks the path up with `git ls-tree`, and says "nothing was published there" and succeeds when the index is absent. `the_published_entries_of_the_base_index_are_unchanged` reads the base the same way: a readable base without an index passes with a note, in CI too; a base that cannot be read still fails when `CI` is set or `RUNNEL_SOURCES_INDEX_BASE` names it.
+  Written without a build or a test run.
+- **The SQL Server staging tests gave the staging area the context a run reserves.** The three ignored tests of `adapters/mssql/src/staging_tests.rs` paged records into a staging area without the durable record context (`wants_record_contexts`), so the first `page` returned `Sink`; they never ran on a hosted server before. They now set the context for the stream through one helper. Written without a build or a test run.
 
 ### Documentation
 

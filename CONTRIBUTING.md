@@ -89,7 +89,9 @@ A published version of a source manifest never changes: the test `the_published_
 checkout has no `origin/main`, so the jobs that run the workspace tests run `dev/scripts/fetch-sources-index-base.sh`
 first, and with `CI` set the test fails when it cannot read the base instead of passing. Locally it passes with a
 note when there is no `origin/main`; name another base with `RUNNEL_SOURCES_INDEX_BASE`, which always fails when
-that base cannot be read.
+that base cannot be read. A base that can be read and has no `sources/index.json` (a branch from before the index
+existed) is not an unreadable base: nothing was published there, so the fetch script and the test pass with a note,
+in CI too.
 `.github/workflows/ci-platforms.yml` builds the shipped binaries and runs the library tests on
 Linux x86_64, Linux arm64 and macOS arm64, the platforms Runnel is distributed for.
 

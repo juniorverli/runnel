@@ -61,6 +61,38 @@ fn descriptor(mode: WriteMode) -> SelectedStreamDescriptor {
     }
 }
 
+/// A staging area for the stream with the durable context a run reserves on the commit pointer
+/// before it reads the source (`wants_record_contexts`). Without it `page` refuses every record
+/// with `Sink`, because the control columns of a row are derived from that context.
+fn staged(
+    config: &DestinationConfig,
+    connector: &Connector,
+    stream: &SelectedStreamDescriptor,
+) -> Staging {
+    let mut stage = Staging::new(
+        config,
+        connector.clone(),
+        std::slice::from_ref(stream),
+        1 << 20,
+    )
+    .unwrap();
+    let now = chrono::Utc::now();
+    stage.set_record_contexts(BTreeMap::from([(
+        stream.stream_key.clone(),
+        runnel_core::mapping::RecordContext {
+            pipeline_id: "pipeline".into(),
+            stream_key: stream.stream_key.clone(),
+            record_offset: 0,
+            generation_id: 1,
+            extracted_at: now,
+            loaded_at: now,
+            run_id: "run".into(),
+            attempt_id: "attempt".into(),
+        },
+    )]));
+    stage
+}
+
 fn rows(session: &mut Session, table: &str) -> Value {
     let row = session
         .query(
@@ -119,13 +151,7 @@ fn all_modes_with_hostile_identifiers_and_exact_rows() {
                 json!({"id":3,"q]; --":"e","cursor":1}),
             ],
         ] {
-            let mut stage = Staging::new(
-                &config,
-                connector.clone(),
-                std::slice::from_ref(&stream),
-                1 << 20,
-            )
-            .unwrap();
+            let mut stage = staged(&config, &connector, &stream);
             stage.page(0, &rows).unwrap();
             stage.session.batch("BEGIN TRANSACTION", TIMEOUT).unwrap();
             stage.tables[&0]
@@ -147,13 +173,7 @@ fn all_modes_with_hostile_identifiers_and_exact_rows() {
         assert_eq!(rows(&mut reader.session, &table), json!(expected));
         if config.deduplicates() {
             for invalid in [json!({"cursor":2}), json!({"id":null,"cursor":2})] {
-                let mut stage = Staging::new(
-                    &config,
-                    connector.clone(),
-                    std::slice::from_ref(&stream),
-                    1 << 20,
-                )
-                .unwrap();
+                let mut stage = staged(&config, &connector, &stream);
                 assert!(matches!(
                     stage.page(0, &[invalid]),
                     Err(ExecutionError::Mapping(_))
@@ -185,13 +205,7 @@ fn killed_before_commit_and_after_commit_before_batch_reply() {
         quote(&config.table_name(&stream.stream_key)).unwrap()
     );
     for commit in [false, true] {
-        let mut stage = Staging::new(
-            &config,
-            connector.clone(),
-            std::slice::from_ref(&stream),
-            1 << 20,
-        )
-        .unwrap();
+        let mut stage = staged(&config, &connector, &stream);
         stage
             .page(0, &[json!({"id":1,"q]; --":"one","cursor":1})])
             .unwrap();
@@ -301,13 +315,7 @@ fn two_concurrent_publications_only_one_wins() {
     for round in 0..30 {
         let starting = std::sync::Barrier::new(2);
         let stage = |label: &str| {
-            let mut input = Staging::new(
-                &config,
-                connector.clone(),
-                std::slice::from_ref(&stream),
-                1 << 20,
-            )
-            .unwrap();
+            let mut input = staged(&config, &connector, &stream);
             input
                 .page(0, &[json!({"id":round,"q]; --":label,"cursor":round})])
                 .unwrap();

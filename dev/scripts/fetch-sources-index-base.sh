@@ -8,8 +8,12 @@
 # (runnel/core/tests/shipped_sources.rs) compares sources/index.json with the one of `origin/main`:
 # a published version never changes. With CI set that test fails when it cannot read the base, so a
 # job that runs it fetches the branch first, with this script. It fetches one commit, no history and
-# no tags, and shows the index at the end, so a missing branch or a missing index stops the job here
-# with the reason and not later inside a test.
+# no tags.
+#
+# Two cases look alike and are not:
+#   - the branch cannot be fetched: nothing can be compared, the fetch fails and so does this script;
+#   - the branch is fetched and holds no sources/index.json (a base from before the index existed):
+#     nothing was published, so the script says so and succeeds, and the test passes with a note.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 usage='usage: dev/scripts/fetch-sources-index-base.sh [BRANCH]'
@@ -17,5 +21,12 @@ usage='usage: dev/scripts/fetch-sources-index-base.sh [BRANCH]'
 branch=${1:-main}
 [[ $branch =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "$usage: not a branch name: $branch" >&2; exit 64; }
 git fetch --no-tags --depth=1 origin "+refs/heads/$branch:refs/remotes/origin/$branch"
-git show "origin/$branch:sources/index.json" >/dev/null
-echo "origin/$branch holds sources/index.json: the published entries are compared with it."
+# `git ls-tree` succeeds on a readable commit and prints the path only when the tree has it, so an
+# absent index is told apart from an unreadable branch (`git show` fails with 128 for both).
+listed=$(git ls-tree --name-only "origin/$branch" -- sources/index.json)
+if [[ -z $listed ]]; then
+  echo "origin/$branch holds no sources/index.json: nothing was published there, so no published entry is compared."
+else
+  git show "origin/$branch:sources/index.json" >/dev/null
+  echo "origin/$branch holds sources/index.json: the published entries are compared with it."
+fi
