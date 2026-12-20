@@ -52,9 +52,12 @@ fn assert_batch(batch: &RecordBatch) {
 }
 
 fn parquet_file(payload: &str, version: Option<&str>) -> Vec<u8> {
-    let mut metadata = vec![KeyValue::new("runnel.run_id".into(), "run-1".into())];
+    let mut metadata = vec![KeyValue::new("runnel.run_id".into(), "run-1".to_owned())];
     if let Some(version) = version {
-        metadata.push(KeyValue::new(VERSION_METADATA_KEY.into(), version.into()));
+        metadata.push(KeyValue::new(
+            VERSION_METADATA_KEY.into(),
+            version.to_owned(),
+        ));
     }
     let properties = WriterProperties::builder()
         .set_compression(parquet::basic::Compression::SNAPPY)
@@ -162,7 +165,7 @@ fn avro_file(payload: &str) -> Vec<u8> {
             {{"name":"{payload}","type":["null","string"],"default":null}}]}}"#
     ))
     .unwrap();
-    let mut writer = Writer::with_codec(&schema, Vec::new(), apache_avro::Codec::Snappy);
+    let mut writer = Writer::with_codec(&schema, Vec::new(), apache_avro::Codec::Snappy).unwrap();
     writer
         .add_user_metadata("runnel.run_id".into(), "run-1")
         .unwrap();

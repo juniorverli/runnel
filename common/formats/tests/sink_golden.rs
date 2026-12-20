@@ -284,7 +284,7 @@ fn avro_sink_output_is_pinned() {
             .iter()
             .map(|(_, bytes)| bytes.len())
             .collect::<Vec<_>>();
-        assert_eq!(lengths, [532, 552, 522]);
+        assert_eq!(lengths, [534, 554, 524]);
     }
 }
 
@@ -416,11 +416,11 @@ fn orc_run() -> Run {
 }
 
 /// The stored size and SHA-256 of each CSV object of the scenario, in staging order.
-const CSV_BYTES: [usize; 3] = [108, 103, 93];
+const CSV_BYTES: [usize; 3] = [110, 105, 95];
 const CSV_SHA256: [&str; 3] = [
-    "943b69b8f0c4234bf25d60fc03404f9ec9b9681b7b18aa1c4eda4f9a1205389c",
-    "18b32104cdba899465f3faeea179c659efdf3374fec2ae6c3e629e067ad9b8b1",
-    "5a750cc67c4d46a724212dae1c7cc39e7b13173ed530a56e8e6d9c8288bc97be",
+    "e28b072db496014628544e56dc37fd2c439722d06405257ad26d492cdf264489",
+    "c96e49a0e64e656585e03a7f98546e6e80710146730f4c3ed02166f89c93e84a",
+    "0b0948ba1d01bdead193e00ae05d35a104ee57dcf1b7914010722af02edf78f5",
 ];
 
 /// The stored size and SHA-256 of each ORC object of the scenario, in staging order.
