@@ -12,7 +12,7 @@ Writes committed objects to a Cloud Storage bucket and records the commit in a p
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |
 | Deduplication | Yes. By the primary key of the stream, one record per key in the committed view. The Runnel process reduces the rows; a record without a key value fails the run with `RNL-DEDUP-PRIMARY-KEY-MISSING`. |
-| Formats | `parquet`, `avro`, `csv`, `orc` |
+| Formats | `parquet`, `avro`, `csv`, `orc`, `jsonl` |
 | How a commit becomes visible | Pointer. One conditional write of the commit pointer makes the verified objects and the cursor visible together. |
 | Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`, `apply`. See [schema drift](../schema-drift.md). |
 | `runnel repair` | Yes, through the commit pointer. `--dedup` values: `replace`, `skip_existing`, `when_changed`. Proven end to end in the `repair-emulators` job of the Gate, against the floci-gcp emulator (the `staging` layout in full, the `flat_parts` layout for the cases the evidence table lists). See [repair](../repair.md#evidence-per-destination). |

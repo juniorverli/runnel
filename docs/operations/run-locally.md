@@ -186,7 +186,7 @@ Because a local store keeps objects under hashed names with a 20-byte header, us
 # Decode and print up to 5 committed rows as JSON Lines (default limit: 100)
 runnel-ops export --pipeline pipelines/pokeapi-raw/pipeline.yaml --jsonl --max-records 5
 
-# Copy each committed part as a plain Parquet, Avro, CSV or ORC file, one folder per stream
+# Copy each committed part as a plain Parquet, Avro, CSV, ORC or JSON Lines file, one folder per stream
 runnel-ops export --pipeline pipelines/pokeapi-raw/pipeline.yaml --out ./exported
 ```
 

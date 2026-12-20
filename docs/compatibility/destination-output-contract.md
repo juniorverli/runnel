@@ -1,12 +1,12 @@
 # Destination output contract: sync modes, typing, and formats
 
-The row control-column contract is defined on one page: [Output contract](../reference/output-contract.md). This document covers sync-mode semantics, value typing, compression, CSV/ORC details, exact decimals, deduplication rules, schema evolution, and per-stream overrides across object and BigQuery destinations.
+The row control-column contract is defined on one page: [Output contract](../reference/output-contract.md). This document covers sync-mode semantics, value typing, compression, CSV, ORC and JSON Lines details, exact decimals, deduplication rules, schema evolution, and per-stream overrides across object and BigQuery destinations.
 
 ## Scope
 
 Runnel sources are `kind: manifest` documents. Destinations are Runnel-owned adapters configured in YAML.
 
-Runnel's GCS destination writes Runnel-managed logical tables directly as Avro, Parquet, CSV, or ORC objects without requiring a catalog; optional Iceberg catalog publication is available via `--features iceberg` (see [Iceberg destination](iceberg-destination.md)). BigQuery is a separate opt-in adapter (`--features bigquery`) implementing append, overwrite, and key-based deduplication with transactional DML.
+Runnel's GCS destination writes Runnel-managed logical tables directly as Avro, Parquet, CSV, ORC, or JSON Lines objects without requiring a catalog; optional Iceberg catalog publication is available via `--features iceberg` (see [Iceberg destination](iceberg-destination.md)). BigQuery is a separate opt-in adapter (`--features bigquery`) implementing append, overwrite, and key-based deduplication with transactional DML.
 
 ## Sync-mode matrix
 
@@ -91,8 +91,9 @@ dictionary encoding disabled on the per-row raw ID and JSON payload columns
 | Parquet | `snappy`, `zstd`, `gzip`, `lz4`, `none` | `zstd` (level 1) | `gzip`: 1 to 9 (default 6); `zstd`: 1 to 22 (default 3 when `compression: zstd` is named) |
 | CSV | `none` | `none` | not accepted |
 | ORC | `snappy`, `zstd`, `lz4`, `none` | `snappy` | not accepted: the library chooses the zstd level |
+| JSON Lines | `none` | `none` | not accepted |
 
-CSV accepts only `none`; any other codec is refused with `RNL-DESTINATION-COMPRESSION-INVALID`. ORC accepts
+CSV and JSON Lines accept only `none`; any other codec is refused with `RNL-DESTINATION-COMPRESSION-INVALID`. ORC accepts
 `snappy`, `zstd`, `lz4` and `none`. `gzip` and `deflate` are refused with the same code, and so is any
 `compression_level` with ORC.
 
@@ -135,6 +136,26 @@ reads these files. An earlier survey of the BigQuery CSV load documentation foun
 reads an empty field as NULL. That finding was not checked against a real load, so a quoted empty string written here
 may load as NULL in BigQuery.
 
+### JSON Lines output
+
+A JSON Lines destination writes one object per part, in the dialect that the [output contract](../reference/output-contract.md#json-lines-files)
+defines: one JSON object per line, the columns of Avro and Parquet in the same order, and the type encodings given
+there. This section keeps what that page does not cover.
+
+- `format: jsonl` is accepted by `local`, `gcs`, `s3` and `azure_blob`, which take the format where they take Avro and
+  Parquet. The same four write modes, the same refusals and the same commit protocol apply as for every format.
+- The only codec is `none`, and the file name ends in `.jsonl`. A `.jsonl.gz` is not written.
+- Compaction, repartitioning, Iceberg tables and a GCS `empty_part` refuse JSON Lines. The
+  [features table](#formats-by-feature) lists each refusal with its diagnostic code.
+- A destination that never named `jsonl` writes the objects and the identity it wrote before.
+- A single JSON array in one document is not an option of this format.
+
+The unit tests in `common/formats/tests/unit/jsonl_format/` and `common/formats/tests/unit/jsonl_read/` check the exact
+bytes of a small object, read hostile strings back unchanged, read every type with nulls back as the Parquet decode
+gives it, read each line with a standard JSON reader, keep integers past 2^53 digit for digit, and refuse each
+non-canonical form the reader must refuse. Not verified: that BigQuery, DuckDB, PostgreSQL or any other loader reads
+these files.
+
 ### ORC output
 
 An ORC destination writes Apache ORC through the `orc-rust` library, version 0.9.0, with its default features off. Each
@@ -174,19 +195,19 @@ order as Parquet. An ORC file has no `runnel.output_contract_version` key; see [
 Each cell says whether the feature takes the format. A refusal is checked when the documents are validated, or by the
 command before it touches storage, and it carries the diagnostic code named in the cell.
 
-| Feature | Avro | Parquet | CSV | ORC |
-| --- | --- | --- | --- | --- |
-| Write, append and overwrite | yes | yes | yes | yes |
-| Deduplicating write modes | yes | yes | yes | yes |
-| `empty_part` with `layout: flat_parts` | refused, `RNL-DESTINATION-EMPTY-PART-INVALID` | yes | refused, `RNL-DESTINATION-EMPTY-PART-INVALID` | refused, `RNL-DESTINATION-EMPTY-PART-INVALID` |
-| `runnel-ops flat-parts --compact` | not refused by the format check; the merge reads Parquet only, and Avro was not verified | yes | refused, `RNL-DESTINATION-FORMAT-FEATURE-UNSUPPORTED` | refused, `RNL-DESTINATION-FORMAT-FEATURE-UNSUPPORTED` |
-| Repartition | yes | yes | refused, `repartition_target_unsupported` | refused, `repartition_target_unsupported` |
-| Iceberg tables | refused, `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` | yes | refused, `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` | refused, `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` |
-| File landing reference reader | yes | yes | yes | yes |
-| `runnel-ops export` | yes | yes | yes | yes |
-| `runnel-ops attachments` | yes | yes | yes | yes |
-| Readers through `runnel-view` (the origins of Runnel, runnel-transform and runnel-enrich) | yes | yes | yes | yes |
-| Events | yes | yes | yes | yes |
+| Feature | Avro | Parquet | CSV | ORC | JSON Lines |
+| --- | --- | --- | --- | --- | --- |
+| Write, append and overwrite | yes | yes | yes | yes | yes |
+| Deduplicating write modes | yes | yes | yes | yes | yes |
+| `empty_part` with `layout: flat_parts` | refused, `RNL-DESTINATION-EMPTY-PART-INVALID` | yes | refused, `RNL-DESTINATION-EMPTY-PART-INVALID` | refused, `RNL-DESTINATION-EMPTY-PART-INVALID` | refused, `RNL-DESTINATION-EMPTY-PART-INVALID` |
+| `runnel-ops flat-parts --compact` | not refused by the format check; the merge reads Parquet only, and Avro was not verified | yes | refused, `RNL-DESTINATION-FORMAT-FEATURE-UNSUPPORTED` | refused, `RNL-DESTINATION-FORMAT-FEATURE-UNSUPPORTED` | refused, `RNL-DESTINATION-FORMAT-FEATURE-UNSUPPORTED` |
+| Repartition | yes | yes | refused, `repartition_target_unsupported` | refused, `repartition_target_unsupported` | refused, `repartition_target_unsupported` |
+| Iceberg tables | refused, `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` | yes | refused, `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` | refused, `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` | refused, `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` |
+| File landing reference reader | yes | yes | yes | yes | yes |
+| `runnel-ops export` | yes | yes | yes | yes | yes |
+| `runnel-ops attachments` | yes | yes | yes | yes | yes |
+| Readers through `runnel-view` (the origins of Runnel, runnel-transform and runnel-enrich) | yes | yes | yes | yes | yes |
+| Events | yes | yes | yes | yes | yes |
 
 `runnel read` reads a source, not a destination, so no format applies to it. The refusal tests are in
 `adapters/iceberg/tests/unit/contract/iceberg_validation_tests.rs`, `providers/gcp/gcs/tests/unit/flat_parts/tests.rs`,

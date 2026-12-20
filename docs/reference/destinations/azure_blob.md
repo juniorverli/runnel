@@ -10,7 +10,7 @@
 | Full refresh write modes | `append`, `overwrite`, `overwrite_deduped` |
 | Incremental write modes | `append`, `append_deduped` |
 | Deduplication | Yes. Same as `gcs`: by the primary key, in the Runnel process. |
-| Formats | `avro`, `parquet` |
+| Formats | `avro`, `parquet`, `jsonl` |
 | How a commit becomes visible | Pointer. A compare-and-set of the commit pointer sends the blob ETag in `If-Match`; a create uses `If-None-Match: *`. |
 | Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`, `apply`. See [schema drift](../schema-drift.md). |
 | `runnel repair` | Yes, through the commit pointer. `--dedup` values: `replace`, `skip_existing`, `when_changed`. Proven end to end in the `repair-emulators` job of the Gate, against the floci-az emulator; not run against Azure Blob Storage. See [repair](../repair.md#evidence-per-destination). |
