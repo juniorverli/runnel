@@ -129,7 +129,9 @@ fn unpartitioned_encoding_matches_the_pinned_golden() {
     // cargo test --locked --offline -p runnel-formats --lib unpartitioned_encoding_matches_the_pinned_golden
     // Pin the computed canonical FNV-1a value reported by the assertion.
     // Deflate changes the manifest length recorded in the manifest list.
-    let golden: u64 = 17_320_818_778_539_652_321;
+    // Re-pinned for output contract version 3: the table schema in the metadata names
+    // `_runnel_record_json` where version 2 named `_runnel_data_json`. Nothing else changed.
+    let golden: u64 = 11_840_762_185_185_864_548;
     assert_eq!(fnv1a(&canonical_snapshot(&encoded)), golden);
 }
 

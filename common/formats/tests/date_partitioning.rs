@@ -805,10 +805,13 @@ fn date_configuration_is_explicit_and_default_mapping_is_unchanged() {
                 .is_none()
         );
         // Pinned over this literal fixture schema; format identity is unchanged while schema
-        // identity reflects the simplified mapper identity document.
+        // identity reflects the simplified mapper identity document. The schema digest changed
+        // with output contract version 3, because the mapping policy it hashes is now
+        // `runnel-output-mapping-v10` and names `_runnel_record_json`; the format digest hashes
+        // only the format name.
         assert_eq!(
             mapper.identity().schema,
-            "19151f249bea91fe128cd0f09f37ffdfab1ea6cc783a36df5a170e3dc14e7ed1"
+            "0f1c6d517971f7da2e527d1417af0f65ad52d8e0a326e0d4d2e994828bca462e"
         );
         assert_eq!(
             mapper.identity().format,

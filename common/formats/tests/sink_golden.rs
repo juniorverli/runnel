@@ -249,7 +249,7 @@ fn avro_sink_output_is_pinned() {
             .iter()
             .map(|object| object.bytes)
             .collect::<Vec<_>>(),
-        [532, 552, 522]
+        [534, 554, 524]
     );
     assert_eq!(run.output.buffer_metrics.peak_buffered_bytes, 1876);
     assert_eq!(run.output.buffer_metrics.buffered_bytes, 0);
@@ -298,7 +298,7 @@ fn parquet_sink_output_is_pinned_and_deterministic() {
             .iter()
             .map(|object| object.bytes)
             .collect::<Vec<_>>(),
-        [1747, 1735, 1742]
+        [1751, 1739, 1746]
     );
     assert_eq!(run.output.buffer_metrics.buffered_bytes, 0);
     assert_eq!(run.output.buffer_metrics.limit_bytes, 64 * 1024 * 1024);
@@ -424,7 +424,7 @@ const CSV_SHA256: [&str; 3] = [
 ];
 
 /// The stored size and SHA-256 of each ORC object of the scenario, in staging order.
-const ORC_BYTES: [usize; 3] = [285, 281, 267];
+const ORC_BYTES: [usize; 3] = [287, 283, 269];
 const ORC_SHA256: [&str; 3] = [
     "8e03c2c19945650d3afc936d2050ef4c5d62873e42b7d57be09f1044bc90369a",
     "060e305a829ecb47ae55e009161c14c2bea6abedeb643493e0f8e0d80b0f42a0",

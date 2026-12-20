@@ -2393,7 +2393,7 @@ fn iceberg_single_stream_parquet_output_is_byte_identical() {
     let digest = Sha256::digest(&objects[0].1);
     assert_eq!(
         hex::encode(digest),
-        "ab8938cee7b5c0264d548f552c94ce7e0d0c2b28abb8e2a5ebbd8114707e5051",
+        "c170333951a5354df6b004a7be42e4887e1b2b1b5c267f72c079036195365689",
         "the one-stream Iceberg Parquet bytes moved"
     );
 }
