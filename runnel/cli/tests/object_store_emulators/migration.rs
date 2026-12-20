@@ -37,6 +37,15 @@
 //! a second time and the store accepts a part that exists already only when it holds exactly those
 //! bytes; the interrupted destination of each format is that resume. ORC is not run here.
 //!
+//! **repartition** (Cloud Storage only, the one store `runnel-ops repartition` supports; the other
+//! two refuse it with `RNL-DESTINATION-OPERATION-UNSUPPORTED`): two runs, a repartition into date
+//! partitions as the newest record, the destination made version 2 by the generic fake of
+//! `support/contract_version_two.rs`, the migration, a run, a second repartition of the migrated view
+//! (its plan proves each migrated part by the record of the run or repartition that wrote it), and
+//! the replay of every run id. A plan made before the migration names the identity of before; it is
+//! applied and only the absence of a write is asserted, because whether the answer is "stale" or
+//! "reused" is the repartition command's to say.
+//!
 //! Every test is `#[ignore]`d and returns early unless its emulator variable is set, as the other
 //! proofs in this file are.
 use super::*;
@@ -991,6 +1000,180 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         self.assert_replays(&["first", "second"]);
         self.assert_appends(&seeded, generation);
     }
+
+    /// `runnel-ops <args>`: its output and the JSON it printed (null when it printed none).
+    fn ops(&mut self, args: &[&str]) -> (Output, Value) {
+        let mut cmd = Command::new(self.ops);
+        cmd.current_dir(self.workspace.path())
+            .args(args)
+            .stdin(Stdio::null())
+            .env_remove("RUNNEL_CONTROL_BUCKET")
+            .env_remove("RUNNEL_GCS_LOOPBACK_ENDPOINT")
+            .env_remove("GOOGLE_APPLICATION_CREDENTIALS");
+        for (key, value) in self.envs {
+            cmd.env(key, value);
+        }
+        let child = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn runnel-ops");
+        let output = wait_output(child, CHILD_LIMIT);
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let json = stdout
+            .lines()
+            .rev()
+            .find_map(|line| serde_json::from_str::<Value>(line).ok())
+            .unwrap_or(Value::Null);
+        (output, json)
+    }
+
+    /// `runnel-ops repartition plan` and `apply` of `pipeline`, which must both succeed. The plan
+    /// file is named `label`. Returns the plan's JSON, the apply's JSON and the plan file.
+    fn repartition(&mut self, pipeline: &Path, label: &str) -> (Value, Value, PathBuf) {
+        let name = self.name.clone();
+        let plan_file = self
+            .workspace
+            .path()
+            .join(format!("{name}-repartition-{label}.json"));
+        let (planned, plan) = self.ops(&[
+            "repartition",
+            "plan",
+            "--pipeline",
+            pipeline.to_str().unwrap(),
+            "--plan",
+            plan_file.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_eq!(
+            planned.status.code(),
+            Some(0),
+            "{name}: repartition plan {label}: {plan} {}",
+            String::from_utf8_lossy(&planned.stderr)
+        );
+        assert_eq!(plan["status"], "planned", "{name}: {plan}");
+        let (applied, apply) = self.ops(&[
+            "repartition",
+            "apply",
+            "--pipeline",
+            pipeline.to_str().unwrap(),
+            "--plan",
+            plan_file.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_eq!(
+            applied.status.code(),
+            Some(0),
+            "{name}: repartition apply {label}: {apply} {}",
+            String::from_utf8_lossy(&applied.stderr)
+        );
+        assert_eq!(apply["status"], "succeeded", "{name}: {apply}");
+        (plan, apply, plan_file)
+    }
+
+    /// The rows of the view as `(id, name)`, and the check that each has the current payload column.
+    fn people(&mut self) -> Vec<(i64, String)> {
+        let rows = self.rows();
+        for row in &rows {
+            assert!(row.get(PAYLOAD_COLUMN).is_some(), "{row}");
+            assert!(row.get(RETIRED_PAYLOAD_COLUMN).is_none(), "{row}");
+        }
+        rows.iter()
+            .map(|row| {
+                (
+                    row["id"].as_i64().expect("an id"),
+                    row["name"].as_str().expect("a name").to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// A repartition is the newest record of the destination when it becomes version 2 (Cloud
+    /// Storage is the only store that repartitions). Then: the migration, a run, a second
+    /// repartition of the migrated view, and the replay of every run id. `partitioned` is the
+    /// pipeline file of the same pipeline with `date_partitioning`.
+    fn repartition_around_migration(&mut self, partitioned: &Path) {
+        let name = self.name.clone();
+        let id = self.pipeline_id.clone();
+        self.source.set_rows(vec![item(1), item(2), item(3)]);
+        self.run_succeeds("first");
+        self.source.set_rows(vec![item(4), item(5)]);
+        self.run_succeeds("second");
+        let (_, _, first_plan) = self.repartition(partitioned, "before");
+        // The view is the partitioned view now: its runs use the partitioned pipeline file.
+        self.pipeline = partitioned.to_path_buf();
+        let before = self.people();
+        assert_eq!(before.len(), 5, "{name}: {before:?}");
+
+        // The destination of the earlier release, whose newest record is the repartition.
+        let parts = {
+            let mut store = self.control();
+            crate::contract_version_two::make_version_two(&mut store, &[id.as_str()], &[], TIMEOUT)
+        };
+        assert!(!parts.is_empty(), "{name}: the view holds parts");
+        assert_eq!(
+            read_data_version(&mut self.control(), &id, TIMEOUT).expect("read the version"),
+            DataVersion::Version(2),
+            "{name}: the fake is version 2"
+        );
+        self.run_is_refused("refused");
+        let version_2 = self.objects();
+
+        // The migration moves the parts the repartition wrote and keeps what its record proves.
+        let report = self.migrate(&[]);
+        assert_eq!(report["status"], "migrated", "{name}: {report}");
+        let stream = &report["steps"][0]["streams"][0];
+        assert_eq!(stream["parts_deleted"], stream["parts"], "{name}: {report}");
+        assert_eq!(stream["parts_kept"], 0, "{name}: {report}");
+        assert_eq!(self.people(), before, "{name}: the rows of before");
+        let listed = self.objects();
+        for (old, _) in &parts {
+            assert!(
+                !listed.iter().any(|(path, _)| *path == old.path),
+                "{name}: the superseded part {} is deleted",
+                old.path
+            );
+        }
+        assert_ne!(listed, version_2, "{name}: the migration wrote");
+
+        // A plan of before the migration names the identity of before: it is stale, and nothing
+        // of the destination changes whatever the answer is.
+        let (stale, _) = self.ops(&[
+            "repartition",
+            "apply",
+            "--pipeline",
+            partitioned.to_str().unwrap(),
+            "--plan",
+            first_plan.to_str().unwrap(),
+            "--json",
+        ]);
+        let _ = stale;
+        assert_eq!(
+            self.objects(),
+            listed,
+            "{name}: applying a plan of before the migration wrote"
+        );
+
+        // A run on the migrated, repartitioned view, and a second repartition of it: the plan
+        // proves each migrated part by the record of the run (or repartition) that wrote it.
+        self.source.set_rows(vec![item(6)]);
+        self.run_succeeds("after");
+        let with_new_row = self.people();
+        assert_eq!(with_new_row.len(), 6, "{name}: {with_new_row:?}");
+        let (plan, apply, _) = self.repartition(partitioned, "after");
+        assert_eq!(plan["records"], 6, "{name}: {plan}");
+        assert_eq!(apply["records"], 6, "{name}: {apply}");
+        assert_eq!(
+            self.people(),
+            with_new_row,
+            "{name}: a repartition of the migrated view keeps its rows"
+        );
+        self.assert_replays(&["first", "second", "after"]);
+        let settled = self.objects();
+        let again = self.migrate(&[]);
+        assert_eq!(again["status"], "current", "{name}: {again}");
+        assert_eq!(self.objects(), settled, "{name}: a second migration wrote");
+    }
 }
 
 /// Both flows for one format. `destination_yaml` is the destination block of the pipeline with
@@ -1050,6 +1233,57 @@ pub(crate) fn migration_battery<S, F>(
     }
 }
 
+/// The repartition scenario, for the one store that supports `runnel-ops repartition`: the
+/// pipeline file of the destination and the same file with `date_partitioning` on the date column.
+pub(crate) fn repartition_battery<S, F>(
+    label: &str,
+    destination_yaml: &str,
+    envs: &[(&str, &str)],
+    ops_features: &[&str],
+    mut make_store: F,
+) where
+    S: ProofStore + 'static,
+    F: FnMut(&str) -> S,
+{
+    let ops =
+        crate::companion_binary::companion_binary_with("runnel-ops", "runnel-ops", ops_features);
+    let source = LocalHttpSource::start(vec![]);
+    let workspace = Workspace::new(&format!("{label}-migrate-repartition"));
+    write_manifest(&workspace, &source.authority);
+    let name = format!("{label}-parquet-repartition");
+    let prefix = "migrate-parquet-repartition".to_owned();
+    let pipeline = write_pipeline(
+        &workspace,
+        &name,
+        &source.authority,
+        destination_yaml,
+        &prefix,
+        "full_refresh",
+        "append",
+    );
+    let text = std::fs::read_to_string(&pipeline).expect("read the pipeline file");
+    let with_policy = text.replacen(
+        "  write_mode: append\n",
+        "  write_mode: append\n  date_partitioning:\n    source_path: [updated_at]\n    source_type: date\n",
+        1,
+    );
+    assert_ne!(with_policy, text, "the pipeline file has a write mode");
+    let partitioned = workspace.write(&format!("pipelines/{name}-partitioned.yaml"), &with_policy);
+    let mut proof = Proof {
+        workspace: &workspace,
+        source: &source,
+        envs,
+        ops: &ops,
+        make_store: &mut make_store,
+        name: name.clone(),
+        pipeline_id: name,
+        prefix,
+        pipeline,
+        format: DestinationFormat::Parquet,
+    };
+    proof.repartition_around_migration(&partitioned);
+}
+
 mod gcs {
     use super::*;
     use runnel_gcs_client::GoogleStorageClient;
@@ -1083,6 +1317,25 @@ mod gcs {
                 },
             );
         }
+        // Only Cloud Storage repartitions: the migration of a destination whose newest record is
+        // a repartition, and the repartition of the migrated view.
+        let bucket = crate::gcs_proof::create_bucket(&endpoint);
+        let dest = format!(
+            "destination:\n  manifest: gcs\n  config:\n    bucket: {bucket}\n    format: parquet\n"
+        );
+        repartition_battery(
+            "gcs",
+            &dest,
+            &[("RUNNEL_GCS_LOOPBACK_ENDPOINT", &endpoint)],
+            &[],
+            |prefix: &str| {
+                ObjectStore::new(
+                    bucket.clone(),
+                    GoogleStorageClient::loopback(&endpoint).expect("loopback gcs"),
+                )
+                .in_prefix(prefix)
+            },
+        );
     }
 }
 

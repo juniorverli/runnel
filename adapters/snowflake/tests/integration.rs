@@ -10,9 +10,12 @@
 mod fixture_pipeline;
 
 use base64::Engine as _;
-use runnel_core::commit::{RepairDedup, RunFailure, RunManifest, run_outcome_state};
+use runnel_core::commit::{
+    ExternalTableRef, RepairDedup, RunFailure, RunManifest, run_outcome_state,
+};
 use runnel_core::destinations::{
-    DestinationRuntime, RepairCountRequest, RepairCursorColumn, RepairTableCounts, RunInvocation,
+    ContractRenameRequest, DestinationRuntime, RepairCountRequest, RepairCursorColumn,
+    RepairTableCounts, RunInvocation, TableRename,
 };
 use runnel_core::digest::sha256_hex;
 use runnel_core::execution::{
@@ -21,7 +24,7 @@ use runnel_core::execution::{
 };
 use runnel_core::output_contract::{
     CONTROL_COLUMNS, EXTRACTED_AT_COLUMN, GENERATION_ID_COLUMN, LOADED_AT_COLUMN, META_COLUMN,
-    PAYLOAD_COLUMN, RAW_ID_COLUMN, conformance,
+    PAYLOAD_COLUMN, RAW_ID_COLUMN, RETIRED_PAYLOAD_COLUMN, conformance,
 };
 use runnel_snowflake::{
     CONTROL_OBJECTS_TABLE, SnowflakeHttpPort, SnowflakeRuntime, SqlApiError, SqlApiHttpResponse,
@@ -100,6 +103,8 @@ struct State {
     /// Another writer moves the commit pointer right after the client read it: when the next
     /// publication request arrives, the pointer row is one generation on.
     move_pointer: bool,
+    /// Answer every statement that holds this text with a refusal, and change nothing.
+    refuse: Option<String>,
 }
 
 #[derive(Clone)]
@@ -447,11 +452,32 @@ impl Warehouse {
             Vec::new()
         } else if sql.starts_with("ALTER TABLE ") {
             let name = table_after(sql, "ALTER TABLE ");
-            let added = definitions(&format!(
-                " ({})",
-                &sql[sql.find("ADD COLUMN ").unwrap() + 11..]
-            ));
-            self.tables.get_mut(&name).unwrap().columns.extend(added);
+            let table = self.tables.get_mut(&name).unwrap();
+            if let Some((_, rest)) = sql.split_once(" RENAME COLUMN ") {
+                // `"from" TO "to"`, each name quoted.
+                let names: Vec<&str> = rest.split('"').collect();
+                let (from, to) = (names[1], names[3]);
+                assert!(
+                    table.columns.iter().all(|(column, _)| column != to),
+                    "a column is never renamed onto a name the table holds: {sql}"
+                );
+                for column in &mut table.columns {
+                    if column.0 == from {
+                        column.0 = to.to_owned();
+                    }
+                }
+                for row in &mut table.rows {
+                    if let Some(value) = row.remove(from) {
+                        row.insert(to.to_owned(), value);
+                    }
+                }
+            } else {
+                let added = definitions(&format!(
+                    " ({})",
+                    &sql[sql.find("ADD COLUMN ").unwrap() + 11..]
+                ));
+                table.columns.extend(added);
+            }
             Vec::new()
         } else if sql.starts_with("DROP TABLE IF EXISTS ") {
             self.tables
@@ -649,6 +675,14 @@ impl SnowflakeHttpPort for Standin {
                 body: json!({"code": "090001", "message": "ok", "data": data}).to_string(),
             })
         };
+        if let Some(text) = &state.refuse
+            && sql.contains(text.as_str())
+        {
+            return Ok(SqlApiHttpResponse {
+                status: 422,
+                body: json!({"message": "refused"}).to_string(),
+            });
+        }
         if state.refuse_drops && sql.starts_with("DROP TABLE") {
             return Ok(SqlApiHttpResponse {
                 status: 503,
@@ -896,6 +930,7 @@ impl World {
                 in_flight: None,
                 refuse_drops: false,
                 move_pointer: false,
+                refuse: None,
             })),
             urls: Arc::new(Mutex::new(Vec::new())),
             account: "myorg-myaccount".into(),
@@ -3021,4 +3056,354 @@ fn snowflake_live_account_round_trip() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0][0].as_deref(), Some("2"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- the migration of a table to the current contract version ---------------------------------
+
+const RENAMES: &[(&str, &str)] = &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)];
+
+/// `rename_contract_columns` over the tables `names`, as `runnel-ops migrate` asks for them.
+fn migrate(
+    world: &World,
+    loaded: &runnel_core::ValidatedConfiguration,
+    names: &[&str],
+    dry_run: bool,
+) -> Result<Vec<TableRename>, &'static str> {
+    let standin = Standin(world.state.clone());
+    let runtime = SnowflakeRuntime::with_transport(Arc::new(move || {
+        Ok(Box::new(standin.clone()) as Box<dyn SnowflakeHttpPort + Send>)
+    }));
+    let tables: Vec<(String, ExternalTableRef)> = names
+        .iter()
+        .map(|name| {
+            (
+                json!([null, name]).to_string(),
+                ExternalTableRef {
+                    project: String::new(),
+                    dataset: "RAW".to_owned(),
+                    table: (*name).to_owned(),
+                },
+            )
+        })
+        .collect();
+    runtime.rename_contract_columns(ContractRenameRequest {
+        loaded,
+        secrets: &mut Token,
+        control_database: None,
+        tables: &tables,
+        renames: RENAMES,
+        dry_run,
+    })
+}
+
+/// A table of the target schema that carries `columns`, all of one type, and an owner's mark.
+fn put_table(world: &World, name: &str, columns: &[&str]) {
+    world.state.lock().unwrap().warehouse.tables.insert(
+        name.to_owned(),
+        Table {
+            comment: "owner".to_owned(),
+            columns: columns
+                .iter()
+                .map(|column| ((*column).to_owned(), "VARCHAR".to_owned()))
+                .collect(),
+            rows: Vec::new(),
+        },
+    );
+}
+
+fn columns_of(world: &World, name: &str) -> Vec<String> {
+    world
+        .table(name)
+        .columns
+        .into_iter()
+        .map(|(column, _)| column)
+        .collect()
+}
+
+fn alters(world: &World, before: usize) -> Vec<String> {
+    world
+        .statements_from(before)
+        .into_iter()
+        .filter(|statement| statement.starts_with("ALTER TABLE "))
+        .collect()
+}
+
+fn rename_statement(table: &str) -> String {
+    format!(
+        "ALTER TABLE \"ANALYTICS\".\"RAW\".\"{table}\" RENAME COLUMN \"{RETIRED_PAYLOAD_COLUMN}\" TO \"{PAYLOAD_COLUMN}\""
+    )
+}
+
+fn report_of(table: &str, renamed: bool, missing: bool) -> TableRename {
+    TableRename {
+        stream: json!([null, table]).to_string(),
+        table: format!("\"ANALYTICS\".\"RAW\".\"{table}\""),
+        renamed: if renamed {
+            vec![(RETIRED_PAYLOAD_COLUMN.to_owned(), PAYLOAD_COLUMN.to_owned())]
+        } else {
+            Vec::new()
+        },
+        missing,
+    }
+}
+
+#[test]
+fn a_rename_is_one_alter_table_statement_over_the_quoted_qualified_table_name() {
+    let world = World::new("migrate-statement");
+    let loaded = world.load(true);
+    put_table(&world, "items", &["id", RETIRED_PAYLOAD_COLUMN, "name"]);
+    let before = world.sent();
+    let report = migrate(&world, &loaded, &["items"], false).unwrap();
+    assert_eq!(report, vec![report_of("items", true, false)]);
+    assert_eq!(alters(&world, before), [rename_statement("items")]);
+    assert_eq!(
+        columns_of(&world, "items"),
+        ["id", PAYLOAD_COLUMN, "name"],
+        "the column keeps its place"
+    );
+}
+
+#[test]
+fn every_table_is_read_before_the_first_rename_and_the_renames_follow_the_order_of_the_streams() {
+    let world = World::new("migrate-order");
+    let loaded = world.load(true);
+    for name in ["items", "children", "files"] {
+        put_table(&world, name, &["id", RETIRED_PAYLOAD_COLUMN]);
+    }
+    let before = world.sent();
+    let report = migrate(&world, &loaded, &["items", "children", "files"], false).unwrap();
+    assert_eq!(
+        report,
+        vec![
+            report_of("items", true, false),
+            report_of("children", true, false),
+            report_of("files", true, false),
+        ]
+    );
+    let statements = world.statements_from(before);
+    let first_alter = statements
+        .iter()
+        .position(|statement| statement.starts_with("ALTER TABLE "))
+        .unwrap();
+    assert_eq!(first_alter, 6, "two reads of each of the three tables");
+    assert!(
+        statements[..first_alter]
+            .iter()
+            .all(|statement| statement.starts_with("SELECT "))
+    );
+    assert_eq!(
+        statements[first_alter..],
+        [
+            rename_statement("items"),
+            rename_statement("children"),
+            rename_statement("files")
+        ]
+    );
+}
+
+#[test]
+fn a_dry_run_reads_the_tables_and_sends_no_alter_statement() {
+    let world = World::new("migrate-dry");
+    let loaded = world.load(true);
+    put_table(&world, "items", &["id", RETIRED_PAYLOAD_COLUMN]);
+    put_table(&world, "children", &["id", PAYLOAD_COLUMN]);
+    let before = world.sent();
+    let report = migrate(&world, &loaded, &["items", "children", "files"], true).unwrap();
+    assert_eq!(
+        report,
+        vec![
+            report_of("items", true, false),
+            report_of("children", false, false),
+            report_of("files", false, true),
+        ]
+    );
+    assert!(alters(&world, before).is_empty());
+    assert_eq!(columns_of(&world, "items"), ["id", RETIRED_PAYLOAD_COLUMN]);
+}
+
+#[test]
+fn a_second_run_leaves_the_renamed_tables_alone_and_reports_nothing_renamed() {
+    let world = World::new("migrate-twice");
+    let loaded = world.load(true);
+    put_table(&world, "items", &["id", RETIRED_PAYLOAD_COLUMN]);
+    migrate(&world, &loaded, &["items"], false).unwrap();
+    let before = world.sent();
+    let report = migrate(&world, &loaded, &["items"], false).unwrap();
+    assert_eq!(report, vec![report_of("items", false, false)]);
+    assert!(alters(&world, before).is_empty());
+    assert_eq!(columns_of(&world, "items"), ["id", PAYLOAD_COLUMN]);
+}
+
+#[test]
+fn a_table_with_neither_column_is_reported_as_current_and_left_alone() {
+    let world = World::new("migrate-neither");
+    let loaded = world.load(true);
+    put_table(&world, "items", &["id", "name"]);
+    let before = world.sent();
+    let report = migrate(&world, &loaded, &["items"], false).unwrap();
+    assert_eq!(report, vec![report_of("items", false, false)]);
+    assert!(alters(&world, before).is_empty());
+}
+
+#[test]
+fn a_table_that_does_not_exist_is_reported_missing_and_only_its_existence_is_asked() {
+    let world = World::new("migrate-missing");
+    let loaded = world.load(true);
+    put_table(&world, "children", &["id", RETIRED_PAYLOAD_COLUMN]);
+    let before = world.sent();
+    let report = migrate(&world, &loaded, &["items", "children"], false).unwrap();
+    assert_eq!(
+        report,
+        vec![
+            report_of("items", false, true),
+            report_of("children", true, false)
+        ]
+    );
+    let statements = world.statements_from(before);
+    assert_eq!(
+        statements.len(),
+        4,
+        "one question for items, three for children"
+    );
+    assert!(statements[0].starts_with("SELECT \"COMMENT\" FROM"));
+    assert_eq!(alters(&world, before), [rename_statement("children")]);
+}
+
+#[test]
+fn a_table_with_both_columns_is_refused_before_any_table_is_changed() {
+    let world = World::new("migrate-conflict");
+    let loaded = world.load(true);
+    put_table(&world, "items", &["id", RETIRED_PAYLOAD_COLUMN]);
+    put_table(
+        &world,
+        "children",
+        &["id", RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN],
+    );
+    let before = world.sent();
+    let refused = migrate(&world, &loaded, &["items", "children"], false);
+    assert_eq!(refused, Err("migrate_columns_conflict"));
+    assert!(alters(&world, before).is_empty());
+    assert_eq!(columns_of(&world, "items"), ["id", RETIRED_PAYLOAD_COLUMN]);
+    // A dry run refuses it too.
+    assert_eq!(
+        migrate(&world, &loaded, &["items", "children"], true),
+        Err("migrate_columns_conflict")
+    );
+}
+
+#[test]
+fn a_column_in_another_case_is_another_column_as_the_quoted_names_of_a_run_make_it() {
+    // A run creates its columns as quoted lower-case names, so `"_RUNNEL_RECORD_JSON"` is a column
+    // of its own, and renaming onto the lower-case name is allowed.
+    let world = World::new("migrate-case");
+    let loaded = world.load(true);
+    let upper = PAYLOAD_COLUMN.to_ascii_uppercase();
+    put_table(
+        &world,
+        "items",
+        &["id", RETIRED_PAYLOAD_COLUMN, upper.as_str()],
+    );
+    let report = migrate(&world, &loaded, &["items"], false).unwrap();
+    assert_eq!(report, vec![report_of("items", true, false)]);
+    assert_eq!(
+        columns_of(&world, "items"),
+        ["id", PAYLOAD_COLUMN, upper.as_str()]
+    );
+    // A column the retired name spells in upper case is not the column a version 2 run made.
+    let upper_old = RETIRED_PAYLOAD_COLUMN.to_ascii_uppercase();
+    put_table(&world, "children", &["id", upper_old.as_str()]);
+    let before = world.sent();
+    let report = migrate(&world, &loaded, &["children"], false).unwrap();
+    assert_eq!(report, vec![report_of("children", false, false)]);
+    assert!(alters(&world, before).is_empty());
+}
+
+#[test]
+fn a_refused_rename_fails_with_storage_failed_and_the_later_tables_are_not_attempted() {
+    let world = World::new("migrate-refused");
+    let loaded = world.load(true);
+    for name in ["items", "children", "files"] {
+        put_table(&world, name, &["id", RETIRED_PAYLOAD_COLUMN]);
+    }
+    world.state.lock().unwrap().refuse = Some("\"children\" RENAME COLUMN".to_owned());
+    let before = world.sent();
+    let failed = migrate(&world, &loaded, &["items", "children", "files"], false);
+    assert_eq!(failed, Err("storage_failed"));
+    // The first rename is done and stays done, the refused one is the last one sent.
+    assert_eq!(
+        alters(&world, before),
+        [rename_statement("items"), rename_statement("children")]
+    );
+    assert_eq!(columns_of(&world, "items"), ["id", PAYLOAD_COLUMN]);
+    assert_eq!(
+        columns_of(&world, "children"),
+        ["id", RETIRED_PAYLOAD_COLUMN]
+    );
+    assert_eq!(columns_of(&world, "files"), ["id", RETIRED_PAYLOAD_COLUMN]);
+
+    // Running it again finishes what stopped.
+    world.state.lock().unwrap().refuse = None;
+    let report = migrate(&world, &loaded, &["items", "children", "files"], false).unwrap();
+    assert_eq!(
+        report,
+        vec![
+            report_of("items", false, false),
+            report_of("children", true, false),
+            report_of("files", true, false),
+        ]
+    );
+    for name in ["items", "children", "files"] {
+        assert_eq!(columns_of(&world, name), ["id", PAYLOAD_COLUMN]);
+    }
+}
+
+#[test]
+fn a_table_whose_columns_cannot_be_read_fails_with_storage_failed_before_any_rename() {
+    let world = World::new("migrate-unreadable");
+    let loaded = world.load(true);
+    put_table(&world, "items", &["id", RETIRED_PAYLOAD_COLUMN]);
+    world.state.lock().unwrap().refuse = Some("SELECT COLUMN_NAME".to_owned());
+    let before = world.sent();
+    let failed = migrate(&world, &loaded, &["items"], false);
+    assert_eq!(failed, Err("storage_failed"));
+    assert!(alters(&world, before).is_empty());
+}
+
+#[test]
+fn the_next_run_takes_a_table_migrated_in_place_without_changing_it() {
+    let world = World::new("migrate-next-run");
+    let loaded = world.load(false);
+    succeeded(world.run(&loaded, "run-1", vec![record(1, "one", "2024-01-01")]));
+    let created = columns_of(&world, "items");
+    assert!(created.iter().any(|column| column == PAYLOAD_COLUMN));
+
+    // The table as a build of the previous contract version left it.
+    {
+        let mut state = world.state.lock().unwrap();
+        let table = state.warehouse.tables.get_mut("items").unwrap();
+        for column in &mut table.columns {
+            if column.0 == PAYLOAD_COLUMN {
+                column.0 = RETIRED_PAYLOAD_COLUMN.to_owned();
+            }
+        }
+        for row in &mut table.rows {
+            if let Some(value) = row.remove(PAYLOAD_COLUMN) {
+                row.insert(RETIRED_PAYLOAD_COLUMN.to_owned(), value);
+            }
+        }
+    }
+    let report = migrate(&world, &loaded, &["items"], false).unwrap();
+    assert_eq!(report, vec![report_of("items", true, false)]);
+    assert_eq!(columns_of(&world, "items"), created);
+
+    let before = world.sent();
+    succeeded(world.run(&loaded, "run-2", vec![record(2, "two", "2024-01-02")]));
+    assert_eq!(world.items(), vec![("2".to_owned(), "two".to_owned())]);
+    assert!(
+        world
+            .statements_from(before)
+            .iter()
+            .all(|statement| !statement.starts_with("ALTER")),
+        "the run adds no column to the migrated table"
+    );
 }

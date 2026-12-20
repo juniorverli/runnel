@@ -497,8 +497,11 @@ Not covered: a tool of your own that reads an archived history entry and then re
 the part it names finds the part gone; resolve it through the record above or through the current
 view.
 
-The command takes the pipeline's lease, so it refuses while a run is active
-(`pipeline_active`). It is stepwise: a destination more than one version behind moves one version at
+The command refuses while a run holds the pipeline (`pipeline_active`), before it changes anything:
+a table destination is checked before its first column is renamed, and an object store publishes
+its one new pointer against the generation it read. It does not hold the lease while it works, so
+stop every writer first (see [Mixed fleets](#mixed-fleets)). It also refuses a destination a newer
+version wrote (`control_state_invalid`) before it writes, recovering no run there. It is stepwise: a destination more than one version behind moves one version at
 a time, and a dry run reports the first step and how many remain. The command writes a span
 `runnel.migrate`, counters for parts rewritten and tables renamed, and an event for each failure; see
 [observability](../operations/observability.md).
@@ -515,6 +518,36 @@ stream with the parts, so the check is not weakened. A database table whose colu
 destination cannot fill is refused rather than changed. The format identity of a MySQL, PostgreSQL or
 Databricks target includes the contract version, so a table written under another version is refused
 before any statement changes it, until it is migrated.
+
+### Mixed fleets
+
+Run no writer of release 0.1.7 or earlier against a destination of version 3, and stop every such
+writer before you migrate. Those releases never read the version record, so they cannot tell the
+two versions apart; they write version 2 into what is now version 3. A release from 0.1.8 on refuses
+a destination of a newer version, `control_state_invalid`, from `runnel run`, `runnel-transform`,
+`runnel-enrich` and `runnel-ops migrate`, and writes nothing there.
+
+What release 0.1.7 does on a destination of version 3, read from its source for each destination
+type (a run it does not refuse still writes, and nothing marks the result):
+
+| Destination | Append and append deduplicated | Overwrite and overwrite deduplicated |
+| --- | --- | --- |
+| Local, Cloud Storage, S3, Azure Blob (every format) | Refused with `RNL-COMMIT-APPEND-IDENTITY-MISMATCH` before the source is read, after the run took the lease: it leaves a failed run record and a schema document, no part and no change to the view. Right after a migration, and until the first run commits, it can fail earlier, while it recovers the newest run record, which names parts the migration replaced. | Not checked. The view is replaced by a view of version 2 (`part-NNNNN` files, `_runnel_data_json`) while the version record still says 3. The migrated parts stay in the store, and `runnel-ops migrate` does not repair it, because it moves a destination by its recorded version. |
+| `runnel-transform`, `runnel-enrich` outputs | Refused as above, after the origin was read. | |
+| PostgreSQL, MySQL, SQL Server, Redshift, ClickHouse | Refused (identity or column layout). | PostgreSQL, MySQL, SQL Server, Redshift refuse the missing column; ClickHouse replaces the table with one of version 2. |
+| BigQuery | Refused (table schema) after staging. | Refused (table schema). |
+| Snowflake, Databricks | Refused after staging. | The old column is added and the table is rewritten under the old identity. |
+| DuckDB | Not refused in any mode: the old column is added next to the new one, and the rows 0.1.7 writes have no `_runnel_record_json`. | Same, and the table is replaced. |
+| Kafka, Pub/Sub, Google Sheets | With a control store: refused. Without one, the messages or rows carry the old name. | Sheets: the tab is replaced with the old header. |
+
+A reader that only reads (`runnel-ops gc`, `history audit`, `export` of raw parts) is safe on a
+migrated destination. `runnel-view` sources, `repartition` and `attachments` refuse it. Release
+0.1.7 collects no `contract-<N>-…` part, so a store it wrote into keeps them until a newer
+`runnel-ops gc` runs.
+
+No change of the destination itself stops release 0.1.7 on an object store without also stopping
+this release: both read the same pointer, lease and view. Stop the old writers, or take their
+write permission away, before `runnel-ops migrate`.
 
 From version 2 on, a change of the contract stays compatible or ships a supported migration; see
 [Promises across releases](#promises-across-releases). The migration of version 3 is the first.

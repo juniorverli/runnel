@@ -24,9 +24,10 @@ use std::{
 };
 
 use runnel_core::commit::{
-    CasResult, CommitControlPort, CommitPointer, CommittedRun, DataVersion, ObjectRef,
-    POINTER_SCHEMA_VERSION, SourceSyncMode, StreamView, WriteMode, pointer_path, read_data_version,
-    read_pointer_snapshot, record_output_schema, record_version, stream_key,
+    ActiveRun, CasResult, CommitControlPort, CommitPointer, CommittedRun, DataVersion,
+    ManifestInputs, ObjectRef, POINTER_SCHEMA_VERSION, SourceSyncMode, StreamView, WriteMode,
+    pointer_path, read_data_version, read_pointer_snapshot, record_output_schema, record_version,
+    stream_key,
 };
 use runnel_core::execution::ObjectPort;
 use runnel_core::mapping::OutputIdentity;
@@ -84,6 +85,11 @@ impl Workspace {
     /// A commit pointer that names one part of the stream, written as the release before the
     /// version record wrote it: no version record, no identity record of the stream.
     fn commit_unversioned(&self) {
+        self.commit_unversioned_holding(None);
+    }
+
+    /// [`Self::commit_unversioned`] with a run of an earlier process whose lease has expired.
+    fn commit_unversioned_holding(&self, active_run: Option<ActiveRun>) {
         let mut store = self.open();
         let part = ObjectRef {
             path: format!("raw/{PIPELINE}/{STREAM}/part-0.parquet"),
@@ -119,6 +125,7 @@ impl Workspace {
                 objects: vec![part],
                 prepared_record: None,
             }],
+            active_run,
             ..CommitPointer::default()
         };
         let written = CommitControlPort::compare_and_swap(
@@ -362,19 +369,32 @@ fn a_destination_at_the_current_version_is_reported_as_current_and_left_alone() 
     }
 }
 
-#[test]
-fn a_destination_written_by_a_newer_version_is_refused_with_an_upgrade_hint_and_left_alone() {
-    let workspace = Workspace::new();
-    workspace.commit_unversioned();
-    record_version(&mut workspace.open(), PIPELINE, 4, T).unwrap();
+/// A run that stopped on a destination a newer build wrote.
+fn expired_run() -> ActiveRun {
+    ActiveRun {
+        source_schema_observations: std::collections::BTreeMap::new(),
+        run_id: "run-2".to_owned(),
+        attempt_id: "a".to_owned(),
+        owner: "a process of an earlier run".to_owned(),
+        fence: 1,
+        lease_deadline: chrono::Utc::now() - chrono::Duration::hours(1),
+        created_at: None,
+        manifest_inputs: ManifestInputs::default(),
+        cursor_boundaries: std::collections::BTreeMap::new(),
+        resolved_secret_versions: std::collections::BTreeMap::new(),
+        repair_id: None,
+    }
+}
+
+fn assert_refused_as_newer_and_unchanged(workspace: &Workspace) {
     let before = workspace.listing();
     for args in [&[][..], &["--dry-run"][..]] {
         let output = workspace.migrate(args);
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         let refusal = json_of(&output);
-        assert_eq!(refusal["code"], "RNL-CONTRACT-VERSION-NEWER");
-        assert_eq!(refusal["version"], 4);
-        assert_eq!(refusal["supported_version"], 3);
+        assert_eq!(refusal["code"], "RNL-CONTRACT-VERSION-NEWER", "{refusal}");
+        assert_eq!(refusal["version"], 4, "{refusal}");
+        assert_eq!(refusal["supported_version"], 3, "{refusal}");
         assert!(
             refusal["hint"]
                 .as_str()
@@ -384,9 +404,32 @@ fn a_destination_written_by_a_newer_version_is_refused_with_an_upgrade_hint_and_
         assert_eq!(
             workspace.listing(),
             before,
-            "a refused migration wrote to the destination"
+            "a migration wrote to a destination of a newer contract version"
         );
     }
+}
+
+/// A destination a newer build wrote (its version record is above this build's): this build never
+/// migrates it down. Whatever the destination holds, nothing is written.
+#[test]
+fn a_destination_of_a_newer_contract_version_is_refused_and_left_alone() {
+    let workspace = Workspace::new();
+    workspace.commit_unversioned();
+    record_version(&mut workspace.open(), PIPELINE, 4, T).unwrap();
+    assert_eq!(
+        read_data_version(&mut workspace.open(), PIPELINE, T).unwrap(),
+        DataVersion::Version(4)
+    );
+    assert_refused_as_newer_and_unchanged(&workspace);
+}
+
+/// The recovery of an expired run is a write: it must not reach a destination of a newer version.
+#[test]
+fn an_expired_run_on_a_destination_of_a_newer_contract_version_is_not_recovered() {
+    let workspace = Workspace::new();
+    workspace.commit_unversioned_holding(Some(expired_run()));
+    record_version(&mut workspace.open(), PIPELINE, 4, T).unwrap();
+    assert_refused_as_newer_and_unchanged(&workspace);
 }
 
 /// The command was counted once whatever it moved: the `runnel-ops.migrate` span is the only count

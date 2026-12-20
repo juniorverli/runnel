@@ -13,6 +13,8 @@ mod column_order;
 mod compression;
 #[path = "decimal.rs"]
 mod decimal;
+#[path = "migration_faults.rs"]
+mod migration_faults;
 #[path = "migration_resume.rs"]
 mod migration_resume;
 #[path = "output_contract_conformance.rs"]

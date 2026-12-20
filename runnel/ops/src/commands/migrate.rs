@@ -315,6 +315,11 @@ fn run(
                 timeout,
                 "tables",
                 |control, step| {
+                    // A run that holds the pipeline is refused before any table is touched: the
+                    // identities below are moved only when no run holds it, and columns renamed
+                    // first would be left under a run that is still writing them.
+                    commit::require_no_active_run(control, &loaded.pipeline_id, timeout)
+                        .map_err(|error| failed(stage::EXTERNAL, &error))?;
                     let tables = external_tables(control, &loaded.pipeline_id, timeout)?;
                     let renamed = runtime
                         .rename_contract_columns(ContractRenameRequest {
@@ -623,16 +628,8 @@ fn walk<C: CommitControlPort>(
     mode: &'static str,
     mut apply: impl FnMut(&mut C, &Step) -> Result<StepReport, Failure>,
 ) -> Result<Report, Failure> {
-    // A run that stopped with its lease unexpired is a run the next version check would refuse:
-    // recover it, so the data is not held by a run no process owns. A run still alive is refused
-    // by the step itself.
-    if !args.dry_run {
-        match commit::recover_expired_run(control, &loaded.pipeline_id, chrono::Utc::now(), timeout)
-        {
-            Ok(_) | Err(CommitError::LeaseAlreadyHeld) => {}
-            Err(error) => return Err(failed(stage::RECOVER, &error)),
-        }
-    }
+    // The version first, and before anything is written: a destination a newer build wrote is not
+    // touched by this one, not even to recover a run that stopped there.
     let found = commit::read_data_version(control, &loaded.pipeline_id, timeout)
         .map_err(|error| failed(stage::VERSION, &error))?;
     let from = match found {
@@ -653,6 +650,16 @@ fn walk<C: CommitControlPort>(
             "version": from,
             "supported_version": CONTRACT_VERSION,
         })));
+    }
+    // A run that stopped with its lease unexpired is a run the next version check would refuse:
+    // recover it, so the data is not held by a run no process owns. A run still alive is refused
+    // by the step itself. Recovery changes no version, so the one read above stands.
+    if !args.dry_run {
+        match commit::recover_expired_run(control, &loaded.pipeline_id, chrono::Utc::now(), timeout)
+        {
+            Ok(_) | Err(CommitError::LeaseAlreadyHeld) => {}
+            Err(error) => return Err(failed(stage::RECOVER, &error)),
+        }
     }
     let mut report = Report {
         mode,
