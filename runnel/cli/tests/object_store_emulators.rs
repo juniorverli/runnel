@@ -42,6 +42,8 @@ use tiny_http::{Header, Response, Server};
 
 #[path = "support/companion_binary.rs"]
 mod companion_binary;
+#[path = "support/contract_version_two.rs"]
+mod contract_version_two;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 const TIMEOUT: Duration = Duration::from_secs(20);
