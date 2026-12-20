@@ -2,8 +2,9 @@
 //! window of a stream table, and the counts `repair plan` reads from it.
 //!
 //! Status: experimental. The statements and the way a window is composed are unit-tested in this
-//! file; no repair has run against a Redshift cluster, so no service has checked this SQL. No resume,
-//! `abandon` or telemetry test exists for this destination. `cursor_column` gives the type and unit
+//! file, and `tests/runs.rs` drives a repair through the runtime against an in-memory stand-in for the
+//! Data API; no repair has run against a Redshift cluster, so no service has checked this SQL. No
+//! resume, `abandon` or telemetry test through the binary exists for this destination. `cursor_column` gives the type and unit
 //! of the cursor column, so that `replace` refuses a window bound the column cannot hold
 //! (`RNL-REPAIR-BOUND-UNREPRESENTABLE`) as the other table destinations do. See
 //! `docs/reference/repair.md#support-by-destination-and-operation`.

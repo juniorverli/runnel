@@ -41,6 +41,19 @@ fn plan() -> ExecutionPlan {
 }
 
 fn plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
+    plan_with_mode(WriteMode::Append, default_schema(), mutate)
+}
+
+/// The columns of the plan's output: an id and the cursor, which is no typed column.
+fn default_schema() -> Value {
+    json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}})
+}
+
+fn plan_with_mode(
+    write_mode: WriteMode,
+    schema: Value,
+    mutate: impl FnOnce(&mut Value),
+) -> ExecutionPlan {
     let (mut source, pipeline) = documents();
     source["streams"][0]["cursor_sync"] = json!({
         "type":"DatetimeCursor","cursor_field":"date","datetime_format":"%Y-%m-%d",
@@ -51,14 +64,21 @@ fn plan_with(mutate: impl FnOnce(&mut Value)) -> ExecutionPlan {
     });
     source["streams"][0]["primary_key"] = json!("id");
     mutate(&mut source);
-    plan_over(source, pipeline)
+    plan_in_mode(source, pipeline, write_mode, schema)
 }
 
 /// The plan of `source` read incrementally into Avro objects, with the identities a live run gives.
-fn plan_over(source: Value, mut pipeline: Value) -> ExecutionPlan {
+fn plan_over(source: Value, pipeline: Value) -> ExecutionPlan {
+    plan_in_mode(source, pipeline, WriteMode::Append, default_schema())
+}
+
+fn plan_in_mode(
+    source: Value,
+    mut pipeline: Value,
+    write_mode: WriteMode,
+    schema: Value,
+) -> ExecutionPlan {
     pipeline["streams"][0]["sync_mode"] = json!("incremental");
-    let schema =
-        json!({"type":"object","properties":{"id":{"type":"integer"},"date":{"type":"string"}}});
     let mapper = crate::mapping::Mapper::compile(&schema, "avro").unwrap();
     let mut plan = compile_with_mapper(
         &source,
@@ -69,7 +89,7 @@ fn plan_over(source: Value, mut pipeline: Value) -> ExecutionPlan {
             bucket: "test-bucket".into(),
             prefix: "".into(),
             format: DestinationFormat::Avro,
-            write_mode: WriteMode::Append,
+            write_mode,
             schema: mapper.format_schema().clone(),
             stream_schemas: Default::default(),
             stream_overrides: Default::default(),
@@ -167,6 +187,9 @@ struct RepairSink {
     /// The declared columns of a destination whose storage returns every declared column and
     /// reads a date-time back as the UTC instant, as the Parquet reader does.
     storage_columns: Option<Value>,
+    /// A sink that holds each window and merges it into the committed view by key (the cursor
+    /// greatest, a tie to the row read last), as the sink of an `append_deduped` stream does.
+    merging: bool,
 }
 impl RepairSink {
     fn new(run: &str, attempt: &str, staged: &Rc<RefCell<BTreeMap<String, Vec<u8>>>>) -> Self {
@@ -181,6 +204,7 @@ impl RepairSink {
             views: Rc::new(Cell::new(0)),
             checkpoints: true,
             storage_columns: None,
+            merging: false,
         }
     }
 
@@ -243,6 +267,40 @@ impl RecordSink for RepairSink {
         rows: &[Value],
     ) -> Result<Vec<crate::commit::ObjectRef>> {
         self.pending.extend_from_slice(rows);
+        Ok(self.stage())
+    }
+    fn repair_merges_window(&self) -> bool {
+        self.merging
+    }
+    fn merge_repair_window(
+        &mut self,
+        _: usize,
+        input: crate::dedup::DeduplicationInput,
+        _: &mut dyn crate::execution::DeduplicationProgress,
+    ) -> Result<Vec<crate::commit::ObjectRef>> {
+        // One row for each id: the greatest date wins, and on a tie the row that came later.
+        let mut merged: BTreeMap<i64, Value> = BTreeMap::new();
+        let mut keep = |row: Value| -> Result<()> {
+            let id = row["id"].as_i64().ok_or(ExecutionError::Sink)?;
+            let newer = merged
+                .get(&id)
+                .is_none_or(|held| row["date"].as_str() >= held["date"].as_str());
+            if newer {
+                merged.insert(id, row);
+            }
+            Ok(())
+        };
+        for bytes in input.committed_objects.into_values().flatten() {
+            let rows: Vec<Value> =
+                serde_json::from_slice(&bytes).map_err(|_| ExecutionError::Sink)?;
+            for row in rows {
+                keep(row)?;
+            }
+        }
+        for row in std::mem::take(&mut self.pending) {
+            keep(row)?;
+        }
+        self.pending = merged.into_values().collect();
         Ok(self.stage())
     }
     fn checkpoint_published(&mut self, _: usize) {
@@ -2655,6 +2713,327 @@ fn an_asynchronous_job_stream_is_repaired_with_one_job_per_window_and_its_cursor
         .collect::<Vec<_>>();
     view.sort_unstable();
     assert_eq!(view, replaced_tenant_view(10, 3..=8));
+    assert_eq!(
+        after.repairs.as_ref().unwrap().entries["r1"].status,
+        RepairStatus::Complete
+    );
+}
+
+// ---- A repair of a view that `runnel-ops migrate` moved to the current output contract ----
+
+/// What the migration of an object destination writes its new parts with: the staged objects of
+/// these tests, which a repair reads and deletes through the same two maps.
+struct MigratedParts {
+    staged: Staged,
+    shared: SharedStaged,
+}
+
+impl crate::execution::ObjectPort for MigratedParts {
+    fn put(&mut self, path: &str, data: Vec<u8>, _: Duration) -> Result<u64> {
+        self.shared
+            .lock()
+            .unwrap()
+            .insert(path.to_owned(), data.clone());
+        self.staged.borrow_mut().insert(path.to_owned(), data);
+        Ok(1)
+    }
+}
+
+/// The identity document a destination written under contract version 2 recorded for a stream
+/// whose document is `current` today: the inverse of `migrate_identity_document`.
+fn written_under_version_two(current: &Value, step: &crate::commit::Step) -> Value {
+    match current {
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, inner)| {
+                    let rewritten = match (key.as_str(), inner) {
+                        ("mapping_policy", Value::String(policy))
+                            if policy.starts_with(step.policy.1) =>
+                        {
+                            let mut rest = policy[step.policy.1.len()..].to_owned();
+                            for (old, new) in step.renames {
+                                rest = rest.replace(new, old);
+                            }
+                            Value::String(format!("{}{rest}", step.policy.0))
+                        }
+                        _ => written_under_version_two(inner, step),
+                    };
+                    (key.clone(), rewritten)
+                })
+                .collect(),
+        ),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| written_under_version_two(item, step))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Make the view a live run committed the view of a destination written under contract version 2,
+/// then migrate it with the product's own migration: every part is written again under its
+/// `contract-3-` name, the moved-part records are written, the pointer is published with the new
+/// parts and the new identity, and the old parts are deleted. Returns the paths of the parts before
+/// and after, in view order.
+fn migrate_the_view(store: &mut DedupStore, staged: &Staged) -> (Vec<String>, Vec<String>) {
+    const T: Duration = Duration::from_secs(5);
+    let step = crate::commit::step_from(2).expect("a step starts at version 2");
+    let mut pointer = pointer_of(store);
+    let key = pointer_key(&pointer);
+    let old_paths = view_paths(&pointer);
+    // The recorded document of the identity the live run wrote is the document of version 3 that the
+    // migration produces from the document of version 2: write that one down, and let the view say
+    // it was written under it.
+    let current = pointer.streams[&key].identity.clone();
+    let document = crate::commit::read_schema_document(store, "test", &current.schema, T)
+        .unwrap()
+        .expect("the live run recorded the schema document of its identity");
+    let old_document = written_under_version_two(&document, step);
+    assert_eq!(
+        crate::commit::migrate_identity_document(&old_document, step),
+        Some(document),
+        "the document of version 2 migrates to the one the live run wrote"
+    );
+    let old_identity = crate::mapping::OutputIdentity {
+        schema: crate::mapping::schema_document_identity(&old_document).unwrap(),
+        format: current.format.clone(),
+    };
+    crate::commit::record_output_schema(store, "test", &old_identity, &old_document, T).unwrap();
+    pointer.streams.get_mut(&key).unwrap().identity = old_identity;
+    store.inner.generation += 1;
+    let generation = store.inner.generation;
+    store.inner.objects.insert(
+        POINTER_PATH.to_owned(),
+        crate::commit::VersionedObject {
+            bytes: serde_json::to_vec(&pointer).unwrap(),
+            generation,
+        },
+    );
+
+    let mut parts = MigratedParts {
+        staged: staged.clone(),
+        shared: store.staged.clone(),
+    };
+    // The rewrite keeps the rows: the parts of these tests hold no retired column.
+    let mut rewrite = |_: &str,
+                       bytes: &[u8],
+                       _: &crate::commit::Step|
+     -> std::result::Result<(Vec<u8>, u64), crate::commit::CommitError> {
+        let rows: Vec<Value> = serde_json::from_slice(bytes)
+            .map_err(|_| crate::commit::CommitError::InvalidPreparedOutput)?;
+        Ok((bytes.to_vec(), rows.len() as u64))
+    };
+    let report = crate::commit::migrate_object_streams(
+        store,
+        &mut parts,
+        "test",
+        step,
+        &mut rewrite,
+        false,
+        T,
+    )
+    .unwrap();
+    assert_eq!(report.streams.len(), 1);
+    let moved = &report.streams[0];
+    assert!(!moved.already_current, "{moved:?}");
+    assert_eq!(
+        (moved.parts_rewritten, moved.parts_deleted),
+        (old_paths.len() as u64, old_paths.len() as u64)
+    );
+    let new_paths = view_paths(&pointer_of(store));
+    assert_eq!(new_paths.len(), old_paths.len());
+    assert!(
+        new_paths
+            .iter()
+            .all(|path| path.contains("/contract-3-part-")),
+        "{new_paths:?}"
+    );
+    (old_paths, new_paths)
+}
+
+/// The days of the live run, each with the id the live source gives it.
+fn live_view() -> Vec<(String, i64)> {
+    (1..=10_i64)
+        .map(|day| (format!("2026-09-{day:02}"), day * 10))
+        .collect()
+}
+
+#[test]
+fn a_replacing_repair_of_a_migrated_view_replaces_its_period_and_deletes_the_parts_it_superseded() {
+    let mut plan = plan();
+    let staged = Staged::default();
+    let mut store = seeded_days(&plan, &staged, None);
+    let (old_paths, migrated) = migrate_the_view(&mut store, &staged);
+    let before = pointer_of(&store);
+    assert_eq!(view_rows(&before, &staged), live_view());
+    {
+        let storage = store.staged.lock().unwrap();
+        assert!(
+            old_paths.iter().all(|path| !storage.contains_key(path)),
+            "the migration deleted the parts it replaced"
+        );
+        assert!(migrated.iter().all(|path| storage.contains_key(path)));
+    }
+
+    // The range cuts two parts of the view: the period of its first window holds the rows of
+    // days 4 and 5, so the parts of days 3 and 4 and of days 5 and 6 are mixed and are rewritten.
+    let mut http = RepairHttp::new(1);
+    let (result, _, _) = run_repair(
+        &mut plan,
+        &mut store,
+        &mut http,
+        &staged,
+        "a1",
+        NOW,
+        ("2026-09-04", "2026-09-08"),
+        true,
+    );
+    let RepairRunOutcome::Ran(done) = result.unwrap() else {
+        panic!("a run")
+    };
+    let report = done.outcome.report.repair.clone().unwrap();
+    assert_eq!((report.windows, report.counts.rows_removed), (2, 4));
+    let after = pointer_of(&store);
+    // The period holds the source's rows and no other; the days around it are what they were, one
+    // row a day.
+    let expected: Vec<(String, i64)> = (1..=10_i64)
+        .map(|day| {
+            let id = if (4..=7).contains(&day) {
+                day * 10 + 1
+            } else {
+                day * 10
+            };
+            (format!("2026-09-{day:02}"), id)
+        })
+        .collect();
+    assert_eq!(view_rows(&after, &staged), expected);
+    // The live cursor is what it was, and the repair is whole.
+    assert_eq!(
+        serde_json::to_vec(&after.cursor_states).unwrap(),
+        serde_json::to_vec(&before.cursor_states).unwrap()
+    );
+    assert_eq!(
+        after.repairs.as_ref().unwrap().entries["r1"].status,
+        RepairStatus::Complete
+    );
+    // A migrated part that holds no row of the period stays in the view under its migrated name; the
+    // ones that held rows of it left the view and were deleted at the location the view named.
+    let held = view_paths(&after);
+    assert!(
+        migrated.iter().any(|path| !held.contains(path)),
+        "the period's rows were in migrated parts, which the commit removed from the view"
+    );
+    {
+        let storage = store.staged.lock().unwrap();
+        for path in &migrated {
+            assert_eq!(
+                storage.contains_key(path),
+                held.contains(path),
+                "{path} is in storage exactly when the view names it"
+            );
+        }
+        assert!(held.iter().all(|path| storage.contains_key(path)));
+    }
+    assert!(superseded_record(&store).objects.is_empty());
+    // The record of each move is still where the migration wrote it: a repair neither reads nor
+    // removes it, and the part it names is the part the pointer held after the migration.
+    for (old, new) in old_paths.iter().zip(&migrated) {
+        let record =
+            crate::commit::read_moved_part(&mut store, "test", 3, old, Duration::from_secs(5))
+                .unwrap()
+                .expect("the record of the move");
+        assert_eq!(&record.new.path, new);
+    }
+}
+
+#[test]
+fn a_repair_of_an_append_deduped_stream_merges_into_a_migrated_view_by_key() {
+    let typed = || {
+        json!({
+            "type": "object",
+            "properties": {
+                "id": {"type": "integer"},
+                "date": {"type": "string", "format": "date"}
+            }
+        })
+    };
+    let live_plan = plan_with_mode(WriteMode::Append, typed(), |_| {});
+    let mut plan = plan_with_mode(WriteMode::AppendDeduped, typed(), |_| {});
+    let staged = Staged::default();
+    let mut store = seeded_days(&live_plan, &staged, None);
+    let (_, migrated) = migrate_the_view(&mut store, &staged);
+    let before = pointer_of(&store);
+    assert_eq!(view_rows(&before, &staged), live_view());
+
+    // The source returns new keys for days 3 to 8, and the live row of day 5 again (the same key and
+    // cursor): the merge keeps one row for it, and every row of the migrated parts that the window
+    // does not name.
+    let mut http = RepairHttp::new(1);
+    http.extra
+        .insert("2026-09-05", vec![json!({"id": 50, "date": "2026-09-05"})]);
+    let resolution = plan
+        .resolve_repair(
+            &RepairRequest {
+                pipeline_id: "test",
+                stream: "items",
+                from: RANGE.0,
+                to: RANGE.1,
+                step: "P2D",
+                dedup: RepairDedup::Merge,
+                allow_before_start_date: false,
+                destination_supported: true,
+                now: parse_datetime(NOW).unwrap(),
+            },
+            Some(&before),
+        )
+        .unwrap();
+    let run_id = resolution.run_id.clone().unwrap_or_default();
+    plan.set_repair(resolution);
+    let mut sink = RepairSink::new(&run_id, "a1", &staged).with_shared(&store.staged);
+    sink.merging = true;
+    let result = plan.execute_repair_and_commit(
+        &mut store,
+        "test",
+        "a1".into(),
+        "repair-worker",
+        policy(),
+        &NeverCancelled,
+        &mut http,
+        &mut Secrets::default(),
+        &mut clock_at(NOW),
+        sink,
+        &Limits::default(),
+        &BTreeMap::new(),
+        &[],
+    );
+    let RepairRunOutcome::Ran(done) = result.unwrap() else {
+        panic!("a run")
+    };
+    assert_eq!(done.outcome.report.repair.as_ref().unwrap().windows, 3);
+    let after = pointer_of(&store);
+    let mut expected = live_view();
+    expected.extend((3..=8_i64).map(|day| (format!("2026-09-{day:02}"), day * 10 + 1)));
+    expected.sort();
+    assert_eq!(
+        view_rows(&after, &staged),
+        expected,
+        "one row for each key: the live rows of the migrated parts and the repair's"
+    );
+    // The live cursor is what it was, and the merged view replaced the migrated parts in it.
+    assert_eq!(
+        serde_json::to_vec(&after.cursor_states).unwrap(),
+        serde_json::to_vec(&before.cursor_states).unwrap()
+    );
+    let held = view_paths(&after);
+    assert!(held.iter().all(|path| !migrated.contains(path)), "{held:?}");
+    // A repair of an `append_deduped` stream deletes no object: the migrated parts are out of the
+    // view and still stored, as the history that names them expects.
+    let storage = store.staged.lock().unwrap();
+    assert!(migrated.iter().all(|path| storage.contains_key(path)));
+    assert!(held.iter().all(|path| storage.contains_key(path)));
+    drop(storage);
     assert_eq!(
         after.repairs.as_ref().unwrap().entries["r1"].status,
         RepairStatus::Complete
