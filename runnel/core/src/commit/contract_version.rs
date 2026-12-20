@@ -232,7 +232,18 @@ fn migrated_base(name: &str) -> Option<&str> {
 /// the rows of the part it replaced under other column names, so its generation, digest and size
 /// are not those the run that wrote the original recorded.
 pub(crate) fn is_migrated_part(path: &str) -> bool {
-    migrated_base(path.rsplit('/').next().unwrap_or(path)).is_some()
+    migrated_version(path).is_some()
+}
+
+/// The contract version a migration gave the part at `path` (`contract-<version>-...`), `None` for
+/// a part no migration wrote.
+pub(crate) fn migrated_version(path: &str) -> Option<u32> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let (number, _) = name.strip_prefix("contract-")?.split_once('-')?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    number.parse().ok()
 }
 
 /// The name a rewritten part takes under `version`: the file name of `path` with the prefix
