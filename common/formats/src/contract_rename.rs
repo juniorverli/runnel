@@ -2,8 +2,10 @@
 //!
 //! A part keeps its rows, their order, its column types, its field metadata and its compression;
 //! only the names of the columns the step renames change, and the output contract version a Parquet
-//! or Avro file records becomes the version the step ends at. An ORC file records no version, and a
-//! CSV file has only its header row to change. The result is a new file: the caller publishes it
+//! or Avro file records becomes the version the step ends at. An ORC file records no version, a
+//! CSV file has only its header row to change, and a JSON Lines file has the key of each line, which
+//! is written again by the rule of the writer while every value stays as it is. The result is a new
+//! file: the caller publishes it
 //! under a new path and never edits the old object.
 //!
 //! The result is a function of the part and the arguments alone: the same part rewritten twice is
@@ -15,6 +17,8 @@
 use super::csv_format::{RECORD_END, push_text_field};
 use super::csv_read::{Field as CsvField, Reader as CsvReader};
 use super::format_sink::{PARQUET_NO_DICTIONARY_COLUMNS, avro_codec};
+use super::jsonl_format::{RECORD_END as JSONL_RECORD_END, push_json_string};
+use super::jsonl_read::{Entry as JsonlEntry, Lines as JsonlLines, parse_line as parse_jsonl_line};
 use super::orc_format::{OrcBuffer, STRIPE_BYTES, orc_codec};
 use apache_avro::{Schema, Writer, types::Value as AvroValue};
 use arrow_array::RecordBatch;
@@ -42,7 +46,7 @@ const ROW_GROUP_ROWS: usize = 64 * 1024;
 const ARROW_SCHEMA_KEY: &str = "ARROW:schema";
 
 /// The file of `bytes` with each column named `from` of `renames` named `to`, and the rows it holds.
-/// The format is the one `path` ends with: `.parquet`, `.avro`, `.csv` or `.orc`. `compression` is
+/// The format is the one `path` ends with: `.parquet`, `.avro`, `.csv`, `.orc` or `.jsonl`. `compression` is
 /// the destination's codec, which the Avro and ORC files are written with; a Parquet file keeps its
 /// own. A file that has none of the columns to rename and none of their new names is refused, since
 /// it is not a part of the contract the step starts from. `to_version` is the contract version the
@@ -59,6 +63,7 @@ pub fn rename_columns(
         Some("avro") => rename_avro(bytes, renames, to_version, compression),
         Some("csv") => rename_csv(bytes, renames),
         Some("orc") => rename_orc(bytes, renames, compression),
+        Some("jsonl") => rename_jsonl(bytes, renames),
         _ => Err(ExecutionError::Unsupported),
     }
 }
@@ -379,6 +384,40 @@ fn rename_csv(bytes: &[u8], renames: &[(&str, &str)]) -> Result<(Vec<u8>, u64), 
     let mut reader = CsvReader::new(body);
     while reader.next_record(&mut names)? {
         rows += 1;
+    }
+    Ok((out, rows))
+}
+
+/// A JSON Lines part with the key of each member renamed: every line is written again as `{`, the
+/// members in their order with the renamed key written by the rule of the writer and the value
+/// bytes as they stand, and `}` and a line feed. A part that is the writer's own output gives back
+/// the bytes the writer gives for the renamed columns.
+fn rename_jsonl(bytes: &[u8], renames: &[(&str, &str)]) -> Result<(Vec<u8>, u64), ExecutionError> {
+    let mut out = Vec::with_capacity(bytes.len() + 16);
+    let mut lines = JsonlLines::new(bytes);
+    let mut entries: Vec<JsonlEntry<'_>> = Vec::new();
+    let mut rows = 0_u64;
+    while let Some(line) = lines.next_line()? {
+        entries.clear();
+        parse_jsonl_line(line, &mut entries)?;
+        if !is_contract_part(entries.iter().map(|entry| entry.key.as_str()), renames) {
+            return Err(ExecutionError::Unsupported);
+        }
+        out.push(b'{');
+        for (index, entry) in entries.iter().enumerate() {
+            if index > 0 {
+                out.push(b',');
+            }
+            push_json_string(&mut out, renamed(&entry.key, renames))?;
+            out.push(b':');
+            out.extend_from_slice(entry.value);
+        }
+        out.push(b'}');
+        out.push(JSONL_RECORD_END);
+        rows += 1;
+    }
+    if rows == 0 {
+        return Err(ExecutionError::Sink);
     }
     Ok((out, rows))
 }

@@ -2,6 +2,7 @@
 use super::NoopDeduplicationProgress;
 use super::csv_read::{decode_csv_records_with_progress, visit_csv_records};
 use super::decimal;
+use super::jsonl_read::{decode_jsonl_records_with_progress, visit_jsonl_records};
 use super::retained::RetainedMeter;
 use apache_avro::types::Value as AvroValue;
 use arrow_array::{
@@ -154,6 +155,31 @@ where
             let columns = super::parquet_columns(schema)?;
             let per_batch_limit = object_budget.saturating_sub(header_meter.used());
             visit_csv_records(
+                bytes,
+                &columns,
+                max_bytes,
+                max_records,
+                progress,
+                &mut |record| {
+                    let row_bytes = retained_value_bytes(&record);
+                    if batch_bytes.saturating_add(row_bytes) > per_batch_limit {
+                        return Err(ExecutionError::Budget);
+                    }
+                    batch_bytes = batch_bytes.saturating_add(row_bytes);
+                    batch.push(record);
+                    if batch.len() >= batch_cap {
+                        on_batch(&batch)?;
+                        batch.clear();
+                        batch_bytes = 0;
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+        DestinationFormat::Jsonl => {
+            let columns = super::parquet_columns(schema)?;
+            let per_batch_limit = object_budget.saturating_sub(header_meter.used());
+            visit_jsonl_records(
                 bytes,
                 &columns,
                 max_bytes,
@@ -386,6 +412,14 @@ pub(crate) fn decode_committed_object(
             progress,
             &mut meter,
         )?,
+        DestinationFormat::Jsonl => decode_jsonl_records_with_progress(
+            bytes,
+            schema,
+            max_bytes,
+            max_records,
+            progress,
+            &mut meter,
+        )?,
         DestinationFormat::Avro => {
             let physical = super::avro_writer_schema(schema)?;
             let block = super::repartition_bounds::avro(
@@ -516,6 +550,25 @@ pub fn decode_csv_records(
     max_records: usize,
 ) -> Result<Vec<Value>, ExecutionError> {
     decode_csv_records_with_progress(
+        bytes,
+        schema,
+        max_bytes,
+        max_records,
+        &mut NoopDeduplicationProgress,
+        &mut RetainedMeter::unbounded(),
+    )
+}
+
+/// Decode one Runnel JSON Lines output object into mapped output records. A JSON Lines object
+/// carries no types, so `schema` is the stream's format schema (the mapper's), whose columns the
+/// keys of every line must name. The record cap also bounds the number of lines.
+pub fn decode_jsonl_records(
+    bytes: &[u8],
+    schema: &Value,
+    max_bytes: usize,
+    max_records: usize,
+) -> Result<Vec<Value>, ExecutionError> {
+    decode_jsonl_records_with_progress(
         bytes,
         schema,
         max_bytes,

@@ -341,6 +341,7 @@ fn validate_selected_target(
         runnel_core::execution::DestinationFormat::Parquet => "parquet",
         runnel_core::execution::DestinationFormat::Csv => "csv",
         runnel_core::execution::DestinationFormat::Orc => "orc",
+        runnel_core::execution::DestinationFormat::Jsonl => "jsonl",
     };
     if !capability.formats.contains(&format)
         || capability.max_selected_streams == 0

@@ -20,6 +20,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::Parquet(sink) if !sink.has_partitioning() => sink.confirm_pages = true,
             Self::Csv(sink) if !sink.has_partitioning() => sink.confirm_pages = true,
             Self::Orc(sink) if !sink.has_partitioning() => sink.confirm_pages = true,
+            Self::Jsonl(sink) if !sink.has_partitioning() => sink.confirm_pages = true,
             _ => return Err(ExecutionError::Configuration),
         }
         Ok(self)
@@ -31,6 +32,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.confirm_pages,
             Self::Csv(sink) => sink.confirm_pages,
             Self::Orc(sink) => sink.confirm_pages,
+            Self::Jsonl(sink) => sink.confirm_pages,
             Self::Deduplicating(_) => false,
             Self::Mixed(_) => false,
         }
@@ -52,6 +54,10 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
                 .get(&PartKey::unpartitioned(stream_index))
                 .map(|part| part.counters.bytes),
             Self::Orc(sink) => sink
+                .streams
+                .get(&PartKey::unpartitioned(stream_index))
+                .map(|part| part.counters.bytes),
+            Self::Jsonl(sink) => sink
                 .streams
                 .get(&PartKey::unpartitioned(stream_index))
                 .map(|part| part.counters.bytes),
@@ -82,6 +88,10 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
                 take_staged(&mut sink.staged, stream_index)
             }
             Self::Orc(sink) if enabled(sink.checkpoints, sink.confirm_pages) => {
+                sink.flush_stream(stream_index)?;
+                take_staged(&mut sink.staged, stream_index)
+            }
+            Self::Jsonl(sink) if enabled(sink.checkpoints, sink.confirm_pages) => {
                 sink.flush_stream(stream_index)?;
                 take_staged(&mut sink.staged, stream_index)
             }

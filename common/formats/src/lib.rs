@@ -30,6 +30,8 @@ pub mod iceberg;
 #[path = "../tests/unit/incremental_merge_tests.rs"]
 mod incremental_merge_tests;
 use iceberg::IcebergFieldIds;
+mod jsonl_format;
+mod jsonl_read;
 mod mixed_sink;
 mod orc_format;
 mod orc_read;
@@ -53,7 +55,7 @@ pub use csv_format::CsvFormat;
 pub use decode::{
     committed_records_batch, decode_avro_records, decode_committed_batches,
     decode_committed_records, decode_committed_records_batched, decode_csv_records,
-    decode_parquet_records,
+    decode_jsonl_records, decode_parquet_records,
 };
 pub(crate) use decode::{decode_avro_records_with_progress, decode_parquet_records_with_progress};
 pub use dedup::{deduplicate_ranked, deduplicate_records, merge_output_records};
@@ -61,6 +63,7 @@ pub use dedup_sink::DeduplicatingRecordSink;
 pub use dedup_spill::DedupSpill;
 pub use file_references::{ColumnError, file_reference_values, string_column_values};
 pub use format_sink::{AvroFormat, FormatSink, ParquetFormat};
+pub use jsonl_format::JsonlFormat;
 pub use mixed_sink::MixedRecordSink;
 pub use orc_format::OrcFormat;
 pub use orc_read::decode_orc_records;
@@ -188,6 +191,7 @@ pub enum ConfiguredRecordSink<O: ObjectPort> {
     Parquet(ParquetRecordSink<O>),
     Csv(CsvRecordSink<O>),
     Orc(OrcRecordSink<O>),
+    Jsonl(JsonlRecordSink<O>),
     Deduplicating(DeduplicatingRecordSink<O>),
     Mixed(MixedRecordSink<O>),
 }
@@ -309,6 +313,10 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
                 sink.selected = Some(selected.clone());
                 sink.selected_partitioning = Some(partitioned);
             }
+            Self::Jsonl(sink) => {
+                sink.selected = Some(selected.clone());
+                sink.selected_partitioning = Some(partitioned);
+            }
             Self::Deduplicating(sink) => sink.set_selected(selected),
             Self::Mixed(sink) => sink.set_selected(selected, partitioned),
         }
@@ -371,6 +379,18 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
                 )?
                 .with_destination_streams(destination)?,
             )),
+            DestinationFormat::Jsonl => Ok(Self::Jsonl(
+                JsonlRecordSink::new(
+                    object_store,
+                    destination.prefix.clone(),
+                    pipeline_id,
+                    run_id,
+                    attempt_id,
+                    &destination.schema,
+                    limits,
+                )?
+                .with_destination_streams(destination)?,
+            )),
         }
     }
 
@@ -380,6 +400,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.finish(),
             Self::Csv(sink) => sink.finish(),
             Self::Orc(sink) => sink.finish(),
+            Self::Jsonl(sink) => sink.finish(),
             // A repair of an `append_deduped` stream merged and committed each window as it went, so
             // the sink ends holding nothing; one that holds rows merges them at `finish_deduplicated`.
             Self::Deduplicating(sink) if sink.is_empty() => Ok(CompleteOutput {
@@ -400,6 +421,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.finish_with_store(progress),
             Self::Csv(sink) => sink.finish_with_store(progress),
             Self::Orc(sink) => sink.finish_with_store(progress),
+            Self::Jsonl(sink) => sink.finish_with_store(progress),
             Self::Deduplicating(_) | Self::Mixed(_) => Err(ExecutionError::Unsupported),
         }
     }
@@ -410,6 +432,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.buffer.set_limit(bytes),
             Self::Csv(sink) => sink.buffer.set_limit(bytes),
             Self::Orc(sink) => sink.buffer.set_limit(bytes),
+            Self::Jsonl(sink) => sink.buffer.set_limit(bytes),
             Self::Deduplicating(sink) => sink.set_buffer_limit(bytes),
             Self::Mixed(sink) => sink.set_buffer_limit(bytes),
         }
@@ -446,6 +469,12 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
                 }
                 sink.buffer.limit = bytes;
             }
+            Self::Jsonl(sink) => {
+                while sink.buffer_usage().0 > bytes || sink.buffer_usage().1 > bytes {
+                    sink.flush(sink.largest_part().ok_or(ExecutionError::Budget)?)?;
+                }
+                sink.buffer.limit = bytes;
+            }
             Self::Deduplicating(_) | Self::Mixed(_) => return Err(ExecutionError::Configuration),
         }
         Ok(())
@@ -467,7 +496,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
         match &mut self {
             Self::Deduplicating(sink) => sink.set_primary_keys(primary_keys),
             Self::Mixed(sink) => sink.set_primary_keys(primary_keys),
-            Self::Avro(_) | Self::Parquet(_) | Self::Csv(_) | Self::Orc(_) => {}
+            Self::Avro(_) | Self::Parquet(_) | Self::Csv(_) | Self::Orc(_) | Self::Jsonl(_) => {}
         }
         self
     }
@@ -479,7 +508,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
         match &mut self {
             Self::Deduplicating(sink) => sink.use_dedup_spill(spill)?,
             Self::Mixed(sink) => sink.use_dedup_spill(spill)?,
-            Self::Avro(_) | Self::Parquet(_) | Self::Csv(_) | Self::Orc(_) => {}
+            Self::Avro(_) | Self::Parquet(_) | Self::Csv(_) | Self::Orc(_) | Self::Jsonl(_) => {}
         }
         Ok(self)
     }
@@ -495,6 +524,7 @@ impl<O: ObjectPort> ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.checkpoints = true,
             Self::Csv(sink) => sink.checkpoints = true,
             Self::Orc(sink) => sink.checkpoints = true,
+            Self::Jsonl(sink) => sink.checkpoints = true,
             _ => return Err(ExecutionError::Configuration),
         }
         Ok(self)
@@ -555,6 +585,7 @@ impl<O: ObjectPort> RecordSink for ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.file_sinks(),
             Self::Csv(sink) => sink.file_sinks(),
             Self::Orc(sink) => sink.file_sinks(),
+            Self::Jsonl(sink) => sink.file_sinks(),
             Self::Deduplicating(sink) => sink.file_sinks(),
             Self::Mixed(sink) => sink.file_sinks(),
         }
@@ -568,6 +599,7 @@ impl<O: ObjectPort> RecordSink for ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.retain_destination_reservation(permit),
             Self::Csv(sink) => sink.retain_destination_reservation(permit),
             Self::Orc(sink) => sink.retain_destination_reservation(permit),
+            Self::Jsonl(sink) => sink.retain_destination_reservation(permit),
             Self::Deduplicating(sink) => sink.retain_destination_reservation(permit),
             Self::Mixed(sink) => sink.retain_destination_reservation(permit),
         }
@@ -578,6 +610,7 @@ impl<O: ObjectPort> RecordSink for ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.destination_buffer_metrics(),
             Self::Csv(sink) => sink.destination_buffer_metrics(),
             Self::Orc(sink) => sink.destination_buffer_metrics(),
+            Self::Jsonl(sink) => sink.destination_buffer_metrics(),
             Self::Deduplicating(sink) => sink.destination_buffer_metrics(),
             Self::Mixed(sink) => sink.metrics(),
         }
@@ -588,6 +621,7 @@ impl<O: ObjectPort> RecordSink for ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.page(stream_index, records),
             Self::Csv(sink) => sink.page(stream_index, records),
             Self::Orc(sink) => sink.page(stream_index, records),
+            Self::Jsonl(sink) => sink.page(stream_index, records),
             Self::Deduplicating(sink) => sink.page(stream_index, records),
             Self::Mixed(sink) => sink.page(stream_index, std::borrow::Cow::Borrowed(records)),
         }
@@ -634,6 +668,7 @@ impl<O: ObjectPort> RecordSink for ConfiguredRecordSink<O> {
             Self::Parquet(sink) => sink.checkpoints,
             Self::Csv(sink) => sink.checkpoints,
             Self::Orc(sink) => sink.checkpoints,
+            Self::Jsonl(sink) => sink.checkpoints,
             Self::Deduplicating(_) => false,
             Self::Mixed(_) => false,
         }
@@ -755,7 +790,9 @@ impl<O: ObjectPort> CompletingRecordSink for ConfiguredRecordSink<O> {
         match self {
             Self::Deduplicating(sink) => sink.spills(),
             Self::Mixed(sink) => sink.spills(),
-            Self::Avro(_) | Self::Parquet(_) | Self::Csv(_) | Self::Orc(_) => false,
+            Self::Avro(_) | Self::Parquet(_) | Self::Csv(_) | Self::Orc(_) | Self::Jsonl(_) => {
+                false
+            }
         }
     }
 
@@ -774,7 +811,7 @@ impl<O: ObjectPort> CompletingRecordSink for ConfiguredRecordSink<O> {
             Self::Mixed(sink) => {
                 sink.spill_committed_object(stream_index, object, max_records, max_bytes, progress)
             }
-            Self::Avro(_) | Self::Parquet(_) | Self::Csv(_) | Self::Orc(_) => {
+            Self::Avro(_) | Self::Parquet(_) | Self::Csv(_) | Self::Orc(_) | Self::Jsonl(_) => {
                 Err(ExecutionError::Unsupported)
             }
         }
@@ -799,6 +836,9 @@ pub type CsvRecordSink<O> = FormatSink<O, CsvFormat>;
 
 /// The ORC part sink of the object destinations.
 pub type OrcRecordSink<O> = FormatSink<O, OrcFormat>;
+
+/// The JSON Lines part sink of the object destinations.
+pub type JsonlRecordSink<O> = FormatSink<O, JsonlFormat>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BatchLimits {

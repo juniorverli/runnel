@@ -320,6 +320,14 @@ pub(crate) fn merge_output_records_with_progress(
                 progress,
                 meter,
             )?,
+            DestinationFormat::Jsonl => super::jsonl_read::decode_jsonl_records_with_progress(
+                bytes,
+                schema,
+                max_bytes,
+                remaining_rows,
+                progress,
+                meter,
+            )?,
         };
         records.extend(decoded);
     }
@@ -427,6 +435,14 @@ pub(crate) fn merge_incremental_with_progress(
                 meter,
             )?,
             DestinationFormat::Csv => super::csv_read::decode_csv_records_with_progress(
+                bytes,
+                schema,
+                max_bytes,
+                remaining_rows,
+                progress,
+                meter,
+            )?,
+            DestinationFormat::Jsonl => super::jsonl_read::decode_jsonl_records_with_progress(
                 bytes,
                 schema,
                 max_bytes,

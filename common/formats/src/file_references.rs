@@ -15,11 +15,12 @@ const AVRO_EXTENSION: &str = ".avro";
 const PARQUET_EXTENSION: &str = ".parquet";
 const CSV_EXTENSION: &str = ".csv";
 const ORC_EXTENSION: &str = ".orc";
+const JSONL_EXTENSION: &str = ".jsonl";
 
 /// Why a column could not be read. No variant carries a value of the data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColumnError {
-    /// The object's name ends in none of `.avro`, `.parquet`, `.csv` and `.orc`.
+    /// The object's name ends in none of `.avro`, `.parquet`, `.csv`, `.orc` and `.jsonl`.
     UnknownFormat,
     /// The bytes are not a readable file of that format.
     Unreadable,
@@ -27,11 +28,13 @@ pub enum ColumnError {
     NotText,
 }
 
-/// The non-null values of the string column `column` of one Avro, Parquet, CSV or ORC part, chosen
-/// by the ending of `name`, in row order. A file without the column holds no values: it returns an
-/// empty list. A column of another type is an error, never skipped, because a caller that deletes
-/// what no value names must not treat an unreadable column as empty. A CSV part has no types, so
-/// its column is read as text (see [`csv_values`]).
+/// The non-null values of the string column `column` of one Avro, Parquet, CSV, ORC or JSON Lines
+/// part, chosen by the ending of `name`, in row order. A file without the column holds no values:
+/// it returns an empty list. A column of another type is an error, never skipped, because a caller
+/// that deletes what no value names must not treat an unreadable column as empty. A CSV part has no
+/// types, so its column is read as text (see [`csv_values`]); a JSON Lines part has the types of
+/// JSON, so a string is a value, `null` is none and any other value is not text (see
+/// [`jsonl_values`]).
 pub fn string_column_values(
     name: &str,
     bytes: &[u8],
@@ -45,6 +48,8 @@ pub fn string_column_values(
         csv_values(bytes, column)
     } else if name.ends_with(ORC_EXTENSION) {
         orc_values(bytes, column)
+    } else if name.ends_with(JSONL_EXTENSION) {
+        jsonl_values(bytes, column)
     } else {
         Err(ColumnError::UnknownFormat)
     }
@@ -150,6 +155,43 @@ fn csv_values(bytes: &[u8], column: &str) -> Result<Vec<String>, ColumnError> {
         }
     }
     Ok(values)
+}
+
+/// The values of `column` in a JSON Lines part, in row order: each string, and none for a `null`.
+/// Every line is read, so a damaged file is an error even when the column is absent, and a line
+/// that names the column twice is an error because no single value can then be read. A value that
+/// is neither a string nor `null` is not text.
+fn jsonl_values(bytes: &[u8], column: &str) -> Result<Vec<String>, ColumnError> {
+    let mut lines = super::jsonl_read::Lines::new(bytes);
+    let mut entries = Vec::new();
+    let mut values = Vec::new();
+    let mut any = false;
+    while let Some(line) = lines.next_line().map_err(|_| ColumnError::Unreadable)? {
+        any = true;
+        entries.clear();
+        super::jsonl_read::parse_line(line, &mut entries).map_err(|_| ColumnError::Unreadable)?;
+        let mut named = entries.iter().filter(|entry| entry.key == column);
+        let Some(entry) = named.next() else {
+            continue;
+        };
+        if named.next().is_some() {
+            return Err(ColumnError::Unreadable);
+        }
+        if entry.value == b"null" {
+            continue;
+        }
+        if entry.value.first() != Some(&b'"') {
+            return Err(ColumnError::NotText);
+        }
+        values.push(
+            serde_json::from_slice::<String>(entry.value).map_err(|_| ColumnError::Unreadable)?,
+        );
+    }
+    if any {
+        Ok(values)
+    } else {
+        Err(ColumnError::Unreadable)
+    }
 }
 
 fn parquet_values(bytes: &[u8], column: &str) -> Result<Vec<String>, ColumnError> {
