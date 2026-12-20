@@ -213,7 +213,7 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
             if args.json {
                 let value = json!({
                     "schema_version": SCHEMA_VERSION,
-                    "tool": "runnel-transform",
+                    "tool": runnel_core::product::binary::TRANSFORM,
                     "stages": stages.iter().map(stage_value).collect::<Vec<_>>(),
                 });
                 console.out(&serde_json::to_string_pretty(&value).expect("description serializes"));

@@ -536,6 +536,22 @@ fn site(source: &Source, offset: usize) -> String {
     format!("{}:{}", source.path, line_of(&source.text, offset))
 }
 
+/// The executable a constant of `runnel_core::product::binary` names, written as a path.
+fn product_binary(path: &str) -> Option<String> {
+    use runnel_core::product::binary;
+    let constant = path.strip_prefix("runnel_core::product::binary::")?;
+    [
+        ("CLI", binary::CLI),
+        ("OPS", binary::OPS),
+        ("MCP", binary::MCP),
+        ("TRANSFORM", binary::TRANSFORM),
+        ("ENRICH", binary::ENRICH),
+    ]
+    .iter()
+    .find(|(name, _)| *name == constant)
+    .map(|(_, value)| (*value).to_owned())
+}
+
 /// The binary a crate directory builds: the name of its first `[[bin]]`.
 fn binary_of(path: &str) -> Option<String> {
     let directory = path.split("/src/").next()?;
@@ -707,7 +723,7 @@ fn metrics_of(sources: &[Source], found: &mut Emitted) {
             } else if arg.starts_with("env!") {
                 binary_of(&source.path)
             } else {
-                None
+                product_binary(arg)
             };
             match name {
                 Some(name) => {
@@ -716,7 +732,7 @@ fn metrics_of(sources: &[Source], found: &mut Emitted) {
                         .or_insert_with(|| site(source, whole.start()));
                 }
                 None => found.unclassified.push(format!(
-                    "{}: `ProcessTelemetry::from_environment({arg}, ..)` names a service the test cannot read. Pass a literal or `env!(\"CARGO_BIN_NAME\")`",
+                    "{}: `ProcessTelemetry::from_environment({arg}, ..)` names a service the test cannot read. Pass a literal, `env!(\"CARGO_BIN_NAME\")` or a constant of `runnel_core::product::binary`",
                     site(source, whole.start())
                 )),
             }

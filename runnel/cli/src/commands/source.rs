@@ -171,7 +171,7 @@ pub(crate) fn run(args: SourceArgs, json: bool) -> ExitCode {
         #[cfg(not(feature = "http"))]
         SourceCommand::Pull { .. } => {
             return runnel_runtime::exit::command_not_compiled(
-                "runnel",
+                runnel_core::product::binary::CLI,
                 "source pull",
                 "http",
                 json,
@@ -258,7 +258,8 @@ fn list(dir: &Path, json: bool) -> Result<(), String> {
 /// object). Any other document is not one Runnel runs: it is refused with the diagnostic of the
 /// loader, which names the import command for a document in another manifest format.
 pub(crate) fn schema_of(document: &Value) -> Result<Value, String> {
-    let runnel_kind = document.get("api_version").and_then(Value::as_str) == Some("runnel/v1")
+    let runnel_kind = document.get("api_version").and_then(Value::as_str)
+        == Some(runnel_core::product::document::API_VERSION)
         && document.get("kind").and_then(Value::as_str).is_some();
     if runnel_kind {
         return Ok(match document.get("config_schema") {
@@ -337,7 +338,10 @@ pub(crate) fn streams_of(document: &Value) -> Vec<Value> {
 #[cfg(feature = "http")]
 fn pull_traced(argument: &str, dir: &Path, replace: bool, json: bool) -> Result<(), String> {
     use runnel_runtime::telemetry::{Operation, ProcessTelemetry, record_start_failure};
-    let _telemetry = ProcessTelemetry::from_environment("runnel", env!("CARGO_PKG_VERSION"));
+    let _telemetry = ProcessTelemetry::from_environment(
+        runnel_core::product::binary::CLI,
+        env!("CARGO_PKG_VERSION"),
+    );
     let operation = Operation::start("runnel.source.pull", &[]);
     match pull(argument, dir, replace, json) {
         Ok(()) => {

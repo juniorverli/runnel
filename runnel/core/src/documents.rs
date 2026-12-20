@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use std::path::Path;
 
 /// The only `api_version` a Runnel document may declare.
-const API_VERSION: &str = "runnel/v1";
+const API_VERSION: &str = crate::product::document::API_VERSION;
 
 /// The fields of the `source` block the merged pipeline carries: what the source reads, the
 /// request budget group it spends from and the network rules its requests follow.

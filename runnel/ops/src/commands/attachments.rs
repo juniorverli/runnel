@@ -100,7 +100,7 @@ pub(crate) fn attachments(args: AttachmentsArgs, json: bool) -> ExitCode {
         }
         #[cfg(not(all(feature = "gcs", feature = "http", unix)))]
         AttachmentsCommand::Sync(_) => Ok(runnel_runtime::exit::command_not_compiled(
-            "runnel-ops",
+            runnel_core::product::binary::OPS,
             "attachments sync",
             if cfg!(feature = "gcs") { "http" } else { "gcs" },
             json,

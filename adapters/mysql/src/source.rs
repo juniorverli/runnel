@@ -199,7 +199,7 @@ fn compile_document(
         "RNL-MYSQL-SOURCE-INVALID",
     )?;
     if let Some(api_version) = document.get("api_version")
-        && api_version.as_str() != Some("runnel/v1")
+        && api_version.as_str() != Some(runnel_core::product::document::API_VERSION)
     {
         return Err(diag(
             "RNL-MYSQL-SOURCE-INVALID",

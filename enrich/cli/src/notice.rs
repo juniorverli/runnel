@@ -232,7 +232,7 @@ pub(crate) fn first_stop() -> Option<Stop> {
 /// carries an `ENR-*` code of its own, or the `RNL-*` code of a document the stage reads (the
 /// exclusion list, for one), which Runnel registers.
 fn registered(code: &str) -> Option<&str> {
-    (["ENR-", "RNL-"]
+    (["ENR-", runnel_core::product::diagnostic::PREFIX]
         .iter()
         .any(|prefix| code.starts_with(prefix))
         && code.len() <= 64

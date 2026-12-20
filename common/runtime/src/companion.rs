@@ -29,16 +29,16 @@ pub struct Tool {
 
 /// The `runnel` extraction binary.
 pub const RUNNEL: Tool = Tool {
-    bin_env: "RUNNEL_BIN",
-    name: "runnel",
+    bin_env: runnel_core::product::env::BIN,
+    name: runnel_core::product::binary::CLI,
     subcommands: &[],
     install: "Install `runnel` from the same release beside this executable, or set RUNNEL_BIN to its absolute path.",
 };
 
 /// The `runnel-ops` operator binary.
 pub const RUNNEL_OPS: Tool = Tool {
-    bin_env: "RUNNEL_OPS_BIN",
-    name: "runnel-ops",
+    bin_env: runnel_core::product::env::OPS_BIN,
+    name: runnel_core::product::binary::OPS,
     subcommands: &[
         "attachments",
         "export",
@@ -54,16 +54,16 @@ pub const RUNNEL_OPS: Tool = Tool {
 
 /// Runnel Transform, the transform companion.
 pub const TRANSFORM: Tool = Tool {
-    bin_env: "RUNNEL_TRANSFORM_BIN",
-    name: "runnel-transform",
+    bin_env: runnel_core::product::env::TRANSFORM_BIN,
+    name: runnel_core::product::binary::TRANSFORM,
     subcommands: &["run", "serve", "develop", "validate", "completions", "help"],
     install: "Install `runnel-transform` from the same release beside `runnel`, or set RUNNEL_TRANSFORM_BIN to its absolute path.",
 };
 
 /// Runnel Enrich, the enrichment companion.
 pub const ENRICH: Tool = Tool {
-    bin_env: "RUNNEL_ENRICH_BIN",
-    name: "runnel-enrich",
+    bin_env: runnel_core::product::env::ENRICH_BIN,
+    name: runnel_core::product::binary::ENRICH,
     subcommands: &[
         "run",
         "plan",

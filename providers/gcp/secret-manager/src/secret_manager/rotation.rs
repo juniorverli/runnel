@@ -156,8 +156,8 @@ impl<C: StorageClient> RotationCoordinator for GcsRotationCoordinator<C> {
 
 /// Configuration is independent of destination selection, including source-only CLI commands.
 pub(super) fn configured_bucket() -> Result<String, ExecutionError> {
-    let configured = std::env::var("RUNNEL_OAUTH_COORDINATION_BUCKET")
-        .or_else(|_| std::env::var("RUNNEL_CONTROL_BUCKET"))
+    let configured = std::env::var(runnel_core::product::env::OAUTH_COORDINATION_BUCKET)
+        .or_else(|_| std::env::var(runnel_core::product::env::CONTROL_BUCKET))
         .map_err(|_| ExecutionError::Secret)?;
     if !(3..=222).contains(&configured.len())
         || !configured.bytes().all(|c| {

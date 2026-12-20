@@ -16,14 +16,14 @@ const MAX_VALUE_BYTES: usize = 65_536;
 /// through `env:`: the one who writes a Pipeline, Source or Destination is not the one who holds
 /// the token.
 pub const RESERVED_VARIABLES: [&str; 8] = [
-    "RUNNEL_SERVE_AUTH_TOKEN",
-    "RUNNEL_SERVE_AUTH_TOKEN_SHA256",
-    "RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN",
-    "RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN_SHA256",
-    "RUNNEL_TRANSFORM_SERVE_TOKEN",
-    "RUNNEL_TRANSFORM_SERVE_TOKEN_SHA256",
-    "RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN",
-    "RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN_SHA256",
+    crate::product::env::SERVE_AUTH_TOKEN,
+    crate::product::env::SERVE_AUTH_TOKEN_SHA256,
+    crate::product::env::SERVE_AUTH_PREVIOUS_TOKEN,
+    crate::product::env::SERVE_AUTH_PREVIOUS_TOKEN_SHA256,
+    crate::product::env::TRANSFORM_SERVE_TOKEN,
+    crate::product::env::TRANSFORM_SERVE_TOKEN_SHA256,
+    crate::product::env::TRANSFORM_SERVE_PREVIOUS_TOKEN,
+    crate::product::env::TRANSFORM_SERVE_PREVIOUS_TOKEN_SHA256,
 ];
 
 /// Whether `text` is `env:NAME` or `env:NAME@1` with a `NAME` that holds a serve token. The

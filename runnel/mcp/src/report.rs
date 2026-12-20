@@ -21,7 +21,9 @@ fn leading_code(line: &str) -> Option<&str> {
         .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-'))
         .unwrap_or(line.len());
     let code = line[..end].trim_end_matches('-');
-    (code.starts_with("RNL-") && code.len() > 4).then_some(code)
+    (runnel_core::product::diagnostic::has_prefix(code)
+        && code.len() > runnel_core::product::diagnostic::PREFIX.len())
+    .then_some(code)
 }
 
 /// The codes in the error object a failed command wrote to standard output, which the tool returns

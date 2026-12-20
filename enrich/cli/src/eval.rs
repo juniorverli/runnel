@@ -661,7 +661,7 @@ pub fn execute(args: &EvalArgs, console: &mut dyn Console) -> u8 {
         console.out(
             &json!({
                 "schema_version": SCHEMA_VERSION,
-                "tool": "runnel-enrich",
+                "tool": runnel_core::product::binary::ENRICH,
                 "pipeline": loaded.pipeline_id,
                 "table": table,
                 "operation": args.operation,

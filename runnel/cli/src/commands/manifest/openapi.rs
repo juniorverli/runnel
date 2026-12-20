@@ -114,7 +114,10 @@ pub(super) fn bootstrap_manifest(
     gaps.push("cursor_sync: not derived from OpenAPI; add a cursor for incremental streams".into());
 
     let mut manifest = Map::new();
-    manifest.insert("api_version".into(), json!("runnel/v1"));
+    manifest.insert(
+        "api_version".into(),
+        json!(runnel_core::product::document::API_VERSION),
+    );
     manifest.insert("kind".into(), json!("manifest"));
     manifest.insert("id".into(), json!(source_id));
     manifest.insert("version".into(), json!("0.1.0"));

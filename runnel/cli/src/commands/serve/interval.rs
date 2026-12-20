@@ -49,7 +49,7 @@ impl Default for FailureBackoffPolicy {
 /// The failure backoff that `RUNNEL_SERVE_FAILURE_BACKOFF_MAX_SECONDS` sets, or the default one.
 pub(super) fn failure_backoff_from_env() -> Option<FailureBackoffPolicy> {
     failure_backoff_from_setting(
-        std::env::var("RUNNEL_SERVE_FAILURE_BACKOFF_MAX_SECONDS")
+        std::env::var(runnel_core::product::env::SERVE_FAILURE_BACKOFF_MAX_SECONDS)
             .ok()
             .as_deref(),
     )

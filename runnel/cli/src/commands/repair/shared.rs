@@ -109,7 +109,7 @@ pub(super) fn open_store(
     match runnel_core::destinations::open_control(ControlRequest {
         loaded,
         secrets: &mut secrets,
-        configured_bucket: std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
+        configured_bucket: std::env::var(runnel_core::product::env::CONTROL_BUCKET).ok(),
         access,
     }) {
         Ok(Some(store)) => Ok(store),

@@ -16,7 +16,7 @@ const MARKDOWN: &str = "text/markdown";
 
 pub(crate) const RESOURCES: &[Resource] = &[
     Resource {
-        uri: "runnel://schemas/runnel-manifest.schema.json",
+        uri: runnel_core::resource_uri!("schemas/runnel-manifest.schema.json"),
         name: "runnel-manifest.schema.json",
         title: "Manifest schema",
         description: "JSON Schema of a `kind: manifest` document: the description of one HTTP API.",
@@ -24,7 +24,7 @@ pub(crate) const RESOURCES: &[Resource] = &[
         text: include_str!("../../../schemas/runnel-manifest.schema.json"),
     },
     Resource {
-        uri: "runnel://schemas/runnel-pipeline.schema.json",
+        uri: runnel_core::resource_uri!("schemas/runnel-pipeline.schema.json"),
         name: "runnel-pipeline.schema.json",
         title: "Pipeline schema",
         description: "JSON Schema of a `kind: pipeline` document: it links a source to a destination and selects streams.",
@@ -32,7 +32,7 @@ pub(crate) const RESOURCES: &[Resource] = &[
         text: include_str!("../../../schemas/runnel-pipeline.schema.json"),
     },
     Resource {
-        uri: "runnel://docs/reference/runnel-manifest.md",
+        uri: runnel_core::resource_uri!("docs/reference/runnel-manifest.md"),
         name: "runnel-manifest.md",
         title: "Manifest reference",
         description: "The manifest reference: authentication, pagination, incremental reads and worked examples.",
@@ -48,7 +48,7 @@ pub(crate) const RESOURCES: &[Resource] = &[
         text: include_str!("../../../docs/operations/connector-from-documentation.md"),
     },
     Resource {
-        uri: "runnel://docs/reference/glossary.md",
+        uri: runnel_core::resource_uri!("docs/reference/glossary.md"),
         name: "glossary.md",
         title: "Glossary",
         description: "One term for each concept of the product, and the terms not to use.",

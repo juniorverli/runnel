@@ -111,7 +111,7 @@ pub(super) fn open_read_only(
     let request = runnel_core::destinations::ControlRequest {
         loaded: &loaded,
         secrets: &mut secrets,
-        configured_bucket: std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
+        configured_bucket: std::env::var(runnel_core::product::env::CONTROL_BUCKET).ok(),
         access: runnel_core::destinations::ControlAccess::ReadOnly,
     };
     match runnel_core::destinations::open_control(request) {

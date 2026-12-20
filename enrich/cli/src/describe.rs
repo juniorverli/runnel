@@ -271,7 +271,7 @@ fn stage_value(stage: &Stage<'_>, table: Option<&str>, limits: &Limits) -> Value
 fn describe_value(stages: &[Stage<'_>], table: Option<&str>, limits: &[Limits]) -> Value {
     json!({
         "schema_version": SCHEMA_VERSION,
-        "tool": "runnel-enrich",
+        "tool": runnel_core::product::binary::ENRICH,
         "stages": stages.iter().zip(limits).map(|(s, l)| stage_value(s, table, l)).collect::<Vec<_>>(),
     })
 }

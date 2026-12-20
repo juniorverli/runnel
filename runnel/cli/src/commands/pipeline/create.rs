@@ -755,7 +755,7 @@ fn create(
         digest.update(bytes);
         files.insert(PathBuf::from(format!("schemas/{name}")), bytes.to_vec());
     }
-    let mut lock = json!({"api_version": "runnel/v1", "runnel_version": env!("CARGO_PKG_VERSION"), "schemas_sha256": digest.finalize_hex(), "manifests": {}});
+    let mut lock = json!({"api_version": runnel_core::product::document::API_VERSION, "runnel_version": env!("CARGO_PKG_VERSION"), "schemas_sha256": digest.finalize_hex(), "manifests": {}});
     let lock_path = args.dir.join("product.lock");
     install::check_path(&args.dir, Path::new("product.lock")).map_err(refused)?;
     if lock_path.exists() {
@@ -794,7 +794,11 @@ fn create(
     );
     files.insert(
         PathBuf::from(".gitignore"),
-        b".runnel/\npipelines/*/data/\n".to_vec(),
+        format!(
+            "{}/\npipelines/*/data/\n",
+            runnel_core::product::PROJECT_DIRECTORY
+        )
+        .into_bytes(),
     );
     files.insert(PathBuf::from("README.md"), README.as_bytes().to_vec());
     install::preflight(&args.dir, &files, &[args.pipeline.as_str()], args.force)

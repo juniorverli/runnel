@@ -33,9 +33,9 @@ use crate::commands::companion::{self, TRANSFORM, ToolValidation};
 use crate::commands::resources::{ResourceArgs, child_environment};
 
 /// The environment variable that names the instance memory a run sizes its buffers from.
-const INSTANCE_MEMORY_ENV: &str = "RUNNEL_INSTANCE_MEMORY_BYTES";
+const INSTANCE_MEMORY_ENV: &str = runnel_core::product::env::INSTANCE_MEMORY_BYTES;
 /// The environment variable of a configuration pin.
-const PIPELINE_PIN_ENV: &str = "RUNNEL_PIPELINE_CONFIG_SHA256";
+const PIPELINE_PIN_ENV: &str = runnel_core::product::env::PIPELINE_CONFIG_SHA256;
 /// The code of a serve project whose Runnel Transform pipeline needs a `runnel-transform` executable none was found.
 const RUNNEL_TRANSFORM_MISSING: &str = "RNL-SERVE-TRANSFORM-MISSING";
 const RUNNEL_TRANSFORM_MISSING_MESSAGE: &str = "A serve project that lists an entry with a transform stage needs the runnel-transform executable: RUNNEL_TRANSFORM_BIN or a runnel-transform beside runnel.";
@@ -219,7 +219,10 @@ impl TransformRunner {
             .arg("--json")
             .args(self.resources.child_args(self.runs))
             .envs(self.memory.iter().cloned())
-            .env("RUNNEL_TRANSFORM_LOG_LEVEL", log::level().as_str())
+            .env(
+                runnel_core::product::env::TRANSFORM_LOG_LEVEL,
+                log::level().as_str(),
+            )
             .stdin(Stdio::null());
         runnel_core::serve_auth::remove_serve_variables(&mut command);
         match pin {

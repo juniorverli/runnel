@@ -620,7 +620,7 @@ impl ChildEnvironment {
             Self::Probe => false,
             Self::Runnel => true,
             Self::Status { cloud: enabled } => {
-                enabled && (cloud || name == Some("RUNNEL_CONTROL_BUCKET"))
+                enabled && (cloud || name == Some(runnel_core::product::env::CONTROL_BUCKET))
             }
             Self::Companion => {
                 cloud
@@ -628,13 +628,13 @@ impl ChildEnvironment {
                     || matches!(
                         name,
                         Some(
-                            "RUNNEL_PIPELINE_CONFIG_SHA256"
-                                | "RUNNEL_TOKEN_LIMIT"
-                                | "RUNNEL_TOKEN_LIMIT_PERIOD"
-                                | "RUNNEL_TOKEN_LEDGER"
-                                | "RUNNEL_INSTANCE_MEMORY_BYTES"
-                                | "RUNNEL_DEDUP_SPILL_DIR"
-                                | "RUNNEL_DEDUP_SPILL_MAX_BYTES"
+                            runnel_core::product::env::PIPELINE_CONFIG_SHA256
+                                | runnel_core::product::env::TOKEN_LIMIT
+                                | runnel_core::product::env::TOKEN_LIMIT_PERIOD
+                                | runnel_core::product::env::TOKEN_LEDGER
+                                | runnel_core::product::env::INSTANCE_MEMORY_BYTES
+                                | runnel_core::product::env::DEDUP_SPILL_DIR
+                                | runnel_core::product::env::DEDUP_SPILL_MAX_BYTES
                                 | "OTEL_SDK_DISABLED"
                         )
                     )
@@ -722,7 +722,7 @@ fn companion_run(
     };
     let mut command = command_for(server, program, ChildEnvironment::Companion);
     if let Some(pin) = pin {
-        command.env("RUNNEL_PIPELINE_CONFIG_SHA256", pin);
+        command.env(runnel_core::product::env::PIPELINE_CONFIG_SHA256, pin);
     }
     spawn(
         server,
@@ -754,7 +754,7 @@ fn validate(
     }
     let mut command = command_for(server, &server.runnel, ChildEnvironment::Probe);
     if let Some(transform) = server.companions.get(Companion::Transform) {
-        command.env("RUNNEL_TRANSFORM_BIN", transform);
+        command.env(runnel_core::product::env::TRANSFORM_BIN, transform);
     }
     let captured = spawn(
         server,
@@ -1090,7 +1090,7 @@ fn enrich_run(
 
 fn approved_enrich(server: &Server, path: &Path) -> Result<String, Stop> {
     let pin = server.environment.iter().find_map(|(name, value)| {
-        (name == "RUNNEL_ENRICH_MCP_PIPELINE_SHA256")
+        (name == runnel_core::product::env::ENRICH_MCP_PIPELINE_SHA256)
             .then_some(value)
             .and_then(|value| value.to_str())
     });
@@ -1100,7 +1100,8 @@ fn approved_enrich(server: &Server, path: &Path) -> Result<String, Stop> {
 fn command_report(captured: Captured) -> Reply {
     let mut reply = report(captured, Shape::Json);
     let known = |code: &str| {
-        code.starts_with("RNL-") && runnel_core::diagnostic_registry::lookup(code).is_some()
+        runnel_core::product::diagnostic::has_prefix(code)
+            && runnel_core::diagnostic_registry::lookup(code).is_some()
     };
     // The code of a failure is on standard error as a diagnostic, or in the error object of
     // standard output, which the tool returns as `output` (CHANGELOG 0.1.0-rc.3, Breaking).

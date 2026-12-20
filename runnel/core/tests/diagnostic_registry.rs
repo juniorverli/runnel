@@ -20,7 +20,8 @@ const SHARED_RUNTIME: &str = "runnel-runtime";
 /// Tokens that are prefixes built at run time, not codes. A bare `RNL-` or a prefix followed by
 /// a format argument is accepted only when it is listed here.
 const FAMILY_PREFIXES: &[&str] = &[
-    // `runnel/cli/src/commands/serve/webhook.rs` matches a code with `starts_with("RNL-")`.
+    // `runnel/core/src/product.rs` defines the prefix every code starts with; the places that match
+    // a code by it call `product::diagnostic::has_prefix`.
     "RNL-",
     // `runnel/core/src/execution/error.rs` (`retry_class`): every manifest failure is an input
     // failure, whatever its code.

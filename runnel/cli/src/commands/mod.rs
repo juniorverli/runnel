@@ -316,7 +316,7 @@ pub(crate) fn source_client(
         extra_ca_file,
         pipeline_sha256: _,
     } = settings;
-    let mut client_settings = match std::env::var_os("RUNNEL_TEST_CA_CERT") {
+    let mut client_settings = match std::env::var_os(runnel_core::product::env::TEST_CA_CERT) {
         Some(path) => {
             // The test hook trusts one extra root and checks no destination, as it always has. A
             // release build refuses it.
