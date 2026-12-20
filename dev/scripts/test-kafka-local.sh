@@ -68,6 +68,7 @@ broker_tests=(
 )
 executed=0
 failed=()
+cargo_status=0
 # check KIND TEST COMMAND...: run one ignored test and require that exactly one test ran and passed.
 # A test that fails, or that does not run as exactly one passing test, is recorded and the run goes
 # on, so one run shows every failure; the script fails at the end with the list.
@@ -78,6 +79,7 @@ check() {
   if ((status != 0)); then
     echo "Kafka gate: the $kind test $test failed (cargo exit status $status)." >&2
     failed+=("$kind: $test")
+    ((cargo_status != 0)) || cargo_status=$status
   elif ! "$ci_bin" verify-harness "$test_log"; then
     echo "Disposable Kafka gate must execute exactly one passing $kind test: $test." >&2
     failed+=("$kind: $test (did not run as exactly one passing test)")
@@ -93,7 +95,9 @@ done
 if ((${#failed[@]} > 0)); then
   echo "Kafka gate: ${#failed[@]} of $((executed + ${#failed[@]})) tests failed:" >&2
   printf '  %s\n' "${failed[@]}" >&2
-  exit 1
+  # The exit status of the first failing cargo run is kept, as before; a test that ran but was not
+  # exactly one passing test exits 1.
+  exit "$((cargo_status != 0 ? cargo_status : 1))"
 fi
 echo "Kafka gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
 if ((executed == 0)); then
