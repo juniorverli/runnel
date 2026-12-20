@@ -674,11 +674,9 @@ pub fn settle_superseded_parts(
     let held = match super::read_pointer_snapshot(store, pipeline_id, timeout)? {
         Some(pointer) => {
             let mut held = std::collections::HashSet::new();
-            // The archived history names the parts of its runs and cannot be rewritten in place,
-            // so a pointer that has an archive keeps every superseded part.
-            if pointer.archive_head.is_some() {
-                held.extend(record.objects.iter().map(|object| object.path.clone()));
-            }
+            // The archived history names the parts of its runs and cannot be rewritten in place.
+            // It does not hold the superseded parts: a reader that finds one gone follows the
+            // record of the move (`moved_parts`) to the part that took its place.
             for (stream, view) in &pointer.streams {
                 for object in super::view_objects(store, pipeline_id, stream, view, timeout)? {
                     held.insert(object.path);

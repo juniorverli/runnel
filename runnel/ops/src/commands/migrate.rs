@@ -892,7 +892,7 @@ fn object_line(stream: &commit::StreamMigration, dry_run: bool) -> String {
     );
     if stream.parts_kept > 0 {
         line.push_str(&format!(
-            " {} superseded parts stay: the view is larger than one deletion record holds.",
+            " {} superseded parts stay: more than the deletion record holds, or the store cannot delete objects. Each is recorded, with the part that took its place.",
             stream.parts_kept
         ));
     }
