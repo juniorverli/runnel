@@ -119,6 +119,8 @@ destination_tests=(
   a_second_run_whose_writer_is_killed_leaves_the_first_run_whole_and_its_retry_adds_it_once
   a_second_run_whose_commit_answer_is_lost_is_settled_by_its_key_without_duplicates
   a_second_run_with_a_changed_schema_is_judged_against_the_first_before_anything_is_written
+  the_migration_renames_the_payload_column_in_one_transaction_and_is_idempotent
+  a_table_with_both_column_names_is_refused_and_no_table_changes
 )
 for test in "${destination_tests[@]}"; do
   RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres --features destination --test destination_db "$test" -- --ignored --exact --nocapture | tee "$test_log"
