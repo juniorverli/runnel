@@ -54,7 +54,7 @@ pub use contract_version::{
     require_current_contract, settle_superseded_parts, step_from,
 };
 pub use moved_parts::{
-    MovedPart, current_part, moved_part_path, read_moved_part, verify_recorded_output,
+    MovedPart, current_part, moved_part_path, moved_to, read_moved_part, verify_recorded_output,
     verify_recorded_outputs,
 };
 mod cursor_state;

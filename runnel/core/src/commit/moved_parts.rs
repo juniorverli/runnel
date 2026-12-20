@@ -13,6 +13,7 @@
 //! The record of a step is found by the path of the part the step replaced, so a later step finds
 //! the record of the part it replaces under its own version, and a chain of steps is followed in
 //! order.
+use super::contract_version::{migrated_version, paths_before};
 use super::{CasResult, CommitControlPort, CommitError, ObjectRef, STEPS, valid_segment};
 use crate::mapping::OutputIdentity;
 use serde::{Deserialize, Serialize};
@@ -129,6 +130,31 @@ pub(super) fn write_moved_part(
             None => Err(error),
         },
     }
+}
+
+/// The record of the move that made `part`, when `part` is one a migration wrote: the part it
+/// replaced, as the records written before the migration name it, and the identity it had then.
+/// `None` when `part` is not a migrated part, or no record says it replaced anything.
+///
+/// # Errors
+/// As [`read_moved_part`].
+pub fn moved_to(
+    store: &mut (impl CommitControlPort + ?Sized),
+    pipeline_id: &str,
+    part: &ObjectRef,
+    timeout: Duration,
+) -> Result<Option<MovedPart>, CommitError> {
+    let Some(version) = migrated_version(&part.path) else {
+        return Ok(None);
+    };
+    for path in paths_before(&part.path, version) {
+        if let Some(moved) = read_moved_part(store, pipeline_id, version, &path, timeout)?
+            && moved.new == *part
+        {
+            return Ok(Some(moved));
+        }
+    }
+    Ok(None)
 }
 
 /// The part that holds the rows of `object` today: `object` itself when no migration moved it,

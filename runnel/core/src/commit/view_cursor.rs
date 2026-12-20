@@ -11,8 +11,8 @@
 //! `MAX_SYNC_TOKEN_BYTES`, and a growing view exceeds that cap long before a day of commits ends.
 //! A read holds only the objects past the cursor: the consumed prefix is hashed one segment at a
 //! time and dropped, so memory follows the unconsumed objects, not the whole view.
-use super::contract_version::{migrated_version, paths_before};
-use super::moved_parts::read_moved_part;
+use super::contract_version::migrated_version;
+use super::moved_parts::moved_to;
 use super::view::validate_visible_ref;
 use super::view_segments::read_segment;
 use super::{
@@ -331,18 +331,7 @@ impl Scanner<'_> {
         store: &mut S,
         reference: &ObjectRef,
     ) -> Result<Option<ObjectRef>, CommitError> {
-        let Some(version) = migrated_version(&reference.path) else {
-            return Ok(None);
-        };
-        for path in paths_before(&reference.path, version) {
-            if let Some(moved) =
-                read_moved_part(store, self.pipeline_id, version, &path, self.timeout)?
-                && moved.new == *reference
-            {
-                return Ok(Some(moved.old));
-            }
-        }
-        Ok(None)
+        Ok(moved_to(store, self.pipeline_id, reference, self.timeout)?.map(|moved| moved.old))
     }
 }
 
