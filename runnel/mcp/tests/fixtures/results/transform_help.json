@@ -3,7 +3,7 @@
   "output": {
     "schema_version": 1,
     "binary": "runnel-transform",
-    "version": "0.1.9",
+    "version": "0.1.10",
     "global_arguments": [
       {
         "long": "--log-level",
