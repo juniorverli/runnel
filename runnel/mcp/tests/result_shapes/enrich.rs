@@ -75,6 +75,32 @@ fn the_results_of_the_enrich_tools_that_read_match_their_output_schemas() {
         );
         text = text.replace(climbing, below);
     }
+    // The server refuses to read a stage that has an `audio` block (`RNL-MCP-AUDIO-REFUSED`): the
+    // audio files are read from the places the rows name, which the document does not. `enrich_status`
+    // and `enrich_plan` check every stage for it. The block holds the defaults of the stage, so the
+    // copy leaves it out, and the rest of the stage is what the results below are read from.
+    let mut kept = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.starts_with("    audio:") {
+            inside = true;
+            continue;
+        }
+        if inside && (line.starts_with("     ") || line.trim().is_empty()) {
+            continue;
+        }
+        inside = false;
+        kept.push(line);
+    }
+    assert!(
+        kept.len() + 8 < text.lines().count(),
+        "the example has no `audio` block to leave out"
+    );
+    let text = format!("{}\n", kept.join("\n"));
+    assert!(
+        !text.contains("\n    audio:"),
+        "the copy still has an audio block"
+    );
     for directory in ["prompts", "taxonomies"] {
         copy_tree(
             &work.join(directory),

@@ -189,10 +189,11 @@ fn count(n: usize) -> Cells {
 /// The column a repair adds to a staging table: the position of a row in the extraction.
 const STAGE_ORDINAL: &str = "runnel_stage_ordinal";
 
-/// The key columns of a repair's statement, as its `PARTITION BY` names them.
+/// The key columns of a repair's statement, as its `PARTITION BY` names them. The clause follows
+/// the opening parenthesis of `OVER (`, so no space comes before it.
 fn partition_keys(sql: &str) -> Vec<String> {
     let rest = sql
-        .split(" PARTITION BY ")
+        .split("PARTITION BY ")
         .nth(1)
         .unwrap_or_else(|| panic!("the statement names its keys: {sql}"));
     rest.split(" ORDER BY ")
