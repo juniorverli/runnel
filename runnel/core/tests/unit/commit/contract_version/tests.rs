@@ -637,7 +637,12 @@ fn external_destination(format: &str) -> MemoryObjectStore {
 #[test]
 fn external_table_streams_adopt_the_current_format_identity_in_one_swap() {
     let mut store = external_destination("old-format");
-    let dry = adopt_external_identities(&mut store, PIPELINE, "new-format", true, T).unwrap();
+    let current = OutputIdentity {
+        schema: "a".repeat(64),
+        format: "new-format".into(),
+    };
+    let renames = step().renames;
+    let dry = adopt_external_identities(&mut store, PIPELINE, &current, renames, true, T).unwrap();
     assert_eq!(dry.streams, ["items"]);
     assert_eq!(dry.pointer_generation, None);
     assert_eq!(
@@ -647,7 +652,8 @@ fn external_table_streams_adopt_the_current_format_identity_in_one_swap() {
         "old-format"
     );
 
-    let done = adopt_external_identities(&mut store, PIPELINE, "new-format", false, T).unwrap();
+    let done =
+        adopt_external_identities(&mut store, PIPELINE, &current, renames, false, T).unwrap();
     assert_eq!(done.streams, ["items"]);
     assert!(done.pointer_generation.is_some());
     let view = read_pointer(&mut store).external_streams["items"].clone();
@@ -656,10 +662,156 @@ fn external_table_streams_adopt_the_current_format_identity_in_one_swap() {
     assert_eq!(view.identity.schema, "a".repeat(64));
     assert_eq!(view.target.table, "t");
 
-    let again = adopt_external_identities(&mut store, PIPELINE, "new-format", false, T).unwrap();
+    let again =
+        adopt_external_identities(&mut store, PIPELINE, &current, renames, false, T).unwrap();
     assert!(again.streams.is_empty());
     assert_eq!(again.already_current, ["items"]);
     assert_eq!(again.pointer_generation, None);
+}
+
+/// The output schema of a destination that hashes the control columns into its identity, under
+/// `payload` as the name of the payload column.
+fn output_schema_with(payload: &str, extra: Option<&str>) -> Value {
+    let mut properties = serde_json::Map::new();
+    properties.insert("id".into(), json!({"type": "integer"}));
+    properties.insert(payload.into(), json!({"type": "string"}));
+    if let Some(extra) = extra {
+        properties.insert(extra.into(), json!({"type": "string"}));
+    }
+    json!({"type": "object", "properties": properties, "required": ["id", payload]})
+}
+
+fn identity_of(document: &Value, format: &str) -> OutputIdentity {
+    OutputIdentity {
+        schema: schema_document_identity(document).unwrap(),
+        format: format.into(),
+    }
+}
+
+/// A destination whose stream was last written under `previous`, with its schema document recorded
+/// when there is one.
+fn external_under(previous: &OutputIdentity, document: Option<&Value>) -> MemoryObjectStore {
+    let mut store = external_destination("unused");
+    if let Some(document) = document {
+        record_output_schema(&mut store, PIPELINE, previous, document, T).unwrap();
+    }
+    let mut pointer = read_pointer(&mut store);
+    pointer.external_streams.get_mut("items").unwrap().identity = previous.clone();
+    let generation = store
+        .read(&pointer_path(PIPELINE), T)
+        .unwrap()
+        .unwrap()
+        .generation;
+    write_pointer(&mut store, &pointer, Some(generation));
+    store
+}
+
+fn stored_identity(store: &mut MemoryObjectStore) -> OutputIdentity {
+    read_pointer(store).external_streams["items"]
+        .identity
+        .clone()
+}
+
+#[test]
+fn a_schema_identity_that_differs_only_by_the_rename_is_adopted_with_its_document() {
+    let old = output_schema_with(RETIRED_PAYLOAD_COLUMN, None);
+    let new = output_schema_with(PAYLOAD_COLUMN, None);
+    let previous = identity_of(&old, "old-format");
+    let current = identity_of(&new, "new-format");
+    let mut store = external_under(&previous, Some(&old));
+    let renames = step().renames;
+
+    // A dry run reports and writes nothing.
+    let before = snapshot(&mut store);
+    let dry = adopt_external_identities(&mut store, PIPELINE, &current, renames, true, T).unwrap();
+    assert_eq!(dry.streams, ["items"]);
+    assert_eq!(snapshot(&mut store), before);
+
+    let done =
+        adopt_external_identities(&mut store, PIPELINE, &current, renames, false, T).unwrap();
+    assert_eq!(done.streams, ["items"]);
+    assert!(done.pointer_generation.is_some());
+    assert_eq!(stored_identity(&mut store), current);
+    // The document of the identity the pointer names now is stored, and it is the renamed one.
+    assert_eq!(
+        crate::commit::read_schema_document(&mut store, PIPELINE, &current.schema, T).unwrap(),
+        Some(new)
+    );
+
+    // Idempotent: a second run finds the stream current and writes nothing.
+    let settled = snapshot(&mut store);
+    let again =
+        adopt_external_identities(&mut store, PIPELINE, &current, renames, false, T).unwrap();
+    assert!(again.streams.is_empty());
+    assert_eq!(again.already_current, ["items"]);
+    assert_eq!(again.pointer_generation, None);
+    assert_eq!(snapshot(&mut store), settled);
+}
+
+#[test]
+fn a_schema_identity_that_differs_by_anything_else_is_not_adopted() {
+    let old = output_schema_with(RETIRED_PAYLOAD_COLUMN, None);
+    let previous = identity_of(&old, "old-format");
+    let renames = step().renames;
+    // Another column besides the rename; another type; another name that is not renamed.
+    let mut retyped = output_schema_with(PAYLOAD_COLUMN, None);
+    retyped["properties"][PAYLOAD_COLUMN] = json!({"type": "integer"});
+    for other in [
+        output_schema_with(PAYLOAD_COLUMN, Some("added")),
+        retyped,
+        output_schema_with("another_payload", None),
+        // The old name still there: nothing was renamed.
+        output_schema_with(RETIRED_PAYLOAD_COLUMN, Some("added")),
+    ] {
+        let current = identity_of(&other, "new-format");
+        let mut store = external_under(&previous, Some(&old));
+        let done =
+            adopt_external_identities(&mut store, PIPELINE, &current, renames, false, T).unwrap();
+        // The format moves as before; the schema identity stays for the evolution check to judge.
+        assert_eq!(done.streams, ["items"], "{other}");
+        let stored = stored_identity(&mut store);
+        assert_eq!(stored.schema, previous.schema, "{other}");
+        assert_eq!(stored.format, "new-format");
+        assert_eq!(
+            crate::commit::read_schema_document(&mut store, PIPELINE, &current.schema, T).unwrap(),
+            None,
+            "a document nothing proved was recorded: {other}"
+        );
+    }
+}
+
+#[test]
+fn a_schema_identity_whose_document_was_never_recorded_is_not_adopted() {
+    let old = output_schema_with(RETIRED_PAYLOAD_COLUMN, None);
+    let new = output_schema_with(PAYLOAD_COLUMN, None);
+    let previous = identity_of(&old, "old-format");
+    let current = identity_of(&new, "new-format");
+    let mut store = external_under(&previous, None);
+    let done = adopt_external_identities(&mut store, PIPELINE, &current, step().renames, false, T)
+        .unwrap();
+    assert_eq!(done.streams, ["items"]);
+    assert_eq!(stored_identity(&mut store).schema, previous.schema);
+}
+
+#[test]
+fn a_destination_never_migrated_is_untouched_by_the_adoption() {
+    let new = output_schema_with(PAYLOAD_COLUMN, None);
+    let current = identity_of(&new, "new-format");
+    let renames = step().renames;
+    // No pointer at all.
+    let mut empty = MemoryObjectStore::default();
+    let report =
+        adopt_external_identities(&mut empty, PIPELINE, &current, renames, false, T).unwrap();
+    assert_eq!(report, ExternalMigration::default());
+    assert!(snapshot(&mut empty).is_empty());
+    // A stream already under the current identity.
+    let mut store = external_under(&current, Some(&new));
+    let before = snapshot(&mut store);
+    let report =
+        adopt_external_identities(&mut store, PIPELINE, &current, renames, false, T).unwrap();
+    assert_eq!(report.already_current, ["items"]);
+    assert!(report.streams.is_empty());
+    assert_eq!(snapshot(&mut store), before);
 }
 
 #[test]
