@@ -7,7 +7,7 @@
 //! behind its cursor; the repair of January then adds them.
 
 use super::scenario::{Backend, Fixture, Outcome, Scenario};
-use super::source::{Fault, Phase};
+use super::source::{Fault, Phase, dataset};
 use serde_json::Value;
 
 /// The native pipeline with a window end parameter and ten-day windows, reading phase C from
@@ -971,4 +971,382 @@ fn repair_reads_a_view_that_mixes_the_schema_it_was_written_under_and_the_one_it
     assert_eq!(repaired["rows"]["written"], 0, "{repaired}");
     assert_eq!(repaired["rows"]["skipped_existing"], 40, "{repaired}");
     assert_eq!(scenario.recon(Phase::C).rows, 45);
+}
+
+// ---- Avro, CSV and ORC views: `replace` and the merge of an `append_deduped` stream ----------------
+//
+// The proof elsewhere reads Parquet. These tests run the repair on a `local` destination whose
+// output format is another one, and read what the view holds back with that format's reader.
+// ORC objects are counted by the records the commit pointer names for them (the reader needs the
+// stream's format schema, which the test does not have).
+
+/// One row of the view: id, name, cursor value.
+type Row = (i64, String, String);
+
+/// The key of stream `items` in the commit pointer.
+const STREAM_KEY: &str = "[null,\"items\"]";
+
+/// The rows of `phase` as the source serves them, sorted.
+fn expected_rows(phase: Phase) -> Vec<Row> {
+    let mut rows: Vec<Row> = dataset(phase)
+        .into_iter()
+        .map(|(id, row)| {
+            (
+                id,
+                row["name"].as_str().unwrap_or("").to_owned(),
+                row["updated_at"].as_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// The live run of phase C from 2026-02-01 into a `local` destination of `format`, then the start
+/// date moved back to January: the January rows are behind the cursor.
+fn january_missing_as(name: &str, format: &str) -> Scenario {
+    let scenario = scenario(name, Backend::Local);
+    scenario.edit(
+        "pipeline.yaml",
+        "    format: parquet\n",
+        &format!("    format: {format}\n"),
+    );
+    scenario.run_key("live").assert_succeeded("the live run");
+    scenario.edit(
+        "pipeline.yaml",
+        "start_date: \"2026-02-01\"",
+        "start_date: \"2026-01-01\"",
+    );
+    scenario
+}
+
+/// The records the commit pointer names and the bytes of each object of the stream's view.
+fn view_bodies(scenario: &Scenario) -> Vec<(u64, Vec<u8>)> {
+    let store = scenario.store();
+    let (_, pointer) = store
+        .pointer(&scenario.pipeline)
+        .expect("the destination has a commit pointer");
+    let view = &pointer["streams"][STREAM_KEY];
+    let mut objects: Vec<Value> = Vec::new();
+    for segment in view["segments"].as_array().into_iter().flatten() {
+        let path = segment["path"].as_str().expect("a segment path");
+        let (_, body) = store
+            .objects
+            .get(path)
+            .unwrap_or_else(|| panic!("the view segment {path} is missing"));
+        let document: Value = serde_json::from_slice(body).expect("a view segment is JSON");
+        objects.extend(document["objects"].as_array().cloned().unwrap_or_default());
+    }
+    objects.extend(view["objects"].as_array().cloned().unwrap_or_default());
+    objects
+        .iter()
+        .map(|object| {
+            let path = object["path"].as_str().expect("an object path");
+            let (_, body) = store
+                .objects
+                .get(path)
+                .unwrap_or_else(|| panic!("the view object {path} is missing"));
+            (object["records"].as_u64().unwrap_or(0), body.clone())
+        })
+        .collect()
+}
+
+/// How many records the commit pointer says the view holds.
+fn view_records(scenario: &Scenario) -> u64 {
+    view_bodies(scenario)
+        .iter()
+        .map(|(records, _)| records)
+        .sum()
+}
+
+/// The committed cursor of stream `items`.
+fn live_cursor(scenario: &Scenario) -> Option<String> {
+    let (_, pointer) = scenario.store().pointer(&scenario.pipeline)?;
+    pointer["cursor_states"][STREAM_KEY]["value"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+/// Every row of an Avro view, sorted.
+fn avro_rows(scenario: &Scenario) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (records, body) in view_bodies(scenario) {
+        let decoded = runnel_formats::decode_avro_records(&body, 64 << 20, 1_000_000)
+            .unwrap_or_else(|error| panic!("an unreadable Avro object: {error:?}"));
+        assert_eq!(decoded.len() as u64, records, "the pointer's record count");
+        for row in decoded {
+            rows.push((
+                row["id"].as_i64().expect("an integer id"),
+                row["name"].as_str().expect("a name").to_owned(),
+                row["updated_at"]
+                    .as_str()
+                    .expect("a cursor value")
+                    .to_owned(),
+            ));
+        }
+    }
+    rows.sort();
+    rows
+}
+
+/// The records of a CSV text (RFC 4180: quoted fields, doubled quotes, line breaks inside quotes).
+fn csv_records(text: &str) -> Vec<Vec<String>> {
+    let mut records = Vec::new();
+    let (mut record, mut field) = (Vec::new(), String::new());
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                chars.next();
+                field.push('"');
+            }
+            '"' => quoted = !quoted,
+            ',' if !quoted => record.push(std::mem::take(&mut field)),
+            '\r' if !quoted => {}
+            '\n' if !quoted => {
+                record.push(std::mem::take(&mut field));
+                records.push(std::mem::take(&mut record));
+            }
+            _ => field.push(c),
+        }
+    }
+    if !field.is_empty() || !record.is_empty() {
+        record.push(field);
+        records.push(record);
+    }
+    records
+}
+
+/// Every row of a CSV view, sorted: each object is a header row and its rows.
+fn csv_rows(scenario: &Scenario) -> Vec<Row> {
+    let mut rows = Vec::new();
+    for (records, body) in view_bodies(scenario) {
+        let text = String::from_utf8(body).expect("CSV is UTF-8");
+        let mut lines = csv_records(&text).into_iter();
+        let header = lines.next().expect("a CSV object has a header row");
+        let column = |name: &str| {
+            header
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("the CSV header {header:?} has no {name}"))
+        };
+        let (id, name, updated_at) = (column("id"), column("name"), column("updated_at"));
+        let before = rows.len();
+        for line in lines {
+            rows.push((
+                line[id].parse().expect("an integer id"),
+                line[name].clone(),
+                line[updated_at].clone(),
+            ));
+        }
+        assert_eq!(
+            (rows.len() - before) as u64,
+            records,
+            "the pointer's record count"
+        );
+    }
+    rows.sort();
+    rows
+}
+
+/// A repair with `--dedup replace` whose period the source answered differently the first time:
+/// the first repair (the source serves phase A, where ids 3 and 7 are dated in January) writes 25
+/// January rows next to the live run's 22; the same range again after the source serves phase C
+/// (ids 3 and 7 moved to February) replaces them with 23. `rows` reads the view back when the
+/// format has a reader in the test.
+fn replace_a_period_of(format: &str, rows: Option<fn(&Scenario) -> Vec<Row>>) {
+    let scenario = january_missing_as(&format!("repair-replace-{format}"), format);
+    assert_eq!(view_records(&scenario), 22, "{format}: the live run's rows");
+    let cursor = live_cursor(&scenario);
+    assert!(cursor.is_some(), "{format}: the live run set a cursor");
+
+    scenario.source.set_phase(Phase::A);
+    let first = run_january(&scenario, &[]);
+    assert_eq!(first.exit, Some(0), "{format}: {first:?}");
+    let first = first.json();
+    assert_eq!(first["repair_id"], "r1", "{format}: {first}");
+    assert_eq!(first["repair_status"], "complete", "{format}: {first}");
+    assert_eq!(first["rows"]["written"], 25, "{format}: {first}");
+    assert_eq!(
+        view_records(&scenario),
+        47,
+        "{format}: 22 live rows and 25 repaired"
+    );
+    if let Some(read) = rows {
+        let seen = read(&scenario);
+        assert_eq!(seen.len(), 47, "{format}");
+        for january in [
+            (3, "item-003".to_owned(), "2026-01-04".to_owned()),
+            (7, "item-007".to_owned(), "2026-01-08".to_owned()),
+        ] {
+            assert!(seen.contains(&january), "{format}: {january:?} in {seen:?}");
+        }
+    }
+
+    // The source now dates ids 3 and 7 in February: the repair of January removes their January
+    // rows, replaces the other 23 and leaves the February rows alone.
+    assert_eq!(repair(&scenario, "abandon", &["r1"]).exit, Some(0));
+    scenario.source.set_phase(Phase::C);
+    let second = run_january(&scenario, &[]);
+    assert_eq!(second.exit, Some(0), "{format}: {second:?}");
+    let second = second.json();
+    assert_eq!(second["repair_id"], "r2", "{format}: {second}");
+    assert_eq!(second["repair_status"], "complete", "{format}: {second}");
+    assert_eq!(second["rows"]["written"], 23, "{format}: {second}");
+    assert_eq!(second["rows"]["removed"], 25, "{format}: {second}");
+    assert_eq!(view_records(&scenario), 45, "{format}: one row per id");
+    if let Some(read) = rows {
+        assert_eq!(
+            read(&scenario),
+            expected_rows(Phase::C),
+            "{format}: the view holds exactly the source's rows"
+        );
+    }
+    assert_eq!(
+        live_cursor(&scenario),
+        cursor,
+        "{format}: the live cursor did not move"
+    );
+
+    // The same range again finds the repair complete and reads nothing.
+    let requests = scenario.source.request_count();
+    let again = run_january(&scenario, &[]);
+    assert_eq!(again.exit, Some(0), "{format}: {again:?}");
+    assert_eq!(again.json()["ran"], false, "{format}");
+    assert_eq!(scenario.source.request_count(), requests, "{format}");
+}
+
+#[test]
+fn an_avro_view_has_its_period_replaced_by_a_repair() {
+    replace_a_period_of("avro", Some(avro_rows));
+}
+
+#[test]
+fn a_csv_view_has_its_period_replaced_by_a_repair() {
+    replace_a_period_of("csv", Some(csv_rows));
+}
+
+#[test]
+fn an_orc_view_has_its_period_replaced_by_a_repair() {
+    replace_a_period_of("orc", None);
+}
+
+#[test]
+fn skip_existing_and_when_changed_refuse_avro_csv_and_orc_views_before_any_request() {
+    for format in ["avro", "csv", "orc"] {
+        let scenario = january_missing_as(&format!("repair-keys-{format}"), format);
+        let requests = scenario.source.request_count();
+        let before = view_bodies(&scenario);
+        for dedup in ["skip_existing", "when_changed"] {
+            for command in ["plan", "run"] {
+                let outcome = repair(&scenario, command, &january_with(dedup));
+                assert_eq!(
+                    outcome.exit,
+                    Some(2),
+                    "{format} {dedup} {command}: {outcome:?}"
+                );
+                assert_eq!(
+                    refusal(&outcome),
+                    "RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED",
+                    "{format} {dedup} {command}: {outcome:?}"
+                );
+            }
+        }
+        assert_eq!(scenario.source.request_count(), requests, "{format}");
+        assert_eq!(
+            view_bodies(&scenario),
+            before,
+            "{format}: nothing was written"
+        );
+    }
+}
+
+#[test]
+fn a_repair_of_an_avro_append_deduped_stream_merges_by_key_and_the_newest_cursor_wins() {
+    let scenario = scenario("repair-merge-avro", Backend::Local);
+    scenario.edit(
+        "pipeline.yaml",
+        "    format: parquet\n",
+        "    format: avro\n",
+    );
+    scenario.edit(
+        "pipeline.yaml",
+        "  write_mode: append\n",
+        "  write_mode: append_deduped\n",
+    );
+    scenario.run_key("live").assert_succeeded("the live run");
+    scenario.edit(
+        "pipeline.yaml",
+        "start_date: \"2026-02-01\"",
+        "start_date: \"2026-01-01\"",
+    );
+    let live: Vec<Row> = expected_rows(Phase::C)
+        .into_iter()
+        .filter(|row| row.2.as_str() >= "2026-02-01")
+        .collect();
+    assert_eq!(live.len(), 22);
+    assert_eq!(
+        avro_rows(&scenario),
+        live,
+        "one row per key after the live run"
+    );
+    let cursor = live_cursor(&scenario);
+    let merge = [
+        "--stream",
+        "items",
+        "--from",
+        "2026-01-01",
+        "--to",
+        "2026-02-01",
+        "--step",
+        "P10D",
+    ];
+
+    // The plan takes no row filter, and a `--dedup` value is refused with nothing written.
+    let plan = repair(&scenario, "plan", &merge);
+    assert_eq!(plan.exit, Some(0), "{plan:?}");
+    assert_eq!(plan.json()["dedup"]["value"], "merge", "{plan:?}");
+    assert_eq!(
+        plan.json()["dedup"]["basis"],
+        "write_mode_append_deduped",
+        "{plan:?}"
+    );
+    let before = view_bodies(&scenario);
+    let refused = repair(&scenario, "run", &january_with("replace"));
+    assert_eq!(refused.exit, Some(2), "{refused:?}");
+    assert_eq!(
+        refusal(&refused),
+        "RNL-REPAIR-DEDUP-NOT-APPLICABLE",
+        "{refused:?}"
+    );
+    assert_eq!(view_bodies(&scenario), before, "a refusal wrote nothing");
+
+    // The source answers January with phase A, where ids 3 and 7 are dated in January: their rows
+    // lose to the committed ones, which carry the February cursor. The other 23 keys are added.
+    scenario.source.set_phase(Phase::A);
+    let first = repair(&scenario, "run", &merge);
+    assert_eq!(first.exit, Some(0), "{first:?}");
+    let first = first.json();
+    assert_eq!(first["repair_id"], "r1", "{first}");
+    assert_eq!(first["repair_status"], "complete", "{first}");
+    assert_eq!(
+        avro_rows(&scenario),
+        expected_rows(Phase::C),
+        "one row per key; the newer cursor of ids 3 and 7 stayed"
+    );
+    assert_eq!(
+        live_cursor(&scenario),
+        cursor,
+        "the live cursor did not move"
+    );
+
+    // The same range with the source's current rows converges on the same view.
+    assert_eq!(repair(&scenario, "abandon", &["r1"]).exit, Some(0));
+    scenario.source.set_phase(Phase::C);
+    let second = repair(&scenario, "run", &merge);
+    assert_eq!(second.exit, Some(0), "{second:?}");
+    assert_eq!(second.json()["repair_id"], "r2", "{second:?}");
+    assert_eq!(avro_rows(&scenario), expected_rows(Phase::C));
+    assert_eq!(live_cursor(&scenario), cursor);
 }

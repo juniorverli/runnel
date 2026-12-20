@@ -92,6 +92,10 @@ mod raw_files_run;
 mod release_image;
 #[path = "removed_location_flags.rs"]
 mod removed_location_flags;
+#[path = "repair_async_job.rs"]
+mod repair_async_job;
+#[path = "repair_stream_shapes.rs"]
+mod repair_stream_shapes;
 #[path = "repository_hygiene.rs"]
 mod repository_hygiene;
 #[path = "runnel_view_dedup.rs"]

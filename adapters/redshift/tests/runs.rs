@@ -15,12 +15,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use runnel_core::commit::{RunFailure, RunManifest, TerminalStatus, run_outcome_state};
-use runnel_core::destinations::{DestinationRuntime, RunInvocation};
+use runnel_core::commit::{
+    RepairDedup, RepairEntry, RepairStatus, RunFailure, RunManifest, TerminalStatus,
+    decode_pointer, run_outcome_state,
+};
+use runnel_core::destinations::{
+    DestinationRuntime, RepairCountRequest, RepairCursorColumn, RepairTableCounts, RunInvocation,
+};
 use runnel_core::digest::sha256_hex;
 use runnel_core::execution::{
-    CancellationPort, ExecutionError, HttpPort, HttpRequest, HttpResponse, Limits, SecretPort,
-    SecretValue, SystemClock,
+    CancellationPort, ExecutionError, HttpPort, HttpRequest, HttpResponse, Limits,
+    RepairRefusalCode, RepairRequest, SecretPort, SecretValue, SystemClock,
 };
 use runnel_core::output_contract::{
     EXTRACTED_AT_COLUMN, GENERATION_ID_COLUMN, LOADED_AT_COLUMN, META_COLUMN, PAYLOAD_COLUMN,
@@ -411,6 +416,91 @@ impl Warehouse {
         self.count(sql) == 1
     }
 
+    /// The staged rows `winners_sql` selects, read from the text of the statement that holds it:
+    /// for each key the row with the greatest extraction position, without that position. The
+    /// positions of the key columns come with them; they are the same in the target.
+    fn winners(&self, sql: &str) -> (Vec<usize>, Vec<Vec<String>>) {
+        let stage = &self.tables[&table_after(sql, "AS \"runnel_stage_rank\" FROM ")];
+        let after_partition = &sql[sql.find("PARTITION BY ").expect("a partition") + 13..];
+        let key_at: Vec<usize> = after_partition
+            .split(" ORDER BY ")
+            .next()
+            .unwrap()
+            .split(", ")
+            .map(|key| column_position(stage, key.trim_matches('"')))
+            .collect();
+        let after_order = &sql[sql.find(" ORDER BY \"").expect("an order") + 11..];
+        let ordinal_at = column_position(stage, after_order.split('"').next().unwrap());
+        assert_eq!(
+            ordinal_at,
+            stage.columns.len() - 1,
+            "the extraction position is the last column of the staging table"
+        );
+        let mut best: Vec<(Vec<String>, i64, Vec<String>)> = Vec::new();
+        for row in &stage.rows {
+            let key: Vec<String> = key_at.iter().map(|at| row[*at].clone()).collect();
+            let ordinal: i64 = row[ordinal_at].parse().expect("a position");
+            match best.iter_mut().find(|(seen, _, _)| *seen == key) {
+                Some(found) if found.1 < ordinal => *found = (key, ordinal, row.clone()),
+                Some(_) => {}
+                None => best.push((key, ordinal, row.clone())),
+            }
+        }
+        let rows = best
+            .into_iter()
+            .map(|(_, _, mut row)| {
+                row.truncate(ordinal_at);
+                row
+            })
+            .collect();
+        (key_at, rows)
+    }
+
+    /// `delete_window_sql`: the rows of the target whose cursor lies in `[begin, end)`.
+    fn delete_window(&mut self, sql: &str) {
+        let target = table_after(sql, "DELETE FROM ");
+        let (head, _) = sql.split_once("\" >= CAST('").expect("a lower bound");
+        let cursor = head.rsplit("WHERE \"").next().unwrap().to_owned();
+        let found = literals(sql);
+        let (begin, end) = (found[0].clone(), found[1].clone());
+        let table = self.tables.get_mut(&target).unwrap();
+        let at = column_position(table, &cursor);
+        table.rows.retain(|row| match literals(&row[at]).first() {
+            Some(day) => day.as_str() < begin.as_str() || day.as_str() >= end.as_str(),
+            None => true,
+        });
+    }
+
+    /// `delete_changed_sql`: the rows of the target whose key a winner repeats with another
+    /// payload.
+    fn delete_changed(&mut self, sql: &str) {
+        let target = table_after(sql, "DELETE FROM ");
+        let (key_at, winners) = self.winners(sql);
+        let table = self.tables.get_mut(&target).unwrap();
+        let payload = column_position(table, "_runnel_record_json");
+        table.rows.retain(|row| {
+            !winners.iter().any(|winner| {
+                key_at.iter().all(|at| row[*at] == winner[*at]) && row[payload] != winner[payload]
+            })
+        });
+    }
+
+    /// `insert_absent_sql`: the winners whose key the target does not hold.
+    fn insert_absent(&mut self, sql: &str) {
+        let target = table_after(sql, "INSERT INTO ");
+        let (key_at, winners) = self.winners(sql);
+        let table = self.tables.get_mut(&target).unwrap();
+        for winner in winners {
+            let present = table
+                .rows
+                .iter()
+                .any(|row| key_at.iter().all(|at| row[*at] == winner[*at]));
+            if !present {
+                table.rows.push(winner);
+            }
+        }
+    }
+
     /// One statement of a transaction. `Err` is a statement that failed.
     fn transactional(&mut self, sql: &str) -> Result<(), ()> {
         assert!(
@@ -438,16 +528,41 @@ impl Warehouse {
             let found = literals(sql);
             self.control
                 .remove(&found[0], number_after(sql, "\"generation\" = "));
+        } else if sql.starts_with("DELETE FROM ") && sql.contains("\" >= CAST('") {
+            // A repair window's delete: the rows whose cursor lies in `[begin, end)`.
+            if self.holds(sql) {
+                self.delete_window(sql);
+            }
+        } else if sql.starts_with("DELETE FROM ") && sql.contains(" WHERE EXISTS (SELECT 1 FROM (")
+        {
+            // A repair of `when_changed`: the rows a staged winner of the same key changes.
+            if self.holds(sql) {
+                self.delete_changed(sql);
+            }
         } else if sql.starts_with("DELETE FROM ") {
             if self.holds(sql) {
                 let target = table_after(sql, "DELETE FROM ");
                 self.tables.get_mut(&target).unwrap().rows.clear();
             }
+        } else if sql.starts_with("INSERT INTO ")
+            && sql.contains(") AS runnel_winner WHERE NOT EXISTS (")
+        {
+            // A repair of `skip_existing` or `when_changed`: the winners whose key is absent.
+            if self.holds(sql) {
+                self.insert_absent(sql);
+            }
         } else if sql.starts_with("INSERT INTO ") {
             if self.holds(sql) {
                 let target = table_after(sql, "INSERT INTO ");
                 let stage = self.tables[&table_after(sql, " FROM ")].rows.clone();
-                self.tables.get_mut(&target).unwrap().rows.extend(stage);
+                let table = self.tables.get_mut(&target).unwrap();
+                // A repair's staging table has the extraction position after the columns of the
+                // target, which the move does not select.
+                let width = table.columns.len();
+                table.rows.extend(stage.into_iter().map(|mut row| {
+                    row.truncate(width);
+                    row
+                }));
             }
         } else {
             panic!("unexpected statement in a transaction: {sql}");
@@ -590,10 +705,75 @@ impl Warehouse {
                     })
                     .collect(),
             )
+        } else if sql.starts_with("SELECT COUNT(*) FROM (SELECT ")
+            && sql.contains(") AS runnel_winner WHERE NOT EXISTS (")
+        {
+            // `count_inserted_sql`: the winners of the staged window that the table lacks, by key
+            // and, for `when_changed`, by key and payload.
+            let (key_at, winners) = self.winners(sql);
+            let table = &self.tables[&table_after(sql, "SELECT 1 FROM ")];
+            let payload = column_position(table, "_runnel_record_json");
+            let same_payload = sql.contains(
+                "runnel_existing.\"_runnel_record_json\" IS NOT DISTINCT FROM runnel_winner.",
+            );
+            let inserted = winners
+                .iter()
+                .filter(|winner| {
+                    !table.rows.iter().any(|row| {
+                        key_at.iter().all(|at| row[*at] == winner[*at])
+                            && (!same_payload || row[payload] == winner[payload])
+                    })
+                })
+                .count();
+            records(vec![vec![json!({"longValue": inserted as u64})]])
+        } else if sql.starts_with("SELECT COUNT(*) FROM ") && !sql.contains(" WHERE ") {
+            // `repair_table_counts`: the rows of a table.
+            let rows = self.tables[&table_after(sql, "SELECT COUNT(*) FROM ")]
+                .rows
+                .len();
+            records(vec![vec![json!({"longValue": rows as u64})]])
+        } else if sql.starts_with("SELECT TO_CHAR(\"") {
+            // `count_by_day_sql` of a DATE cursor: the rows of `[begin, end)` by day.
+            assert!(
+                sql.contains("AS DATE)"),
+                "the stand-in groups a DATE cursor only: {sql}"
+            );
+            let found = literals(sql);
+            let (begin, end) = (found[1].clone(), found[2].clone());
+            let cursor = sql["SELECT TO_CHAR(\"".len()..]
+                .split('"')
+                .next()
+                .unwrap()
+                .to_owned();
+            let table = &self.tables[&table_after(sql, " FROM ")];
+            let at = column_position(table, &cursor);
+            let mut days: BTreeMap<String, u64> = BTreeMap::new();
+            for row in &table.rows {
+                if let Some(day) = literals(&row[at]).first()
+                    && day.as_str() >= begin.as_str()
+                    && day.as_str() < end.as_str()
+                {
+                    *days.entry(day.clone()).or_default() += 1;
+                }
+            }
+            records(
+                days.into_iter()
+                    .map(|(day, count)| vec![text(day), json!({"longValue": count})])
+                    .collect(),
+            )
         } else {
             panic!("unexpected statement: {sql}");
         }
     }
+}
+
+/// The position of a column of a table, by name.
+fn column_position(table: &Table, name: &str) -> usize {
+    table
+        .columns
+        .iter()
+        .position(|column| column == name)
+        .unwrap_or_else(|| panic!("no column {name} in {:?}", table.columns))
 }
 
 impl RedshiftHttpPort for Service {
@@ -926,6 +1106,46 @@ impl HttpPort for DailyHttp {
     }
 }
 
+/// A source that keeps a list of records for each day: a request answers with the list of the day
+/// its `start` names (its first ten characters), and with none for a day it has no list for.
+struct DaysHttp {
+    days: Days,
+    urls: Arc<Mutex<Vec<String>>>,
+}
+
+type Days = Arc<Mutex<BTreeMap<String, Vec<Value>>>>;
+
+impl HttpPort for DaysHttp {
+    fn send(
+        &mut self,
+        request: &HttpRequest,
+        _: usize,
+        _: Duration,
+    ) -> Result<HttpResponse, ExecutionError> {
+        self.urls.lock().unwrap().push(request.url.clone());
+        let day: String = request
+            .url
+            .split("start=")
+            .nth(1)
+            .expect("the request names a start")
+            .chars()
+            .take(10)
+            .collect();
+        let found = self
+            .days
+            .lock()
+            .unwrap()
+            .get(&day)
+            .cloned()
+            .unwrap_or_default();
+        Ok(HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: serde_json::to_vec(&json!({ "results": found })).unwrap(),
+        })
+    }
+}
+
 struct NoSecrets;
 
 impl SecretPort for NoSecrets {
@@ -1027,6 +1247,8 @@ struct World {
     urls: Arc<Mutex<Vec<String>>>,
     /// Further lines of the pipeline document before its streams, each ending in a newline.
     pipeline_extra: String,
+    /// Rewrites the source document before it is written: a cursor of another shape.
+    source_edit: Option<fn(String) -> String>,
 }
 
 impl World {
@@ -1061,6 +1283,7 @@ impl World {
             })),
             urls: Arc::new(Mutex::new(Vec::new())),
             pipeline_extra: String::new(),
+            source_edit: None,
         }
     }
 
@@ -1089,11 +1312,11 @@ impl World {
         let source = self.dir.join("source.yaml");
         let pipeline = self.dir.join("pipeline.yaml");
         let destination = self.dir.join("destination.yaml");
-        std::fs::write(
-            &source,
-            source_yaml_requiring(incremental, &properties, required),
-        )
-        .unwrap();
+        let mut source_text = source_yaml_requiring(incremental, &properties, required);
+        if let Some(edit) = self.source_edit {
+            source_text = edit(source_text);
+        }
+        std::fs::write(&source, source_text).unwrap();
         let sync_mode = if incremental {
             "incremental"
         } else {
@@ -1186,6 +1409,39 @@ impl World {
                     partitions,
                     ..limits()
                 },
+                deadline_seconds: 60,
+                instance: None,
+                control_bucket: "",
+                control_database: None,
+                http: &mut http,
+                secrets: &mut NoSecrets,
+                clock: &mut SystemClock::default(),
+                cancellation: &NotCancelled,
+            },
+            None,
+        )
+    }
+
+    /// A run against a source that answers each window with the records `days` holds for the day
+    /// the window starts on.
+    fn run_days(
+        &self,
+        loaded: &runnel_core::ValidatedConfiguration,
+        run_id: &str,
+        days: &Days,
+    ) -> RunResult {
+        self.urls.lock().unwrap().clear();
+        let mut http = DaysHttp {
+            days: days.clone(),
+            urls: self.urls.clone(),
+        };
+        self.runtime().run(
+            RunInvocation {
+                loaded,
+                run_id,
+                attempt_id: &format!("attempt-{run_id}"),
+                owner: "owner",
+                limits: &limits(),
                 deadline_seconds: 60,
                 instance: None,
                 control_bucket: "",
@@ -2629,4 +2885,834 @@ fn redshift_serverless_incremental_round_trip() {
         now,
     )
     .expect("drop the test schema");
+}
+
+// ---- repair ----------------------------------------------------------------------------------
+//
+// A repair is run the way `repair run` runs it: a live run first, then the request is resolved
+// against the pointer the control table holds, the plan is told to run the resolution, and the
+// destination's `run` commits one batch per window. The stand-in reads the extra statements of a
+// window (the delete of a cursor range, the insert of the winners of a key, the delete of the rows
+// a winner changes) from their own text, so each reading is tied to the SQL the builders of
+// `adapters/redshift/src/repair.rs` make. What it cannot show is how Amazon Redshift runs them.
+
+/// The rows of the stream table after the live run: one per day.
+const LIVE_ROWS: [&str; 4] = [
+    "2024-01-01 1 day-1",
+    "2024-01-02 2 day-2",
+    "2024-01-03 3 day-3",
+    "2024-01-04 4 day-4",
+];
+
+/// The rows after a repair of 2024-01-02 alone that replaced its row.
+const FIXED_ROWS: [&str; 4] = [
+    "2024-01-01 1 day-1",
+    "2024-01-02 2 fixed-2",
+    "2024-01-03 3 day-3",
+    "2024-01-04 4 day-4",
+];
+
+fn at(day: u32) -> chrono::DateTime<chrono::Utc> {
+    use chrono::TimeZone;
+    chrono::Utc.with_ymd_and_hms(2024, 1, day, 0, 0, 0).unwrap()
+}
+
+/// One record per day, 2024-01-01 to 2024-01-04: the record of `2024-01-0N` has id N and name
+/// `day-N`.
+fn source_days() -> Days {
+    let days: BTreeMap<String, Vec<Value>> = (1..=4)
+        .map(|n| {
+            let day = format!("2024-01-0{n}");
+            (day.clone(), vec![record(n, &format!("day-{n}"), &day)])
+        })
+        .collect();
+    Arc::new(Mutex::new(days))
+}
+
+fn set_day(days: &Days, day: &str, rows: Vec<Value>) {
+    days.lock().unwrap().insert(day.to_owned(), rows);
+}
+
+/// Each row of the stream table as `day id name`, sorted.
+fn rows_of(world: &World) -> Vec<String> {
+    let table = world.table("items");
+    let day = column_position(&table, "updated_at");
+    let mut rows: Vec<String> = table
+        .rows
+        .iter()
+        .map(|row| {
+            format!(
+                "{} {} {}",
+                literals(&row[day]).first().cloned().unwrap_or_default(),
+                row[0],
+                unquoted(&row[1])
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// The pipeline's pointer as the control table holds it now.
+fn pointer_of(world: &World) -> runnel_core::commit::CommitPointer {
+    let path = runnel_core::commit::pointer_path("items-pipeline");
+    let bytes = world
+        .state
+        .lock()
+        .unwrap()
+        .warehouse
+        .control
+        .get(&path)
+        .expect("the pointer")
+        .1
+        .clone();
+    decode_pointer(&base64_decode(&bytes)).expect("a valid pointer")
+}
+
+/// The one repair the pointer records.
+fn repair_entry(world: &World) -> RepairEntry {
+    pointer_of(world)
+        .repairs
+        .expect("the pointer records the repair")
+        .entries
+        .into_values()
+        .next()
+        .expect("one repair")
+}
+
+/// A world whose live run read the four days into the stream table.
+fn live_world(label: &str) -> (World, runnel_core::ValidatedConfiguration, Days) {
+    let world = World::new(label);
+    let loaded = world.load(true);
+    let days = source_days();
+    succeeded(world.run_days(&loaded, "run-1", &days));
+    assert_eq!(rows_of(&world), LIVE_ROWS, "the live run read every day");
+    (world, loaded, days)
+}
+
+/// A repair of `items` over `[from, to)` in windows of a day, as `repair run` makes it: the
+/// pointer is read, the request resolved against it, and the plan told to run the resolution.
+fn repair(
+    world: &World,
+    loaded: &mut runnel_core::ValidatedConfiguration,
+    days: &Days,
+    (from, to): (&str, &str),
+    dedup: RepairDedup,
+) -> RunResult {
+    let pointer = pointer_of(world);
+    let request = RepairRequest {
+        pipeline_id: &loaded.pipeline_id,
+        stream: "items",
+        from,
+        to,
+        step: "P1D",
+        dedup,
+        allow_before_start_date: false,
+        destination_supported: true,
+        now: chrono::Utc::now(),
+    };
+    let resolution = match loaded.plan.resolve_repair(&request, Some(&pointer)) {
+        Ok(resolution) => resolution,
+        Err(refusal) => panic!(
+            "the repair is refused: {} {}",
+            refusal.code.code(),
+            refusal.detail
+        ),
+    };
+    let run_id = resolution
+        .run_id
+        .clone()
+        .expect("an open repair has its run's ID");
+    loaded.plan.set_repair(resolution);
+    world.run_days(loaded, &run_id, days)
+}
+
+/// The batches of `statements` that commit a window that staged rows: those that empty the staging
+/// table, as a statement of their own.
+fn window_batches(statements: &[String]) -> Vec<Vec<String>> {
+    statements
+        .iter()
+        .filter(|statement| statement.starts_with("BATCH\nLOCK TABLE "))
+        .map(|batch| {
+            batch
+                .lines()
+                .skip(1)
+                .map(str::to_owned)
+                .collect::<Vec<String>>()
+        })
+        .filter(|parts| {
+            parts
+                .iter()
+                .any(|sql| sql.starts_with("DELETE FROM \"analytics\".\"_runnel_stage_"))
+        })
+        .collect()
+}
+
+/// The first word of each statement.
+fn words(parts: &[String]) -> Vec<&str> {
+    parts
+        .iter()
+        .map(|part| part.split(' ').next().unwrap())
+        .collect()
+}
+
+/// The statements of `statements` that delete from the stream table, one per line.
+fn table_deletes(statements: &[String]) -> usize {
+    statements
+        .iter()
+        .flat_map(|statement| statement.lines())
+        .filter(|line| line.starts_with("DELETE FROM \"analytics\".\"items\" "))
+        .count()
+}
+
+/// The condition each data statement of a window carries: the pointer row holds exactly the
+/// generation and bytes this batch wrote.
+fn fence_of(statement: &str) -> &str {
+    &statement[statement
+        .rfind("(SELECT COUNT(*) FROM ")
+        .expect("a statement that carries the fence")..]
+}
+
+/// A `replace` repair of 2024-01-02 to 2024-01-04: each day is a window, committed by one batch
+/// that locks the control table, moves the pointer, deletes the window's cursor range, inserts the
+/// staged rows and empties the staging table, each data statement behind the pointer's fence. The
+/// rows outside the range stay, and the live cursor does not move.
+#[test]
+fn a_replace_repair_commits_each_window_in_one_fenced_batch() {
+    let (world, mut loaded, days) = live_world("repair-replace");
+    let cursor_before = pointer_of(&world).cursor_states;
+    set_day(
+        &days,
+        "2024-01-02",
+        vec![
+            record(2, "fixed-2", "2024-01-02"),
+            record(22, "added-22", "2024-01-02"),
+        ],
+    );
+
+    let before = world.sent();
+    succeeded(repair(
+        &world,
+        &mut loaded,
+        &days,
+        ("2024-01-02", "2024-01-04"),
+        RepairDedup::Replace,
+    ));
+    assert_eq!(world.starts(), ["2024-01-02", "2024-01-03"]);
+    assert_eq!(
+        rows_of(&world),
+        [
+            "2024-01-01 1 day-1",
+            "2024-01-02 2 fixed-2",
+            "2024-01-02 22 added-22",
+            "2024-01-03 3 day-3",
+            "2024-01-04 4 day-4",
+        ],
+        "the window replaced its day; the days outside the range are as they were"
+    );
+
+    let statements = world.statements_from(before);
+    let windows = window_batches(&statements);
+    assert_eq!(windows.len(), 2, "one batch per window: {statements:#?}");
+    for (parts, (begin, end)) in windows
+        .iter()
+        .zip([("2024-01-02", "2024-01-03"), ("2024-01-03", "2024-01-04")])
+    {
+        assert_eq!(
+            words(parts),
+            ["LOCK", "UPDATE", "SELECT", "DELETE", "INSERT", "DELETE"],
+            "lock, pointer, guard, range out, staged rows in, staging emptied: {parts:#?}"
+        );
+        assert!(parts[0].starts_with("LOCK TABLE "));
+        assert!(parts[1].contains("\"generation\" = \"generation\" + 1"));
+        assert!(parts[2].starts_with("SELECT 1 / COUNT(*) FROM "));
+        let delete = format!(
+            "DELETE FROM \"analytics\".\"items\" WHERE \"updated_at\" >= CAST('{begin}' AS DATE) AND \"updated_at\" < CAST('{end}' AS DATE) AND (SELECT COUNT(*) FROM "
+        );
+        assert!(parts[3].starts_with(&delete), "{}", parts[3]);
+        let fence = fence_of(&parts[3]);
+        assert!(fence.ends_with(") = 1"), "{fence}");
+        assert!(parts[4].starts_with("INSERT INTO \"analytics\".\"items\" (\"id\", \"name\", "));
+        assert!(parts[4].contains(" FROM \"analytics\".\"_runnel_stage_"));
+        assert!(parts[4].ends_with(fence), "{}", parts[4]);
+        assert!(parts[5].starts_with("DELETE FROM \"analytics\".\"_runnel_stage_"));
+        assert!(parts[5].ends_with(fence), "{}", parts[5]);
+    }
+    assert_eq!(
+        table_deletes(&statements),
+        2,
+        "no statement but the two windows deletes from the table"
+    );
+
+    let pointer = pointer_of(&world);
+    assert_eq!(
+        pointer.cursor_states, cursor_before,
+        "a repair never moves the live cursor"
+    );
+    assert!(pointer.active_run.is_none(), "the run ended");
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Complete);
+    assert_eq!(entry.done_through, at(4));
+    assert_eq!(entry.windows_committed, 2);
+    assert_eq!(entry.counts.rows_written, 3);
+    assert_eq!(entry.counts.rows_skipped_existing, 0);
+    assert_eq!(entry.counts.rows_skipped_unchanged, 0);
+    assert!(
+        world
+            .state
+            .lock()
+            .unwrap()
+            .warehouse
+            .tables
+            .keys()
+            .all(|name| !name.starts_with("_runnel_stage_")),
+        "the staging table is dropped"
+    );
+}
+
+/// A window whose source answer holds no row is carried, not committed with data: it sends no
+/// delete and no insert, and the rows of its period stay. Its progress rides on the next commit
+/// or on one of its own after the last window.
+#[test]
+fn a_window_with_no_staged_row_sends_no_data_statement_and_keeps_its_period() {
+    let (world, mut loaded, days) = live_world("repair-quiet");
+    set_day(
+        &days,
+        "2024-01-02",
+        vec![record(2, "fixed-2", "2024-01-02")],
+    );
+    set_day(&days, "2024-01-03", Vec::new());
+    let before = world.sent();
+    succeeded(repair(
+        &world,
+        &mut loaded,
+        &days,
+        ("2024-01-02", "2024-01-04"),
+        RepairDedup::Replace,
+    ));
+    assert_eq!(rows_of(&world), FIXED_ROWS);
+    let statements = world.statements_from(before);
+    let windows = window_batches(&statements);
+    assert_eq!(windows.len(), 1, "only the first window staged rows");
+    assert!(windows[0][3].contains("CAST('2024-01-02' AS DATE)"));
+    assert!(
+        statements
+            .iter()
+            .all(|statement| !statement.contains("\"updated_at\" >= CAST('2024-01-03' AS DATE)")),
+        "the quiet window deleted nothing"
+    );
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Complete);
+    assert_eq!(entry.done_through, at(4));
+    assert_eq!(entry.windows_committed, 2, "the quiet window counts");
+    assert_eq!(entry.counts.rows_written, 1);
+
+    // Every window quiet: nothing is staged, nothing is deleted, and the progress is committed.
+    let (world, mut loaded, days) = live_world("repair-all-quiet");
+    set_day(&days, "2024-01-02", Vec::new());
+    set_day(&days, "2024-01-03", Vec::new());
+    let before = world.sent();
+    succeeded(repair(
+        &world,
+        &mut loaded,
+        &days,
+        ("2024-01-02", "2024-01-04"),
+        RepairDedup::Replace,
+    ));
+    assert_eq!(rows_of(&world), LIVE_ROWS);
+    let statements = world.statements_from(before);
+    assert!(window_batches(&statements).is_empty());
+    assert_eq!(table_deletes(&statements), 0);
+    assert!(
+        statements
+            .iter()
+            .all(|statement| !statement
+                .starts_with("BATCH\nINSERT INTO \"analytics\".\"_runnel_stage_")),
+        "no row was staged"
+    );
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Complete);
+    assert_eq!(entry.done_through, at(4));
+    assert_eq!(entry.windows_committed, 2);
+    assert_eq!(entry.counts.rows_written, 0);
+}
+
+/// `skip_existing` adds the window's rows whose key the table lacks and counts the others as
+/// skipped. Each window asks how many rows it will insert before its batch, and the batch holds
+/// one insert of the winners that are absent, behind the fence, and no delete of the table.
+#[test]
+fn a_skip_existing_repair_adds_the_absent_keys_and_counts_the_skipped_ones() {
+    let (world, mut loaded, days) = live_world("repair-skip");
+    set_day(
+        &days,
+        "2024-01-02",
+        vec![
+            record(2, "changed-2", "2024-01-02"),
+            record(22, "added-22", "2024-01-02"),
+        ],
+    );
+    let before = world.sent();
+    succeeded(repair(
+        &world,
+        &mut loaded,
+        &days,
+        ("2024-01-02", "2024-01-04"),
+        RepairDedup::SkipExisting,
+    ));
+    assert_eq!(
+        rows_of(&world),
+        [
+            "2024-01-01 1 day-1",
+            "2024-01-02 2 day-2",
+            "2024-01-02 22 added-22",
+            "2024-01-03 3 day-3",
+            "2024-01-04 4 day-4",
+        ],
+        "a key the table holds keeps its row, whatever the source says now"
+    );
+    let statements = world.statements_from(before);
+    assert_eq!(
+        statements
+            .iter()
+            .filter(|statement| statement.starts_with("SELECT COUNT(*) FROM (SELECT "))
+            .count(),
+        2,
+        "each window counts the rows it will insert before its batch"
+    );
+    let windows = window_batches(&statements);
+    assert_eq!(windows.len(), 2);
+    for parts in &windows {
+        assert_eq!(
+            words(parts),
+            ["LOCK", "UPDATE", "SELECT", "INSERT", "DELETE"],
+            "{parts:#?}"
+        );
+        assert!(parts[3].starts_with("INSERT INTO \"analytics\".\"items\" ("));
+        assert!(parts[3].contains(") AS runnel_winner WHERE NOT EXISTS (SELECT 1 FROM \"analytics\".\"items\" AS runnel_existing WHERE runnel_existing.\"id\" IS NOT DISTINCT FROM runnel_winner.\"id\") AND (SELECT COUNT(*) FROM "));
+        assert!(
+            parts[3].contains("PARTITION BY \"id\" ORDER BY \"runnel_stage_ordinal\" DESC) AS \"runnel_stage_rank\" FROM \"analytics\".\"_runnel_stage_"),
+            "the winner of a key is the row extracted last"
+        );
+        assert!(parts[3].ends_with(fence_of(&parts[3])));
+        assert!(parts[4].ends_with(fence_of(&parts[3])));
+    }
+    assert_eq!(
+        table_deletes(&statements),
+        0,
+        "skip_existing deletes nothing"
+    );
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Complete);
+    assert_eq!(entry.windows_committed, 2);
+    assert_eq!(entry.counts.rows_written, 1);
+    assert_eq!(entry.counts.rows_skipped_existing, 2);
+    assert_eq!(entry.counts.rows_skipped_unchanged, 0);
+}
+
+/// `when_changed` replaces a row whose key the window repeats with another payload, adds the keys
+/// the table lacks, and counts a row that came back the same as skipped. The batch deletes the
+/// changed rows first and then inserts the winners that are absent.
+#[test]
+fn a_when_changed_repair_replaces_the_changed_rows_and_skips_the_unchanged_ones() {
+    let (world, mut loaded, days) = live_world("repair-changed");
+    set_day(
+        &days,
+        "2024-01-02",
+        vec![
+            record(2, "changed-2", "2024-01-02"),
+            record(22, "added-22", "2024-01-02"),
+        ],
+    );
+    let before = world.sent();
+    succeeded(repair(
+        &world,
+        &mut loaded,
+        &days,
+        ("2024-01-02", "2024-01-04"),
+        RepairDedup::WhenChanged,
+    ));
+    assert_eq!(
+        rows_of(&world),
+        [
+            "2024-01-01 1 day-1",
+            "2024-01-02 2 changed-2",
+            "2024-01-02 22 added-22",
+            "2024-01-03 3 day-3",
+            "2024-01-04 4 day-4",
+        ]
+    );
+    let statements = world.statements_from(before);
+    let windows = window_batches(&statements);
+    assert_eq!(windows.len(), 2);
+    for parts in &windows {
+        assert_eq!(
+            words(parts),
+            ["LOCK", "UPDATE", "SELECT", "DELETE", "INSERT", "DELETE"],
+            "{parts:#?}"
+        );
+        assert!(parts[3].starts_with(
+            "DELETE FROM \"analytics\".\"items\" WHERE EXISTS (SELECT 1 FROM (SELECT "
+        ));
+        assert!(parts[3].contains("IS DISTINCT FROM runnel_winner.\"_runnel_record_json\""));
+        assert!(parts[3].ends_with(fence_of(&parts[3])));
+        assert!(parts[4].contains(") AS runnel_winner WHERE NOT EXISTS (SELECT 1 FROM \"analytics\".\"items\" AS runnel_existing WHERE runnel_existing.\"id\" IS NOT DISTINCT FROM runnel_winner.\"id\") AND (SELECT COUNT(*) FROM "));
+    }
+    let counted: Vec<&String> = statements
+        .iter()
+        .filter(|statement| statement.starts_with("SELECT COUNT(*) FROM (SELECT "))
+        .collect();
+    assert_eq!(counted.len(), 2);
+    assert!(
+        counted.iter().all(|sql| sql.contains(
+            "runnel_existing.\"_runnel_record_json\" IS NOT DISTINCT FROM runnel_winner.\"_runnel_record_json\""
+        )),
+        "a row that came back with the payload the table holds is not inserted again"
+    );
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Complete);
+    assert_eq!(entry.counts.rows_written, 2);
+    assert_eq!(entry.counts.rows_skipped_unchanged, 1);
+    assert_eq!(entry.counts.rows_skipped_existing, 0);
+}
+
+/// A window whose pointer row another writer moved meanwhile changes nothing: the pointer's guard
+/// fails inside the batch, the service rolls it back, the rows stay, and the repair's progress does
+/// not move.
+#[test]
+fn a_window_whose_pointer_another_writer_moved_changes_nothing() {
+    let (world, mut loaded, days) = live_world("repair-fence");
+    set_day(
+        &days,
+        "2024-01-02",
+        vec![record(2, "fixed-2", "2024-01-02")],
+    );
+    let path = runnel_core::commit::pointer_path("items-pipeline");
+    world.state.lock().unwrap().before_publication = Some(Box::new(move |warehouse| {
+        warehouse.control.get_mut(&path).expect("the pointer").0 += 1;
+    }));
+    let result = repair(
+        &world,
+        &mut loaded,
+        &days,
+        ("2024-01-02", "2024-01-03"),
+        RepairDedup::Replace,
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(rows_of(&world), LIVE_ROWS, "the window changed nothing");
+    assert!(
+        !world.state.lock().unwrap().guard_failed.is_empty(),
+        "the batch was refused on its guard"
+    );
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Open);
+    assert_eq!(entry.done_through, at(2), "no window is marked done");
+    assert_eq!(entry.windows_committed, 0);
+    assert_eq!(entry.counts.rows_written, 0);
+}
+
+/// A repair of 2024-01-02 alone, with the stand-in told to do `fault` to the window's batch.
+fn faulted_repair(
+    label: &str,
+    fault: Fault,
+) -> (World, runnel_core::ValidatedConfiguration, Days, RunResult) {
+    let (world, mut loaded, days) = live_world(label);
+    set_day(
+        &days,
+        "2024-01-02",
+        vec![record(2, "fixed-2", "2024-01-02")],
+    );
+    world.state.lock().unwrap().fault = fault;
+    let result = repair(
+        &world,
+        &mut loaded,
+        &days,
+        ("2024-01-02", "2024-01-03"),
+        RepairDedup::Replace,
+    );
+    (world, loaded, days, result)
+}
+
+/// The answer to the window's batch is lost after the service applied it: the pointer row shows
+/// the generation the batch wrote, so the window is committed and the run ends as any repair does.
+#[test]
+fn a_window_whose_answer_was_lost_after_it_applied_is_committed() {
+    let (world, _loaded, _days, result) =
+        faulted_repair("repair-lost-applied", Fault::AppliedAnswerLost);
+    succeeded(result);
+    assert_eq!(rows_of(&world), FIXED_ROWS);
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Complete);
+    assert_eq!(entry.windows_committed, 1);
+    assert_eq!(entry.counts.rows_written, 1);
+    assert!(pointer_of(&world).active_run.is_none());
+}
+
+/// The batch is still running when its poll fails and had reached its commit when it was
+/// cancelled: the service says it finished, and the window is committed.
+#[test]
+fn a_window_that_committed_before_it_was_cancelled_is_committed() {
+    let (world, _loaded, _days, result) =
+        faulted_repair("repair-too-late", Fault::Running(Cancel::TooLate));
+    succeeded(result);
+    assert!(
+        actions(&world)
+            .iter()
+            .any(|action| action == "RedshiftData.CancelStatement"),
+        "the batch that may still be running was cancelled"
+    );
+    assert_eq!(rows_of(&world), FIXED_ROWS);
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Complete);
+    assert_eq!(entry.windows_committed, 1);
+}
+
+/// A window whose batch never applied (the service rolled it back, aborted it on a cancel, or
+/// could not say what became of it and the pointer row did not move) ends the run without marking
+/// the window done and leaves the rows alone; the next run of the same repair reads the window
+/// again and reaches the table a clean run reaches.
+fn a_window_that_did_not_land_is_read_again(label: &str, fault: Fault) {
+    let (world, mut loaded, days, result) = faulted_repair(label, fault);
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(rows_of(&world), LIVE_ROWS, "the batch changed nothing");
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Open);
+    assert_eq!(entry.done_through, at(2), "the window is not marked done");
+    assert_eq!(entry.windows_committed, 0);
+    assert_eq!(entry.counts.rows_written, 0);
+
+    succeeded(repair(
+        &world,
+        &mut loaded,
+        &days,
+        ("2024-01-02", "2024-01-03"),
+        RepairDedup::Replace,
+    ));
+    assert_eq!(rows_of(&world), FIXED_ROWS);
+    let entry = repair_entry(&world);
+    assert_eq!(entry.status, RepairStatus::Complete);
+    assert_eq!(entry.done_through, at(3));
+    assert_eq!(entry.windows_committed, 1);
+    assert_eq!(entry.counts.rows_written, 1);
+}
+
+#[test]
+fn a_window_the_service_refused_is_read_again_by_the_next_run() {
+    a_window_that_did_not_land_is_read_again("repair-refused", Fault::Refused);
+}
+
+#[test]
+fn a_window_that_was_aborted_on_cancel_is_read_again_by_the_next_run() {
+    a_window_that_did_not_land_is_read_again("repair-aborted", Fault::Running(Cancel::Aborts));
+}
+
+#[test]
+fn a_window_the_service_cannot_describe_is_read_again_by_the_next_run() {
+    a_window_that_did_not_land_is_read_again("repair-unreachable", Fault::Unreachable);
+}
+
+/// What the adapter answers about a repair from the declared schema alone: the write mode, the
+/// column a window's bounds are held in, and which columns carry which deduplication.
+#[test]
+fn the_adapter_answers_which_repairs_the_declared_columns_can_carry() {
+    let world = World::new("repair-support");
+    let runtime = world.runtime();
+    let dated = world.load(true);
+    assert_eq!(runtime.repair_support(&dated), Ok(()));
+    assert_eq!(
+        runtime.repair_cursor_column(&dated, "updated_at"),
+        Some(RepairCursorColumn::new("DATE", 86_400_000_000))
+    );
+    assert_eq!(runtime.repair_cursor_column(&dated, "name"), None);
+    assert_eq!(runtime.repair_cursor_column(&dated, "missing"), None);
+    let key = [vec!["id".to_owned()]];
+    assert_eq!(
+        runtime.repair_dedup_support(&dated, RepairDedup::Replace, "updated_at", &[]),
+        Ok(())
+    );
+    assert_eq!(
+        runtime.repair_dedup_support(&dated, RepairDedup::Replace, "name", &[]),
+        Err("RNL-REPAIR-CURSOR-COLUMN-TYPE")
+    );
+    for dedup in [RepairDedup::SkipExisting, RepairDedup::WhenChanged] {
+        assert_eq!(
+            runtime.repair_dedup_support(&dated, dedup, "name", &key),
+            Ok(()),
+            "a repair that compares keys needs no date column"
+        );
+        assert_eq!(
+            runtime.repair_dedup_support(&dated, dedup, "updated_at", &[]),
+            Err("RNL-REPAIR-KEY-COLUMN")
+        );
+    }
+
+    let timestamped = world.load_with(
+        true,
+        json!({
+            "id": {"type": "integer"},
+            "name": {"type": "string"},
+            "updated_at": {"type": "string", "format": "date-time"}
+        }),
+    );
+    assert_eq!(
+        runtime.repair_cursor_column(&timestamped, "updated_at"),
+        Some(RepairCursorColumn::new("TIMESTAMPTZ", 1))
+    );
+
+    // An overwrite replaces the whole table: a window of it cannot be repaired.
+    let overwritten = world.load(false);
+    assert_eq!(
+        runtime.repair_support(&overwritten),
+        Err("RNL-REPAIR-WRITE-MODE-UNSUPPORTED")
+    );
+}
+
+/// The source of the run with seconds in its request and dates in its records: the cursor column
+/// is a DATE, and a window bound at noon is one it cannot hold.
+fn seconds_over_dates(source: String) -> String {
+    let edited = source
+        .replace(
+            "format: \"%Y-%m-%d\"\n",
+            "format: \"%Y-%m-%dT%H:%M:%SZ\"\n      read_formats: [\"%Y-%m-%d\"]\n",
+        )
+        .replace("granularity: P1D", "granularity: PT1S")
+        .replace("start: \"2024-01-01\"", "start: \"2024-01-01T00:00:00Z\"")
+        .replace("end: \"2024-01-04\"", "end: \"2024-01-04T00:00:00Z\"");
+    assert!(edited.contains("read_formats") && edited.contains("PT1S"));
+    assert!(edited.contains("start: \"2024-01-01T00:00:00Z\""));
+    assert!(edited.contains("end: \"2024-01-04T00:00:00Z\""));
+    edited
+}
+
+/// A repair whose window bounds fall inside a day of a DATE column is refused with the code the
+/// other table destinations give, naming the type and the bound; midnight bounds are accepted, and
+/// a column that holds microseconds holds noon.
+#[test]
+fn a_noon_bound_is_refused_against_a_date_column_and_midnight_is_not() {
+    let mut world = World::new("repair-bounds");
+    world.source_edit = Some(seconds_over_dates);
+    let loaded = world.load(true);
+    let days = source_days();
+    succeeded(world.run_days(&loaded, "run-1", &days));
+    let date = world
+        .runtime()
+        .repair_cursor_column(&loaded, "updated_at")
+        .expect("the cursor column is a DATE");
+    assert_eq!(date, RepairCursorColumn::new("DATE", 86_400_000_000));
+
+    let pointer = pointer_of(&world);
+    let resolve = |from: &str, to: &str| {
+        loaded.plan.resolve_repair(
+            &RepairRequest {
+                pipeline_id: &loaded.pipeline_id,
+                stream: "items",
+                from,
+                to,
+                step: "P1D",
+                dedup: RepairDedup::Replace,
+                allow_before_start_date: false,
+                destination_supported: true,
+                now: chrono::Utc::now(),
+            },
+            Some(&pointer),
+        )
+    };
+    let noon = match resolve("2024-01-01T12:00:00Z", "2024-01-02T12:00:00Z") {
+        Ok(resolution) => resolution,
+        Err(refusal) => panic!("{} {}", refusal.code.code(), refusal.detail),
+    };
+    let refusal = noon
+        .check_bounds_representable(&date)
+        .expect_err("noon is not a DATE bound");
+    assert_eq!(refusal.code, RepairRefusalCode::BoundUnrepresentable);
+    assert_eq!(refusal.code.code(), "RNL-REPAIR-BOUND-UNREPRESENTABLE");
+    assert!(refusal.detail.contains("DATE"), "{}", refusal.detail);
+    assert!(
+        refusal.detail.contains("2024-01-01T12:00:00Z"),
+        "{}",
+        refusal.detail
+    );
+    assert!(
+        noon.check_bounds_representable(&RepairCursorColumn::new("TIMESTAMPTZ", 1))
+            .is_ok(),
+        "a column that holds microseconds holds noon"
+    );
+
+    let midnight = match resolve("2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z") {
+        Ok(resolution) => resolution,
+        Err(refusal) => panic!("{} {}", refusal.code.code(), refusal.detail),
+    };
+    assert!(midnight.check_bounds_representable(&date).is_ok());
+}
+
+fn counts_of(
+    world: &World,
+    loaded: &runnel_core::ValidatedConfiguration,
+    key_only: bool,
+) -> Result<Option<RepairTableCounts>, &'static str> {
+    world.runtime().repair_table_counts(RepairCountRequest {
+        loaded,
+        secrets: &mut NoSecrets,
+        stream: "[null,\"items\"]",
+        cursor_field: "updated_at",
+        from: at(2),
+        to: at(4),
+        key_only,
+    })
+}
+
+/// `repair plan` reads the table's rows by the day of the cursor column inside the range, and its
+/// total; a table that does not exist yet has none; a repair that compares keys takes the total
+/// from a table whose cursor column is not a date, and `replace` is refused there.
+#[test]
+fn the_plan_counts_the_table_by_day_and_gives_only_the_total_for_a_key_repair_on_a_text_cursor() {
+    let (world, loaded, _days) = live_world("repair-counts");
+    for key_only in [false, true] {
+        let counts = counts_of(&world, &loaded, key_only)
+            .expect("the table is counted")
+            .expect("a table destination counts");
+        assert_eq!(counts.total_rows, 4, "the whole table");
+        assert_eq!(
+            counts.days,
+            BTreeMap::from([
+                (chrono::NaiveDate::from_ymd_opt(2024, 1, 2).unwrap(), 1),
+                (chrono::NaiveDate::from_ymd_opt(2024, 1, 3).unwrap(), 1),
+            ]),
+            "the days of [2024-01-02, 2024-01-04) and no other"
+        );
+        assert!(!counts.daily_unavailable);
+    }
+
+    let absent = World::new("repair-counts-absent");
+    let loaded = absent.load(true);
+    let counts = counts_of(&absent, &loaded, false)
+        .expect("an absent table is counted")
+        .expect("a table destination counts");
+    assert_eq!(counts.total_rows, 0);
+    assert!(counts.days.is_empty());
+
+    let world = World::new("repair-counts-text");
+    let loaded = world.load_with(
+        true,
+        json!({
+            "id": {"type": "integer"},
+            "name": {"type": "string"},
+            "updated_at": {"type": "string"}
+        }),
+    );
+    succeeded(world.run_days(&loaded, "run-1", &source_days()));
+    assert_eq!(world.items().len(), 4);
+    let counts = counts_of(&world, &loaded, true)
+        .expect("a key repair is counted")
+        .expect("a table destination counts");
+    assert_eq!(counts.total_rows, 4);
+    assert!(counts.days.is_empty());
+    assert!(
+        counts.daily_unavailable,
+        "the text column cannot be grouped by day"
+    );
+    assert_eq!(
+        counts_of(&world, &loaded, false),
+        Err("repair_cursor_column_unsupported"),
+        "a replace needs a cursor column the destination can group by day"
+    );
 }
