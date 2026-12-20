@@ -17,7 +17,8 @@
       "parquet",
       "avro",
       "csv",
-      "orc"
+      "orc",
+      "jsonl"
     ],
     "dual_source": true,
     "cdc_supported": false,
@@ -49,7 +50,8 @@
             "avro",
             "parquet",
             "csv",
-            "orc"
+            "orc",
+            "jsonl"
           ]
         },
         "description": "avro, parquet and orc write typed objects; csv writes text with a header row.",

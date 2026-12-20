@@ -3955,12 +3955,12 @@ const PRODUCT_NAME_CEILINGS: &[(&str, usize, &str)] = &[
     ),
     (
         "stored",
-        450,
+        452,
         "a stored name: a column, table, marker, metadata key, hashed identity or schema extension that users' data already holds, and that keeps its own definition beside its code",
     ),
     (
         "prose",
-        274,
+        280,
         "text that says the product's name or a command line: a message, a hint, a description",
     ),
 ];

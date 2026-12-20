@@ -84,7 +84,8 @@
               "parquet",
               "avro",
               "csv",
-              "orc"
+              "orc",
+              "jsonl"
             ],
             "required": true,
             "repeatable": false,
@@ -207,7 +208,8 @@
               "parquet",
               "avro",
               "csv",
-              "orc"
+              "orc",
+              "jsonl"
             ],
             "required": true,
             "repeatable": false,

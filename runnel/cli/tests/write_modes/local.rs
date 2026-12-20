@@ -46,6 +46,7 @@ fn read_format(name: &str) -> DestinationFormat {
         "parquet" => DestinationFormat::Parquet,
         "csv" => DestinationFormat::Csv,
         "orc" => DestinationFormat::Orc,
+        "jsonl" => DestinationFormat::Jsonl,
         other => panic!(
             "the write-mode suite cannot read back the `{other}` format that destinations/local/manifest.yaml lists: add it to `read_format` in runnel/cli/tests/write_modes/local.rs"
         ),
