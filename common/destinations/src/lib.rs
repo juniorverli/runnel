@@ -10,6 +10,8 @@ mod azure;
 pub mod devnull;
 #[cfg(any(feature = "s3", feature = "azure", feature = "localfs"))]
 mod failure;
+#[cfg(all(feature = "files", any(feature = "s3", feature = "azure")))]
+mod files_stores;
 #[cfg(feature = "gcs")]
 mod gcs;
 #[cfg(feature = "localfs")]
@@ -48,14 +50,17 @@ pub fn register() -> Result<(), &'static str> {
     #[cfg(feature = "view")]
     runnel_view::register(std::sync::Arc::new(open_origin))
         .map_err(|_| "runnel-view source registration rejected")?;
-    // Parquet, CSV, JSON, JSONL, Avro, ORC and Excel (.xlsx) files under local `file:///` or
-    // Cloud Storage (`gs://`) prefixes.
+    // Parquet, CSV, JSON, JSONL, Avro, ORC and Excel (.xlsx) files under local `file:///`,
+    // Cloud Storage (`gs://`), Amazon S3 (`s3://`) or Azure Blob Storage (`az://`) prefixes. A
+    // scheme is read only in a build with the feature of its store; the others are refused when
+    // the document is loaded.
     #[cfg(feature = "files")]
-    runnel_files::register(
+    runnel_files::register_configured(
         FILES_SCHEMES,
         std::sync::Arc::new(
             |scheme: &str,
-             bucket: &str|
+             bucket: &str,
+             settings: &runnel_files::StoreSettings|
              -> Result<
                 Box<dyn runnel_core::sources::SourceObjectStore>,
                 runnel_core::execution::ExecutionError,
@@ -67,8 +72,12 @@ pub fn register() -> Result<(), &'static str> {
                         bucket.to_owned(),
                         runnel_gcs_client::GoogleStorageClient::default(),
                     ))),
+                    #[cfg(feature = "s3")]
+                    "s3" => files_stores::open_s3(bucket, settings),
+                    #[cfg(feature = "azure")]
+                    "az" => files_stores::open_azure(bucket, settings),
                     _ => {
-                        let _ = bucket;
+                        let _ = (bucket, settings);
                         Err(runnel_core::execution::ExecutionError::Configuration)
                     }
                 }
@@ -164,11 +173,23 @@ pub fn register() -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The URI schemes a `files` source reads in this build.
-#[cfg(all(feature = "files", feature = "cloud-control"))]
-const FILES_SCHEMES: &[&str] = &["file", "gs"];
-#[cfg(all(feature = "files", not(feature = "cloud-control")))]
-const FILES_SCHEMES: &[&str] = &["file"];
+/// The URI schemes a `files` source reads in this build: a local directory always, and a store
+/// when the feature of its destination is on (`gs` with `cloud-control`, `s3`, and `az` with
+/// `azure`).
+#[cfg(feature = "files")]
+const FILES_SCHEMES: &[&str] = &[
+    "file",
+    #[cfg(feature = "cloud-control")]
+    "gs",
+    #[cfg(feature = "s3")]
+    "s3",
+    #[cfg(feature = "azure")]
+    "az",
+];
+
+#[cfg(all(test, feature = "files"))]
+#[path = "../tests/unit/files_schemes.rs"]
+mod files_schemes_tests;
 
 /// Opens the control store of an origin's location through the runtime of its store: a bucket is
 /// a Cloud Storage origin, a directory a local one. Read only: a directory that does not exist is

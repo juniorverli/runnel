@@ -1,4 +1,6 @@
-//! The object-storage location of one stream: `<scheme>://<bucket>/<prefix>`, checked offline.
+//! The object-storage location of one stream: `<scheme>://<bucket>/<prefix>`, checked offline. The
+//! scheme is `gs`, `s3` or `az` (the bucket of `az` is the container; its storage account is a
+//! setting of the pipeline, not of the path), or `file` for a local directory.
 //!
 //! The location is a prefix, not a pattern: every object whose name starts with it belongs to the
 //! stream. A prefix that is not empty ends with `/`, so `exports/orders/` never reaches
@@ -39,7 +41,7 @@ pub(crate) fn parse(text: &str, path: &str, schemes: &[&str]) -> Result<Location
     }
     let Some((scheme, rest)) = text.split_once("://") else {
         return Err(invalid(
-            "A stream path is a URI <scheme>://<bucket>/<prefix>/, such as gs://bucket/exports/orders/.",
+            "A stream path is a URI <scheme>://<bucket>/<prefix>/, such as gs://bucket/exports/orders/, s3://bucket/exports/orders/ or az://container/exports/orders/.",
         ));
     };
     let (authority, prefix) = rest.split_once('/').unwrap_or((rest, ""));
@@ -54,7 +56,7 @@ pub(crate) fn parse(text: &str, path: &str, schemes: &[&str]) -> Result<Location
         return Err(super::diag(
             "RNL-FILES-SCHEME-UNSUPPORTED",
             path,
-            "The stream path names a storage scheme this build does not read.",
+            unsupported_message(scheme),
         ));
     }
     if scheme == "file" {
@@ -82,10 +84,8 @@ pub(crate) fn parse(text: &str, path: &str, schemes: &[&str]) -> Result<Location
             prefix: dir_path,
         });
     }
-    if !valid_bucket(authority) {
-        return Err(invalid(
-            "The bucket of a stream path is 3 to 222 lower-case letters, digits, hyphens, underscores or dots.",
-        ));
+    if !valid_bucket(scheme, authority) {
+        return Err(invalid(bucket_message(scheme)));
     }
     if !prefix.is_empty()
         && (!prefix.ends_with('/')
@@ -106,14 +106,75 @@ pub(crate) fn parse(text: &str, path: &str, schemes: &[&str]) -> Result<Location
     })
 }
 
-/// A bucket name an object store can address. The store adapter validates it again.
-fn valid_bucket(name: &str) -> bool {
-    (3..=222).contains(&name.len())
-        && name.bytes().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_' | b'.')
-        })
-        && !name.starts_with(['-', '_', '.'])
-        && !name.ends_with(['-', '_', '.'])
+/// Why a scheme is refused: the build reads it only when the feature of its store is compiled in.
+fn unsupported_message(scheme: &str) -> &'static str {
+    match scheme {
+        "s3" => {
+            "An s3:// stream path needs a build with the s3 feature, and this build was compiled without it."
+        }
+        "az" => {
+            "An az:// stream path needs a build with the azure feature, and this build was compiled without it."
+        }
+        "gs" => {
+            "A gs:// stream path needs a build with the gcs feature, and this build was compiled without it."
+        }
+        _ => {
+            "The stream path names a storage scheme this build does not read: the schemes are file://, gs://, s3:// and az://, each of the last three where its feature is compiled in."
+        }
+    }
+}
+
+/// Why a bucket (or container) name is refused, by scheme.
+fn bucket_message(scheme: &str) -> &'static str {
+    match scheme {
+        "s3" => {
+            "The bucket of an s3:// stream path is 3 to 63 lower-case letters, digits, dots or hyphens, starting and ending with a letter or a digit, with no two dots in a row and not an IP address."
+        }
+        "az" => {
+            "The container of an az:// stream path is 3 to 63 lower-case letters, digits or hyphens, starting and ending with a letter or a digit, with no two hyphens in a row."
+        }
+        _ => {
+            "The bucket of a stream path is 3 to 222 lower-case letters, digits, hyphens, underscores or dots."
+        }
+    }
+}
+
+/// A bucket name an object store can address, by the rules of the store the scheme names. The
+/// store adapter validates it again.
+fn valid_bucket(scheme: &str, name: &str) -> bool {
+    match scheme {
+        "s3" => {
+            (3..=63).contains(&name.len())
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'-' | b'.')
+                })
+                && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && name.ends_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && !name.contains("..")
+                && name.parse::<std::net::Ipv4Addr>().is_err()
+        }
+        "az" => {
+            (3..=63).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+                && !name.starts_with('-')
+                && !name.ends_with('-')
+                && !name.contains("--")
+        }
+        _ => {
+            (3..=222).contains(&name.len())
+                && name.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'-' | b'_' | b'.')
+                })
+                && !name.starts_with(['-', '_', '.'])
+                && !name.ends_with(['-', '_', '.'])
+        }
+    }
 }
 
 /// Whether the object `name` is one a stream reads for `format`: matching extension, not a hidden

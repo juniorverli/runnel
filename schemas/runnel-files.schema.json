@@ -47,7 +47,7 @@
             "maxLength": 512
           },
           "path": {
-            "description": "The prefix of the stream's objects: <scheme>://<bucket>/<prefix>/ (gs://, s3://, az://) or file:///<absolute-dir>/ for local directories. The prefix is empty or ends with /, has no empty, . or .. segment, and the path carries no user information, query or fragment.",
+            "description": "The prefix of the stream's objects: <scheme>://<bucket>/<prefix>/ (gs://, s3://, az://) or file:///<absolute-dir>/ for local directories. s3:// reads Amazon S3 or an S3-compatible service and az:// reads Azure Blob Storage (its bucket is the container; the storage account is the account setting of the pipeline's source config); a build reads a scheme only when the feature of its store is compiled in (RNL-FILES-SCHEME-UNSUPPORTED otherwise). The prefix is empty or ends with /, has no empty, . or .. segment, and the path carries no user information, query or fragment: credentials come from the store's own chain or the pipeline's source secrets.",
             "type": "string",
             "minLength": 1,
             "maxLength": 1024,

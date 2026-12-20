@@ -4,7 +4,9 @@
 //!
 //! The objects can be written by anything: no Runnel commit has to exist, and the rows carry no
 //! Runnel control column. The family names no storage provider: the composition root registers the
-//! URI schemes it can open and an opener that returns a [`SourceObjectStore`] for a bucket.
+//! URI schemes it can open and an opener that returns a [`SourceObjectStore`] for a bucket, given
+//! the settings of the run (the pipeline's source `config` and the secret it names, see
+//! [`store_settings`]).
 //!
 //! The source document is native:
 //!
@@ -57,12 +59,14 @@ mod decode_xlsx;
 pub mod format;
 pub mod local_store;
 mod location;
+pub mod store_settings;
 
 use columns::Declared;
 use cursor::{MAX_LISTED_OBJECTS, Records, Token, object_id};
 use decode::{DecodeBudget, DecodeError};
 pub use format::{Format, FormatOptions};
 pub use local_store::LocalDirectorySourceStore;
+pub use store_settings::{ConfiguredStoreOpener, StoreSettings};
 
 pub const SOURCE_TYPE: &str = "files";
 
@@ -92,14 +96,28 @@ pub type StoreOpener =
 /// The `files` source family, reading through the stores its opener returns.
 pub struct FilesSource {
     schemes: &'static [&'static str],
-    open: StoreOpener,
+    open: ConfiguredStoreOpener,
 }
 
 /// Register the family in the process composition root, for the URI `schemes` the opener opens.
-/// Registration is idempotent: the first registration wins.
+/// The opener is given the bucket only: use [`register_configured`] for a store that reads the
+/// pipeline's settings. Registration is idempotent: the first registration wins.
 pub fn register(
     schemes: &'static [&'static str],
     open: StoreOpener,
+) -> Result<bool, sources::RegistrationError> {
+    register_configured(
+        schemes,
+        Arc::new(move |scheme: &str, bucket: &str, _: &StoreSettings| open(scheme, bucket)),
+    )
+}
+
+/// Register the family for the URI `schemes` its opener opens, the opener being given the settings
+/// of each run (the pipeline's source `config`, and the secret it names, resolved). Registration
+/// is idempotent: the first registration wins.
+pub fn register_configured(
+    schemes: &'static [&'static str],
+    open: ConfiguredStoreOpener,
 ) -> Result<bool, sources::RegistrationError> {
     sources::register(Arc::new(FilesSource { schemes, open }))
 }
@@ -115,7 +133,47 @@ impl SourceAdapter for FilesSource {
             "connection_specification": {
                 "type": "object",
                 "additionalProperties": false,
-                "properties": {}
+                "properties": {
+                    "region": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32,
+                        "description": "s3:// paths: the AWS region of the bucket, as the S3 destination's region. Without it the AWS environment (AWS_REGION, then AWS_DEFAULT_REGION) decides, else us-east-1."
+                    },
+                    "endpoint": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2048,
+                        "description": "s3:// and az:// paths: the origin of an S3-compatible or Blob-compatible service, as the destination's endpoint. Without it the public service of the cloud is used."
+                    },
+                    "allow_insecure_loopback": {
+                        "type": "boolean",
+                        "default": false,
+                        "description": "s3:// and az:// paths: allow plain http to a loopback endpoint (an emulator), as the destination's setting of the same name."
+                    },
+                    "account": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 24,
+                        "description": "az:// paths: the storage account; the path names the container only. Required when a stream has an az:// path."
+                    },
+                    "auth": {
+                        "type": "string",
+                        "enum": ["shared_key", "sas", "workload_identity", "managed_identity"],
+                        "description": "az:// paths: how requests are authorized, as the Azure Blob Storage destination's auth. Default shared_key."
+                    },
+                    "client_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "description": "az:// paths: the client id of a user-assigned managed identity (auth: managed_identity only)."
+                    },
+                    "secret": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "az:// paths: the account key (auth: shared_key) or the shared access signature (auth: sas). Supply using source.secrets.secret."
+                    }
+                }
             }
         }))
     }
@@ -123,13 +181,34 @@ impl SourceAdapter for FilesSource {
     fn compile_source_document(
         &self,
         source_document: &Value,
-        _pipeline: &Value,
+        pipeline: &Value,
     ) -> Result<SourceDocumentPlan, Diagnostic> {
-        compile_document(source_document, self.schemes)
+        let plan = compile_document(source_document, self.schemes)?;
+        store_settings::check(&plan.adapter_plan, pipeline)?;
+        Ok(plan)
     }
 
-    fn execute(&self, context: SourceRunContext<'_>) -> Result<ExecutionOutcome, ExecutionError> {
-        execute(&self.open, context)
+    fn execute(
+        &self,
+        mut context: SourceRunContext<'_>,
+    ) -> Result<ExecutionOutcome, ExecutionError> {
+        // The secret a store takes (an account key or a signature) is resolved once, before any
+        // store is opened, and its version is recorded with the run as every source's is.
+        let (settings, pins) =
+            runnel_core::sources::failure::with_step(SOURCE_TYPE, step::SECRET, |_| {
+                store_settings::resolve(&mut context)
+            })?;
+        if let Some(lease) = context.lease_supervisor.as_deref_mut()
+            && !pins.is_empty()
+        {
+            lease.record_secret_versions(&pins, context.clock.now())?;
+        }
+        let configured = Arc::clone(&self.open);
+        let open: StoreOpener =
+            Arc::new(move |scheme: &str, bucket: &str| configured(scheme, bucket, &settings));
+        let mut outcome = execute(&open, context)?;
+        outcome.secret_pins.extend(pins);
+        Ok(outcome)
     }
 }
 
@@ -538,6 +617,7 @@ fn processing_order(a: &StagedListing, b: &StagedListing) -> std::cmp::Ordering 
 mod step {
     pub const PLAN: &str = "plan";
     pub const CURSOR_READ: &str = "cursor_read";
+    pub const SECRET: &str = "secret";
     pub const STORE_OPEN: &str = "store_open";
     pub const LEASE: &str = "lease";
     pub const LIST: &str = "list";
@@ -598,7 +678,16 @@ fn execute_steps(
             (None, _) => BTreeSet::new(),
         };
         at.set(step::STORE_OPEN);
-        let mut store = open(&stream.scheme, &stream.bucket)?;
+        let mut store = match open(&stream.scheme, &stream.bucket) {
+            Ok(store) => store,
+            Err(error) => {
+                // A store that cannot be opened (settings the store refuses, a client that cannot
+                // be built) is a closed event of its own; the step and the error's code are on the
+                // run's terminal event.
+                runnel_core::object_failure::failed(SOURCE_TYPE, step::STORE_OPEN, "other");
+                return Err(error);
+            }
+        };
         at.set(step::LEASE);
         let timeout = if let Some(lease) = lease_supervisor.as_deref_mut() {
             lease.before_effect(clock.now())?;
@@ -886,3 +975,7 @@ mod tests;
 #[cfg(test)]
 #[path = "../tests/unit/multiformat.rs"]
 mod multiformat_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/store_settings.rs"]
+mod store_settings_tests;

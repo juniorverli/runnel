@@ -30,7 +30,7 @@ events = ["gcs", "runnel-core/events", "runnel-runtime/events"]
 # The `runnel-view` source: its origin is opened through the runtime of the origin's store.
 view = ["dep:runnel-view"]
 # The `files` source: Parquet, CSV, JSON, JSONL, Avro, ORC and Excel (.xlsx) under local `file:///`
-# or Cloud Storage prefixes (`gs://` when `cloud-control` is enabled).
+# or object-store prefixes: `gs://` when `cloud-control` is enabled, `s3://` with `s3`, `az://` with `azure`.
 files = ["dep:runnel-files"]
 sheets = ["dep:runnel-sheets"]
 pubsub = ["dep:runnel-pubsub"]

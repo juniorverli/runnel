@@ -106,7 +106,7 @@ On these destinations, if Runnel loses the acknowledgement and cannot confirm th
 
 <a id="sources"></a>
 
-The default build reads native Runnel manifests only. It includes HTTP, local storage and GCS. Most SQL adapters require [optional features](docs/operations/build-features.md). Use `runnel-transform` to read [files](docs/reference/sources/files.md).
+The default build reads native Runnel manifests only. It includes HTTP, local storage and GCS. Most SQL adapters require [optional features](docs/operations/build-features.md). Build with the `files` feature to read [files](docs/reference/sources/files.md) (Parquet, CSV, JSON, JSONL, Avro, ORC and Excel under a local directory, `gs://`, and with the `s3` or `azure` feature `s3://` and `az://`); `runnel-transform` reads them too.
 
 The tree holds eighteen destination types: GCS, local directory, S3, Azure Blob Storage, BigQuery, DuckDB, Iceberg (an option of GCS), PostgreSQL, MySQL, SQL Server, Databricks, ClickHouse, Snowflake, Redshift, Google Sheets, Pub/Sub, Kafka and `devnull`. The default build (features `http`, `gcs`, `localfs`, `secrets` and `otel-otlp`) carries a subset of them: GCS, local directory and `devnull`. Each of the others is a Cargo feature you add when you build, so a default build does not write to S3 until you build with the `s3` feature. The [destinations page](docs/reference/destinations/README.md) lists every type with its status and feature name, and [build features](docs/operations/build-features.md) says how to select them.
 
