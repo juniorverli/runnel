@@ -24,7 +24,7 @@ impl Relation for One {
 #[test]
 fn the_object_store_registry_refuses_copy_when_the_statement_check_is_bypassed() {
     let schema = Arc::new(Schema::new(vec![Field::new(
-        "_runnel_data_json",
+        "_runnel_record_json",
         DataType::Utf8,
         true,
     )]));

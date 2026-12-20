@@ -240,6 +240,16 @@ impl RecordSink for QualitySink<'_> {
         self.inner.soft_stopped(stream_index, windows_left);
     }
 
+    fn window_committed_partially(
+        &mut self,
+        stream_index: usize,
+        committed: usize,
+        remaining: usize,
+    ) {
+        self.inner
+            .window_committed_partially(stream_index, committed, remaining);
+    }
+
     fn source_schema_observations(
         &mut self,
         observations: &BTreeMap<usize, super::SourceSchemaObservation>,

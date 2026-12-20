@@ -295,6 +295,20 @@ pub fn run_derived<C: CommitControlPort + 'static>(
     let block = stage.block;
     let shared = SharedControl::new(control);
     let mut outer = shared.clone();
+    // The contract version of the stage and of each output pipeline `<stage>--<table>` is read
+    // before the origin is read, a query runs or a model is called. The nested run of an output
+    // reaches its own check only after the producer has finished, so without this read an output
+    // still on an older version would refuse after the work was done, and after the outputs
+    // before it had committed. Nothing is written.
+    for pipeline_id in std::iter::once(&loaded.pipeline_id)
+        .chain(stage.outputs.iter().map(|output| &output.pipeline_id))
+    {
+        runnel_core::commit::check_current_contract(
+            &mut outer,
+            pipeline_id,
+            Duration::from_secs(10),
+        )?;
+    }
     let memory_bytes = stage.memory_bytes;
     let budget = lease_policy.work_budget()?;
     // An output run shares the invocation's clock and cancellation. Without a worker view of either, the

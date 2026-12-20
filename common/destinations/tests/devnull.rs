@@ -34,7 +34,7 @@ fn sink(run_id: &str, attempt_id: &str, extracted_at: &str) -> DevNullSink {
 
 fn derive(sink: &mut DevNullSink, id: i64) -> ControlValues {
     sink.page(0, &[json!({"id": id, "name": "alpha"})])
-        .expect("devnull sink derives contract v2 values");
+        .expect("devnull sink derives contract values");
     sink.last_control_values.clone().expect("control values")
 }
 

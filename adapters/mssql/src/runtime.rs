@@ -164,6 +164,111 @@ impl DestinationRuntime for MssqlRuntime {
         Ok(Some(counts))
     }
 
+    fn contract_migration(&self) -> runnel_core::destinations::ContractMigration {
+        runnel_core::destinations::ContractMigration::Tables
+    }
+
+    /// `sp_rename` of every column of every table in one batch under `XACT_ABORT`, so a failure
+    /// rolls the whole batch back. The tables are checked first: a table with both the old and
+    /// the new name is refused before anything changes.
+    fn rename_contract_columns(
+        &self,
+        request: runnel_core::destinations::ContractRenameRequest<'_>,
+    ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
+        use crate::control::{Connector, Control, Session, TIMEOUT};
+        let settings = crate::destination_config(request.loaded).ok_or("destination_invalid")?;
+        let credential = resolve_destination_secret(
+            &mut DynSecrets(&mut *request.secrets),
+            &settings.credential_reference,
+            None,
+            TIMEOUT,
+        )
+        .map_err(|_| "secret_unavailable")?;
+        let session = Session::new(Connector::new(settings, &credential.value))
+            .map_err(|_| "storage_failed")?;
+        let Some(mut control) = Control::open_existing(session, &settings.target_schema)
+            .map_err(|_| "destination_control_unavailable")?
+        else {
+            return Ok(Vec::new());
+        };
+        let schema = crate::quote(&settings.target_schema).map_err(|_| "destination_invalid")?;
+        let mut report = Vec::with_capacity(request.tables.len());
+        let mut batch = String::from("SET XACT_ABORT ON; BEGIN TRANSACTION;");
+        for (stream, _) in request.tables {
+            let name = settings.table_name(stream);
+            let table = format!(
+                "{schema}.{}",
+                crate::quote(&name).map_err(|_| "destination_invalid")?
+            );
+            let exists = control
+                .session
+                .query("SELECT OBJECT_ID(@P1, 'U')", &[&table], TIMEOUT)
+                .map_err(|_| "storage_failed")?
+                .and_then(|row| row.try_get::<i32, _>(0).ok().flatten())
+                .is_some();
+            if !exists {
+                report.push(runnel_core::destinations::TableRename {
+                    stream: stream.clone(),
+                    table,
+                    renamed: Vec::new(),
+                    missing: true,
+                });
+                continue;
+            }
+            let listed = control
+                .session
+                .query(
+                    "SELECT (SELECT name FROM sys.columns WHERE object_id = OBJECT_ID(@P1, 'U') FOR JSON PATH) AS j",
+                    &[&table],
+                    TIMEOUT,
+                )
+                .map_err(|_| "storage_failed")?
+                .and_then(|row| row.try_get::<&str, _>(0).ok().flatten().map(str::to_owned));
+            let columns: Vec<String> = match listed {
+                Some(text) => serde_json::from_str::<Vec<serde_json::Value>>(&text)
+                    .map_err(|_| "storage_failed")?
+                    .iter()
+                    .filter_map(|column| column["name"].as_str().map(str::to_owned))
+                    .collect(),
+                None => Vec::new(),
+            };
+            let mut renamed = Vec::new();
+            for (from, to) in request.renames {
+                let has_old = columns.iter().any(|column| column == from);
+                let has_new = columns.iter().any(|column| column == to);
+                if has_old && has_new {
+                    return Err("migrate_columns_conflict");
+                }
+                if has_old {
+                    let old = format!(
+                        "{table}.{}",
+                        crate::quote(from).map_err(|_| "destination_invalid")?
+                    );
+                    batch.push_str(&format!(
+                        " EXEC sp_rename N'{}', N'{}', N'COLUMN';",
+                        old.replace('\'', "''"),
+                        to.replace('\'', "''")
+                    ));
+                    renamed.push(((*from).to_owned(), (*to).to_owned()));
+                }
+            }
+            report.push(runnel_core::destinations::TableRename {
+                stream: stream.clone(),
+                table,
+                renamed,
+                missing: false,
+            });
+        }
+        batch.push_str(" COMMIT TRANSACTION;");
+        if !request.dry_run && report.iter().any(|table| !table.renamed.is_empty()) {
+            control
+                .session
+                .batch(&batch, TIMEOUT)
+                .map_err(|_| "storage_failed")?;
+        }
+        Ok(report)
+    }
+
     fn describe_outputs(&self, manifest: &RunManifest) -> RunOutputs {
         // The same gates as the CLI: lines print for a succeeded run, the JSON key always.
         let lines = if manifest.status == TerminalStatus::Succeeded {

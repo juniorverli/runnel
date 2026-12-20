@@ -84,6 +84,47 @@ pub(crate) fn emit_stream_definition_changes(
     }
 }
 
+/// Write the event of each stream a run that succeeded left where it was: no cursor moved and no
+/// record was written, though the stream could have moved. Streams that were merely caught up are
+/// not reported.
+pub(crate) fn emit_no_progress(
+    run_id: &str,
+    pipeline_id: &str,
+    progress: &runnel_core::run_progress::RunProgress,
+) {
+    for event in no_progress_events(run_id, pipeline_id, progress) {
+        log::emit(&event);
+    }
+}
+
+/// The WARNING events of a run without progress, one for each stream that is not caught up. Each
+/// holds the stream's name and the closed reason (`stepped_window` or `parent_window`), never a
+/// cursor value.
+pub(crate) fn no_progress_events(
+    run_id: &str,
+    pipeline_id: &str,
+    progress: &runnel_core::run_progress::RunProgress,
+) -> Vec<serde_json::Value> {
+    if !progress.warns() {
+        return Vec::new();
+    }
+    progress
+        .stalled()
+        .into_iter()
+        .map(|stream| {
+            serde_json::json!({
+                "severity": "WARNING",
+                "message": "runnel_run_no_progress",
+                "run_id": run_id,
+                "pipeline_id": pipeline_id,
+                "stream": stream.stream,
+                "reason": stream.reason.as_str(),
+                "code": runnel_core::run_progress::CODE,
+            })
+        })
+        .collect()
+}
+
 /// The structured event of a stream whose definition (authentication, headers, pagination,
 /// retries, windows, schema, version) differs from the one its state was written under, and which
 /// went on from that state. Digest prefixes only: never a definition. `cursor` is `unchanged`
@@ -531,6 +572,49 @@ impl Telemetry {
             context,
             _guard: guard,
         }
+    }
+
+    /// Marks the run's span `runnel.run.progress=false`, with the number of streams that are not
+    /// caught up (`runnel.run.no_progress_streams`), and counts them under `runnel.run.no_progress`,
+    /// by reason. Does nothing for a run that does not warn.
+    pub(crate) fn record_no_progress(
+        &self,
+        trace: &RunTrace,
+        pipeline_id: &str,
+        progress: &runnel_core::run_progress::RunProgress,
+    ) {
+        #[cfg(feature = "otel")]
+        if progress.warns()
+            && let (Some(_), Some(context)) = (&self.active, &trace.context)
+        {
+            use opentelemetry::KeyValue;
+            use opentelemetry::trace::TraceContextExt;
+            let stalled = progress.stalled();
+            let root = context.span();
+            root.set_attribute(KeyValue::new("runnel.run.progress", false));
+            root.set_attribute(KeyValue::new(
+                "runnel.run.no_progress_streams",
+                i64::try_from(stalled.len()).unwrap_or(i64::MAX),
+            ));
+            for reason in [
+                runnel_core::run_progress::Reason::SteppedWindow,
+                runnel_core::run_progress::Reason::ParentWindow,
+            ] {
+                let count = stalled
+                    .iter()
+                    .filter(|stream| stream.reason == reason)
+                    .count();
+                if count > 0 {
+                    runnel_core::telemetry::no_progress(
+                        pipeline_id,
+                        reason.as_str(),
+                        u64::try_from(count).unwrap_or(u64::MAX),
+                    );
+                }
+            }
+        }
+        #[cfg(not(feature = "otel"))]
+        let _ = (self, trace, pipeline_id, progress);
     }
 
     #[cfg_attr(not(test), allow(dead_code))]

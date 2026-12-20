@@ -4,7 +4,7 @@
 -- A NULL list unnests to one NULL row by default, so each stage drops those rows before the next stage.
 WITH observers AS (
   SELECT "surveyId", "surveyEnd", _runnel_extracted_at, _runnel_raw_id,
-         unnest(json_get_array(_runnel_data_json, 'observers')) AS observer
+         unnest(json_get_array(_runnel_record_json, 'observers')) AS observer
   FROM raw
 ),
 observers_present AS (

@@ -70,7 +70,7 @@ All tables live in `database`.
   `CREATE TABLE IF NOT EXISTS`; no lock is involved, because no run depends on one.
 * **`<table_prefix>_<stream>`** holds one stream. For a stream with a namespace the name is
   `<table_prefix>_<namespace>_<stream>`. It has one typed column per top-level property of the
-  schema, a `_runnel_data_json` column that holds the whole record as JSON text, and the control
+  schema, a `_runnel_record_json` column that holds the whole record as JSON text, and the control
   columns of the [output contract](../output-contract.md): `_runnel_raw_id`, `_runnel_extracted_at`,
   `_runnel_loaded_at`, `_runnel_generation_id` and `_runnel_metadata_json`. A deduplicating mode
   adds two invisible columns, `_runnel_key` (the serialized key, the primary key) and
@@ -88,7 +88,7 @@ and find the control table intact. Names over 64 characters are refused with
 `RNL-MYSQL-DESTINATION-TABLE-NAME-INVALID` rather than truncated, and a stream whose table would
 be named `runnel_control_objects`, or like another stream's table, with
 `RNL-MYSQL-DESTINATION-TABLE-NAME-CONFLICT`. Column names starting with `_runnel_` and the name
-`_runnel_data_json` are reserved, except the `_runnel_enrich_*` row columns of a Runnel Enrich stage.
+`_runnel_record_json` are reserved, except the `_runnel_enrich_*` row columns of a Runnel Enrich stage.
 
 ## Types
 
@@ -108,7 +108,7 @@ The schema's top-level properties become columns:
 | `null` as one of the types | the column allows null |
 
 Every column allows null. The whole record, the fields the schema does not declare included, is kept
-as one JSON object in `_runnel_data_json`; nothing is dropped. A declared field that is absent
+as one JSON object in `_runnel_record_json`; nothing is dropped. A declared field that is absent
 or `null` in a record is SQL null.
 
 The time zone rule is one: the destination's session runs at `+00:00`, a zoned timestamp is

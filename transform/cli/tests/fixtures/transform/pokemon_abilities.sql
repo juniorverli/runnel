@@ -1,7 +1,7 @@
 -- pokemon_abilities: one row per ability of each Pokemon. UNNEST in the select list, as Runnel Transform runs it.
 -- An empty abilities list unnests to no row. A NULL list unnests to one NULL row, which the filter drops.
 WITH abilities AS (
-  SELECT "id", "name", _runnel_raw_id, unnest(json_get_array(_runnel_data_json, 'abilities')) AS ability
+  SELECT "id", "name", _runnel_raw_id, unnest(json_get_array(_runnel_record_json, 'abilities')) AS ability
   FROM pokemon
 ),
 present AS (

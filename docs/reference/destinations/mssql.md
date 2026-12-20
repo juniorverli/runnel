@@ -73,7 +73,7 @@ A larger typed cursor wins when one is declared, and later extraction order
 breaks ties within a run. Overwrite-deduped clears the previous contents before
 merging the new run. Empty overwrites require `reject_empty_overwrite: false`.
 
-Runnel stores declared columns, the whole record as JSON text in `_runnel_data_json`, the control
+Runnel stores declared columns, the whole record as JSON text in `_runnel_record_json`, the control
 columns of the [output contract](../output-contract.md) (`_runnel_raw_id`, `_runnel_extracted_at`,
 `_runnel_loaded_at`, `_runnel_generation_id` and `_runnel_metadata_json`). The final table holds
 no other column: the deduplicating modes match on the typed key columns. A primary-key path must

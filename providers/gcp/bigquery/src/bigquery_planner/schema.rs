@@ -276,7 +276,7 @@ fn valid_field_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
-/// Add the control columns and `_runnel_data_json` to a cloned source schema.
+/// Add the control columns and `_runnel_record_json` to a cloned source schema.
 pub fn output_schema(source: &Value) -> Result<Value, SchemaError> {
     let mut output = source.clone();
     let object = output.as_object_mut().ok_or_else(|| SchemaError {

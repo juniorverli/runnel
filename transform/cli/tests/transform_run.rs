@@ -1366,7 +1366,7 @@ mod run_path {
 
     /// Output two keys its rows on `pokemon_id`, and its SQL gives NULL for one of them.
     const NULL_KEY_SQL: &str = r#"SELECT CASE WHEN "id" = 2 THEN NULL ELSE "id" END AS pokemon_id,
-       json_get_str(_runnel_data_json, 'types', 0, 'type', 'name') AS primary_type,
+       json_get_str(_runnel_record_json, 'types', 0, 'type', 'name') AS primary_type,
        _runnel_raw_id AS source_raw_id
 FROM pokemon"#;
 
@@ -1431,7 +1431,7 @@ FROM pokemon"#;
         publish_origin(&world, "origin-1", vec![bulbasaur()]);
         write_derived(&world, &stage_outputs(true), &primary_type_schema());
         // One Pokemon gives four rows here, and the run may write three.
-        let select = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_data_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id FROM pokemon"#;
+        let select = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_record_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id FROM pokemon"#;
         let four = format!("{select} UNION ALL {select} UNION ALL {select} UNION ALL {select}");
         write_files(&world.dir, &[("transform/pokemon_primary_type.sql", four)]);
         let loaded = load_derived(&world).expect("the block validates");
@@ -1478,7 +1478,7 @@ FROM pokemon"#;
     }
 
     /// `rows` Pokemon as the origin view delivers them to the stage: the unmapped fields in
-    /// `_runnel_data_json`, with the control column.
+    /// `_runnel_record_json`, with the control column.
     fn captured_pokemon(rows: usize) -> transform::sink::Captured {
         use arrow::array::{ArrayRef, Int64Array, RecordBatch, StringArray};
         use arrow::datatypes::{DataType, Field, Schema};
@@ -1486,7 +1486,7 @@ FROM pokemon"#;
             Field::new("_runnel_raw_id", DataType::Utf8, false),
             Field::new("id", DataType::Int64, true),
             Field::new("name", DataType::Utf8, true),
-            Field::new("_runnel_data_json", DataType::Utf8, true),
+            Field::new("_runnel_record_json", DataType::Utf8, true),
         ]));
         let payload = {
             let mut row = bulbasaur();
@@ -2136,6 +2136,91 @@ FROM pokemon"#;
         (world, loaded)
     }
 
+    /// An output pipeline as 0.1.7 left it: a commit pointer that holds a view and no version
+    /// record, which reads as output contract version 2.
+    fn write_version_two_output(world: &World, table: &str) {
+        let mut store = world.store.clone();
+        let output = world.output_id(table);
+        let part = ObjectRef {
+            path: format!("raw/{output}/{table}/part-0.parquet"),
+            generation: 1,
+            sha256: "3".repeat(64),
+            bytes: 10,
+            records: 1,
+        };
+        let pointer = commit::CommitPointer {
+            schema_version: commit::POINTER_SCHEMA_VERSION,
+            streams: [(
+                commit::stream_key(None, table),
+                commit::StreamView {
+                    identity: runnel_core::mapping::OutputIdentity {
+                        schema: "1".repeat(64),
+                        format: "2".repeat(64),
+                    },
+                    objects: vec![part],
+                    segments: Vec::new(),
+                    previous_identities: Vec::new(),
+                    identity_reset: false,
+                },
+            )]
+            .into(),
+            ..commit::CommitPointer::default()
+        };
+        let written = store
+            .compare_and_swap(
+                &commit::pointer_path(&output),
+                None,
+                serde_json::to_vec(&pointer).unwrap(),
+                TIMEOUT,
+            )
+            .unwrap();
+        assert!(matches!(written, CasResult::Written { .. }));
+    }
+
+    #[test]
+    fn an_output_still_on_version_two_refuses_the_run_before_any_output_commits() {
+        let (world, loaded) = two_outputs("output-version-two");
+        // The second output is on version 2; the first has never run. The first would commit
+        // before the second output's own check, so the refusal has to come before both.
+        write_version_two_output(&world, "pokemon_primary_type");
+        let seen = invocations();
+        let stage = stage_of(&world, &loaded, &seen, &no_faults());
+
+        let refused = run_derived_with(&world, &loaded, stage, "derived-1");
+
+        assert!(
+            matches!(
+                refused,
+                Err(RunFailure::Execution(commit::MIGRATION_REQUIRED))
+            ),
+            "{refused:?}"
+        );
+        assert!(seen.lock().unwrap().is_empty(), "no output run started");
+        // Only the other output is read back: the faked output holds a part that is no real object, so
+        // its view is not resolvable, and the refusal must come before the first output anyway.
+        assert!(
+            table_rows(&world, "pokemon_abilities").is_empty(),
+            "the output on version 3 stayed uncommitted"
+        );
+        assert!(!output_has_a_pointer(&world, "pokemon_abilities"));
+        // Nothing was recorded: the stage's own pipeline is still new and the output still reads
+        // as version 2, so `runnel-ops migrate` finds both as they were.
+        let mut store = world.store.clone();
+        assert_eq!(
+            commit::read_data_version(&mut store, &loaded.pipeline_id, TIMEOUT).unwrap(),
+            commit::DataVersion::New
+        );
+        assert_eq!(
+            commit::read_data_version(
+                &mut store,
+                &world.output_id("pokemon_primary_type"),
+                TIMEOUT
+            )
+            .unwrap(),
+            commit::DataVersion::Version(2)
+        );
+    }
+
     #[test]
     fn each_output_run_is_handed_the_deadline_the_invocation_has_left() {
         let (world, loaded) = two_outputs("deadline-left");
@@ -2371,7 +2456,7 @@ FROM pokemon"#;
             "source_raw_id": {"type": "string"}, "ratio": {"type": "number"}
         }});
         write_derived(&world, &stage_outputs(true), &with_ratio);
-        let nan = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_data_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id, CAST('NaN' AS DOUBLE) AS ratio FROM pokemon"#;
+        let nan = r#"SELECT "id" AS pokemon_id, json_get_str(_runnel_record_json, 'types', 0, 'type', 'name') AS primary_type, _runnel_raw_id AS source_raw_id, CAST('NaN' AS DOUBLE) AS ratio FROM pokemon"#;
         write_files(
             &world.dir,
             &[("transform/pokemon_primary_type.sql", nan.to_owned())],

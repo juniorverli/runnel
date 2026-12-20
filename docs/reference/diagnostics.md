@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-874 codes in 105 families.
+895 codes in 107 families.
 
 ## adapter
 
@@ -243,6 +243,14 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-CONFIGURATION-INVALID` | The Pipeline or its configuration failed validation. | Run runnel validate against the same pipeline and fix the diagnostics. |
 | `configuration_invalid` | The selected configuration failed validation. | Run runnel validate against the same pipeline and fix the diagnostics. |
 
+## contract
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `RNL-CONTRACT-MIGRATION-IDENTITY-UNAVAILABLE` | A stream of the destination holds data but its output identity or schema document is missing, so its parts cannot be migrated. | Restore the identity records of the stream or reset the stream, then run runnel-ops migrate --pipeline <file> again. |
+| `RNL-CONTRACT-MIGRATION-REQUIRED` | The destination holds data written under an older output contract version, so this run, repair or companion refuses before it writes. | Run runnel-ops migrate --pipeline <file>, which moves the destination and the stages the file declares to the current output contract version in place. |
+| `RNL-CONTRACT-MIGRATION-UNSUPPORTED` | This destination type or publication cannot be moved to the current output contract version in place. | An Iceberg-published destination is not migrated in place: publish the stream to a new table, as the output says, or keep running the earlier release. |
+
 ## control
 
 | Code | Meaning | Action |
@@ -349,7 +357,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DESTINATION-PATH-INVALID` | A local destination path has a parent, empty or dot segment, a trailing slash, a backslash or a control character; a leading ./ is allowed. | Use a clean absolute path or a path relative to the destination YAML, such as data/raw. |
 | `RNL-DESTINATION-PATH-RELATIVE` | A local destination received a relative path without its document directory. | Load the destination through its YAML document so relative paths resolve from that file. |
 | `RNL-DESTINATION-PATH-REQUIRED` | A local destination has no path, so it names no directory to keep its data and control state in. | Set path to the store directory, absolute or relative to the destination YAML. |
-| `RNL-DESTINATION-PAYLOAD-RESERVED` | The destination schema declares _runnel_data_json, a property Runnel reserves for unmapped source fields. | Rename or remove the _runnel_data_json property from the destination schema. |
+| `RNL-DESTINATION-PAYLOAD-RESERVED` | The destination schema declares _runnel_record_json, a property Runnel reserves for unmapped source fields. | Rename or remove the _runnel_record_json property from the destination schema. |
 | `RNL-DESTINATION-PREFIX-INVALID` | Object prefix must be relative and cannot contain dot-segments or backslashes. |  |
 | `RNL-DESTINATION-PREFIX-RESERVED` | The destination prefix starts with _runnel or a control directory, where Runnel keeps its own records. | Choose a prefix whose first segment is not _runnel, pipelines, runs, commits, outcomes or maintenance. |
 | `RNL-DESTINATION-RAW-PATH-INVALID` | The output raw_path is not one path segment of letters, digits, dots, underscores or hyphens starting with a letter or a digit. | Set output.raw_path to a name such as orders, or remove it to use the pipeline ID. |
@@ -575,6 +583,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-FILES-PATH-CREDENTIALS` | A files stream path carries user information, a query or a fragment, where a credential or signature could be. | Write the path as <scheme>://<bucket>/<prefix>/ only; the store's own credentials are used. |
 | `RNL-FILES-PATH-INVALID` | A files stream path is not a URI <scheme>://<bucket>/<prefix>/ with a valid bucket and a prefix that ends with /. | Write the path as gs://bucket/prefix/, ending with /, without empty, . or .. segments. |
 | `RNL-FILES-PATH-OVERLAP` | Two files streams' paths overlap: one prefix starts the other in the same bucket, so an object would be read by both. | Give each stream a prefix of its own that no other stream's prefix starts. |
+| `RNL-FILES-POOL-MEMORY` | The memory limit is smaller than what the downloads of every partition worker hold together, so the run is refused before its first request. | Lower partitions.concurrency, files.concurrency or files.upload_chunk_bytes, or raise the run's memory limit. |
 | `RNL-FILES-PREFIX-TOO-LARGE` | A files stream's prefix lists more than 100,000 objects, or its consumed set no longer fits the cursor records, so the run read nothing. | Split the prefix into several streams, or move consumed objects out of it. |
 | `RNL-FILES-SCHEMA-MISMATCH` | An object of a files stream differs from its stream: other columns, a declared column missing or of an incompatible type, or a null in a required one. | Rewrite the named object so it holds the stream's columns with compatible types, or read it as a stream of its own; the cursor did not advance. |
 | `RNL-FILES-SCHEME-UNSUPPORTED` | A files stream path names an object store that this build does not read. | Use a gs:// path in this build. |
@@ -776,7 +785,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-MAPPING-INCOMPATIBLE` | A mapped value does not fit its destination column's type or constraints, so the record fails. |  |
 | `RNL-MAPPING-METADATA-COLLISION` | A source record already has a field named like one of Runnel's metadata columns. |  |
 | `RNL-MAPPING-METADATA-INVALID` | The record's run context or source metadata is invalid, so its metadata cannot be written. |  |
-| `RNL-MAPPING-PAYLOAD-COLLISION` | A source record already has a _runnel_data_json field, which Runnel reserves for unmapped fields. |  |
+| `RNL-MAPPING-PAYLOAD-COLLISION` | A source record already has a _runnel_record_json field, which Runnel reserves for unmapped fields. |  |
 | `RNL-MAPPING-PAYLOAD-INVALID` | Unmapped fields or a JSON-encoded field of a record cannot be serialized as lossless JSON. |  |
 | `RNL-MAPPING-RECORD-INVALID` | A source record is not a JSON object, so it cannot be mapped. |  |
 | `RNL-MAPPING-REQUIRED` | A source record lacks a field that the mapping marks as required. |  |
@@ -806,6 +815,16 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-MCP-SECRET-UNMASKABLE` | A variable named with --secret-env holds a value shorter than 6 bytes or one that is not UTF-8, which cannot be masked. | Use a longer secret, or name the variable with --pass-env to hand it to runnel unmasked. |
 | `RNL-MCP-SOURCE-TYPE-REFUSED` | A runnel-mcp tool was given a source type it does not read: tools that read a source take only api; transform_run and enrich_run take view, files and derived. | Give a pipeline whose source has a type the tool takes; run the runnel, runnel-transform or runnel-enrich command yourself for another type. |
 | `RNL-MCP-WORKDIR-INVALID` | The path given to --workdir of runnel-mcp is not an existing directory. | Create the directory, or give --workdir the directory that holds the documents. |
+
+## migrate
+
+| Code | Meaning | Action |
+| --- | --- | --- |
+| `databricks_column_mapping_required` | A Databricks table has no column mapping, so Delta cannot rename its column and the migration stops before it changes any table. | Enable column mapping on each table as the output says, after checking its readers, then run runnel-ops migrate again. |
+| `migrate_columns_conflict` | A table or sheet holds both the old and the new name of a renamed column, so renaming would lose one of them and the migration stops. | Merge the two columns or drop the one you do not need, then run runnel-ops migrate again. |
+| `migrate_failed` | The migration stopped part-way: a part could not be rewritten, a table could not be renamed, or the version could not be recorded. | Read the cause in the output, fix it, and run runnel-ops migrate again; it resumes and repeats nothing. |
+| `migrate_scope_invalid` | The pipeline ID or the --timeout-seconds value of the migration is invalid. | Pass a valid pipeline file and a --timeout-seconds value from 1 to 604800. |
+| `migrate_unavailable` | The migration could not open the control state or the data of the destination. | Check the destination location, credentials and access, then retry. |
 
 ## model
 
@@ -1134,6 +1153,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-RUN-BUDGET` | A declared or measured count, size, or memory use exceeds a Runnel limit, so the run or compile stops. |  |
 | `RNL-RUN-IDEMPOTENCY-KEY-INVALID` | --idempotency-key is not 1 to 128 ASCII letters, digits, `.`, `_`, `:` or `-`, so the run did not start. | Pass a key in that form, or leave it out to have one generated. |
 | `RNL-RUN-MAX-RUNS-INVALID` | --max-runs is outside 1 to 1000, so the run did not start. | Pass a --max-runs from 1 to 1000. |
+| `RNL-RUN-NO-PROGRESS` | A run succeeded but advanced no cursor and wrote no record, though a stream could have moved: its stepped window or its parent's window did not finish. | Shorten the stream's incremental step or raise the run's deadline; for a child stream, do the same for its parent. A caught-up stream is not reported. |
 | `RNL-RUN-PIPELINE-CONFIG-MISMATCH` | The Pipeline document's SHA-256 differs from the pin in RUNNEL_PIPELINE_CONFIG_SHA256, so the run did not start. | Deploy the Pipeline document the pin names, or set the pin to the SHA-256 that validate prints for the document. |
 | `RNL-RUN-WEBHOOK-LISTENER-FAILED` | The webhook listener could not start: --webhook-bind is not an IP address, the port is in use, or two streams declare the same path. | Pass an IP address to --webhook-bind, free the port or choose another with --webhook-port, and give each webhook stream its own path. |
 | `RNL-RUN-WEBHOOK-NOT-CONFIGURED` | The pipeline declares a webhook stream and --webhook-port was not given, so the run did not start. | Pass --webhook-port, or remove the webhook stream; runnel serve project mode does not host webhook pipelines. |
@@ -1222,6 +1242,17 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-SOURCE-DEDUPLICATION-REQUIRED` | A source that can deliver a record again needs each selected stream written with a deduplicating mode keyed only on its record column. | Set write_mode to append_deduped for the stream, with the record column as its only primary key. |
 | `RNL-SOURCE-HTTP` | A source HTTP request failed; the message gives its status, failure category, retry action and attempts. |  |
 | `RNL-SOURCE-IDENTITY-INVALID` | source_identity must be 1 to 128 ASCII letters, digits, dots, hyphens, underscores, or single slashes, and never a reference to a secret. | Set source_identity to a non-secret operator label of 1 to 128 allowed characters, or omit it. |
+| `RNL-SOURCE-PULL-ARGUMENT-INVALID` | source pull was given an argument that is not <id> or <id>@<version> with the version as x.y.z, so nothing was fetched. | Write the id from runnel source list, optionally followed by @ and a version such as 0.1.0. |
+| `RNL-SOURCE-PULL-HASH-MISMATCH` | A file downloaded by source pull does not match the SHA-256 of the index, so no file of that version was written. | Retry, or use another mirror; a file that does not verify is never installed. |
+| `RNL-SOURCE-PULL-HTTP-STATUS` | The server answered source pull with a status other than 200 for the index or a file of the version, so nothing was written. | Check the address in RUNNEL_SOURCES_URL, or that the version is published on the main branch, and retry. |
+| `RNL-SOURCE-PULL-ID-UNKNOWN` | The index read by source pull has no manifest with the id asked for. | Run runnel source list to see the ids this release publishes. |
+| `RNL-SOURCE-PULL-INDEX-INVALID` | The index downloaded by source pull is not usable: not JSON, a bad version, digest, date or file, or a version listed twice. | Use a mirror that serves the sources folder of the public repository, or leave RUNNEL_SOURCES_URL unset. |
+| `RNL-SOURCE-PULL-OFFLINE` | source pull could not reach the server, or was pointed at plain HTTP for a host that is not this machine, so nothing was written. | Check the network and retry, or set RUNNEL_SOURCES_URL to a mirror reachable over HTTPS. |
+| `RNL-SOURCE-PULL-REPLACE-REQUIRED` | source pull would replace a file of the bundle that differs from the one pulled, and --replace was not given. | Run it again with --replace; stored cursors are kept. The message names both versions. |
+| `RNL-SOURCE-PULL-RESPONSE-TOO-LARGE` | The index or a file answered to source pull is larger than the command reads (1 MiB and 4 MiB). | Use a mirror that serves the sources folder of the public repository. |
+| `RNL-SOURCE-PULL-VERSION-UNKNOWN` | The index lists no such version of the manifest asked for, or no version at all. | Pick one of the versions the message lists, or run runnel source list. |
+| `RNL-SOURCE-PULL-VERSION-UNSUPPORTED` | The version asked for needs a newer Runnel than this binary, or every version of the id does. | Upgrade Runnel, or pull a version whose min_runnel this binary meets. |
+| `RNL-SOURCE-PULL-WRITE-FAILED` | source pull could not write the files of the version: a link or a file is in the way, the folder is not writable or the disk is full. | Remove what is in the way, or choose another --dir, and run it again. |
 | `RNL-SOURCE-TYPE-UNSUPPORTED` | Selected source type is not registered in this build. |  |
 | `RNL-SOURCE-VERSION-INVALID` | The version of the manifest must be a string. |  |
 

@@ -70,6 +70,7 @@ RNL-FILES-EXISTING-UNREADABLE	files	runnel-core	The destination could not report
 RNL-FILES-FILENAME-INVALID	files	runnel-core	The file_uploader filename_extractor is missing, unreadable, reads a name besides record and config, reads no record field, or reads a secret key.	Write filename_extractor as a template over record.* and config.* that gives each record its own name.
 RNL-FILES-LIMITS-REQUIRED	files	runnel-core	A selected stream whose manifest stream has a file_uploader has no files block in the pipeline, so its allowed origins and size caps are not explicit.	Add a files block with allowed_origins and the size caps to the stream selection, or deselect the stream.
 RNL-FILES-LIST-LIMIT	files	runnel-core	A record's list of files is longer than max_files_per_run, so the run stops before it downloads any file of that page. The list is never shortened.	Raise max_files_per_run to hold the longest list, or point list_path at the field that holds the files.
+RNL-FILES-POOL-MEMORY	files	runnel-core	The memory limit is smaller than what the downloads of every partition worker hold together, so the run is refused before its first request.	Lower partitions.concurrency, files.concurrency or files.upload_chunk_bytes, or raise the run's memory limit.
 RNL-FILES-SINK-UNAVAILABLE	files	runnel-core	The destination could not open a file sink for a download worker, so the run stops before it lands a file.	Check the destination's storage client and credentials, then run again.
 RNL-FILES-UNSUPPORTED-DESTINATION	files	runnel-core	A stream declares files, but the destination cannot land raw files (files_unsupported_destination). Only gcs and local without an Iceberg table can.	Remove the files block, or use a gcs or local destination without an Iceberg table.
 RNL-FILES-UPLOADER-INVALID	files	runnel-core	The file_uploader is outside the supported subset: not a GET to the download target or a record template, or has a body, extractor, other auth or unknown field.	Rewrite the file_uploader inside the supported subset described in the diagnostic path.
@@ -109,7 +110,7 @@ RNL-MANIFEST-UNSUPPORTED	manifest	runnel-core	The manifest requests behavior the
 RNL-MAPPING-INCOMPATIBLE	mapping	runnel-core	A mapped value does not fit its destination column's type or constraints, so the record fails.	
 RNL-MAPPING-METADATA-COLLISION	mapping	runnel-core	A source record already has a field named like one of Runnel's metadata columns.	
 RNL-MAPPING-METADATA-INVALID	mapping	runnel-core	The record's run context or source metadata is invalid, so its metadata cannot be written.	
-RNL-MAPPING-PAYLOAD-COLLISION	mapping	runnel-core	A source record already has a _runnel_data_json field, which Runnel reserves for unmapped fields.	
+RNL-MAPPING-PAYLOAD-COLLISION	mapping	runnel-core	A source record already has a _runnel_record_json field, which Runnel reserves for unmapped fields.	
 RNL-MAPPING-PAYLOAD-INVALID	mapping	runnel-core	Unmapped fields or a JSON-encoded field of a record cannot be serialized as lossless JSON.	
 RNL-MAPPING-RECORD-INVALID	mapping	runnel-core	A source record is not a JSON object, so it cannot be mapped.	
 RNL-MAPPING-REQUIRED	mapping	runnel-core	A source record lacks a field that the mapping marks as required.	
@@ -135,6 +136,7 @@ RNL-RETRY-BACKOFF-REGEX-INVALID	retry	runnel-core	A backoff regex fails to compi
 RNL-RETRY-BACKOFF-TEMPLATE-UNSUPPORTED	retry	runnel-core	A backoff template reads a clock, stream, secret or other disallowed value, or does not render to a usable value.	Limit the template to the inputs its backoff rule allows, and keep secret values out of it.
 RNL-RETRY-BACKOFF-UNSUPPORTED	retry	runnel-core	A backoff rule uses a strategy, field or value that Runnel does not run.	Use one to eight supported strategies, with supported fields and values.
 RNL-RUN-BUDGET	run	runnel-core	A declared or measured count, size, or memory use exceeds a Runnel limit, so the run or compile stops.	
+RNL-RUN-NO-PROGRESS	run	runnel-core	A run succeeded but advanced no cursor and wrote no record, though a stream could have moved: its stepped window or its parent's window did not finish.	Shorten the stream's incremental step or raise the run's deadline; for a child stream, do the same for its parent. A caught-up stream is not reported.
 RNL-SCHEDULE-INVALID	schedule	runnel-core	An optional schedule must be a five-field numeric Unix-cron expression (minute hour day-of-month month day-of-week).	
 RNL-SCHEMA-BUNDLE-READ	schema	runnel-core	The directory of the manifest's schema files could not be read.	
 RNL-SCHEMA-DRIFT-ADDITIVE	schema	runnel-core	A stream's schema has a new nullable field (experimental). The run adds the column, or refuses when schema_drift.additive is refuse.	Leave schema_drift.additive at apply, or set refuse and reset the stream with runnel state reset.

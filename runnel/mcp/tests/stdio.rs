@@ -2145,6 +2145,7 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
             "run",
             json!({
                 "pipeline": "pipelines/pipeline.yaml",
+                "max_runs": 1,
                 "idempotency_key": "parser-check"
             }),
         ),
@@ -2238,6 +2239,11 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
             json!({"pipeline": "pipelines/reset-pipeline.yaml", "id": "repair-unknown"}),
         ),
         ("source_list", json!({"dir": "."})),
+        // A version that is not x.y.z: the command refuses it before any request.
+        (
+            "source_pull",
+            json!({"id": "pokeapi@latest", "dir": ".", "replace": true}),
+        ),
         ("destination_list", json!({})),
         ("destination_describe", json!({"id": "local"})),
         (
@@ -2312,6 +2318,10 @@ fn every_mcp_tool_argument_set_parses_against_its_real_command() {
         (
             "ops_history_index",
             json!({"pipeline": "pipelines/reset-pipeline.yaml", "collect": true, "apply": true, "timeout_seconds": 1, "confirm": "probe-reset:history_index"}),
+        ),
+        (
+            "ops_migrate",
+            json!({"pipeline": "pipelines/reset-pipeline.yaml", "timeout_seconds": 1, "confirm": "probe-reset:migrate"}),
         ),
         (
             "ops_repartition_plan",
@@ -2512,6 +2522,7 @@ fn a_read_only_server_offers_and_runs_no_tool_with_an_effect() {
         ("ops_flat_parts", json!({})),
         ("ops_gc", json!({"delete": true})),
         ("ops_history_index", json!({"collect": true, "apply": true})),
+        ("ops_migrate", json!({})),
         ("ops_repartition_plan", json!({})),
         ("ops_repartition_apply", json!({})),
         ("enrich_cache_prune", json!({})),
@@ -2640,6 +2651,133 @@ fn every_destructive_tool_refuses_without_the_typed_confirmation() {
         "{third}"
     );
     assert_no_child_ran(&third);
+    session.finish();
+}
+
+/// `ops_migrate` rewrites committed data, so it takes the typed confirmation of the destructive
+/// class and spends the bound on destructive calls. A dry run changes nothing: it needs neither,
+/// and it reaches the command, which stops where it needs a store that holds the Pipeline.
+#[test]
+fn ops_migrate_needs_the_typed_confirmation_unless_it_is_a_dry_run() {
+    let dir = scenario_dir("ops-migrate");
+    write_reset_project(&dir.join("work"));
+    let mut session = Session::start(
+        &dir,
+        &["--allow-effects", "--max-destructive-calls", "1"],
+        &[],
+    );
+    let listed = session.request("tools/list", json!({}));
+    let tool = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "ops_migrate")
+        .expect("ops_migrate is offered with --allow-effects and runnel-ops beside the server");
+    assert_eq!(tool["annotations"]["destructiveHint"], true);
+    assert_eq!(tool["annotations"]["readOnlyHint"], false);
+    assert_eq!(tool["inputSchema"]["required"], json!(["pipeline"]));
+    let properties = tool["inputSchema"]["properties"].as_object().unwrap();
+    assert_eq!(properties.len(), 4, "{properties:?}");
+    for name in ["pipeline", "dry_run", "timeout_seconds", "confirm"] {
+        assert!(properties.contains_key(name), "{name}");
+    }
+
+    let base = json!({"pipeline": "pipelines/pipeline.yaml"});
+    for confirm in [
+        None,
+        Some(json!(true)),
+        Some(json!("orders")),
+        Some(json!("orders:migrate:items")),
+        Some(json!("orders:state_reset")),
+        Some(json!("other:migrate")),
+        Some(json!("")),
+    ] {
+        let mut arguments = base.clone();
+        if let Some(confirm) = confirm {
+            arguments["confirm"] = confirm;
+        }
+        let refused = session.call("ops_migrate", arguments.clone());
+        assert_eq!(
+            refusal_codes(&refused),
+            ["RNL-MCP-CONFIRM-REQUIRED"],
+            "{arguments}: {refused}"
+        );
+        assert_no_child_ran(&refused);
+    }
+    // A flag that is not a boolean is no dry run, and the bounds of the deadline are the server's.
+    for (name, value) in [
+        ("dry_run", json!("true")),
+        ("timeout_seconds", json!(0)),
+        ("timeout_seconds", json!(901)),
+    ] {
+        let mut arguments = base.clone();
+        arguments[name] = value;
+        let refused = session.call("ops_migrate", arguments.clone());
+        assert_eq!(
+            refusal_codes(&refused),
+            ["RNL-MCP-ARGUMENT-INVALID"],
+            "{arguments}: {refused}"
+        );
+        assert_no_child_ran(&refused);
+    }
+
+    // Dry runs need no confirmation, and none counts against the bound of one destructive call:
+    // two run before the one confirmed call.
+    for _ in 0..2 {
+        let mut arguments = base.clone();
+        arguments["dry_run"] = json!(true);
+        arguments["timeout_seconds"] = json!(30);
+        let dry = session.call("ops_migrate", arguments);
+        let exit_code = dry["structuredContent"]["exit_code"].as_i64();
+        assert!(exit_code.is_some(), "a dry run reaches the command: {dry}");
+        assert_ne!(exit_code, Some(64), "the command parsed the flags: {dry}");
+        assert!(
+            !refusal_codes(&dry)
+                .iter()
+                .any(|code| code.starts_with("RNL-MCP-")),
+            "{dry}"
+        );
+    }
+
+    // The right words reach the command once; the next confirmed call is over the bound.
+    let mut arguments = base.clone();
+    arguments["confirm"] = json!("orders:migrate");
+    let ran = session.call("ops_migrate", arguments.clone());
+    let exit_code = ran["structuredContent"]["exit_code"].as_i64();
+    assert!(
+        exit_code.is_some(),
+        "the confirmed call reaches runnel-ops: {ran}"
+    );
+    assert_ne!(exit_code, Some(64), "{ran}");
+    let over = session.call("ops_migrate", arguments);
+    assert_eq!(
+        refusal_codes(&over),
+        ["RNL-MCP-DESTRUCTIVE-LIMIT"],
+        "{over}"
+    );
+    assert_no_child_ran(&over);
+    session.finish();
+}
+
+#[test]
+fn run_refuses_a_max_runs_outside_one_to_one_thousand_before_a_child_starts() {
+    // That `--max-runs` reaches the command's parser is checked with the other tools in
+    // `every_mcp_tool_argument_set_parses_against_its_real_command`; the bounds are in the unit test.
+    let dir = scenario_dir("run-max-runs");
+    write_reset_project(&dir.join("work"));
+    let mut session = Session::start(&dir, &["--allow-effects"], &[]);
+    for runs in [json!(0), json!(1001), json!("2"), json!(1.5)] {
+        let refused = session.call(
+            "run",
+            json!({"pipeline": "pipelines/pipeline.yaml", "max_runs": runs}),
+        );
+        assert_eq!(
+            refusal_codes(&refused),
+            ["RNL-MCP-ARGUMENT-INVALID"],
+            "{runs}: {refused}"
+        );
+        assert_no_child_ran(&refused);
+    }
     session.finish();
 }
 

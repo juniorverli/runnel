@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 /// Schema identity and canonical format-schema digest for the `_runnel_*` direct layout.
 const GOLDEN_SCHEMA_DIGEST: &str =
-    "9a52b74478c716ecfceb9707b0c1a02a168c5da88ad98910a3753eb21bbea62a";
+    "a4ed76a85273695b47235a6719698acd8006577a5d1f26e6cb2b1efeede28d29";
 const GOLDEN_FORMAT_DIGEST: &str =
     "a9194d2371daa028cecd1f4de0cfc9e38371e7974d6f6b74af35063a7838dbd5";
 
@@ -22,13 +22,13 @@ fn format_digest(mapper: &Mapper) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// Sorted control columns: every output property except the source `id` and `_runnel_data_json`.
+/// Sorted control columns: every output property except the source `id` and `_runnel_record_json`.
 fn control_columns(mapper: &Mapper) -> Vec<String> {
     let mut names: Vec<String> = mapper.format_schema()["properties"]
         .as_object()
         .unwrap()
         .keys()
-        .filter(|name| name.as_str() != "id" && name.as_str() != "_runnel_data_json")
+        .filter(|name| name.as_str() != "id" && name.as_str() != "_runnel_record_json")
         .cloned()
         .collect();
     names.sort();

@@ -401,7 +401,7 @@ fn exports_committed_records_for_every_format_without_mutating_store() {
                     .all(|column| header.contains(column)),
                 "{label}: {header:?}"
             );
-            assert_eq!(header.last(), Some(&"_runnel_data_json"), "{label}");
+            assert_eq!(header.last(), Some(&"_runnel_record_json"), "{label}");
             assert_eq!(text.lines().count(), 3, "{label}: a header and two records");
         } else {
             let mut exported_alpha = fixture.decode_file(&alpha_part_0, &alpha_schema());
@@ -695,6 +695,9 @@ fn mode_conflicts_and_missing_flags_exit_with_usage_code() {
 
 /// Whether this build has a writer for the `duckdb` destination. The feature of this package is not the
 /// only way to it: a workspace build can turn on `duckdb` of `runnel-destinations` for another package.
+/// The `runnel-ops` binary of this package is built in the same Cargo invocation as this test
+/// executable, so both have the same answer, provided no test replaces the binary (the nested builds of
+/// the tests of other packages go to a target directory of their own).
 fn duckdb_compiled() -> bool {
     runnel_destinations::register().expect("destination registration");
     runnel_core::destinations::runtime("duckdb").is_some()

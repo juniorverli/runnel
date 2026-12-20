@@ -74,7 +74,7 @@ impl FieldPath {
     }
 
     /// The value of this path in `record`. A path no column of the record answers is looked up in
-    /// the record's payload column (`_runnel_data_json`), where the fields the stream's schema
+    /// the record's payload column (`_runnel_record_json`), where the fields the stream's schema
     /// does not declare are kept.
     #[must_use]
     pub fn find<'a>(&self, record: &'a Value) -> Found<'a> {

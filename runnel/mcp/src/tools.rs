@@ -185,6 +185,8 @@ impl Tool {
                 Class::Writes("writes_files")
             }
             "ops_gc" if enabled("delete") => deletes("gc"),
+            // A dry run reads the control store and changes nothing, so it needs no `confirm`.
+            "ops_migrate" if enabled("dry_run") => Class::Read,
             "ops_flat_parts" if enabled("prune") => deletes("flat_parts"),
             "ops_history_index" if enabled("remove") || enabled("apply") => {
                 deletes("history_index")
@@ -1021,6 +1023,7 @@ fn run(
     // `--quiet` keeps the progress events of the run out of the result; errors still come.
     let mut argv = words(&["run", "--json", "--quiet", "--pipeline"]);
     argv.push(admitted.pipeline().into());
+    arguments.flag("max_runs", "--max-runs", &mut argv);
     arguments.flag("idempotency_key", "--idempotency-key", &mut argv);
     Ok(report(runnel(server, id, admitted, argv)?, Shape::Json))
 }
@@ -1409,8 +1412,61 @@ mod tests {
         assert_eq!(argv, words(&["--stream=--write", "--max-pages=4"]));
     }
 
+    /// The commands of the four help trees that have no tool, each with the reason that
+    /// `docs/operations/mcp.md` gives in its row, `None. <reason>`. A command has a tool or an
+    /// entry here. A new command with neither fails
+    /// `every_golden_command_has_one_tool_or_an_exclusion`, and so does an entry for a command
+    /// that has a tool or that no tree lists.
+    const EXCLUDED: &[(&str, &str)] = &[
+        (
+            "runnel completions",
+            "Shell setup is performed outside MCP.",
+        ),
+        (
+            "runnel serve",
+            "This is a long-lived HTTP service with its own clients.",
+        ),
+        (
+            "runnel serve-token-digest",
+            "This is an offline helper that reads a token from standard input, and the token must not pass through the agent.",
+        ),
+        (
+            "runnel-transform serve",
+            "This is a long-lived service triggered by upstream commits.",
+        ),
+        (
+            "runnel-transform completions",
+            "Shell setup is performed outside MCP.",
+        ),
+        (
+            "runnel-enrich eval",
+            "It calls models and spends tokens, and its labelled set holds data the agent should not hand over: run it from a shell.",
+        ),
+        (
+            "runnel-enrich ledger release",
+            "The installation-wide ledger can release reservations still held by live runs. The operator verifies the invocation has stopped before releasing its reservations from a shell.",
+        ),
+        (
+            "runnel-enrich completions",
+            "Shell setup is performed outside MCP.",
+        ),
+        (
+            "runnel-ops completions",
+            "Shell setup is performed outside MCP.",
+        ),
+    ];
+
+    /// The leaf commands of `runnel`, `runnel-transform`, `runnel-enrich` and `runnel-ops` against
+    /// the catalog and the table of `docs/operations/mcp.md`, in both directions.
+    ///
+    /// The binaries are crates of their own with no library, so the server cannot call their
+    /// `Cli::command()`. It reads the four `help --json` goldens instead. Each binary's own help
+    /// test compares its real `help --json` (the walk of its clap tree, hidden commands left out)
+    /// with its golden, so a command added to a tree changes the golden, and the golden then
+    /// reaches this test. The chain is a gap in a build that turns off the golden comparison
+    /// (`runnel`: `iceberg-rest`; `runnel-ops`: `gcs` with `http`).
     #[test]
-    fn every_golden_command_has_one_tool_or_a_documented_reason() {
+    fn every_golden_command_has_one_tool_or_an_exclusion() {
         let trees = [
             include_str!("../../cli/tests/fixtures/help/runnel-help.golden.json"),
             include_str!("../../../transform/cli/tests/fixtures/help/transform-help.golden.json"),
@@ -1434,6 +1490,7 @@ mod tests {
             );
         }
         let mut tools = std::collections::BTreeSet::new();
+        let mut excluded = std::collections::BTreeSet::new();
         for golden in trees {
             let tree: Value = serde_json::from_str(golden).unwrap();
             let binary = tree["binary"].as_str().unwrap();
@@ -1448,13 +1505,6 @@ mod tests {
                 let row = rows
                     .remove(command.as_str())
                     .unwrap_or_else(|| panic!("{command} is missing from docs/operations/mcp.md"));
-                if let Some(reason) = row.strip_prefix("None. ") {
-                    assert!(
-                        reason.ends_with('.') && reason.len() > 10,
-                        "{command} needs a reason"
-                    );
-                    continue;
-                }
                 let verb = path.join("_").replace('-', "_");
                 let (prefix, companion) = match binary {
                     "runnel" => ("", None),
@@ -1464,9 +1514,30 @@ mod tests {
                     _ => panic!("unexpected binary {binary}"),
                 };
                 let expected = format!("{prefix}{verb}");
-                assert_eq!(row.trim_matches('`'), expected, "{command}");
                 let matching: Vec<_> = TOOLS.iter().filter(|tool| tool.name == expected).collect();
-                assert_eq!(matching.len(), 1, "{command}");
+                if let Some(&(_, reason)) = EXCLUDED.iter().find(|entry| entry.0 == command) {
+                    assert!(
+                        matching.is_empty(),
+                        "{command} has the tool {expected} and an entry in EXCLUDED: drop one"
+                    );
+                    assert!(
+                        reason.ends_with('.') && reason.len() > 10,
+                        "{command} needs a reason"
+                    );
+                    assert_eq!(
+                        row,
+                        format!("None. {reason}").as_str(),
+                        "the row of {command} in docs/operations/mcp.md is not its entry in EXCLUDED"
+                    );
+                    assert!(excluded.insert(command.clone()), "{command}");
+                    continue;
+                }
+                assert_eq!(
+                    matching.len(),
+                    1,
+                    "{command} has no tool named {expected} and no entry in EXCLUDED"
+                );
+                assert_eq!(row.trim_matches('`'), expected, "{command}");
                 assert_eq!(matching[0].companion, companion, "{command}");
                 assert!(tools.insert(matching[0].name), "{command}");
                 if let Some(feature) = entry["feature"].as_str() {
@@ -1478,7 +1549,115 @@ mod tests {
             }
         }
         assert!(rows.is_empty(), "obsolete command rows: {rows:?}");
-        assert_eq!(tools.len(), TOOLS.len());
+        let listed: std::collections::BTreeSet<String> =
+            EXCLUDED.iter().map(|entry| entry.0.to_owned()).collect();
+        assert_eq!(listed.len(), EXCLUDED.len(), "a command is excluded twice");
+        assert_eq!(
+            listed, excluded,
+            "an entry of EXCLUDED names a command that no help tree lists"
+        );
+        assert_eq!(
+            tools.len(),
+            TOOLS.len(),
+            "a tool of the catalog mirrors no command of a help tree"
+        );
+    }
+
+    #[test]
+    fn ops_migrate_is_destructive_unless_it_is_a_dry_run() {
+        let tool = TOOLS
+            .iter()
+            .find(|tool| tool.name == "ops_migrate")
+            .unwrap();
+        assert_eq!(tool.companion, Some(Companion::Ops));
+        assert!(tool.class.is_destructive());
+        let arguments = |value: Value| value.as_object().unwrap().clone();
+        for destructive in [
+            json!({}),
+            json!({"dry_run": false}),
+            // Only the boolean `true` is a dry run; the argument check refuses the text.
+            json!({"dry_run": "true"}),
+        ] {
+            let class = tool.class_for(&arguments(destructive));
+            assert!(class.is_destructive());
+            assert_eq!(class.effect(), "migrate");
+        }
+        let dry = arguments(json!({"dry_run": true}));
+        assert!(!tool.class_for(&dry).has_effect());
+        assert_eq!(span_effect(Some(tool), &dry), "none");
+        assert_eq!(span_effect(Some(tool), &arguments(json!({}))), "migrate");
+
+        let schema = input_schema(tool);
+        assert_eq!(schema["required"], json!(["pipeline"]));
+        assert_eq!(schema["properties"].as_object().unwrap().len(), 4);
+        for name in ["pipeline", "dry_run", "timeout_seconds", "confirm"] {
+            assert!(schema["properties"].get(name).is_some(), "{name}");
+        }
+        assert_eq!(schema["properties"]["dry_run"]["type"], "boolean");
+        assert_eq!(schema["properties"]["timeout_seconds"]["minimum"], 1);
+        assert_eq!(schema["properties"]["timeout_seconds"]["maximum"], 900);
+
+        let check = |value: Value| {
+            let arguments = value.as_object().unwrap().clone();
+            Arguments::checked(tool, &arguments)
+                .map(|_| ())
+                .map_err(|refusal| refusal.path)
+        };
+        assert_eq!(check(json!({"pipeline": "c.yaml"})), Ok(()));
+        assert_eq!(
+            check(json!({"pipeline": "c.yaml", "dry_run": true, "timeout_seconds": 900})),
+            Ok(())
+        );
+        assert_eq!(
+            check(json!({"pipeline": "c.yaml", "confirm": "c:migrate", "timeout_seconds": 1})),
+            Ok(())
+        );
+        assert_eq!(check(json!({})), Err("/arguments/pipeline".to_owned()));
+        assert_eq!(
+            check(json!({"pipeline": "c.yaml", "dry_run": "yes"})),
+            Err("/arguments/dry_run".to_owned())
+        );
+        for seconds in [json!(0), json!(901), json!("5"), json!(-1), json!(1.5)] {
+            assert_eq!(
+                check(json!({"pipeline": "c.yaml", "timeout_seconds": seconds})),
+                Err("/arguments/timeout_seconds".to_owned())
+            );
+        }
+        assert_eq!(
+            check(json!({"pipeline": "c.yaml", "stream": "items"})),
+            Err("/arguments/stream".to_owned())
+        );
+    }
+
+    #[test]
+    fn run_takes_max_runs_from_one_to_one_thousand() {
+        let tool = TOOLS.iter().find(|tool| tool.name == "run").unwrap();
+        let check = |value: Value| {
+            let arguments = value.as_object().unwrap().clone();
+            Arguments::checked(tool, &arguments)
+                .map(|_| ())
+                .map_err(|refusal| refusal.path)
+        };
+        assert_eq!(check(json!({"pipeline": "c.yaml"})), Ok(()));
+        for runs in [json!(1), json!(1000)] {
+            assert_eq!(
+                check(json!({"pipeline": "c.yaml", "max_runs": runs})),
+                Ok(())
+            );
+        }
+        for runs in [json!(0), json!(1001), json!("2"), json!(-1), json!(1.5)] {
+            assert_eq!(
+                check(json!({"pipeline": "c.yaml", "max_runs": runs})),
+                Err("/arguments/max_runs".to_owned())
+            );
+        }
+        let schema = input_schema(tool);
+        assert_eq!(schema["required"], json!(["pipeline"]));
+        assert_eq!(schema["properties"]["max_runs"]["minimum"], 1);
+        assert_eq!(schema["properties"]["max_runs"]["maximum"], 1000);
+        // The tool kept its other argument and its class.
+        assert!(schema["properties"].get("idempotency_key").is_some());
+        assert_eq!(tool.class.effect(), "writes_destination");
     }
 
     #[test]

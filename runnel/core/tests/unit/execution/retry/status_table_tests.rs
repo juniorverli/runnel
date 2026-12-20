@@ -423,7 +423,8 @@ fn h04_a_predicate_filter_can_retry_a_200_error_envelope_and_recover() {
         ],
     );
     assert_eq!((run.requests(), run.retries()), (3, 2));
-    assert_diagnostic(&run, Some(200), SystemError, Retry, 3, true);
+    // A 2xx status whose retries ran out is a transient failure, like the other retried statuses.
+    assert_diagnostic(&run, Some(200), TransientError, Retry, 3, true);
 }
 
 #[test]
@@ -447,7 +448,7 @@ fn h04_error_message_contains_matches_the_body_of_a_200() {
     assert_diagnostic(
         &run,
         Some(200),
-        SystemError,
+        TransientError,
         SourceHttpAction::RateLimited,
         3,
         true,

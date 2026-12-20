@@ -540,6 +540,15 @@ fn a_second_holder_is_refused_while_a_lease_is_valid_and_takes_over_after_it_exp
     inputs.selected_stream_names = vec!["[null,\"items\"]".to_owned()];
     let mut holder = store(&emulator, &bucket.name);
     let mut other = store(&emulator, &bucket.name);
+    // A run records the output contract version of a new destination before it claims; a claim
+    // made by hand has to, or the pipeline it leaves reads as data of an earlier version.
+    commit::record_version(
+        &mut holder,
+        pipeline,
+        runnel_core::output_contract::CONTRACT_VERSION,
+        TIMEOUT,
+    )
+    .expect("the version of the new destination is recorded");
     let claim = |store: &mut Store, run: &str, owner: &str, at: &str| {
         commit::claim_run_with_manifest_inputs(
             store,

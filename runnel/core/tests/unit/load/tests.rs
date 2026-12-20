@@ -604,7 +604,7 @@ impl execution::SecretPort for ResolverSecrets {
 #[test]
 fn source_execution_compiles_manifest_and_pipeline_without_destination() {
     let source_path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/pokeapi/manifest.yaml");
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/pokeapi/0.1.0/manifest.yaml");
     let pipeline = serde_json::json!({
         "id": "pokeapi-source-run",
         "streams": [{"name":"pokemon", "sync_mode":"full_refresh"}],

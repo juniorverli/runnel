@@ -89,7 +89,7 @@ const DERIVED_SQL: &str = r#"-- survey_readings: one row per segment of each rea
 WITH observers AS (
   SELECT "surveyId", "surveyStart", "surveyEnd", "originDirection",
          _runnel_extracted_at,
-         unnest(json_get_array(_runnel_data_json, 'observers')) AS observer
+         unnest(json_get_array(_runnel_record_json, 'observers')) AS observer
   FROM survey_details
 ),
 observers_present AS (

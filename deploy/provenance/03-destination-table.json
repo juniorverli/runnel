@@ -2,7 +2,7 @@
   "origin": "Runnel-authored descriptors of the destinations the binary registers, including those it reports as not available in this release, and of the source family.",
   "license": "Product license for project-authored code and descriptors.",
   "patterns": [
-    "sources/api/manifest.yaml",
+    "sources/api/0.1.0/manifest.yaml",
     "sources/bigquery/manifest.yaml",
     "sources/derived/manifest.yaml",
     "sources/duckdb/manifest.yaml",
@@ -32,7 +32,7 @@
     "destinations/s3/manifest.yaml",
     "destinations/sheets/manifest.yaml",
     "destinations/snowflake/manifest.yaml",
-    "sources/api/manifest.yaml",
+    "sources/api/0.1.0/manifest.yaml",
     "sources/bigquery/manifest.yaml",
     "sources/derived/manifest.yaml",
     "sources/duckdb/manifest.yaml",

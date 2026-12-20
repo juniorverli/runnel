@@ -56,7 +56,7 @@ fn verifies_committed_schema_and_bounds_both_formats() {
         assert_eq!(records.len(), 2);
         let payloads: Vec<Value> = records
             .iter()
-            .map(|row| serde_json::from_str(row["_runnel_data_json"].as_str().unwrap()).unwrap())
+            .map(|row| serde_json::from_str(row["_runnel_record_json"].as_str().unwrap()).unwrap())
             .collect();
         assert_eq!(payloads[0]["updated_at"], Value::Null);
         assert_eq!(payloads[1]["updated_at"], "bad");

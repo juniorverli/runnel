@@ -301,8 +301,11 @@ fn only_checksum_reviewed_manifests_enter_the_image_context() {
         .skip(1)
     {
         if let Some(path) = rule.strip_prefix("!sources/") {
-            // A directory re-included on the way to a file names no manifest itself.
-            if path != "image-manifest-allowlist.sha256" && !path.ends_with('/') {
+            // A directory re-included on the way to a file names no manifest itself, and the index
+            // is the list of digests, not a manifest: `shipped_sources` checks it against the files.
+            if !["image-manifest-allowlist.sha256", "index.json"].contains(&path)
+                && !path.ends_with('/')
+            {
                 exceptions.insert(format!("sources/{path}"));
             }
         } else if rule.starts_with('!') {
@@ -482,8 +485,10 @@ fn every_file_the_image_build_reads_is_in_the_docker_context() {
         "deploy/release-binaries.txt".into(),
         "deploy/third-party-notices.py".into(),
         "docs/compatibility/THIRD_PARTY_NOTICES.md".into(),
-        // runnel/cli/build.rs: the manifest allowlist, the manifests it names and the schemas.
+        // runnel/cli/build.rs: the manifest allowlist, the manifests it names, the index of the
+        // published versions and the schemas.
         "sources/image-manifest-allowlist.sha256".into(),
+        "sources/index.json".into(),
         "enrich/engine/registry/diagnostics.tsv".into(),
         "schemas/runnel-manifest.schema.json".into(),
         "schemas/runnel-pipeline.schema.json".into(),

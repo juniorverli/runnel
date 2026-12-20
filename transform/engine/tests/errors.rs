@@ -60,7 +60,7 @@ fn a_relation_with_no_batches_is_a_schema_error() {
 #[test]
 fn batches_of_one_relation_with_different_schemas_are_a_schema_error() {
     let other_schema = Arc::new(Schema::new(vec![Field::new(
-        "_runnel_data_json",
+        "_runnel_record_json",
         DataType::Utf8,
         true,
     )]));
@@ -193,7 +193,7 @@ fn the_memory_limit_stops_an_operator_that_needs_more_memory_than_allowed() {
         max_input_rows: 1_000_000,
         max_input_bytes: 1 << 30,
     };
-    let sql = "SELECT \"surveyId\" FROM raw ORDER BY _runnel_data_json";
+    let sql = "SELECT \"surveyId\" FROM raw ORDER BY _runnel_record_json";
 
     match runnel_transform::run(&inputs_of(batch), &[("sorted", sql)], &limits) {
         Err(TransformError::LimitExceeded {

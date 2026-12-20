@@ -28,8 +28,9 @@ path. Every command below takes the global `--json`.
 
 | Command | What it does | Writes |
 |---|---|---|
-| `runnel source list [--dir DIR]` | Every source manifest: the ones this binary ships and the ones under `manifests/` of the bundle. Columns `id`, `version`, `kind`, `origin` (`shipped` or `local`) and `path` for a local one. A local manifest under a shipped id with other bytes is marked as shadowing the shipped one. | nothing |
+| `runnel source list [--dir DIR]` | Every source manifest: the ones this binary ships and the ones under `manifests/` of the bundle. Columns `id`, `version`, `kind`, `origin` (`shipped` or `local`), `path` for a local one and `available`, the published versions of the id that `source pull` can download (`-` for a manifest the index does not list). With `--json` each source has `versions`: a list of `version`, `min_runnel`, `date` and `supported` (whether this binary meets `min_runnel`). The versions come from the index this binary embeds; the command sends no request. A local manifest under a shipped id with other bytes is marked as shadowing the shipped one. | nothing |
 | `runnel source describe <id> [--dir DIR]` | The manifest's streams (name, namespace, sync modes, primary key, cursor field, whether it declares a schema) and every value its `config_schema` asks for, each with the `pipeline create` flag that gives it. Offline. | nothing |
+| `runnel source pull <id>[@<version>] [--dir DIR] [--replace]` | Download one published version of an official manifest into `manifests/<id>/manifest.yaml` of the bundle. See [`runnel source pull`](#runnel-source-pull). | `manifests/<id>/manifest.yaml` |
 | `runnel destination list` | Every destination of the compiled catalog: `id`, `destination_type`, `available`, `stability` (`stable` or `experimental`), and the Cargo feature that provides one this build leaves out. | nothing |
 | `runnel destination describe <id>` | The destination's write modes, formats, `dual_source`, `cdc_supported`, the `schema_drift` support (with `--json`), whether it is available, and every value its `config_schema` asks for. | nothing |
 | `runnel destination check --pipeline <file> [--timeout-seconds N]` | Loads the Pipeline as `validate` does, then checks access to the destination it names without publishing records. | nothing |
@@ -143,6 +144,56 @@ Validate the result and commit the generated files:
 runnel validate --pipeline ./pipelines-repo/pipelines/pokemon/pipeline.yaml
 ```
 
+## runnel source pull
+
+Every official source manifest is published in versions that never change, and the version of a manifest
+moves independently of the version of Runnel. `source pull` downloads one of them into the bundle:
+
+```sh
+runnel source pull pokeapi                 # the newest version this binary supports
+runnel source pull pokeapi@0.1.0 --dir .   # one version
+runnel source pull pokeapi --replace       # replace the manifest the bundle already has
+```
+
+- **Where it reads.** The index `sources/index.json` and the files come from the `main` branch of the public
+  repository over HTTPS (`raw.githubusercontent.com/juniorverli/runnel/main/sources`), not from the tag of the
+  running binary: a manifest version is published on its own, with no Runnel release. That is safe because an
+  entry of the index never changes once published and every file is checked against its SHA-256.
+  `RUNNEL_SOURCES_URL` points the command at a mirror of the `sources` folder instead: a base URL under
+  which `index.json` and `<id>/<version>/<file>` are served. Plain `http://` is accepted only for
+  a mirror on this machine (`localhost`, `127.0.0.1`, `[::1]`), for tests. Redirects and proxies are never
+  followed, and an answer is read up to 1 MiB (the index) or 4 MiB (a file).
+- **What it checks.** For each version the index lists `version`, `min_runnel` (the oldest Runnel that
+  supports it), `date` and `files`: every file of the version as `path` and its own `sha256`
+  (`manifest.yaml`, and for `gtfs-realtime` its `gtfs-realtime.pb` descriptor). The SHA-256 of each
+  downloaded file must equal the index's. All files are downloaded and verified before any is written, so
+  one that does not verify writes none. The files are written to temporary names and renamed at the end,
+  the manifest last, so an interrupted pull leaves no truncated file and a complete manifest means a
+  complete pull.
+- **Which version.** `<id>` alone takes the newest version whose `min_runnel` this binary meets.
+  `<id>@<version>` takes that version, and refuses one this binary does not support
+  (`RNL-SOURCE-PULL-VERSION-UNSUPPORTED`, which names the Runnel it needs).
+- **A manifest already there.** The command writes over the files of `manifests/<id>/` only with
+  `--replace`; without it, it exits 2 with `RNL-SOURCE-PULL-REPLACE-REQUIRED` and names the version
+  of the manifest in the bundle and the one it would write. A file the version adds is written without it;
+  when every file has the same bytes, nothing is written and it is not an error. Replacing a manifest keeps the stored cursors: they are part of the Pipeline's state,
+  and a manifest edit continues from them (only a change of `source_identity` is refused).
+- **Output.** `pulled <id> <version> into <path>` or `replaced <id> <old> with <new> in <path>`, followed by
+  ` with <name>, ...` when the version has more files than the manifest. With `--json`: `schema_version`,
+  `id`, `version`, `files` (`path` and `sha256` of each, the manifest first), `replaced`,
+  `previous_version` and `unchanged`.
+- **Telemetry.** The command starts the OpenTelemetry providers like `run`, `check`, `read` and `serve`: one
+  span `runnel.source.pull` per call, one `runnel.commands` count with the outcome, and on a failure
+  `runnel.start_failures` with the class of the refusal (see
+  [observability](../operations/observability.md#source-pull-events)).
+- **Failures** exit 2 with one diagnostic line and its hint, and write nothing:
+  `RNL-SOURCE-PULL-ARGUMENT-INVALID`, `-OFFLINE`, `-HTTP-STATUS`, `-RESPONSE-TOO-LARGE`, `-INDEX-INVALID`,
+  `-ID-UNKNOWN`, `-VERSION-UNKNOWN`, `-VERSION-UNSUPPORTED`, `-HASH-MISMATCH`, `-REPLACE-REQUIRED` and
+  `-WRITE-FAILED` (see [diagnostics](diagnostics.md#source)). Each also writes one `runnel_source_pull_failed`
+  event to the log, with the code, the id and the version asked for, and no address.
+- **Build.** The command is part of the `http` feature. A build without it refuses with
+  `RNL-COMMAND-NOT-COMPILED`.
+
 ## Manifest helpers
 
 - `runnel manifest create --id <id> --base-url https://<host>/ --stream NAME=PATH` writes a minimal
@@ -209,13 +260,39 @@ answered `304 Not Modified` is named in the result: `--json` adds `not_modified`
 names, and the text output prints `Not modified at the source: <stream>` after the result. Only a
 succeeded run reports it, and a run that read nothing else is idle (`idle: true`).
 
+A run that succeeded but wrote no record and advanced the cursor of none of its incremental streams
+says so, and stays a success (exit code 0). `--json` adds `progress: false` and `progress_streams`, one
+line for each incremental stream with `stream`, `progress: false`, `cursor_advanced: false`, `reason` and
+a `hint`. The `reason` is `caught_up` (the source had nothing new: the ordinary idle run, which is not a
+warning), `stepped_window` (the stream's `incremental.step` leaves a window to read, yet the run read
+none to its end: shorten the `step` or raise `--deadline-seconds`) or `parent_window` (the stream reads a
+parent with a stepped cursor whose window did not close: do the same for the parent). For the last two the
+result also carries `warning` with the code `RNL-RUN-NO-PROGRESS`, its `hint` and the `streams`; the text
+output prints the warning on stderr; the run writes the WARNING event `runnel_run_no_progress` for each
+such stream, counts them in `runnel.run.no_progress` and marks its span `runnel.run.progress=false`
+(see [observability](../operations/observability.md#a-run-that-moved-nothing)). A run with progress adds
+nothing. A full-refresh stream that read no row is not a run without progress: when the run wrote no record
+at all, `--json` lists such streams in `empty_streams` and the text output prints
+`Empty at the source: <stream>`. A run that commits also stores the assessment in its run record as
+`run_progress` (`progress`, `streams` and `empty_streams`, the same fields). `runnel inspect --file <run
+record>` shows it, `runnel status --run` adds the same `progress` fields to its result, and a stored
+outcome returned for the same idempotency key reports it. A record without `run_progress` was written
+before the field existed, or by a destination whose record does not keep it, and its progress is
+unknown: nothing is reported, never `progress: false`. A run that stores no record (an idle run, by
+design: see [the idle run](../architecture/idle-run-note.md)) leaves nothing to read later, so the
+result, the event and the counter of the run itself are the only places its signal appears. Only the
+object-store destinations store it so far: a destination that keeps a record of its own (a table, a
+topic or a sheet) does not, and `runnel run` still reports it for the run itself. A merge or compaction rewrite
+of an `append_deduped` view reads no new row, so it is not progress either.
+
 A run that has used `limits.soft_stop` of its deadline (0.8 unless the Pipeline sets it, from 0.1 to 1;
 1 turns it off) opens no new request window of a stream that reads datetime windows. It keeps the
 windows it read in full, ends that stream at the end of the last of them and succeeds with
 `windows_remaining: true` (exit code 0), instead of failing at its deadline with nothing committed.
 `--max-runs` on `runnel run` then runs again from there. A stream always reads at least one window, and
-the window being read when the soft stop is passed is read to its end. See
-[delivery guarantees](delivery-guarantees.md#exit-codes-and-windows_remaining).
+the window being read when the soft stop is passed is read to its end. A child stream of an incremental
+parent stops between two partitions of a parent window, commits the ones it read and reads the rest on the
+next run. See [delivery guarantees](delivery-guarantees.md#exit-codes-and-windows_remaining).
 
 With `--max-runs` above 1 and `--json`, one object is printed for the whole chain: the result of the
 last run, with `runs` (how many ran) and `run_ids` (the id of each, in order). A chain that fails
@@ -245,7 +322,11 @@ neither reads the pipeline's data.
   `attempt_id`, `state` (`succeeded`, `failed` or `cancelled`), `started_at`, `finished_at`, `rows`
   (the records the run committed), `error_code` for a run that did not succeed, and `exit_code`
   (the exit code `runnel run` returned for that outcome: 0, 3 or 4). `more` is true when older runs
-  exist, and `active_run` names a run that holds the lease now. A run that found nothing new
+  exist, and `active_run` names a run that holds the lease now. `streams` lists each stream with `last_progress_run_id` and `last_progress_at`: the newest run
+  whose commit wrote the stream (records, a cursor that moved, or its first view) and when it finished. A run that
+  found nothing new commits nothing, so it never moves this time; a time that stays old while runs succeed is a
+  stream that moves nothing. `last_progress_at` is null when that run's record is no longer readable, and both are
+  null for a stream no run has committed. The text output prints one `Last progress:` line for each stream. A run that found nothing new
   stores no record and is not listed. With `--run-id` the command is unchanged: one run.
 - `runnel state show --pipeline <file> [--redact-cursors] [--json]` prints the committed state of
   each stream: the last committed run (`run_id`, `attempt_id`, write and source mode), the output
@@ -308,8 +389,8 @@ shows the flags of `runnel-enrich taxonomy propose`.
 
 ## Operator commands
 
-The `runnel-ops` binary provides `export`, `history`, `gc`, `repartition`, `attachments`, and
-`flat-parts`.
+The `runnel-ops` binary provides `export`, `history`, `gc`, `repartition`, `migrate`, `attachments`,
+and `flat-parts`.
 
 ### runnel-ops export
 
@@ -338,6 +419,56 @@ part they read against its committed generation, byte size, and SHA-256 digest b
 writing its contents. A failed integrity check exits 1 (`export_object_corrupt`).
 For `--jsonl`, any rows already printed belong to earlier verified parts. Keep the
 output directory outside the local store.
+
+### runnel-ops migrate
+
+Moves the data of a destination to the current [output contract](output-contract.md) version, in
+place. Version 3 renamed the control column `_runnel_data_json` to `_runnel_record_json`, and a
+destination recorded as version 2 is refused by runs, repairs and the companions with
+`RNL-CONTRACT-MIGRATION-REQUIRED` until this command has run.
+
+```sh
+# Report what would change; writes nothing
+runnel-ops migrate --pipeline pipeline.yaml --dry-run
+
+# Migrate, and print the report as one JSON object
+runnel-ops migrate --pipeline pipeline.yaml --json
+```
+
+| Flag | Contract |
+|---|---|
+| `--pipeline PATH` | Required. Path to the Pipeline document. A stage the document declares (`transform` for Runnel Transform, `enrich` for Runnel Enrich) is migrated with it: the stage's own pipeline `<stage>` and the output pipeline `<stage>--<table>` of each of its output tables. Give the file that declares the stage; there is no flag for a stage. |
+| `--dry-run` | Open the destination for reading, report what each stream would get, and write nothing: no part, no pointer, no version record, no rename. |
+| `--timeout-seconds N` | Deadline of each storage call, from `1` to `604800` (default: `3600`). |
+| `--json` | Print the report as one JSON object: `status`, `from_version`, `to_version`, `mode`, `steps` (one entry per version step with its streams) and `steps_remaining` for the Pipeline's own destination, and `stages`, a list with one object of the same fields for each pipeline of each stage, with `tool` (`transform` or `enrich`), `stage`, `table` (`null` for the stage's own pipeline) and `pipeline_id`. A stage whose destination type no stage writes to has `status` `skipped` and its `code`. The list is empty when the document declares no stage. |
+
+Object stores (local, GCS, S3, Azure Blob) are migrated by rewriting each committed part with the
+column renamed under a new commit, publishing the pointer atomically, recording the version, and
+deleting the old parts last. Tables (DuckDB, PostgreSQL, MySQL, SQL Server, BigQuery, Snowflake,
+Redshift, ClickHouse, Databricks) are migrated with `ALTER TABLE … RENAME COLUMN`, and a Google Sheets
+tab by renaming its header cell. The command is idempotent and resumable:
+run it again after a crash and it finishes what is left. `status` is `migrated`, `planned` (dry run),
+`current` (nothing to do) or `new` (the destination holds nothing and is created as the current
+version). See [Existing data](output-contract.md#existing-data) for each destination type and for
+the destinations that are refused with `RNL-CONTRACT-MIGRATION-UNSUPPORTED`.
+
+A stage keeps its state in the pipeline `<stage>` and writes each output table through the pipeline
+`<stage>--<table>`; the command reaches each of them from the document that declares the stage,
+migrates it as it migrates the Pipeline's own destination (an output holds the renamed column, so
+its parts are rewritten or its table renamed; the stage's own pipeline holds no rows, so only its
+version is recorded), lists each in the output, and takes the same lease. A stage that never ran, or
+an output it never wrote, is reported with `status` `new` and nothing is created. The command stops
+at the first pipeline it cannot migrate and names it (`pipeline_id` in the failure); what it moved
+before stays moved and the next run finds it current.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | The destination is at the current version, or the dry run reported the plan. |
+| `1` | The migration stopped part-way (`migrate_failed`). Run it again to resume. |
+| `2` | Refused before any write: the pipeline is active (`pipeline_active`), the destination holds nothing (`pipeline_not_found`), the type is not migrated in place, or an identity record is missing. A stage or an output that is active or lacks an identity record stops the command at that pipeline, after the ones before it. |
+
+A migration records the span `runnel-ops.migrate` with the child `runnel.migrate`; see
+[observability](../operations/observability.md).
 
 ## Serve authentication variables
 

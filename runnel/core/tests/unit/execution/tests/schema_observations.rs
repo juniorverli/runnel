@@ -253,9 +253,12 @@ fn the_raw_payload_keeps_the_record_as_the_source_sent_it_after_normalization() 
     let rows = &sink.pages[0].1;
     // The typed column holds the converted value; the payload holds the text as sent.
     assert_eq!(rows[0]["id"], json!(7));
-    assert_eq!(rows[0]["_runnel_data_json"], r#"{"extra":"x","id":"007"}"#);
+    assert_eq!(
+        rows[0]["_runnel_record_json"],
+        r#"{"extra":"x","id":"007"}"#
+    );
     // A record nothing converted keeps its own payload, and no record carries the carrier field.
-    assert_eq!(rows[1]["_runnel_data_json"], r#"{"extra":"y","id":8}"#);
+    assert_eq!(rows[1]["_runnel_record_json"], r#"{"extra":"y","id":8}"#);
     assert!(rows.iter().all(|row| row.get("__runnel_as_sent").is_none()));
     // The conversion is counted, per stream, and noted for the event.
     assert_eq!(report.coerced_values[&0], 1);

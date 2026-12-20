@@ -112,7 +112,7 @@ fn checked_in_pokeapi_project_maps_catalog_records_to_its_gcs_schema() {
         assert_eq!(row["name"], name);
         assert_eq!(row["url"], url);
         assert_eq!(
-            serde_json::from_str::<Value>(row["_runnel_data_json"].as_str().unwrap()).unwrap(),
+            serde_json::from_str::<Value>(row["_runnel_record_json"].as_str().unwrap()).unwrap(),
             json!({"name":name,"url":url})
         );
         assert_eq!(row["_runnel_extracted_at"], "2026-10-01T10:00:00+00:00");

@@ -8,8 +8,9 @@
 # no Cloud Scheduler or cron job is needed (see README.md).
 #
 # Replace the three URLs with the publisher's and the bucket with your own. The manifest
-# `gtfs-realtime` is `sources/gtfs-realtime/` of this repository, placed at
-# `manifests/gtfs-realtime/` of the bundle with its `gtfs-realtime.pb`, so that this file is
+# `gtfs-realtime` is a version folder of `sources/gtfs-realtime/` of this repository, written to
+# `manifests/gtfs-realtime/` of the bundle with its `gtfs-realtime.pb` by `runnel source pull
+# gtfs-realtime`, so that this file is
 # `pipelines/transit-feeds/pipeline.yaml` beside `manifests/`.
 api_version: runnel/v1
 kind: pipeline

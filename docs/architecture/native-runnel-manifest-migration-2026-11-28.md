@@ -6,7 +6,7 @@ Runnel's native HTTP source manifest format uses the same `api_version: runnel/v
 
 A `kind: manifest` document defines top-level defaults (`base_url`, `auth`, `headers`, `retry`, `api_budget`, `config_schema`) that streams inherit unless overridden, with MiniJinja expressions (`{{ config.page_size }}`, `{{ stream_interval.start_time }}`) evaluated by Runnel's bounded template engine.
 
-Minimal example (from `sources/pokeapi/manifest.yaml`):
+Minimal example (from `sources/pokeapi/0.1.0/manifest.yaml`):
 
 ```yaml
 api_version: runnel/v1
@@ -45,7 +45,7 @@ streams:
 
 ## Loading and auto-detection
 
-A Pipeline document's `source` block names a manifest by ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) or path, and the loader auto-detects whether the file is a native `api_version: runnel/v1` + `kind: manifest` document. First-party HTTP source manifests under `sources/` (such as `sources/pokeapi/manifest.yaml`) are authored in `kind: manifest`.
+A Pipeline document's `source` block names a manifest by ID (resolved under `<bundle>/manifests/<id>/manifest.yaml`) or path, and the loader auto-detects whether the file is a native `api_version: runnel/v1` + `kind: manifest` document. First-party HTTP source manifests under `sources/` (such as `sources/pokeapi/0.1.0/manifest.yaml`) are authored in `kind: manifest`.
 
 ## Compiler seam (M3)
 

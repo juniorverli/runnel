@@ -333,6 +333,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
         let _ = runnel_core::schema_drift::take_undeclared();
         let _ = runnel_core::schema_drift::take_coerced();
         let _ = runnel_core::commit::identity_change::take_changed();
+        let _ = runnel_core::run_progress::take();
         let result = (|| {
             // Validation rejects a destination this build left out, so this fails closed only if
             // that guarantee is ever broken.
@@ -381,6 +382,19 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
             .collect::<Vec<_>>();
         // The streams that answered `304 Not Modified`: the run read nothing of them.
         let not_modified = runnel_core::execution::take_not_modified();
+        // Whether the run moved a cursor or wrote a record: reported only for a run that did the
+        // work and succeeded, never for a stored outcome returned for the same key.
+        let progress = runnel_core::run_progress::take().filter(|_| {
+            matches!(
+                &result,
+                Ok((manifest, false))
+                    if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
+            )
+        });
+        if let Some(progress) = &progress {
+            super::telemetry::emit_no_progress(&run_id, &loaded.pipeline_id, progress);
+            telemetry.record_no_progress(&run_trace, &loaded.pipeline_id, progress);
+        }
         print_schema_drift_refusals(console, args.json);
         let (terminal_state, error_code) = runnel_core::commit::run_outcome_state(&result);
         let is_reused = matches!(&result, Ok((_, true)));
@@ -490,6 +504,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                                 schema_changes: &drift_applied,
                                 schema_undeclared: &undeclared_warnings,
                                 not_modified: &not_modified,
+                                progress: progress.as_ref(),
                             },
                         );
                     }
@@ -501,6 +516,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                     super::quality::mark_result(&mut value, quality.as_ref());
                     super::schema_validation::mark_result(&mut value, &schema_validation);
                     mark_not_modified(&mut value, &manifest, &not_modified);
+                    mark_progress(&mut value, &manifest, progress.as_ref());
                     value["runs"] = serde_json::json!(runs);
                     value["run_ids"] = serde_json::json!(run_ids);
                     console.out(&value.to_string());
@@ -518,6 +534,7 @@ pub(crate) fn execute(args: &RunArgs, console: &mut dyn Console, host: &RunHost<
                             schema_changes: &drift_applied,
                             schema_undeclared: &undeclared_warnings,
                             not_modified: &not_modified,
+                            progress: progress.as_ref(),
                         },
                     );
                 }
@@ -577,6 +594,8 @@ struct ResultNotes<'a> {
     /// The fields the records carried that the schema does not declare, under `warn`.
     schema_undeclared: &'a [runnel_core::schema_drift::DriftDiagnostic],
     not_modified: &'a [String],
+    /// What the run moved, when it did the work and succeeded.
+    progress: Option<&'a runnel_core::run_progress::RunProgress>,
 }
 
 /// Add the streams of a succeeded run that answered `304 Not Modified` as `not_modified`: the
@@ -589,6 +608,23 @@ fn mark_not_modified(
     if manifest.status == runnel_core::commit::TerminalStatus::Succeeded && !not_modified.is_empty()
     {
         value["not_modified"] = serde_json::json!(not_modified);
+    }
+}
+
+/// Add what a run that succeeded moved: `progress: false` with each stream's reason and the
+/// warning (`RNL-RUN-NO-PROGRESS`) when a stream could have moved, and the full-refresh streams
+/// that read no row as `empty_streams`.
+fn mark_progress(
+    value: &mut serde_json::Value,
+    manifest: &runnel_core::commit::RunManifest,
+    progress: Option<&runnel_core::run_progress::RunProgress>,
+) {
+    // A run that did the work reports what it assessed; a stored outcome returned for the same key
+    // reports what its record kept, and says nothing when the record predates the field.
+    if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
+        && let Some(progress) = progress.or(manifest.run_progress.as_ref())
+    {
+        progress.mark_result(value);
     }
 }
 
@@ -607,6 +643,7 @@ fn print_run_result(
         schema_changes,
         schema_undeclared,
         not_modified,
+        progress,
     } = notes;
     result::print_run_result_with(
         console,
@@ -636,6 +673,7 @@ fn print_run_result(
             super::quality::mark_result(value, quality);
             super::schema_validation::mark_result(value, schema_validation);
             mark_not_modified(value, manifest, not_modified);
+            mark_progress(value, manifest, progress);
             if manifest.status == runnel_core::commit::TerminalStatus::Succeeded
                 && !schema_changes.is_empty()
             {
@@ -652,6 +690,18 @@ fn print_run_result(
     if !json && manifest.status == runnel_core::commit::TerminalStatus::Succeeded {
         for stream in not_modified {
             console.out(&format!("Not modified at the source: {stream}"));
+        }
+    }
+    if !json
+        && manifest.status == runnel_core::commit::TerminalStatus::Succeeded
+        && let Some(progress) = progress
+    {
+        for stream in &progress.empty {
+            console.out(&format!("Empty at the source: {stream}"));
+        }
+        // The warning goes to stderr: the result stays what a script reads from stdout.
+        for line in progress.lines() {
+            console.err(&line);
         }
     }
     if let Some(report) = quality.filter(|_| !json) {

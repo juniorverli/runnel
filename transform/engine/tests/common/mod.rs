@@ -26,7 +26,7 @@ pub fn at(seconds: i64) -> i64 {
 pub fn raw_schema() -> SchemaRef {
     let ts = DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into()));
     Arc::new(Schema::new(vec![
-        Field::new("_runnel_data_json", DataType::Utf8, true),
+        Field::new("_runnel_record_json", DataType::Utf8, true),
         Field::new("_runnel_extracted_at", ts.clone(), true),
         Field::new("_runnel_raw_id", DataType::Utf8, false),
         Field::new("_runnel_generation_id", DataType::Utf8, false),

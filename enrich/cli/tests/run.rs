@@ -1405,3 +1405,88 @@ fn a_limit_without_a_ledger_does_not_start() {
     assert!(stderr.contains("ENR-TOKEN-LEDGER-REQUIRED"), "{stderr}");
     assert_eq!(generate_calls(&fake), 0);
 }
+
+/// An output pipeline as 0.1.7 left it: a commit pointer that holds a view and no version record,
+/// which reads as output contract version 2.
+fn commit_version_two_output(world: &World, pipeline: &str) {
+    use runnel_core::commit::{
+        CasResult, CommitControlPort, CommitPointer, ObjectRef, POINTER_SCHEMA_VERSION, StreamView,
+        pointer_path, stream_key,
+    };
+    let output = format!("{pipeline}--memo_enrichment");
+    let part = ObjectRef {
+        path: format!("raw/{output}/memo_enrichment/part-0.parquet"),
+        generation: 1,
+        sha256: "3".repeat(64),
+        bytes: 10,
+        records: 1,
+    };
+    let pointer = CommitPointer {
+        schema_version: POINTER_SCHEMA_VERSION,
+        streams: [(
+            stream_key(None, "memo_enrichment"),
+            StreamView {
+                identity: runnel_core::mapping::OutputIdentity {
+                    schema: "1".repeat(64),
+                    format: "2".repeat(64),
+                },
+                objects: vec![part],
+                segments: Vec::new(),
+                previous_identities: Vec::new(),
+                identity_reset: false,
+            },
+        )]
+        .into(),
+        ..CommitPointer::default()
+    };
+    let mut store = runnel_local::LocalObjectStore::new(world.destination()).unwrap();
+    let written = CommitControlPort::compare_and_swap(
+        &mut store,
+        &pointer_path(&output),
+        None,
+        serde_json::to_vec(&pointer).unwrap(),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(matches!(written, CasResult::Written { .. }));
+}
+
+#[test]
+fn an_output_on_version_two_refuses_the_run_before_the_first_model_call() {
+    let world = World::new("output-version-two");
+    world.publish_origin("origin-1", &survey_memos(2));
+    let (fake, _) = responder::start(Script::default());
+    let mut settings = Settings::new("surveys-v2", &fake.endpoint);
+    settings.ops = Ops::TranscriptOnly;
+    let pipeline = world.write_pipeline(&settings);
+    // The stage's own pipeline is new (current); only its output is on version 2.
+    commit_version_two_output(&world, "surveys-v2");
+    let pointer = output_pointer(&world, "surveys-v2");
+    let before = std::fs::read(&pointer).unwrap();
+
+    let (code, result, stderr) = world.run(&pipeline, "v2-1");
+
+    assert_ne!(code, Some(0), "{result} {stderr}");
+    let rendered = format!("{result} {stderr}");
+    assert!(
+        rendered.contains("RNL-CONTRACT-MIGRATION-REQUIRED"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("runnel-ops migrate"), "{rendered}");
+    // No model call was paid for, and no token count was asked for.
+    assert_eq!(generate_calls(&fake), 0, "{rendered}");
+    assert_eq!(fake.seen().len(), 0, "{rendered}");
+    // Nothing was written: the output pointer is as it was, and no version was recorded for the
+    // output or for the stage.
+    assert_eq!(std::fs::read(&pointer).unwrap(), before);
+    for pipeline in ["surveys-v2", "surveys-v2--memo_enrichment"] {
+        let record = control_file(
+            &world.destination(),
+            &runnel_core::commit::output_contract_version_path(
+                pipeline,
+                runnel_core::output_contract::CONTRACT_VERSION,
+            ),
+        );
+        assert!(!record.exists(), "a version was recorded for {pipeline}");
+    }
+}

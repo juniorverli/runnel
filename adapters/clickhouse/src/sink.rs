@@ -153,7 +153,7 @@ pub fn drop_table_sql(database: &str, table: &str) -> String {
     )
 }
 
-/// Output contract v2 columns (`PAYLOAD` + `CONTROL_COLUMNS`) mapped to ClickHouse types.
+/// Output contract columns (`PAYLOAD` + `CONTROL_COLUMNS`) mapped to ClickHouse types.
 pub fn contract_columns(use_json_type: bool) -> Vec<ClickHouseColumn> {
     let mut cols = Vec::with_capacity(1 + CONTROL_COLUMNS.len());
     let map_logical = |logical: LogicalType, nullable: bool| {
@@ -189,7 +189,7 @@ pub fn contract_columns(use_json_type: bool) -> Vec<ClickHouseColumn> {
 }
 
 /// Encode one record into a `JSONEachRow` object carrying typed data columns,
-/// lossless payload JSON, and all output contract v2 control columns. The control values come
+/// lossless payload JSON, and all output contract control columns. The control values come
 /// from `context`: the generation of the stream from the control table, the load instant of the
 /// run and the attempt that writes. `record_index` is the record's position in the stream's
 /// extraction.

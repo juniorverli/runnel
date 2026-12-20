@@ -18,3 +18,22 @@ Incremental reads need a cursor: a stream declares a `cursor_field`, or a databa
 | [`view`](view.md) | Another pipeline's committed view; read by `runnel-transform` | `incremental` | none | Tested | `view` |
 
 **Which executable reads a source.** `runnel` reads `api` in the default build. `postgres`, `mysql`, `mssql`, `bigquery`, `duckdb` and `sheets` are optional Cargo features of `runnel`, and a build without one refuses a Pipeline that uses the type with `RNL-TYPE-NOT-COMPILED` ([build features](../../operations/build-features.md)). `files` and `view` are read by `runnel-transform run`, the separate `runnel-transform` executable, for a Pipeline with a `transform` block; `runnel` does not read them.
+
+## Versions of the official manifests
+
+An official manifest (`kind: manifest`) is published in versions, and each published version is immutable. The version of a manifest moves independently of the version of Runnel: a new Runnel release does not change a manifest, and a new manifest version needs no release.
+
+```text
+sources/
+  index.json                    every published version of every versioned id
+  <id>/
+    README.md                   the versions and what changed in each
+    <x.y.z>/manifest.yaml       one published version; never edited after it is published
+    <x.y.z>/<sidecar>           the other files of that version, if the manifest needs any
+```
+
+`sources/index.json` lists, for each id, its versions with `version`, `min_runnel` (the oldest Runnel that supports it), `date` and `files`: every file of the version as `path` (`<id>/<version>/<name>`, relative to `sources/`) and its own `sha256` (of the bytes of the file). `manifest.yaml` is always one of them. The Gate fails when the index and the files disagree, when a version is listed twice, when a version is not `x.y.z`, when a version folder holds a file the index does not list (or the index lists one that is missing), or when a version published on the base branch was changed or removed. To change a manifest, add a new version folder and a new entry; do not edit a published file.
+
+The versioned ids today are `api` (the reference example of the type), `pokeapi` and `gtfs-realtime`, which is an `api` source whose version holds two files: `manifest.yaml` and its `gtfs-realtime.pb` descriptor. The other folders of `sources/` are references of the other source types (postgres, files and so on), which have no version of their own and are not in the index.
+
+`runnel source list` shows the versions the binary knows (`available`, and `versions` with `--json`) without a network. `runnel source pull <id>[@<version>]` downloads every file of one version into the bundle from the `main` branch of the public repository (so a new version reaches a running binary without a Runnel release; the version a binary takes by default is the newest whose `min_runnel` it meets), checks each file's SHA-256 against the index before writing any, and refuses to replace a file of the bundle without `--replace`; see the [CLI reference](../cli.md#runnel-source-pull). The binary ships the newest version of each id it embeds (`sources/image-manifest-allowlist.sha256`), so a bundle made by `pipeline create` starts from that version.

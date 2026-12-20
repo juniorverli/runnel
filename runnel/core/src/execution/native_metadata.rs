@@ -290,6 +290,15 @@ impl RecordSink for NativeMetadataSink<'_> {
     fn soft_stopped(&mut self, stream_index: usize, windows_left: usize) {
         self.sink.soft_stopped(stream_index, windows_left);
     }
+    fn window_committed_partially(
+        &mut self,
+        stream_index: usize,
+        committed: usize,
+        remaining: usize,
+    ) {
+        self.sink
+            .window_committed_partially(stream_index, committed, remaining);
+    }
     fn source_schema_observations(
         &mut self,
         observations: &BTreeMap<usize, super::SourceSchemaObservation>,

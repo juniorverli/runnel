@@ -18,7 +18,7 @@ fn view_rows(scenario: &Scenario) -> Vec<Value> {
     {
         let (_, body) = &store.objects[object["path"].as_str().unwrap()];
         for row in runnel_formats::decode_parquet_records(body, 64 << 20, 1_000_000).unwrap() {
-            // The declared columns; the decoder adds an empty `_runnel_data_json` of its own.
+            // The declared columns; the decoder adds an empty `_runnel_record_json` of its own.
             rows.push(
                 serde_json::json!({"id": row["id"], "name": row["name"], "updated_at": row["updated_at"]}),
             );

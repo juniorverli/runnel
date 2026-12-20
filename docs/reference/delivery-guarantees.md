@@ -120,11 +120,16 @@ least one window, so a run that stops always moves its cursor forward and the ne
 it. It applies to every destination, whether the windows are committed one by one (a stream with
 `commit_granularity: window`) or with the run. In the second case a run that reached its deadline in
 the middle of a backfill used to fail and commit nothing, and the next run started from the same
-cursor with the same budget; now it commits the windows it read. Streams without datetime windows
-(full refresh, partitions, sync tokens) are not affected and still fail at the deadline. `runnel run --max-runs`
+cursor with the same budget; now it commits the windows it read. A child stream of an incremental
+parent also soft stops: between two parent windows, and between two partitions of the window it is
+reading, where it commits the partitions it read in full and the next run reads only the rest of the
+window (see [partial parent windows](../operations/observability.md#partial-parent-windows)). Other
+streams without datetime windows (full refresh, partitions of a list, sync tokens) are not affected
+and still fail at the deadline. `runnel run --max-runs`
 chains the runs. Event `runnel_run_soft_stop`, counter `runnel.run.soft_stop`; see
-[observability](../operations/observability.md#soft-stop). Test
-`a_run_at_its_soft_stop_ends_the_stream_after_the_last_window_it_read_in_full`.
+[observability](../operations/observability.md#soft-stop). Tests
+`a_run_at_its_soft_stop_ends_the_stream_after_the_last_window_it_read_in_full` and
+`a_soft_stop_commits_the_partitions_read_and_the_next_run_reads_only_the_rest`.
 
 ## A commit whose outcome is unknown
 

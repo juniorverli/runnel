@@ -545,6 +545,9 @@ pub enum ExecutionError {
     /// A checkpointed stream's run could hold only windows it had already read (its partition
     /// limit is too small for its lookback), so it could never move its cursor.
     CheckpointNoProgress,
+    /// A stream reads partitions at once and lands files, and the run's memory limit cannot hold
+    /// the downloads of every worker together: refused before the first request.
+    FilePoolMemory,
     /// A checkpoint's publication failed in the commit protocol (not the lease): the run ends
     /// as a commit failure.
     CheckpointCommit,
@@ -788,6 +791,7 @@ impl ExecutionError {
             Self::ResponseIgnored => "RNL-EXECUTION-RESPONSE-IGNORED",
             Self::PaginationResetNoProgress => "RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS",
             Self::CheckpointNoProgress => "RNL-EXECUTION-CHECKPOINT-NO-PROGRESS",
+            Self::FilePoolMemory => "RNL-FILES-POOL-MEMORY",
             Self::CheckpointCommit => "RNL-EXECUTION-CHECKPOINT-COMMIT",
             Self::CheckpointOutcomeUnknown => "RNL-COMMIT-OUTCOME-UNKNOWN",
             Self::CheckpointWriteNotApplied => "RNL-COMMIT-STORE-FAILURE",

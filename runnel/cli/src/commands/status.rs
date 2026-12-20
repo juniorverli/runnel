@@ -375,7 +375,21 @@ fn runs_of_existing(
         Duration::from_secs(10),
         &mut history,
     ) {
-        Ok(Some(list)) => (EXIT_SUCCESS, runs_value(&list)),
+        Ok(Some(list)) => {
+            let mut value = runs_value(&list);
+            // When each stream last made progress. Best effort: a pointer or a record that cannot
+            // be read leaves the listing as it was.
+            if let Ok(Some(streams)) = runnel_core::commit::last_progress_by_stream(
+                control,
+                pipeline_id,
+                Duration::from_secs(10),
+                &mut history,
+                &list.runs,
+            ) {
+                value["streams"] = serde_json::json!(streams);
+            }
+            (EXIT_SUCCESS, value)
+        }
         Ok(None) => missing_pointer(pipeline_id, location),
         Err(error) => status_error(error),
     }
@@ -453,6 +467,17 @@ fn run_list_lines(value: &serde_json::Value) -> Vec<String> {
                 .unwrap_or_default(),
         ));
     }
+    for stream in value["streams"].as_array().map_or(&[][..], Vec::as_slice) {
+        lines.push(format!(
+            "Last progress: {}  {}{}",
+            stream["stream"].as_str().unwrap_or_default(),
+            stream["last_progress_at"].as_str().unwrap_or("not known"),
+            stream["last_progress_run_id"]
+                .as_str()
+                .map(|run_id| format!("  run {run_id}"))
+                .unwrap_or_default(),
+        ));
+    }
     lines
 }
 
@@ -494,6 +519,10 @@ fn status_value(
             }
             if let Some(memory) = status.memory_estimate {
                 value["memory_estimate"] = serde_json::json!(memory);
+            }
+            // What the run's record says it moved; a record without it says nothing.
+            if let Some(progress) = &status.run_progress {
+                progress.mark_result(&mut value);
             }
             value
         }

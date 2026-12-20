@@ -54,6 +54,8 @@ mod http_manifest_features;
 mod iceberg_maintain;
 #[path = "insecure_http.rs"]
 mod insecure_http;
+#[path = "inspect_run_progress.rs"]
+mod inspect_run_progress;
 #[path = "limits_in_pipeline.rs"]
 mod limits_in_pipeline;
 #[path = "log_level.rs"]
@@ -108,6 +110,8 @@ mod serve_token_digest;
 mod sigterm_exit;
 #[path = "source_conformance.rs"]
 mod source_conformance;
+#[path = "source_pull.rs"]
+mod source_pull;
 #[path = "test_layout.rs"]
 mod test_layout;
 #[path = "toolchain_agreement.rs"]

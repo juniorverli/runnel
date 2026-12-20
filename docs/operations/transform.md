@@ -243,6 +243,10 @@ transform:
   `append_deduped`. `outputs.<table>.schema` is the table's JSON schema. The stage's `output` holds placement
   (`prefix`, `table_prefix`, `raw_path`, `date_partitioning`, `events`) and the `schema_drift` policy of its tables (see
   [schema drift](../reference/schema-drift.md)); the Pipeline's own `output` applies to the extraction. `limits` is the stage's own.
+- **Upgrading from 0.1.7.** The stage's pipeline `<stage>` and each output pipeline `<stage>--<table>` hold data of
+  output contract version 2 and are refused with `RNL-CONTRACT-MIGRATION-REQUIRED` until `runnel-ops migrate
+  --pipeline <file>`, given the document that declares the stage, has moved them (see
+  [Stages](../reference/output-contract.md#stages)). The run checks every output before it reads or queries anything.
 - **The stage id names the state.** The pointer is `pipelines/<stage id>/commit-pointer.json`, in the control store
   of the destination. A stage id may not be the id of a Pipeline, of another stage or of an output of the bundle
   (`RNL-STAGE-ID-TAKEN`). Editing a stage does not change what identifies the extraction, and `runnel run` runs the
@@ -610,7 +614,7 @@ The run is the *input run*: it reads its source as any run of that source does, 
 instead of writing it. A `files` source hands the sink Arrow batches decoded from the Parquet objects (typed pages,
 `RecordSink::typed_page`), which it keeps as they are, so the SQL reads the files' own columns, or only the stream's declared `columns`, cast to their declared types. A `runnel-view`
 source hands it rows, which the sink types with the origin stream's own schema, announced by the source
-(`RecordSink::origin_schema`), so the SQL reads the origin's columns, `_runnel_data_json` and `_runnel_*` columns
+(`RecordSink::origin_schema`), so the SQL reads the origin's columns, `_runnel_record_json` and `_runnel_*` columns
 included. Neither needs the stage to declare an input schema. The window digest is over the rows in the order the
 source read them. The SQL sees the rows the source cursor has not consumed
 yet, not the whole view. A run with no new rows in any stream runs no SQL. A stream with no new rows in a run that
@@ -737,7 +741,7 @@ nanoseconds without a zone, so write `arrow_cast(x, 'Timestamp(Microsecond, Some
 - Measured on the audit's workload (rows of 365 bytes, one projection that keeps every row and one aggregation into
   50 groups, both `append_deduped` to a local directory), with `runnel-transform run --pipeline` and no other flag or
   variable, on macOS: the peak resident memory is 127 MiB at 100 thousand rows and 128 to 138 MiB at 400 thousand,
-  and the peak heap stays between 30 and 40 MiB from 20 to 400 thousand rows (`transform/cli/tests/memory.rs`). One
+  and the peak heap stays between 30 and 40 MiB from 20 to 400 thousand rows (`transform/cli/tests/memory.rs`; in the debug build of that test on Linux it moves between 30 and 52 MiB from 35 to 280 thousand rows, with the size of the input and not with its growth, and the test holds the highest peak of the larger runs to 1.25 times the highest of the smaller ones). One
   million rows need about 1.5 GiB of spill, so they stop at the default limit and pass with
   `RUNNEL_DEDUP_SPILL_MAX_BYTES=4294967296`, at 128 MiB. A table is still at most 1,000,000 rows, new and committed
   together, the most `limits.max_records` accepts.

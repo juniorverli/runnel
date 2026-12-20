@@ -36,7 +36,7 @@ fn integer_null_union_and_nullable_flag_produce_identical_avro_schema_and_round_
 
     let parsed = avro_writer_schema(&union_schema).unwrap();
     let null_rec = json_to_avro(
-        &json!({"id": null, "count": 42, "tags": [1, null], "_runnel_data_json": "{}"}),
+        &json!({"id": null, "count": 42, "tags": [1, null], "_runnel_record_json": "{}"}),
         &parsed,
     );
     assert!(
@@ -376,7 +376,7 @@ fn durable_control_columns_round_trip_actual_avro_and_parquet() {
             decoded[1]["_runnel_loaded_at"]
         );
         let payload: Value =
-            serde_json::from_str(decoded[0]["_runnel_data_json"].as_str().unwrap()).unwrap();
+            serde_json::from_str(decoded[0]["_runnel_record_json"].as_str().unwrap()).unwrap();
         assert_eq!(payload, record);
         if format == "parquet" {
             let reader =
@@ -660,7 +660,7 @@ fn encoded_output_merge_deduplicates_committed_and_new_rows_for_every_format() {
     ] {
         let store = Store::default();
         let inspect = store.clone();
-        let old = json!({"id":1,"active":true,"name":"old","_runnel_data_json":"{}"});
+        let old = json!({"id":1,"active":true,"name":"old","_runnel_record_json":"{}"});
         match format {
             DestinationFormat::Avro => {
                 let mut writer = sink(store, 10, 4096);
@@ -691,8 +691,8 @@ fn encoded_output_merge_deduplicates_committed_and_new_rows_for_every_format() {
             &schema(),
             &[committed],
             vec![
-                json!({"id":1,"active":true,"name":"new","_runnel_data_json":"{}"}),
-                json!({"id":2,"active":false,"name":"other","_runnel_data_json":"{}"}),
+                json!({"id":1,"active":true,"name":"new","_runnel_record_json":"{}"}),
+                json!({"id":2,"active":false,"name":"other","_runnel_record_json":"{}"}),
             ],
             &key,
             None,
@@ -727,8 +727,8 @@ fn encoded_output_merge_deduplicates_committed_and_new_rows_for_every_format() {
                 &schema(),
                 &[inspect.0.lock().unwrap().objects[0].1.clone()],
                 vec![
-                    json!({"id":1,"active":true,"name":"new","_runnel_data_json":"{}"}),
-                    json!({"id":2,"active":false,"name":"other","_runnel_data_json":"{}"}),
+                    json!({"id":1,"active":true,"name":"new","_runnel_record_json":"{}"}),
+                    json!({"id":2,"active":false,"name":"other","_runnel_record_json":"{}"}),
                 ],
                 &key,
                 None,
@@ -753,7 +753,7 @@ fn encoded_output_merge_rejects_corrupt_committed_objects_for_every_format() {
                 format,
                 &schema(),
                 &[b"corrupt committed object".to_vec()],
-                vec![json!({"id": 1, "_runnel_data_json": "{}"})],
+                vec![json!({"id": 1, "_runnel_record_json": "{}"})],
                 &[vec!["id".into()]],
                 None,
                 10,
@@ -801,8 +801,8 @@ fn configured_dedup_sink_buffers_then_stages_only_compacted_rows() {
         )
         .unwrap();
         let rows = [
-            json!({"id":1,"active":true,"name":"old","_runnel_data_json":"{}"}),
-            json!({"id":1,"active":true,"name":"new","_runnel_data_json":"{}"}),
+            json!({"id":1,"active":true,"name":"old","_runnel_record_json":"{}"}),
+            json!({"id":1,"active":true,"name":"new","_runnel_record_json":"{}"}),
         ];
         sink.page(0, &rows).unwrap();
         assert!(inspect.0.lock().unwrap().objects.is_empty());
@@ -881,7 +881,7 @@ fn configured_dedup_sink_shares_one_record_budget_across_streams() {
         for (stream_index, ids) in [(0, stream_0), (1, stream_1)] {
             let rows = ids
                 .iter()
-                .map(|id| json!({"id":id,"active":true,"name":"row","_runnel_data_json":"{}"}))
+                .map(|id| json!({"id":id,"active":true,"name":"row","_runnel_record_json":"{}"}))
                 .collect::<Vec<_>>();
             if !rows.is_empty() {
                 sink.page(stream_index, &rows).unwrap();
@@ -978,8 +978,8 @@ fn avro_output_reader_round_trips_mapped_records_and_enforces_limits() {
     let inspect = store.clone();
     let mut writer = sink(store, 10, 1024);
     let rows = [
-        json!({"id": 7, "active": true, "name": "Ada", "_runnel_data_json": "{\"extra\":1}"}),
-        json!({"id": 8, "active": false, "name": null, "_runnel_data_json": "{}"}),
+        json!({"id": 7, "active": true, "name": "Ada", "_runnel_record_json": "{\"extra\":1}"}),
+        json!({"id": 8, "active": false, "name": null, "_runnel_record_json": "{}"}),
     ];
     writer.page(0, &rows).unwrap();
     writer.finish().unwrap();
@@ -1003,8 +1003,8 @@ fn parquet_output_reader_round_trips_mapped_records_and_enforces_limits() {
     let inspect = store.clone();
     let mut writer = parquet_sink(store, 10, 1024);
     let rows = [
-        json!({"id": 7, "active": true, "name": "Ada", "_runnel_data_json": "{\"extra\":1}"}),
-        json!({"id": 8, "active": false, "name": null, "_runnel_data_json": "{}"}),
+        json!({"id": 7, "active": true, "name": "Ada", "_runnel_record_json": "{\"extra\":1}"}),
+        json!({"id": 8, "active": false, "name": null, "_runnel_record_json": "{}"}),
     ];
     writer.page(0, &rows).unwrap();
     writer.finish().unwrap();
@@ -1051,9 +1051,9 @@ fn primary_key_forms_are_normalized_without_losing_path_order() {
 fn deduplicator_merges_old_and_new_rows_by_composite_nested_key() {
     let key = vec![vec!["id".into()], vec!["tenant".into(), "id".into()]];
     let rows = vec![
-        json!({"id":1,"tenant":"{\"id\":\"north\"}","value":"old","_runnel_data_json":"{}"}),
-        json!({"id":2,"value":"other","_runnel_data_json":"{\"tenant\":{\"id\":\"south\"}}"}),
-        json!({"id":1,"tenant":"{\"id\":\"north\"}","value":"new","_runnel_data_json":"{}"}),
+        json!({"id":1,"tenant":"{\"id\":\"north\"}","value":"old","_runnel_record_json":"{}"}),
+        json!({"id":2,"value":"other","_runnel_record_json":"{\"tenant\":{\"id\":\"south\"}}"}),
+        json!({"id":1,"tenant":"{\"id\":\"north\"}","value":"new","_runnel_record_json":"{}"}),
     ];
 
     let compacted = deduplicate_records(rows, &key, 3, 4096).unwrap();
@@ -1083,7 +1083,7 @@ fn fixture_rows(case: &Value, key: &str) -> Vec<Value> {
         .iter()
         .map(|row| {
             let mut row = row.clone();
-            row["_runnel_data_json"] = json!("{}");
+            row["_runnel_record_json"] = json!("{}");
             row
         })
         .collect()
@@ -1143,7 +1143,7 @@ fn compaction_preserves_each_winners_original_control_columns() {
             "_runnel_metadata_json",
         );
         for (row, expected) in rows.iter().zip([old_winner, new_winner]) {
-            for field in [raw, generation, meta, "_runnel_data_json"] {
+            for field in [raw, generation, meta, "_runnel_record_json"] {
                 assert_eq!(row[field], expected[field]);
             }
             assert_eq!(
@@ -1269,7 +1269,7 @@ fn compact_through_sink(
         row.get("id")
             .and_then(Value::as_i64)
             .or_else(|| {
-                row.get("_runnel_data_json")
+                row.get("_runnel_record_json")
                     .and_then(Value::as_str)
                     .and_then(|json| serde_json::from_str::<Value>(json).ok())
                     .and_then(|payload| payload.get("id").and_then(Value::as_i64))
@@ -1346,8 +1346,8 @@ fn gcs_compaction_fails_before_staging_on_an_unparseable_cursor() {
         &json!({"type": "string", "format": "date-time"}),
     );
     let current = [
-        json!({"id":1,"updated_at":"2024-01-01T00:00:00Z","name":"ok","_runnel_data_json":"{}"}),
-        json!({"id":2,"updated_at":"yesterday","name":"bad","_runnel_data_json":"{}"}),
+        json!({"id":1,"updated_at":"2024-01-01T00:00:00Z","name":"ok","_runnel_record_json":"{}"}),
+        json!({"id":2,"updated_at":"yesterday","name":"bad","_runnel_record_json":"{}"}),
     ];
     for format in [DestinationFormat::Avro, DestinationFormat::Parquet] {
         assert_eq!(
@@ -1361,7 +1361,7 @@ fn gcs_compaction_fails_before_staging_on_an_unparseable_cursor() {
 #[test]
 fn deduplicator_rejects_missing_null_keys_and_budget_overruns() {
     let key = vec![vec!["id".into()]];
-    for row in [json!({"_runnel_data_json":"{}"}), json!({"id":null})] {
+    for row in [json!({"_runnel_record_json":"{}"}), json!({"id":null})] {
         assert_eq!(
             deduplicate_records(vec![row], &key, 1, 100),
             Err(ExecutionError::Response)
@@ -1386,7 +1386,7 @@ fn writes_decodable_typed_parquet_with_payload_and_deterministic_path() {
     writer
         .page(
             2,
-            &[json!({"id": 7, "active": true, "name": "Ada", "_runnel_data_json": "{\"extra\":1}"})],
+            &[json!({"id": 7, "active": true, "name": "Ada", "_runnel_record_json": "{\"extra\":1}"})],
         )
         .unwrap();
     let output = writer.finish().unwrap();
@@ -1454,9 +1454,9 @@ fn parquet_splits_by_record_and_byte_bounds_and_leaves_partial_staging_on_failur
         .page(
             0,
             &[
-                json!({"id": 1, "active": true, "_runnel_data_json": "{}"}),
-                json!({"id": 2, "active": true, "_runnel_data_json": "{}"}),
-                json!({"id": 3, "active": true, "_runnel_data_json": "{}"}),
+                json!({"id": 1, "active": true, "_runnel_record_json": "{}"}),
+                json!({"id": 2, "active": true, "_runnel_record_json": "{}"}),
+                json!({"id": 3, "active": true, "_runnel_record_json": "{}"}),
             ],
         )
         .unwrap();
@@ -1479,8 +1479,8 @@ fn parquet_splits_by_record_and_byte_bounds_and_leaves_partial_staging_on_failur
         writer.page(
             0,
             &[
-                json!({"id": 1, "active": true, "_runnel_data_json": "{}"}),
-                json!({"id": 2, "active": true, "_runnel_data_json": "{}"})
+                json!({"id": 1, "active": true, "_runnel_record_json": "{}"}),
+                json!({"id": 2, "active": true, "_runnel_record_json": "{}"})
             ]
         ),
         Err(ExecutionError::Sink)
@@ -1511,7 +1511,7 @@ fn parquet_rejects_unsupported_configuration_and_values_before_writing() {
     assert_eq!(
         writer.page(
             0,
-            &[json!({"id": "not-an-integer", "active": true, "_runnel_data_json": "{}"})]
+            &[json!({"id": "not-an-integer", "active": true, "_runnel_record_json": "{}"})]
         ),
         Err(ExecutionError::Sink)
     );
@@ -1537,7 +1537,7 @@ fn writers_accept_omitted_properties_and_reject_nested_projection() {
         limits,
     )
     .unwrap();
-    avro.page(0, &[json!({"_runnel_data_json":"{\"id\":1}"})])
+    avro.page(0, &[json!({"_runnel_record_json":"{\"id\":1}"})])
         .unwrap();
     assert_eq!(avro.finish().unwrap().objects.len(), 1);
     assert_eq!(avro_store.0.lock().unwrap().objects.len(), 1);
@@ -1554,7 +1554,7 @@ fn writers_accept_omitted_properties_and_reject_nested_projection() {
     )
     .unwrap();
     parquet
-        .page(0, &[json!({"_runnel_data_json":"{\"id\":1}"})])
+        .page(0, &[json!({"_runnel_record_json":"{\"id\":1}"})])
         .unwrap();
     assert_eq!(parquet.finish().unwrap().objects.len(), 1);
     assert_eq!(parquet_store.0.lock().unwrap().objects.len(), 1);
@@ -1655,7 +1655,7 @@ fn number_encoding_rejects_integers_that_lose_precision() {
         "-9.007199254740993e15",
     ] {
         let value: Value = serde_json::from_str(&format!(
-            r#"{{"value":{token},"_runnel_data_json":"{{}}"}}"#
+            r#"{{"value":{token},"_runnel_record_json":"{{}}"}}"#
         ))
         .unwrap();
         let avro_store = Store::default();
@@ -1718,7 +1718,7 @@ fn typed_number_round_trips_exact_large_integers_and_preserves_fractional_binary
         ("1.1e-9223372036854775808", "fractional"),
     ] {
         let value: Value = serde_json::from_str(&format!(
-            r#"{{"value":{token},"_runnel_data_json":"{{}}"}}"#
+            r#"{{"value":{token},"_runnel_record_json":"{{}}"}}"#
         ))
         .unwrap();
         for format in [DestinationFormat::Avro, DestinationFormat::Parquet] {
@@ -1853,7 +1853,7 @@ fn writes_decodable_typed_avro_with_metadata_and_deterministic_path() {
     writer
         .page(
             2,
-            &[json!({"id": 7, "active": true, "_runnel_data_json": "{}"})],
+            &[json!({"id": 7, "active": true, "_runnel_record_json": "{}"})],
         )
         .unwrap();
     let output = writer.finish().unwrap();
@@ -1879,9 +1879,9 @@ fn splits_by_record_and_byte_bounds() {
         .page(
             0,
             &[
-                json!({"id": 1, "active": true, "_runnel_data_json": "{}"}),
-                json!({"id": 2, "active": true, "_runnel_data_json": "{}"}),
-                json!({"id": 3, "active": true, "_runnel_data_json": "{}"}),
+                json!({"id": 1, "active": true, "_runnel_record_json": "{}"}),
+                json!({"id": 2, "active": true, "_runnel_record_json": "{}"}),
+                json!({"id": 3, "active": true, "_runnel_record_json": "{}"}),
             ],
         )
         .unwrap();
@@ -1906,8 +1906,8 @@ fn splits_by_byte_bound() {
         .page(
             0,
             &[
-                json!({"id": 1, "active": true, "_runnel_data_json": "{}"}),
-                json!({"id": 2, "active": true, "_runnel_data_json": "{}"}),
+                json!({"id": 1, "active": true, "_runnel_record_json": "{}"}),
+                json!({"id": 2, "active": true, "_runnel_record_json": "{}"}),
             ],
         )
         .unwrap();
@@ -1993,8 +1993,8 @@ fn failed_finish_leaves_staged_parts_without_complete_output() {
         .page(
             0,
             &[
-                json!({"id": 1, "active": true, "_runnel_data_json": "{}"}),
-                json!({"id": 2, "active": true, "_runnel_data_json": "{}"}),
+                json!({"id": 1, "active": true, "_runnel_record_json": "{}"}),
+                json!({"id": 2, "active": true, "_runnel_record_json": "{}"}),
             ],
         )
         .unwrap_err();
@@ -2041,8 +2041,10 @@ fn a_checkpointing_sink_hands_over_each_streams_objects_once_and_finishes_with_t
             .unwrap()
         };
         let rows = |ids: std::ops::Range<i64>| {
-            ids.map(|id| json!({"id": id, "active": true, "name": "n", "_runnel_data_json": "{}"}))
-                .collect::<Vec<_>>()
+            ids.map(
+                |id| json!({"id": id, "active": true, "name": "n", "_runnel_record_json": "{}"}),
+            )
+            .collect::<Vec<_>>()
         };
         // The default sink keeps its output for the final commit.
         let mut plain = new(false);
@@ -2138,7 +2140,7 @@ fn pages_accumulate_into_one_part_written_as_they_arrive() {
         )
         .unwrap();
         let rows = (0..900)
-            .map(|id| json!({"id": id, "active": id % 2 == 0, "name": format!("n{id}"), "_runnel_data_json": "{}"}))
+            .map(|id| json!({"id": id, "active": id % 2 == 0, "name": format!("n{id}"), "_runnel_record_json": "{}"}))
             .collect::<Vec<_>>();
         for page in rows.chunks(300) {
             sink.page(0, page).unwrap();
@@ -2206,7 +2208,7 @@ fn every_part_is_a_whole_file_with_its_own_header_and_metadata() {
         )
         .unwrap();
         let all = (0..rows)
-            .map(|id| json!({"id": id, "active": true, "name": "n", "_runnel_data_json": "{}"}))
+            .map(|id| json!({"id": id, "active": true, "name": "n", "_runnel_record_json": "{}"}))
             .collect::<Vec<_>>();
         for page in all.chunks(300) {
             sink.page(0, page).unwrap();
@@ -2333,7 +2335,7 @@ fn iceberg_single_stream_parquet_output_is_byte_identical() {
             {"id": 4, "name": "name"}, {"id": 9, "name": "id"}
         ]}]
     }));
-    table.assign("_runnel_data_json");
+    table.assign("_runnel_record_json");
     let mut sink = ConfiguredRecordSink::new(
         store.clone(),
         &iceberg_test_destination(
@@ -2354,8 +2356,8 @@ fn iceberg_single_stream_parquet_output_is_byte_identical() {
     sink.page(
         0,
         &[
-            json!({"id": 1, "extra": "a", "_runnel_data_json": "{}"}),
-            json!({"id": 2, "extra": "b", "_runnel_data_json": "{}"}),
+            json!({"id": 1, "extra": "a", "_runnel_record_json": "{}"}),
+            json!({"id": 2, "extra": "b", "_runnel_record_json": "{}"}),
         ],
     )
     .unwrap();
@@ -2368,14 +2370,14 @@ fn iceberg_single_stream_parquet_output_is_byte_identical() {
         vec![
             ("extra".into(), 10),
             ("id".into(), 9),
-            ("_runnel_data_json".into(), 1_000_000_005)
+            ("_runnel_record_json".into(), 1_000_000_005)
         ]
     );
     assert_eq!(
         decode_parquet_records(bytes, bytes.len(), 10).unwrap(),
         vec![
-            json!({"id": 1, "extra": "a", "_runnel_data_json": "{}"}),
-            json!({"id": 2, "extra": "b", "_runnel_data_json": "{}"}),
+            json!({"id": 1, "extra": "a", "_runnel_record_json": "{}"}),
+            json!({"id": 2, "extra": "b", "_runnel_record_json": "{}"}),
         ]
     );
     let reader = ParquetRecordBatchReaderBuilder::try_new(Bytes::copy_from_slice(bytes)).unwrap();
@@ -2384,23 +2386,23 @@ fn iceberg_single_stream_parquet_output_is_byte_identical() {
             column.compression(),
             parquet::basic::Compression::ZSTD(_)
         ));
-        if column.column_descr().name() == "_runnel_data_json" {
+        if column.column_descr().name() == "_runnel_record_json" {
             assert!(column.dictionary_page_offset().is_none());
         }
     }
     let digest = Sha256::digest(&objects[0].1);
     assert_eq!(
         hex::encode(digest),
-        "ab8938cee7b5c0264d548f552c94ce7e0d0c2b28abb8e2a5ebbd8114707e5051",
+        "c170333951a5354df6b004a7be42e4887e1b2b1b5c267f72c079036195365689",
         "the one-stream Iceberg Parquet bytes moved"
     );
 }
 
-/// A runnel-view row keeps the origin's columns, `_runnel_data_json` included. The data file the sink writes
+/// A runnel-view row keeps the origin's columns, `_runnel_record_json` included. The data file the sink writes
 /// for it must hold exactly the columns the table declares, under the same field IDs: the table is
 /// created from `iceberg_schema_with_ids` over the same destination schema the sink writes.
 #[test]
-fn a_view_row_with_runnel_data_json_writes_exactly_the_declared_table_columns() {
+fn a_view_row_with_runnel_record_json_writes_exactly_the_declared_table_columns() {
     let store = Store::default();
     let stream = json!({
         "type": "object",
@@ -2447,7 +2449,7 @@ fn a_view_row_with_runnel_data_json_writes_exactly_the_declared_table_columns() 
             "_runnel_generation_id": 7,
             "_runnel_extracted_at": "2026-11-17T00:00:00Z",
             "_runnel_metadata_json": "{}",
-            "_runnel_data_json": "{\"id\":1,\"weight\":69}"
+            "_runnel_record_json": "{\"id\":1,\"weight\":69}"
         })],
     )
     .unwrap();
@@ -2458,11 +2460,11 @@ fn a_view_row_with_runnel_data_json_writes_exactly_the_declared_table_columns() 
 }
 
 /// `runnel-view` end to end inside the formats crate. An origin with the runnel profile writes its committed
-/// Parquet, carrying `_runnel_data_json`. The view decodes that object with the origin's identity, as runnel-view
+/// Parquet, carrying `_runnel_record_json`. The view decodes that object with the origin's identity, as runnel-view
 /// does, and the rows go through an Iceberg sink whose table declares the view's schema. The data file must hold
-/// exactly the declared columns, under the declared IDs, and the origin's `_runnel_data_json` text must arrive unchanged.
+/// exactly the declared columns, under the declared IDs, and the origin's `_runnel_record_json` text must arrive unchanged.
 #[test]
-fn a_runnel_view_of_a_runnel_origin_keeps_runnel_data_json_in_the_declared_column() {
+fn a_runnel_view_of_a_runnel_origin_keeps_runnel_record_json_in_the_declared_column() {
     use runnel_core::mapping::Mapper;
     let base = json!({
         "type": "object",
@@ -2505,7 +2507,7 @@ fn a_runnel_view_of_a_runnel_origin_keeps_runnel_data_json_in_the_declared_colum
             "_runnel_extracted_at": "2026-11-17T00:00:00Z",
             "_runnel_loaded_at": "2026-11-17T00:00:00Z",
             "_runnel_metadata_json": "{}",
-            "_runnel_data_json": "{\"weight\":69}"
+            "_runnel_record_json": "{\"weight\":69}"
         })],
     )
     .unwrap();
@@ -2519,7 +2521,7 @@ fn a_runnel_view_of_a_runnel_origin_keeps_runnel_data_json_in_the_declared_colum
         1 << 30,
     )
     .unwrap();
-    assert_eq!(decoded[0]["_runnel_data_json"], "{\"weight\":69}");
+    assert_eq!(decoded[0]["_runnel_record_json"], "{\"weight\":69}");
     // The view's Iceberg sink writes the decoded rows; the table declares the same schema under the same IDs.
     let declared: Vec<(String, i64)> =
         crate::iceberg::iceberg_schema_with_ids(&profiled, &mut IcebergFieldIds::default())
@@ -2560,7 +2562,7 @@ fn a_runnel_view_of_a_runnel_origin_keeps_runnel_data_json_in_the_declared_colum
         .unwrap()
         .unwrap();
     let payload = batch
-        .column_by_name("_runnel_data_json")
+        .column_by_name("_runnel_record_json")
         .unwrap()
         .as_any()
         .downcast_ref::<arrow_array::StringArray>()
@@ -2619,12 +2621,12 @@ mod iceberg_per_stream {
             .unwrap();
         sink.page(
             0,
-            &[json!({"id": 1, "name": "a", "_runnel_data_json": "{}"})],
+            &[json!({"id": 1, "name": "a", "_runnel_record_json": "{}"})],
         )
         .unwrap();
         sink.page(
             1,
-            &[json!({"id": 2, "code": "c", "label": "l", "_runnel_data_json": "{}"})],
+            &[json!({"id": 2, "code": "c", "label": "l", "_runnel_record_json": "{}"})],
         )
         .unwrap();
         sink.finish().unwrap();
@@ -2639,7 +2641,11 @@ mod iceberg_per_stream {
         };
         assert_eq!(
             parquet_field_ids(&first[0].1),
-            named(&[("id", 5), ("name", 6), ("_runnel_data_json", 1_000_000_005)])
+            named(&[
+                ("id", 5),
+                ("name", 6),
+                ("_runnel_record_json", 1_000_000_005)
+            ])
         );
         assert_eq!(
             parquet_field_ids(&second[0].1),
@@ -2647,7 +2653,7 @@ mod iceberg_per_stream {
                 ("code", 9),
                 ("id", 2),
                 ("label", 8),
-                ("_runnel_data_json", 1_000_000_005)
+                ("_runnel_record_json", 1_000_000_005)
             ])
         );
     }
@@ -2684,12 +2690,12 @@ mod iceberg_per_stream {
         .unwrap();
         sink.page(
             0,
-            &[json!({"id": 1, "name": "a", "_runnel_data_json": "{}"})],
+            &[json!({"id": 1, "name": "a", "_runnel_record_json": "{}"})],
         )
         .unwrap();
         sink.page(
             1,
-            &[json!({"id": 2, "name": "b", "_runnel_data_json": "{}"})],
+            &[json!({"id": 2, "name": "b", "_runnel_record_json": "{}"})],
         )
         .unwrap();
         sink.finish().unwrap();
@@ -2700,7 +2706,7 @@ mod iceberg_per_stream {
             [
                 ("id".to_owned(), 4),
                 ("name".to_owned(), 3),
-                ("_runnel_data_json".to_owned(), 1_000_000_005)
+                ("_runnel_record_json".to_owned(), 1_000_000_005)
             ]
         );
         assert_eq!(
@@ -2708,7 +2714,7 @@ mod iceberg_per_stream {
             [
                 ("id".to_owned(), 3),
                 ("name".to_owned(), 4),
-                ("_runnel_data_json".to_owned(), 1_000_000_005)
+                ("_runnel_record_json".to_owned(), 1_000_000_005)
             ]
         );
     }
@@ -2786,7 +2792,7 @@ fn empty_parquet_has_exact_output_schema_zero_rows_and_is_readable() {
             "_runnel_raw_id",
             "id",
             "name",
-            "_runnel_data_json"
+            "_runnel_record_json"
         ]
     );
 }

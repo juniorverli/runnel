@@ -25,7 +25,7 @@
 >
 > This destination was written against the published Google Sheets API v4 reference. Its tests use a recording transport, and it has not been run against the live service. In particular, nothing here has measured how large a single `spreadsheets.batchUpdate` or `values:append` request the service accepts, so the request bounds below are this project's own choice and untested against it.
 
-The `sheets` destination (`runnel-sheets`, Cargo feature `sheets`) writes each selected stream to one tab of one spreadsheet. A row holds the declared schema properties, then `_runnel_data_json` and the control columns of the [output contract](../output-contract.md).
+The `sheets` destination (`runnel-sheets`, Cargo feature `sheets`) writes each selected stream to one tab of one spreadsheet. A row holds the declared schema properties, then `_runnel_record_json` and the control columns of the [output contract](../output-contract.md).
 
 ## Configuration
 

@@ -109,7 +109,7 @@ streams:
 
 ## Undeclared fields
 
-The comparison above sees only the schema you declared. A source can start to send a field the schema does not declare. Runnel keeps that field in `_runnel_data_json`, no column holds it, and nothing else changes. `undeclared` makes that visible:
+The comparison above sees only the schema you declared. A source can start to send a field the schema does not declare. Runnel keeps that field in `_runnel_record_json`, no column holds it, and nothing else changes. `undeclared` makes that visible:
 
 - `ignore` (default) is how Runnel behaved before the key existed.
 - `warn` reports, at the end of each commit unit of the stream, the top-level field names the records of the unit carried that the schema does not declare, and goes on. The report is the `runnel_schema_undeclared` event (`WARNING`), one line `Schema warning (RNL-SCHEMA-DRIFT-UNDECLARED): ...` in the text output of `runnel run`, a `schema_undeclared` array in its JSON result, and a count on `runnel.schema.drift` with `classification=undeclared`, `decision=reported`. Nothing about the column changes.
@@ -138,7 +138,7 @@ An applied change appears in the run's status output as a `schema_changes` array
 
 ## Typed columns
 
-A stream with a declared schema lands in one typed column for each top-level field in every destination that has columns: the SQL destinations and the columnar file formats. A nested value (object or array) is a JSON column in a database that has a JSON type, and a JSON string elsewhere. The five control columns of the [output contract](output-contract.md) (`_runnel_raw_id`, `_runnel_extracted_at`, `_runnel_loaded_at`, `_runnel_generation_id` and `_runnel_metadata_json`) are unchanged, and `_runnel_data_json` still holds the whole record.
+A stream with a declared schema lands in one typed column for each top-level field in every destination that has columns: the SQL destinations and the columnar file formats. A nested value (object or array) is a JSON column in a database that has a JSON type, and a JSON string elsewhere. The five control columns of the [output contract](output-contract.md) (`_runnel_raw_id`, `_runnel_extracted_at`, `_runnel_loaded_at`, `_runnel_generation_id` and `_runnel_metadata_json`) are unchanged, and `_runnel_record_json` still holds the whole record.
 
 A value that does not fit its column follows the existing rule for `field_changes` in `_runnel_metadata_json`. There is no new quarantine.
 
@@ -213,7 +213,7 @@ With `widening: apply` these two destinations retype the column when the type ch
 | `date` | `string` | applied; reads as `YYYY-MM-DD` | applied; reads as `YYYY-MM-DD` |
 | `boolean`, a decimal or a timestamp | `string` | refused | refused |
 
-The drift check classes the last row as a widening, but the stored values would read differently afterwards (`1`, `7.50`, `2024-01-01 00:00:00.000000`), so these two destinations do not apply it. The run fails before it writes anything: MySQL with `RNL-MYSQL-DESTINATION-TYPE-CONFLICT`, DuckDB with the run failure `schema_type_conflict`, and the table and the cursor stay as they were. A change the drift check itself refuses (a breaking change, a widening under the default policy) ends with the `RNL-SCHEMA-DRIFT-*` code and the old and new type, as on every other destination. The type map has one integer type (`bigint`), so there is no narrower-integer-to-wider-integer change. An object or an array never widens to text, and `_runnel_data_json` and `_runnel_metadata_json` are not schema fields: their types do not change under a widening, and the output contract is unchanged.
+The drift check classes the last row as a widening, but the stored values would read differently afterwards (`1`, `7.50`, `2024-01-01 00:00:00.000000`), so these two destinations do not apply it. The run fails before it writes anything: MySQL with `RNL-MYSQL-DESTINATION-TYPE-CONFLICT`, DuckDB with the run failure `schema_type_conflict`, and the table and the cursor stay as they were. A change the drift check itself refuses (a breaking change, a widening under the default policy) ends with the `RNL-SCHEMA-DRIFT-*` code and the old and new type, as on every other destination. The type map has one integer type (`bigint`), so there is no narrower-integer-to-wider-integer change. An object or an array never widens to text, and `_runnel_record_json` and `_runnel_metadata_json` are not schema fields: their types do not change under a widening, and the output contract is unchanged.
 
 A table that outlives an `overwrite` takes the widening too. MySQL's `ALTER` rewrites the table and takes effect before the run's transaction; if the run fails afterwards the column stays wide and the next run finds nothing left to change. The time an `ALTER` takes on a large table is not measured (unverified); on MySQL it is bounded by the run's time budget.
 

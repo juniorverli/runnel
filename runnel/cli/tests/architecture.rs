@@ -246,6 +246,11 @@ const IO_SDK_PREFIXES: &[&str] = &[
 /// `permanent:` and the reason).
 const ALLOWED_EDGES: &[(&str, &str, &str)] = &[
     (
+        "runnel-sheets",
+        "runnel-http",
+        "permanent: the header migration calls the Sheets API through the shared hardened HTTP client",
+    ),
+    (
         "runnel-clickhouse",
         "runnel-http",
         "permanent: the ClickHouse client sends its statements through the shared hardened HTTP client",
@@ -4180,6 +4185,7 @@ const SPLIT_CONTRACT: &[&str] = &[
     "quality",
     "execution::quality_sink",
     "raw_names",
+    "run_progress",
     "secret_paths",
     "schema_drift",
     "secrets",
@@ -4230,6 +4236,7 @@ const SPLIT_INTERPRETER: &[&str] = &[
     "execution::numeric_identity",
     "execution::pagination",
     "execution::plan",
+    "execution::progress_check",
     "execution::repair_defaults",
     "execution::repair_range",
     "execution::request",
@@ -4243,6 +4250,7 @@ const SPLIT_INTERPRETER: &[&str] = &[
     "execution::streaming_webhook",
     "execution::sync_token",
     "execution::transform",
+    "execution::window_progress",
     "extensions",
     "fuzz_api",
     "load",
@@ -5290,6 +5298,7 @@ fn contract_names() -> Vec<&'static str> {
         contract::PAYLOAD_COLUMN,
         contract::FILES_COLUMN,
         contract::RETIRED_ORDINAL_COLUMN,
+        contract::RETIRED_PAYLOAD_COLUMN,
         "_runnel_payload",
     ];
     names.extend(contract::CONTROL_COLUMNS.iter().map(|column| column.name));
@@ -5350,16 +5359,16 @@ fn destination_crates_spell_no_contract_column_name() {
 fn contract_name_scanner_flags_a_whole_name_in_code_not_in_a_comment() {
     let names = contract_names();
     assert_eq!(
-        contract_name_hits("let c = \"_runnel_data_json\";", &names),
-        vec!["_runnel_data_json"]
+        contract_name_hits("let c = \"_runnel_record_json\";", &names),
+        vec!["_runnel_record_json"]
     );
     assert_eq!(
         contract_name_hits("SELECT x AS \"_runnel_raw_id\"", &names),
         vec!["_runnel_raw_id"]
     );
-    assert!(contract_name_hits("// _runnel_data_json holds the record", &names).is_empty());
+    assert!(contract_name_hits("// _runnel_record_json holds the record", &names).is_empty());
     // A longer identifier that contains a name is another name.
-    assert!(contract_name_hits("let c = \"_runnel_data_json_copy\";", &names).is_empty());
+    assert!(contract_name_hits("let c = \"_runnel_record_json_copy\";", &names).is_empty());
     assert!(contract_name_hits("let c = \"my_runnel_raw_id\";", &names).is_empty());
 }
 

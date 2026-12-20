@@ -25,15 +25,15 @@ fn dedupe(records: Vec<Value>) -> Vec<Value> {
 
 #[test]
 fn envelope_data_json_only_supplies_the_key() {
-    let later = json!({"_runnel_data_json": "{\"id\":1,\"v\":\"b\"}"});
-    let earlier = json!({"_runnel_data_json": "{\"id\":1,\"v\":\"a\"}"});
+    let later = json!({"_runnel_record_json": "{\"id\":1,\"v\":\"b\"}"});
+    let earlier = json!({"_runnel_record_json": "{\"id\":1,\"v\":\"a\"}"});
     assert_eq!(dedupe(vec![earlier, later.clone()]), vec![later]);
 }
 
 #[test]
 fn record_without_any_envelope_key_fails_with_response_error() {
     let result = deduplicate_records(
-        vec![json!({"_runnel_data_json": "{\"other\":1}"})],
+        vec![json!({"_runnel_record_json": "{\"other\":1}"})],
         &primary_key(),
         100,
         1_000_000,

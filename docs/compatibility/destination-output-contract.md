@@ -33,9 +33,9 @@ nullable timestamp), not JSON text, and stays nullable when it is also
 `required`. `{type: T, nullable: true}` means the same and gives the same column,
 for GCS Avro/Parquet, Iceberg and BigQuery. A `date-time` value without an offset
 (`timestamp_without_timezone`) is read as UTC. This typing began with mapping policy v6.
-Mapping policy v7 and later (the current one is v9) preserve exact JSON number tokens, including
+Mapping policy v7 and later (the current one is v10) preserve exact JSON number tokens, including
 integers beyond 2^53 and beyond the signed/unsigned 64-bit ranges, in complex
-columns and `_runnel_data_json`. Object keys are sorted
+columns and `_runnel_record_json`. Object keys are sorted
 by UTF-16 code units; array order and number tokens are retained. Unlike RFC 8785,
 this encoding does not convert numbers to IEEE 754 or normalize equivalent
 number spellings. Typed scalar destination limits still apply.
@@ -47,7 +47,7 @@ outside the signed/unsigned 64-bit range. For example, `9007199254740993.0` and
 is representable but `18446744073709551617` is not. Fractional `number` values
 retain the ordinary binary64 representation contract. Use a string field or
 preserved JSON when an identifier or decimal requires its full original precision.
-Unmapped fields remain in `_runnel_data_json`. This matches the documented GCS nested-value representation at
+Unmapped fields remain in `_runnel_record_json`. This matches the documented GCS nested-value representation at
 the field level, with deterministic key ordering. Declared JSON Schema `date`,
 `time`, and RFC 3339 `date-time` formats are written as typed Avro/Parquet
 logical values; explicit offsets are normalized to UTC for time/timestamp
@@ -61,7 +61,7 @@ The GCS destination takes two optional fields: `compression` and
 `compression_level`. Each stored Avro, Parquet or ORC object uses the codec named
 there. Absent, Avro writes `snappy` and Parquet writes `zstd` (level 1, with
 dictionary encoding disabled on the per-row raw ID and JSON payload columns
-`_runnel_raw_id` and `_runnel_data_json`).
+`_runnel_raw_id` and `_runnel_record_json`).
 
 | Format | `compression` values | Default when omitted | `compression_level` |
 |---|---|---|---|
@@ -129,7 +129,7 @@ order as Parquet. An ORC file has no `runnel.output_contract_version` key; see [
 | `decimal` | `string` | the decimal text with the declared scale: the library cannot write `decimal` |
 | `time` format | `string` | the `HH:MM:SS` text with an optional fraction: the library cannot write `time` |
 | `string` | `string` | |
-| objects, arrays and `_runnel_data_json` | `string` | JSON text, as in Parquet |
+| objects, arrays and `_runnel_record_json` | `string` | JSON text, as in Parquet |
 
 - The codec is `snappy` by default, or `zstd`, `lz4` or `none`. The library chooses the zstd level. `gzip` and any
   `compression_level` are refused, as the [compression table](#object-compression) states.
@@ -346,7 +346,7 @@ view then takes the new identity. Any other change is refused, as before
 
 - The new column is filled from the run that adds it on. In earlier rows (and,
   for `append_deduped`, in earlier rows the merge rewrites) it is null, and a
-  value the source already sent stays in `_runnel_data_json`, where an undeclared
+  value the source already sent stays in `_runnel_record_json`, where an undeclared
   field always goes.
 - The view's objects then carry two schemas. A reader must match columns by
   name and merge schemas (BigQuery external tables over the view, Spark with

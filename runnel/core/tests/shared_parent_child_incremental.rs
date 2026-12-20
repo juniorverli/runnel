@@ -963,7 +963,7 @@ fn child_destination_admits_composite_keys_and_requires_each_typed_field() {
         let record = kind.row(101, 9, "2026-10-20T00:00:00Z");
         let mapped = mapper.map_record(0, 0, &record).unwrap();
         let raw: Value =
-            serde_json::from_str(mapped["_runnel_data_json"].as_str().unwrap()).unwrap();
+            serde_json::from_str(mapped["_runnel_record_json"].as_str().unwrap()).unwrap();
         assert_eq!(raw, json!({"unlisted":{"keep":[true,null,"raw"]}}));
         assert_eq!(mapped["id"], record["id"]);
         assert_eq!(mapped["updated_at"], record["updated_at"]);

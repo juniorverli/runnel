@@ -223,7 +223,7 @@ fn generates_runnel_metadata_schema_and_rejects_collisions() {
     assert!(output["properties"].get("_runnel_extracted_at").is_some());
     assert!(output["properties"].get("_runnel_generation_id").is_some());
     assert!(output["properties"].get("_runnel_metadata_json").is_some());
-    assert!(output["properties"].get("_runnel_data_json").is_some());
+    assert!(output["properties"].get("_runnel_record_json").is_some());
     assert!(output["properties"].get("_runnel_loaded_at").is_some());
     // Every contract column is nullable: a reader finds a null in rows written before it existed.
     assert!(output.get("required").is_none());
@@ -280,9 +280,9 @@ fn complete_payload_is_reflected_in_physical_schema() {
     let direct_fields = project_schema(&direct).unwrap();
     let payload = direct_fields
         .iter()
-        .find(|field| field.name == "_runnel_data_json")
+        .find(|field| field.name == "_runnel_record_json")
         .unwrap();
     assert_eq!((payload.field_type, payload.mode), ("STRING", "NULLABLE"));
-    let collision = json!({"type":"object","properties":{"_runnel_data_json":{"type":"object"}}});
+    let collision = json!({"type":"object","properties":{"_runnel_record_json":{"type":"object"}}});
     assert!(output_schema(&collision).is_err());
 }

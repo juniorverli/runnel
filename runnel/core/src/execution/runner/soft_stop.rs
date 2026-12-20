@@ -29,7 +29,7 @@ impl<H: HttpPort + ?Sized, C: Clock + ?Sized, S: RecordSink + ?Sized> Runner<'_,
     }
 
     /// Whether the run has used its soft share of the time it may work.
-    fn soft_stop_reached(&self) -> bool {
+    pub(super) fn soft_stop_reached(&self) -> bool {
         let used = self.clock.elapsed().saturating_sub(self.start);
         used >= self.limits.elapsed.mul_f64(self.plan.soft_stop)
     }

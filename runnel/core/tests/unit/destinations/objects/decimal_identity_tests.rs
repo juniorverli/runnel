@@ -41,7 +41,7 @@ fn default_identity_is_unchanged() {
     // setting keeps this identity.
     assert_eq!(
         avro.schema,
-        "08ede970723f39af2d99ac84c3132c085c11504ee71b43a3a6a5ee0e5c78a2c9"
+        "93b4891cb46559d16c1392d73d9e272e2651122ca317a43935c59b75f789771f"
     );
     assert_eq!(
         avro.format,
@@ -65,7 +65,7 @@ fn decimal_changes_identity_and_default_does_not() {
     // the identity.
     assert_eq!(
         decimal.schema,
-        "8472d957bf32e35f885e01adffb05611b4d9e85950af36ecefab062fd43a0322"
+        "d910100c278136b1d9aab040359c47c48e1fcda16ac13c1ffda0a385329420c0"
     );
     assert_eq!(decimal.format, plain.format, "the format is still avro");
     assert_eq!(

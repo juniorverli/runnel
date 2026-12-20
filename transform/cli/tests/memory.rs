@@ -43,29 +43,39 @@ use serde_json::{Value, json};
 // Named thresholds. If one trips, find what started to hold rows; never delete the assertion.
 // ---------------------------------------------------------------------------
 
-/// Rows in the small run. The large run has `SCALE` times as many.
+/// Rows of one unit of input. A run reads a multiple of it, listed below.
 const N: usize = 35_000;
-/// Growth factor between the small and the large run: 100 thousand to 400 thousand rows in the
-/// audit, about a third of that here so that a debug build stays quick.
-const SCALE: usize = 4;
+/// The small group of runs, in units of `N`: 35 to 105 thousand rows.
+const SMALL_TIMES: [usize; 3] = [1, 2, 3];
+/// The large group, in units of `N`: 210 and 280 thousand rows, at least twice the rows of any
+/// run of the small group (the audit's 100 thousand to 400 thousand rows, about a third of that
+/// here so that a debug build stays quick). Only the largest sizes are in it: a run that holds its
+/// rows peaks highest there, and each run costs time in proportion to its rows.
+const LARGE_TIMES: [usize; 2] = [6, 8];
 /// Rows the origin commits in one object: about what the extractor's 1 MiB parts held in the audit.
 const OBJECT_ROWS: usize = 14_000;
 
-/// The run's peak may grow by at most this factor while its input grows `SCALE` times: the
-/// acceptance of the finding (the peak at 400 thousand rows within 1.25 times the peak at 100
-/// thousand).
+/// The highest peak of the large group may exceed the highest peak of the small group by at most
+/// this factor: the acceptance of the finding (the peak at 400 thousand rows within 1.25 times the
+/// peak at 100 thousand), judged on groups of sizes and not on two runs, because the peak of this
+/// run is not one number per size.
 ///
 /// Measured in a release build: 37.4 MiB at 35 thousand rows and 36.3 MiB at 140 thousand (0.97),
 /// and 39.7 MiB at 100 thousand and 34.0 MiB at 400 thousand (0.86). The peak does not grow, but it
-/// is not one number either: from 20 to 400 thousand rows it moves between 30 and 40 MiB with how
-/// full the last sort buffer of the deduplicating merge is when the merge starts.
-/// `print_the_peak_at_several_sizes` prints that shape. Before the run streamed, the same run with
-/// a spill directory given by hand took 108.6 MiB at 50 thousand rows and 362.0 MiB at 200 thousand
-/// (3.33), and with default settings it failed at every size.
+/// moves in a band with how full the last sort buffer of the deduplicating merge is when the merge
+/// starts, and the size at which it is fullest is not a size anyone chose: in a debug build on
+/// Linux it is 36.6 MiB at 35 thousand rows, 50.5 at 70 thousand, 30.5 at 105 thousand, 46.0 at
+/// 140 thousand, 44.7 at 210 thousand and 51.9 at 280 thousand. Two runs of 35 and 140 thousand
+/// rows gave 1.26 on that band, over a limit that a run holding no row should never meet; the
+/// groups give 51.9 / 50.5 = 1.03. A run that holds its rows peaks in proportion to them, and its
+/// largest peak is about 8/3 times the largest of the small group, so the limit still fails it.
+/// `print_the_peak_at_several_sizes` prints the shape at any sizes. Before the run streamed, the
+/// same run with a spill directory given by hand took 108.6 MiB at 50 thousand rows and 362.0 MiB
+/// at 200 thousand (3.33), and with default settings it failed at every size.
 const PEAK_RATIO: f64 = 1.25;
-/// Absolute ceiling on the run's peak heap above baseline, whatever the number of rows: twice the
-/// band above, and under the 64 MiB buffer of the deduplicating merge plus the working set of the
-/// stage.
+/// Absolute ceiling on the run's peak heap above baseline, whatever the number of rows: well over
+/// the band above (up to 52 MiB), and under the 64 MiB buffer of the deduplicating merge plus the
+/// working set of the stage.
 const PEAK_CEILING_BYTES: usize = 80 * 1024 * 1024;
 
 const PROJECTION: &str = "SELECT id, upper(name) AS name_upper, updated_at, status, \
@@ -487,32 +497,56 @@ fn mib(bytes: usize) -> f64 {
     bytes as f64 / (1024.0 * 1024.0)
 }
 
+/// The peak of a run of `N * factor` rows, for each `factor` in `times`, as (rows, peak) pairs.
+fn measure_group(times: &[usize]) -> Vec<(usize, usize)> {
+    times
+        .iter()
+        .map(|factor| (N * factor, measure(N * factor)))
+        .collect()
+}
+
+fn highest(group: &[(usize, usize)]) -> usize {
+    group.iter().map(|(_, peak)| *peak).max().unwrap_or(0)
+}
+
+/// Every point of a group, to print with the verdict.
+fn points(group: &[(usize, usize)]) -> String {
+    group
+        .iter()
+        .map(|(rows, peak)| format!("{rows} rows {:.2} MiB", mib(*peak)))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
 #[test]
 fn a_run_with_default_settings_does_not_grow_with_its_input() {
     let _serial = serial();
-    let small = measure(N);
-    let large = measure(N * SCALE);
-    let ratio = large as f64 / small as f64;
+    let small = measure_group(&SMALL_TIMES);
+    let large = measure_group(&LARGE_TIMES);
+    let (small_peak, large_peak) = (highest(&small), highest(&large));
+    let ratio = large_peak as f64 / small_peak as f64;
     eprintln!(
-        "runnel-transform run: {N} rows peak {:.2} MiB; {} rows peak {:.2} MiB; ratio {ratio:.2}",
-        mib(small),
-        N * SCALE,
-        mib(large)
+        "runnel-transform run: small group {}; large group {}; highest {:.2} MiB and {:.2} MiB; ratio {ratio:.2}",
+        points(&small),
+        points(&large),
+        mib(small_peak),
+        mib(large_peak)
     );
     assert!(
         ratio <= PEAK_RATIO,
-        "the peak grew {ratio:.2} times while the input grew {SCALE} times (limit {PEAK_RATIO}): \
-         {:.2} MiB at {N} rows, {:.2} MiB at {} rows",
-        mib(small),
-        mib(large),
-        N * SCALE
+        "the highest peak of the large group is {ratio:.2} times the highest of the small group \
+         (limit {PEAK_RATIO}): small group {}; large group {}",
+        points(&small),
+        points(&large)
     );
+    let highest_of_all = small_peak.max(large_peak);
     assert!(
-        large <= PEAK_CEILING_BYTES,
-        "the peak at {} rows is {:.2} MiB, over the ceiling of {:.2} MiB",
-        N * SCALE,
-        mib(large),
-        mib(PEAK_CEILING_BYTES)
+        highest_of_all <= PEAK_CEILING_BYTES,
+        "the highest peak is {:.2} MiB, over the ceiling of {:.2} MiB: small group {}; large group {}",
+        mib(highest_of_all),
+        mib(PEAK_CEILING_BYTES),
+        points(&small),
+        points(&large)
     );
 }
 

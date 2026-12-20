@@ -8,10 +8,11 @@ use runnel_core::{
         CompletingRecordSink, Compression, DeduplicationInput, DestinationConfig,
         DestinationFormat, ExecutionError, ObjectPort, RecordSink, WriteMode,
     },
+    output_contract::{CONTRACT_VERSION, PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN},
 };
 use runnel_formats::{
     AvroRecordSink, BatchLimits, ConfiguredRecordSink, ParquetRecordSink, decode_avro_records,
-    decode_committed_records, decode_parquet_records,
+    decode_committed_records, decode_parquet_records, rename_columns,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -67,22 +68,22 @@ fn write_pages(sink: &mut impl RecordSink) {
     sink.page(
         0,
         &[
-            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_data_json": "{\"extra\":1}"}),
-            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_data_json": "{}"}),
-            json!({"id": 3, "name": "Linus", "active": true, "stamp": "2024-02-03T04:05:06Z", "_runnel_data_json": "{\"n\":3}"}),
+            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_record_json": "{\"extra\":1}"}),
+            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_record_json": "{}"}),
+            json!({"id": 3, "name": "Linus", "active": true, "stamp": "2024-02-03T04:05:06Z", "_runnel_record_json": "{\"n\":3}"}),
         ],
     )
     .unwrap();
     sink.page(
         2,
         &[
-            json!({"id": 10, "name": "Edsger", "active": false, "stamp": "2024-03-04T05:06:07Z", "_runnel_data_json": "{\"x\":true}"}),
+            json!({"id": 10, "name": "Edsger", "active": false, "stamp": "2024-03-04T05:06:07Z", "_runnel_record_json": "{\"x\":true}"}),
         ],
     )
     .unwrap();
     sink.page(
         0,
-        &[json!({"id": 4, "name": "Ken", "active": true, "stamp": null, "_runnel_data_json": "{}"})],
+        &[json!({"id": 4, "name": "Ken", "active": true, "stamp": null, "_runnel_record_json": "{}"})],
     )
     .unwrap();
 }
@@ -289,15 +290,15 @@ fn configured_default_objects(format: DestinationFormat) -> StoredObjects {
 }
 
 const AVRO_DEFAULT_CANONICAL_SHA256: [&str; 3] = [
-    "590a6c1a46b01a421bcf9438f6ae4187307beb24373182fe0ca57d21ebce86a1",
-    "782a692df1044628fe7d26b2315b7addb6ce4ace4d3b4dcf405e2305a3f6669e",
-    "0b12332d86b163373eb5aa1e2b03bbb3407164c7df24676ed88ab05f97c737f6",
+    "61f0ab01709b5c140745556f12c181e58ad13aabd4aa77322e2f5873cf95502c",
+    "0b72783042a7279de63bf9e1c739e1954d40b5ac121b3b40a158c93c546ec8da",
+    "91b3a9cdbf30eb8720199888eb9fe086cbf78204507453cb8b7b11de96b0889b",
 ];
 // Parquet 59 writer output, verified against the decoded rows and writer properties.
 const PARQUET_DEFAULT_SHA256: [&str; 3] = [
-    "262ab748409a30df38a4fdaf5ec0294b18eaea755238bf21988b762d8bd7764c",
-    "9016249b02c9f7f523a010e5b873e36ad4f357f12f3aa63d750f03977eb698a7",
-    "ffd7bac28f2fa830b6a8ebe12c4c82055705f4df3bee526290aa5d7e5caaeb6f",
+    "f1aae1af2340e29529935bb0b84fabc5418191dd085fe8779c53ff3dc5f76f85",
+    "36e0d613b024927161d7fcf1d5f1c64827137a06d1a5dc0ca09ac631e3990896",
+    "d2d4df46ccf1f6ab723727300f21c2cc8703477aec39b04fdef71a5024490b5f",
 ];
 
 fn format_name(format: DestinationFormat) -> &'static str {
@@ -345,7 +346,7 @@ fn row(id: i64, name: &str) -> Value {
         } else {
             json!(format!("2024-01-02T03:04:{:02}Z", id % 60))
         },
-        "_runnel_data_json": "{}"
+        "_runnel_record_json": "{}"
     })
 }
 
@@ -376,7 +377,7 @@ fn fill(config: &DestinationConfig, mut record: Value) -> Value {
 
 /// The row's own columns: the metadata columns of the profile are not part of the test rows.
 fn own_columns(mut record: Value) -> Value {
-    let own = ["id", "name", "active", "stamp", "_runnel_data_json"];
+    let own = ["id", "name", "active", "stamp", "_runnel_record_json"];
     record
         .as_object_mut()
         .unwrap()
@@ -666,7 +667,7 @@ fn parquet_writer_properties_are_pinned() {
     use parquet::basic::{Compression as ParquetCodec, Encoding, Type as PhysicalType};
 
     // The columns that take no dictionary, and the ones that must.
-    let raw_columns = ["_runnel_raw_id", "_runnel_data_json"];
+    let raw_columns = ["_runnel_raw_id", "_runnel_record_json"];
     let dict_columns = [
         "_runnel_extracted_at",
         "_runnel_generation_id",
@@ -765,7 +766,7 @@ fn previous_snappy_default_parquet_files_still_decode() {
             DataType::Timestamp(TimeUnit::Microsecond, Some("UTC".into())),
             true,
         ),
-        Field::new("_runnel_data_json", DataType::Utf8, false),
+        Field::new(RETIRED_PAYLOAD_COLUMN, DataType::Utf8, false),
     ]));
     let batch = RecordBatch::try_new(
         Arc::clone(&arrow_schema),
@@ -808,13 +809,45 @@ fn previous_snappy_default_parquet_files_still_decode() {
         "dcbfff5e43500988ea811b33b989cf0e62a5c427011bc732ae8f298576afbbac",
         "matches the exact bytes written by the previous Snappy default"
     );
+    // The file is a contract version 2 file: it names the payload column `_runnel_data_json`, and
+    // that is how the library decoder returns it, since the decoder names columns as the file does.
+    // Runnel never continues a destination that holds such files (RNL-CONTRACT-MIGRATION-REQUIRED);
+    // `runnel-ops migrate` renames the column, and nothing else, with this same rewrite.
     assert_eq!(
         decode_parquet_records(&snappy_bytes, snappy_bytes.len(), 10).unwrap(),
         vec![
-            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", "_runnel_data_json": "{\"extra\":1}"}),
-            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, "_runnel_data_json": "{}"}),
+            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", (RETIRED_PAYLOAD_COLUMN): "{\"extra\":1}"}),
+            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, (RETIRED_PAYLOAD_COLUMN): "{}"}),
         ]
     );
+    let (migrated, migrated_rows) = rename_columns(
+        "part-00000.parquet",
+        &snappy_bytes,
+        &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)],
+        CONTRACT_VERSION,
+        Compression::Default,
+    )
+    .unwrap();
+    assert_eq!(migrated_rows, 2);
+    assert_eq!(
+        decode_parquet_records(&migrated, migrated.len(), 10).unwrap(),
+        vec![
+            json!({"id": 1, "name": "Ada", "active": true, "stamp": "2024-01-02T03:04:05Z", (PAYLOAD_COLUMN): "{\"extra\":1}"}),
+            json!({"id": 2, "name": "Grace", "active": false, "stamp": null, (PAYLOAD_COLUMN): "{}"}),
+        ]
+    );
+    let migrated_codec = parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder::try_new(
+        bytes::Bytes::copy_from_slice(&migrated),
+    )
+    .unwrap();
+    assert!(matches!(
+        migrated_codec
+            .metadata()
+            .row_group(0)
+            .column(0)
+            .compression(),
+        ParquetCodec::SNAPPY
+    ));
 
     // Also verify committed-object decoding and deduplication with a Snappy object alongside a new
     // default object.

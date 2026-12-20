@@ -58,7 +58,7 @@ fn cursor() -> CursorColumn {
 }
 
 fn row(id: u64, name: &str, cursor: u64) -> Value {
-    json!({"id": id, "active": true, "name": name, "cursor": cursor, "_runnel_data_json": "{}"})
+    json!({"id": id, "active": true, "name": name, "cursor": cursor, "_runnel_record_json": "{}"})
 }
 
 /// One committed Avro object holding `rows`, as an earlier run staged it.

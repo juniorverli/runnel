@@ -44,9 +44,12 @@ mssql = ["dep:runnel-mssql", "runnel-destinations/mssql"]
 http = ["dep:runnel-http"]
 
 [dependencies]
-runnel-runtime = { path = "../../common/runtime", default-features = false }
+# `derived`, `view` and `files`: `migrate` also reaches the stages of a Pipeline (Runnel Transform and
+# Runnel Enrich). It loads a stage as the companion does (a `view` or `files` source) and builds the
+# output pipelines `<stage>--<table>` with the shared derived-output runner, so it names the same ids.
+runnel-runtime = { path = "../../common/runtime", default-features = false, features = ["derived"] }
 runnel-core = { path = "../core" }
-runnel-destinations = { path = "../../common/destinations", default-features = false }
+runnel-destinations = { path = "../../common/destinations", default-features = false, features = ["view", "files"] }
 runnel-iceberg = { path = "../../adapters/iceberg", default-features = false }
 runnel-gcs = { path = "../../providers/gcp/gcs", default-features = false, optional = true }
 runnel-gcs-client = { path = "../../providers/gcp/gcs-client", optional = true }

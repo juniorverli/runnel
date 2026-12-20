@@ -57,6 +57,11 @@ store and prefix (`{pipeline: <id>, stream: <name>}`). It writes its own tables 
 token limit, so each stage has a limit of its own, and editing a stage does not change what identifies the extraction.
 The rules of stage ids, inputs and placement are the ones of [Runnel Transform stages](transform.md#stages-in-the-pipeline).
 
+**Upgrading from 0.1.7.** The stage's pipeline and each output pipeline `<stage>--<table>` hold data of output contract
+version 2 and are refused with `RNL-CONTRACT-MIGRATION-REQUIRED` until `runnel-ops migrate --pipeline <file>`, given the
+document that declares the stage, has moved them (see [Stages](../reference/output-contract.md#stages)). The run
+checks every output pipeline before its first model call, so a refusal costs no token and commits nothing.
+
 A stage can read the output of a Runnel Transform stage: name the output id `<transform stage>--<table>` as the
 pipeline and the table as the stream, `input: {pipeline: <transform stage>--<table>, stream: <table>}`. The check of
 the bundle accepts that input when the transform stage writes to this Pipeline's store and prefix, and refuses an output no stage

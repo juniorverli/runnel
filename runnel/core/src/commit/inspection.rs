@@ -450,6 +450,69 @@ pub fn list_recent_runs(
     }))
 }
 
+/// When a stream last made progress: the newest run that committed it, and when that run finished.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct StreamProgressAt {
+    /// The name an operator types: the stream's name, or `namespace/name`.
+    pub stream: String,
+    /// The newest run whose commit wrote the stream: records, a cursor that moved, or its first
+    /// view. A run that found nothing new commits nothing and is never named. Absent for a stream
+    /// no run has committed.
+    pub last_progress_run_id: Option<String>,
+    /// When that run finished. Absent when its record is no longer readable (past the archive of
+    /// runs this build reads) or the stream has no commit.
+    pub last_progress_at: Option<DateTime<Utc>>,
+}
+
+/// The last time each stream of `pipeline_id` made progress, or `None` when it has no pointer.
+/// `runs` are runs already read ([`list_recent_runs`]): a run named there costs no further read;
+/// any other costs one read of its record, whose failure leaves `last_progress_at` empty.
+///
+/// # Errors
+/// As [`inspect_pipeline_state`].
+pub fn last_progress_by_stream(
+    store: &mut impl CommitControlPort,
+    pipeline_id: &str,
+    timeout: std::time::Duration,
+    history: &mut HistoryReadContext<'_>,
+    runs: &[RunSummary],
+) -> Result<Option<Vec<StreamProgressAt>>, CommitError> {
+    let Some(state) = inspect_pipeline_state(&mut *store, pipeline_id, timeout, history)? else {
+        return Ok(None);
+    };
+    let mut streams = Vec::with_capacity(state.streams.len());
+    for StreamState {
+        stream,
+        last_commit,
+        ..
+    } in state.streams
+    {
+        let run_id = last_commit.map(|commit| commit.run_id);
+        let finished_at = run_id.as_deref().and_then(|run_id| {
+            runs.iter()
+                .find(|run| run.run_id == run_id)
+                .map(|run| run.finished_at)
+                .or_else(|| {
+                    super::run_manifest::read_run_manifest_with_history(
+                        &mut *store,
+                        pipeline_id,
+                        run_id,
+                        timeout,
+                        &mut *history,
+                    )
+                    .ok()
+                    .map(|manifest| manifest.finished_at)
+                })
+        });
+        streams.push(StreamProgressAt {
+            stream,
+            last_progress_run_id: run_id,
+            last_progress_at: finished_at,
+        });
+    }
+    Ok(Some(streams))
+}
+
 #[cfg(test)]
 #[path = "../../tests/unit/commit/inspection/tests.rs"]
 mod tests;

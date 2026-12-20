@@ -237,7 +237,7 @@ fn selected_composition_loads_and_executes_with_an_inline_hidden_parent() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0][PARTITION_COLUMN], "2026-11-01");
     let payload: Value =
-        serde_json::from_str(rows[0]["_runnel_data_json"].as_str().unwrap()).unwrap();
+        serde_json::from_str(rows[0]["_runnel_record_json"].as_str().unwrap()).unwrap();
     assert_eq!(payload["copy_id"], 1);
 }
 
@@ -1493,7 +1493,7 @@ fn scoped_record_filter_routes_the_original_child_date() {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0][PARTITION_COLUMN], "2026-10-31");
         let payload: Value =
-            serde_json::from_str(rows[0]["_runnel_data_json"].as_str().unwrap()).unwrap();
+            serde_json::from_str(rows[0]["_runnel_record_json"].as_str().unwrap()).unwrap();
         assert_eq!(payload["parent_id"], 9);
         assert_files(&mut store, format);
     }
@@ -1579,7 +1579,7 @@ fn window_scope_uses_original_record_date_or_durable_ingestion_fallback() {
         assert_eq!(rows[0][PARTITION_COLUMN], "2026-10-29");
         assert_eq!(rows[1][PARTITION_COLUMN], "2026-11-02");
         let payload: Value =
-            serde_json::from_str(rows[1]["_runnel_data_json"].as_str().unwrap()).unwrap();
+            serde_json::from_str(rows[1]["_runnel_record_json"].as_str().unwrap()).unwrap();
         assert_eq!(payload["window_start"], "2026-10-30T00:00:00Z");
         assert_files(&mut store, format);
         for (label, value) in [("null", Value::Null), ("invalid", json!("invalid"))] {

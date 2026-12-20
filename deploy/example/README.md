@@ -8,7 +8,7 @@ Build the image from the repository root, which stays the build context:
 docker build --file deploy/Dockerfile --tag runnel:local .
 ```
 
-Generate a pipelines repository with one PokeAPI pipeline in a scratch directory, then validate it inside the image. `runnel pipeline create` writes the Pipeline document and the manifest from `sources/pokeapi/manifest.yaml`:
+Generate a pipelines repository with one PokeAPI pipeline in a scratch directory, then validate it inside the image. `runnel pipeline create` writes the Pipeline document and the manifest from `sources/pokeapi/0.1.0/manifest.yaml`:
 
 ```sh
 work="$(mktemp -d)"

@@ -9,17 +9,18 @@ use sha2::{Digest, Sha256};
 
 const GOLDEN_PARTITION: &str = "_runnel_extracted_at";
 const GOLDEN_SCHEMA_IDENTITY: &str =
-    "33e2b7fe9a11e3d4f458bb4476625b4dec15e019a4324b8e3f787d279d4bd1d1";
+    "f6744e391dcb67a65dd4922d694f518ec72615ab97ea3fd839f5f1c044d8f7d0";
 const GOLDEN_FORMAT_IDENTITY: &str =
     "0a4b359eb81861b2335b997db6b6df6555c8289ff49de7245c5c7449dd07585e";
-const GOLDEN_ROW: &str = r#"{"_runnel_data_json":"{\"id\":1,\"name\":\"a\"}","_runnel_extracted_at":"2026-11-12 00:00:00","_runnel_generation_id":"3","_runnel_loaded_at":"2026-11-12 00:00:00","_runnel_metadata_json":{"field_changes":[],"origin_type":"run","run_id":"run"},"_runnel_raw_id":"18859122-fb8f-5450-b3a2-6569347e4b8a","id":"1"}"#;
+const GOLDEN_ROW: &str = r#"{"_runnel_extracted_at":"2026-11-12 00:00:00","_runnel_generation_id":"3","_runnel_loaded_at":"2026-11-12 00:00:00","_runnel_metadata_json":{"field_changes":[],"origin_type":"run","run_id":"run"},"_runnel_raw_id":"18859122-fb8f-5450-b3a2-6569347e4b8a","_runnel_record_json":"{\"id\":1,\"name\":\"a\"}","id":"1"}"#;
+// Sorted by name, as `added_columns` returns them; the row above is in the canonical key order.
 const GOLDEN_ADDED: &[&str] = &[
-    "_runnel_data_json",
     "_runnel_extracted_at",
     "_runnel_generation_id",
     "_runnel_loaded_at",
     "_runnel_metadata_json",
     "_runnel_raw_id",
+    "_runnel_record_json",
 ];
 
 fn destination(write_mode: &str) -> DestinationConfig {

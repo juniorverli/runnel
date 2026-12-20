@@ -440,6 +440,15 @@ fn without_epoch(mut pointer: crate::commit::CommitPointer) -> crate::commit::Co
 /// A store holding one committed data run, with `segments` archive segments behind it.
 fn seeded(loaded: &crate::ValidatedConfiguration, segments: u64) -> Counting {
     let mut store = Counting::default();
+    // The fillers below claim the pipeline directly, so the version a first run records is
+    // recorded here: a pointer that holds data and no record reads as contract version 2.
+    crate::commit::record_version(
+        &mut store,
+        "test",
+        crate::output_contract::CONTRACT_VERSION,
+        Duration::from_secs(10),
+    )
+    .unwrap();
     let mut inputs = loaded.plan.manifest_inputs.clone();
     inputs.selected_stream_names = loaded.plan.selected_stream_keys().to_vec();
     let policy = crate::commit::object_run_lease_policy(60).unwrap();
@@ -509,12 +518,14 @@ fn a_run_with_nothing_new_only_claims_and_releases_the_lease() {
         // page, whatever the chain's length. 7 + 2S before both. The schema drift check reads the
         // pointer and the stream's definition record once more, constant reads whatever the
         // chain's length. An incremental stream adds one read of the pointer, its capacity check
-        // before the first request: 8 + 2S.
+        // before the first request: 8 + 2S. The output contract version check reads the records of
+        // the version above the current one (a miss) and of the current one, two reads on every
+        // run: 10 + 2S.
         let index = if segments > 0 { 2 } else { 0 };
         assert_eq!(
             store.take(),
             Ops {
-                reads: 8 + index,
+                reads: 10 + index,
                 writes: 2,
                 output_reads: 0
             },
@@ -573,12 +584,12 @@ fn a_run_with_data_writes_what_it_wrote_before_the_idle_path() {
     assert!(manifest.idle.is_none());
     assert_eq!(manifest.counts.records, 1);
     let digests = store.digests();
-    // 9 before the lookup handed its pointer on (option E of the run index note), and the
-    // pointer's capacity check of an incremental stream.
+    // 9 before the lookup handed its pointer on (option E of the run index note), the pointer's
+    // capacity check of an incremental stream, and the 2 reads of the output contract version.
     assert_eq!(
         store.take(),
         Ops {
-            reads: 10,
+            reads: 12,
             writes: 4,
             output_reads: 2
         }
@@ -602,42 +613,51 @@ fn a_run_with_data_writes_what_it_wrote_before_the_idle_path() {
 /// definition object and the schema object did not. Recorded again when the control record field
 /// `connection_id` became `pipeline_id` and the object paths moved from `connections/` to
 /// `pipelines/`: the same two kinds of record changed, and the definition and schema objects did not.
+/// Recorded again with output contract version 3: the schema object carries the renamed payload
+/// column (`_runnel_record_json`), so the commit, run and pointer records that name it changed too, and
+/// the first run of the new destination records its version (`pipelines/test/output-contract/v3.json`,
+/// written before the first claim), which shifts every later generation by one.
 fn golden_digests() -> BTreeMap<String, (String, u64)> {
     [
         (
             "commits/test/first/first-attempt.json",
-            "a1b9b2bdf3f55072399bb2f485df248b621a95e56adb3f20d3a06366407b0812",
-            4,
+            "41d3ff0affa3483be60811f7f1e89dbb552d0387d66777f6414a43cd893b65e4",
+            5,
         ),
         (
             "commits/test/second/second-attempt.json",
-            "fbbce878e85df32d8fca788205d9c0bed53f47103edb93f4bad14f1c575e6100",
-            8,
+            "4e6dc243ddb29052c47d59f563057efb177203d168968c3f8672fe92fe473fc2",
+            9,
         ),
         (
             POINTER,
-            "8f91963d802071a04b69847cbc106853618c9ae21065e2345487b21dc9f2110f",
-            9,
+            "6e467f6741716691b92dd45b1c29117e5519227e51a68943df8bbd1e0044d5e8",
+            10,
         ),
         (
             "pipelines/test/definitions/ed02f73435070b85b4a166dd714ab679abd7f0f905f519300f44991cb4a3bbc6.json",
             "6fe3d219a0310b2c44525021b589804477b6b76f14191f8f57200acff79126e6",
+            4,
+        ),
+        (
+            "pipelines/test/output-contract/v3.json",
+            "9af23cea10a478f3bb916ff35c07a36debe444adf9b56814ab63861ec674ab8b",
+            1,
+        ),
+        (
+            "pipelines/test/schemas/cfb9defc051eeabf3e839a3ea8d12dbb0fbcd1d889fd11dc2e0421ebd07d6662.json",
+            "cfb9defc051eeabf3e839a3ea8d12dbb0fbcd1d889fd11dc2e0421ebd07d6662",
             3,
         ),
         (
-            "pipelines/test/schemas/3b1dee959efc05ed80b344e41722d66154f5e94881f78f57ddcbfb955064b0a4.json",
-            "3b1dee959efc05ed80b344e41722d66154f5e94881f78f57ddcbfb955064b0a4",
-            2,
-        ),
-        (
             "runs/test/first.json",
-            "8ff5d6ab75e486913d6aeefa4257daaee9669b63c4a353e42ba4a1ac3838252a",
-            6,
+            "f9dc1481c46a85c675810569f4ffd7ab9d0ff9bb6b8685631f10c07f2d167407",
+            7,
         ),
         (
             "runs/test/second.json",
-            "69b55de01a16b5e7db89625209a325e3782092bbe9cdf192249458d08e2c338e",
-            10,
+            "71477bc6d26f00423b1a81544ad2c4cebba13d518c79091032dff54b514a58e1",
+            11,
         ),
     ]
     .into_iter()
@@ -672,7 +692,7 @@ fn an_idle_run_after_a_failed_run_still_leaves_the_failure_as_the_last_outcome()
     assert_eq!(
         store.take(),
         Ops {
-            reads: 8,
+            reads: 10,
             writes: 2,
             output_reads: 0
         }

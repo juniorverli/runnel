@@ -315,3 +315,61 @@ fn a_run_that_holds_the_lease_is_listed_apart_from_the_finished_runs() {
     assert_eq!(active.run_id, "run-live");
     assert_eq!(active.started_at, Some(now()));
 }
+
+#[test]
+fn each_stream_names_the_run_that_last_committed_it_and_when_that_run_finished() {
+    let mut store = MemoryStore::default();
+    assert_eq!(
+        last_progress_by_stream(&mut store, "conn", TIMEOUT, &mut context(), &[]).unwrap(),
+        None
+    );
+    let items = r#"[null,"items"]"#;
+    let quiet = r#"[null,"quiet"]"#;
+    let mut pointer = CommitPointer {
+        schema_version: POINTER_SCHEMA_VERSION,
+        cursor_states: BTreeMap::from([
+            (items.to_owned(), checkpoint(&"1".repeat(64))),
+            (quiet.to_owned(), checkpoint(&"2".repeat(64))),
+        ]),
+        ..CommitPointer::default()
+    };
+    pointer.history.push(committed_run("run-1", items));
+    pointer.history.push(committed_run("run-2", items));
+    store.objects.insert(
+        "pipelines/conn/commit-pointer.json".into(),
+        VersionedObject {
+            bytes: serde_json::to_vec(&pointer).unwrap(),
+            generation: 4,
+        },
+    );
+    store.next_generation = 4;
+    let listed = [RunSummary {
+        run_id: "run-2".into(),
+        attempt_id: "attempt-1".into(),
+        state: "succeeded",
+        started_at: now(),
+        finished_at: now(),
+        rows: 0,
+        error_code: None,
+    }];
+
+    let streams = last_progress_by_stream(&mut store, "conn", TIMEOUT, &mut context(), &listed)
+        .unwrap()
+        .unwrap();
+    assert_eq!(streams.len(), 2);
+    // The newest commit of `items` is run-2, a run the caller already listed: no further read.
+    assert_eq!(streams[0].stream, "items");
+    assert_eq!(streams[0].last_progress_run_id.as_deref(), Some("run-2"));
+    assert_eq!(streams[0].last_progress_at, Some(now()));
+    // A stream that holds a cursor and no commit has never made progress that a run committed.
+    assert_eq!(streams[1].stream, "quiet");
+    assert_eq!(streams[1].last_progress_run_id, None);
+    assert_eq!(streams[1].last_progress_at, None);
+
+    // A run that is neither listed nor readable names the run and leaves the time empty.
+    let streams = last_progress_by_stream(&mut store, "conn", TIMEOUT, &mut context(), &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(streams[0].last_progress_run_id.as_deref(), Some("run-2"));
+    assert_eq!(streams[0].last_progress_at, None);
+}

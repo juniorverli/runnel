@@ -56,8 +56,8 @@ fn production_rewrite_preserves_visible_order_duplicates_and_extraction_state() 
         let original_rows = visible_rows(&mut store, format);
         assert_eq!(original_rows.len(), 4);
         assert_eq!(
-            original_rows[0]["_runnel_data_json"],
-            original_rows[2]["_runnel_data_json"]
+            original_rows[0]["_runnel_record_json"],
+            original_rows[2]["_runnel_record_json"]
         );
         let before = store.pointer();
         project.destination["date_partitioning"] =

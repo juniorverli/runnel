@@ -390,7 +390,7 @@ fn event_ids(control: &runnel_duckdb::DuckDbControlStore) -> Vec<i64> {
     let connection = control.connection();
     let connection = connection.lock().unwrap();
     let mut statement = connection
-        .prepare("SELECT CAST(json_extract_string(_runnel_data_json, '$.id') AS BIGINT) FROM runnel_events ORDER BY 1")
+        .prepare("SELECT CAST(json_extract_string(_runnel_record_json, '$.id') AS BIGINT) FROM runnel_events ORDER BY 1")
         .unwrap();
     statement
         .query_map([], |row| row.get(0))
@@ -1294,7 +1294,7 @@ fn required_datetime_cursor_failures_after_a_valid_page_preserve_committed_rows_
         let conn = conn.lock().unwrap();
         let data: String = conn
             .query_row(
-                "SELECT CAST(_runnel_data_json AS VARCHAR) FROM runnel_events",
+                "SELECT CAST(_runnel_record_json AS VARCHAR) FROM runnel_events",
                 [],
                 |row| row.get(0),
             )
@@ -1556,7 +1556,7 @@ fn duckdb_append_accepts_added_optional_columns() {
         count_where(
             &control,
             "runnel_items",
-            "json_extract(_runnel_data_json, '$.note') IS NULL"
+            "json_extract(_runnel_record_json, '$.note') IS NULL"
         ),
         3,
         "run 1's rows have no note"
@@ -1565,7 +1565,7 @@ fn duckdb_append_accepts_added_optional_columns() {
         count_where(
             &control,
             "runnel_items",
-            "json_extract(_runnel_data_json, '$.note') IS NOT NULL"
+            "json_extract(_runnel_record_json, '$.note') IS NOT NULL"
         ),
         1,
         "run 2's row carries the new column"
@@ -2324,7 +2324,7 @@ fn the_rows_of_every_checkpointed_unit_carry_their_own_contract_values() {
     let connection = control.connection();
     let connection = connection.lock().unwrap();
     let mut statement = connection
-        .prepare("SELECT _runnel_raw_id, epoch_us(_runnel_loaded_at), _runnel_generation_id FROM runnel_events ORDER BY CAST(json_extract_string(_runnel_data_json, '$.id') AS BIGINT)")
+        .prepare("SELECT _runnel_raw_id, epoch_us(_runnel_loaded_at), _runnel_generation_id FROM runnel_events ORDER BY CAST(json_extract_string(_runnel_record_json, '$.id') AS BIGINT)")
         .unwrap();
     let rows: Vec<(String, i64, Option<i64>)> = statement
         .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))

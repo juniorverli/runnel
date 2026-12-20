@@ -55,7 +55,7 @@ fn the_table_has_declared_columns_payload_and_the_control_columns_and_no_ordinal
         sql.contains("\"updated\" timestamp with time zone"),
         "{sql}"
     );
-    assert!(sql.contains("\"_runnel_data_json\" jsonb"), "{sql}");
+    assert!(sql.contains("\"_runnel_record_json\" jsonb"), "{sql}");
     for (name, kind) in [
         ("_runnel_raw_id", "text"),
         ("_runnel_extracted_at", "timestamp with time zone"),
@@ -234,7 +234,7 @@ fn a_repair_that_compares_keys_ranks_the_window_by_position_and_compares_with_nu
         "{delete}"
     );
     assert!(
-        delete.contains("runnel_existing.\"_runnel_data_json\" IS DISTINCT FROM runnel_winner.\"_runnel_data_json\""),
+        delete.contains("runnel_existing.\"_runnel_record_json\" IS DISTINCT FROM runnel_winner.\"_runnel_record_json\""),
         "{delete}"
     );
 }

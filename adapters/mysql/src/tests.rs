@@ -30,7 +30,8 @@ fn mysql_identifiers_and_statement_shapes() {
     assert!(
         fields[1..]
             .iter()
-            .all(|column| column.name.starts_with("_runnel_") || column.name == "_runnel_data_json")
+            .all(|column| column.name.starts_with("_runnel_")
+                || column.name == "_runnel_record_json")
     );
 }
 
@@ -328,7 +329,7 @@ fn mysql_repair_statements_replace_a_window_or_compare_keys() {
     );
     assert!(
         changed.contains(
-            "NOT (runnel_existing.`_runnel_data_json` <=> runnel_winner.`_runnel_data_json`)"
+            "NOT (runnel_existing.`_runnel_record_json` <=> runnel_winner.`_runnel_record_json`)"
         ),
         "{changed}"
     );

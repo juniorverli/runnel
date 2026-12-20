@@ -91,16 +91,16 @@ fn name_schema() -> Value {
 #[test]
 fn the_dialect_is_exact_for_a_small_object() {
     let rows = vec![
-        json!({"id": 1, "name": "plain", "_runnel_data_json": "{}"}),
-        json!({"id": 2, "name": null, "_runnel_data_json": "{\"x\":1}"}),
-        json!({"id": 3, "name": "", "_runnel_data_json": "{}"}),
-        json!({"id": 4, "name": "a,\"b\"", "_runnel_data_json": "{}"}),
+        json!({"id": 1, "name": "plain", "_runnel_record_json": "{}"}),
+        json!({"id": 2, "name": null, "_runnel_record_json": "{\"x\":1}"}),
+        json!({"id": 3, "name": "", "_runnel_record_json": "{}"}),
+        json!({"id": 4, "name": "a,\"b\"", "_runnel_record_json": "{}"}),
     ];
     let objects = csv_objects(&name_schema(), &[rows], 10_000);
     assert_eq!(objects.len(), 1);
     assert_eq!(
         objects[0],
-        b"id,name,_runnel_data_json\r\n\
+        b"id,name,_runnel_record_json\r\n\
           1,plain,{}\r\n\
           2,,\"{\"\"x\"\":1}\"\r\n\
           3,\"\",{}\r\n\
@@ -132,7 +132,7 @@ fn hostile_strings_are_quoted_and_read_back_unchanged() {
     let rows: Vec<Value> = names
         .iter()
         .enumerate()
-        .map(|(index, name)| json!({"id": index, "name": name, "_runnel_data_json": "{}"}))
+        .map(|(index, name)| json!({"id": index, "name": name, "_runnel_record_json": "{}"}))
         .collect();
     let decoded = csv_round_trip(&name_schema(), &rows);
     assert_eq!(decoded.len(), rows.len());
@@ -167,17 +167,17 @@ fn every_type_with_nulls_reads_back_as_the_parquet_decode_gives_it() {
         json!({
             "id": 1, "flag": true, "ratio": 0.30000000000000004, "amount": number("12.30"),
             "name": "", "day": "2026-09-29", "clock": "12:30:00.5",
-            "created": "2026-09-29T10:00:00.123456789+02:00", "_runnel_data_json": "{}"
+            "created": "2026-09-29T10:00:00.123456789+02:00", "_runnel_record_json": "{}"
         }),
         json!({
             "id": 2, "flag": false, "ratio": 1e21, "amount": number("-0.01"),
             "name": "quote \" comma , newline \n cr \r nul \u{0} ü",
             "day": "1970-01-01", "clock": "00:00:00", "created": "1969-12-31T23:59:59.999999Z",
-            "_runnel_data_json": "{\"a\":[1,2]}"
+            "_runnel_record_json": "{\"a\":[1,2]}"
         }),
         json!({
             "id": 3, "flag": null, "ratio": null, "amount": null, "name": null,
-            "day": null, "clock": null, "created": null, "_runnel_data_json": "{}"
+            "day": null, "clock": null, "created": null, "_runnel_record_json": "{}"
         }),
     ];
     let csv = csv_round_trip(&schema, &rows);
@@ -192,13 +192,13 @@ fn every_type_with_nulls_reads_back_as_the_parquet_decode_gives_it() {
 #[test]
 fn a_part_holds_its_own_header_and_a_part_without_records_is_not_written() {
     let rows: Vec<Value> = (0..5)
-        .map(|id| json!({"id": id, "name": format!("row {id}"), "_runnel_data_json": "{}"}))
+        .map(|id| json!({"id": id, "name": format!("row {id}"), "_runnel_record_json": "{}"}))
         .collect();
     let objects = csv_objects(&name_schema(), &[rows[..3].to_vec(), rows[3..].to_vec()], 2);
     assert_eq!(objects.len(), 3, "five records in parts of two");
     let mut decoded = Vec::new();
     for bytes in &objects {
-        assert!(bytes.starts_with(b"id,name,_runnel_data_json\r\n"));
+        assert!(bytes.starts_with(b"id,name,_runnel_record_json\r\n"));
         decoded.extend(decode_csv_records(bytes, &name_schema(), 1 << 20, 10).unwrap());
     }
     assert_eq!(decoded.len(), 5);
@@ -209,7 +209,7 @@ fn a_part_holds_its_own_header_and_a_part_without_records_is_not_written() {
 fn the_header_and_field_quoting_are_exact() {
     let mut header = Vec::new();
     push_header(&mut header, &parquet_columns(&name_schema()).unwrap());
-    assert_eq!(header, b"id,name,_runnel_data_json\r\n");
+    assert_eq!(header, b"id,name,_runnel_record_json\r\n");
     let mut text = Vec::new();
     push_text_field(&mut text, "a,b\"c\r\nd\0e");
     assert_eq!(text, b"\"a,b\"\"c\r\nd\0e\"");
@@ -236,10 +236,10 @@ fn json_text_timestamps_and_embedded_line_breaks_read_back_with_a_standard_reade
     });
     let payload = r#"{"note":"a, \"quoted\" word","tags":["x","y"]}"#;
     let rows = vec![
-        json!({"id": 1, "text": "one\ntwo", "seen": "2026-01-02T03:04:05Z", "_runnel_data_json": payload}),
-        json!({"id": 2, "text": "cr\rlf\r\nend", "seen": "2026-01-02T03:04:05.123Z", "_runnel_data_json": "{}"}),
-        json!({"id": 3, "text": "", "seen": "2026-01-02T03:04:05.123456Z", "_runnel_data_json": "{}"}),
-        json!({"id": 4, "text": "plain", "seen": null, "_runnel_data_json": "{}"}),
+        json!({"id": 1, "text": "one\ntwo", "seen": "2026-01-02T03:04:05Z", "_runnel_record_json": payload}),
+        json!({"id": 2, "text": "cr\rlf\r\nend", "seen": "2026-01-02T03:04:05.123Z", "_runnel_record_json": "{}"}),
+        json!({"id": 3, "text": "", "seen": "2026-01-02T03:04:05.123456Z", "_runnel_record_json": "{}"}),
+        json!({"id": 4, "text": "plain", "seen": null, "_runnel_record_json": "{}"}),
     ];
     let objects = csv_objects(&schema, &[rows], 10_000);
     assert_eq!(objects.len(), 1);
@@ -263,7 +263,7 @@ fn json_text_timestamps_and_embedded_line_breaks_read_back_with_a_standard_reade
         .map(str::to_owned)
         .collect();
     // The declared columns come in byte order of their names, then the payload column.
-    assert_eq!(header, ["id", "seen", "text", "_runnel_data_json"]);
+    assert_eq!(header, ["id", "seen", "text", "_runnel_record_json"]);
     let records: Vec<Vec<String>> = reader
         .records()
         .map(|record| record.unwrap().iter().map(str::to_owned).collect())

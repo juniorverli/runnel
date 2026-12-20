@@ -104,3 +104,5 @@ mod slo_latency;
 mod source_identity;
 #[path = "stream_identity_isolation.rs"]
 mod stream_identity_isolation;
+#[path = "window_partition_files.rs"]
+mod window_partition_files;

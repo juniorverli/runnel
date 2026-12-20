@@ -1,7 +1,7 @@
 # API source type reference: the native manifest that a declarative HTTP source is written in
 # (schemas/runnel-manifest.schema.json; runnel_core::native_manifest::lower reads it). The example
 # describes a made-up service at example.com, a domain reserved for documentation (RFC 2606).
-# runnel/core/tests/shipped_sources.rs lowers this file. sources/pokeapi/manifest.yaml is a real
+# runnel/core/tests/shipped_sources.rs lowers this file. sources/pokeapi/ holds a real
 # API written in the same form.
 api_version: runnel/v1
 kind: manifest

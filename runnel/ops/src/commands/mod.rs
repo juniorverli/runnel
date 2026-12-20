@@ -4,6 +4,8 @@ pub(crate) mod export;
 pub(crate) mod flat_parts;
 pub(crate) mod gc;
 pub(crate) mod history;
+pub(crate) mod migrate;
+mod migrate_stages;
 pub(crate) mod repartition;
 #[cfg(any(test, feature = "gcs"))]
 mod repartition_plan_file;

@@ -488,14 +488,19 @@ impl ExecutionPlan {
     pub fn set_resources(&mut self, resources: super::ResourceLimits) -> Result<()> {
         resources.validate()?;
         // The files of a run hold their reservation beside the batches and the head reserve; a
-        // setting that leaves no room for both is refused here, before any request.
+        // setting that leaves no room for both is refused here, before any request. When the
+        // reservation is that of several workers landing files at once, the refusal says so.
         if resources.memory_bytes
             < self
                 .file_landing
                 .reserve_bytes()
                 .saturating_add(resources.head_reserve())
         {
-            return Err(ExecutionError::Configuration);
+            return Err(if self.file_landing.is_pooled() {
+                ExecutionError::FilePoolMemory
+            } else {
+                ExecutionError::Configuration
+            });
         }
         self.parent_cache_bytes = resources.parent_cache_bytes;
         self.resources = resources;
@@ -513,6 +518,27 @@ impl ExecutionPlan {
     /// Install the streams that land raw files. The loader calls this after compilation.
     pub(crate) fn set_file_landing(&mut self, landing: super::FileLanding) {
         self.file_landing = landing;
+        self.refresh_file_pools();
+    }
+
+    /// Say how many workers land each stream's files at once: the partitions the stream reads at
+    /// once. The plan's reservation for files grows with it, so a memory limit that cannot hold
+    /// every worker's downloads is refused before the run's first request. Called whenever what
+    /// the pool depends on is set.
+    pub(crate) fn refresh_file_pools(&mut self) {
+        let pools = self
+            .file_landing
+            .indices()
+            .into_iter()
+            .map(|index| {
+                let pool = self
+                    .streams
+                    .get(index)
+                    .map_or(1, |stream| self.partition_pool(index, stream));
+                (index, pool.max(1))
+            })
+            .collect();
+        self.file_landing.set_pools(pools);
     }
 
     /// The credential a stream's files take from the stream's own requester (`files.auth: inherit`):
@@ -849,6 +875,11 @@ impl ExecutionPlan {
                     if self.is_owed_state_key(*index, key) {
                         crate::partition_retry::decode_owed(value)
                             .ok_or(ExecutionError::Configuration)?;
+                        continue;
+                    }
+                    // The progress of a parent window the child committed in part.
+                    if self.is_window_state_key(*index, key) {
+                        self.check_window_progress(value)?;
                         continue;
                     }
                     match cursor.kind {

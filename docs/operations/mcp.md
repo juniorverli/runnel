@@ -74,7 +74,7 @@ Requests are served one at a time, in the order they arrive. A request other tha
 
 ## Tools
 
-The table lists the leaf commands from the published help trees. Tools for Runnel Transform, Runnel Enrich and runnel-ops require the corresponding executable from the same release. Tools for Iceberg maintenance and attachment sync require the corresponding build feature. Calling a compiled-out tool returns RNL-COMMAND-NOT-COMPILED and names the feature.
+The table lists the leaf commands from the published help trees: every visible leaf command of `runnel`, `runnel-transform`, `runnel-enrich` and `runnel-ops` has a row, and a row is either a tool or `None.` with the reason. A test (`every_golden_command_has_one_tool_or_an_exclusion`, `runnel/mcp/src/tools.rs`) compares the table with the four help goldens and with the tool catalog, in both directions, and holds the list of the commands without a tool and their reasons: a command added without a tool or an entry in that list fails it. Tools for Runnel Transform, Runnel Enrich and runnel-ops require the corresponding executable from the same release. Tools for Iceberg maintenance and attachment sync require the corresponding build feature. Calling a compiled-out tool returns RNL-COMMAND-NOT-COMPILED and names the feature.
 
 | Command path | MCP tool or reason |
 |---|---|
@@ -83,6 +83,7 @@ The table lists the leaf commands from the published help trees. Tools for Runne
 | `runnel destination check` | `destination_check` |
 | `runnel source list` | `source_list` |
 | `runnel source describe` | `source_describe` |
+| `runnel source pull` | `source_pull` |
 | `runnel pipeline list` | `pipeline_list` |
 | `runnel pipeline create` | `pipeline_create` |
 | `runnel pipeline add` | `pipeline_add` |
@@ -137,6 +138,7 @@ The table lists the leaf commands from the published help trees. Tools for Runne
 | `runnel-ops gc` | `ops_gc` |
 | `runnel-ops history audit` | `ops_history_audit` |
 | `runnel-ops history index` | `ops_history_index` |
+| `runnel-ops migrate` | `ops_migrate` |
 | `runnel-ops repartition plan` | `ops_repartition_plan` |
 | `runnel-ops repartition apply` | `ops_repartition_apply` |
 | `runnel-ops completions` | None. Shell setup is performed outside MCP. |
@@ -146,9 +148,11 @@ The table lists the leaf commands from the published help trees. Tools for Runne
 
 The tools accept named arguments in closed JSON schemas. Each tool's schema describes the arguments exposed through MCP. The tool uses the command's defaults for flags the schema leaves out. Manifest helpers return the manifest as text, and ops_export returns JSON Lines in its output. `manifest_create` and `manifest_import` write no file: the agent saves the returned `manifest` text in the working directory. `manifest_create` takes the flags of `runnel manifest create` as arguments (`stream`, `records_path` and `primary_key` are lists of `NAME=VALUE` entries of up to 256, as the command takes; `documentation` is a list of up to 16), is offline, accepts no credential value, and records `documentation` without opening it. `manifest_import` with `from: openapi` derives a draft from an OpenAPI 3 document saved in the working directory, in every build.
 
+`source_pull` takes `id` (a manifest id, optionally followed by `@` and a version as `x.y.z`), `dir` and `replace`. It writes only the files of `manifests/<id>/` of the bundle inside the working directory (the manifest and, for `gtfs-realtime`, its descriptor), and a link in that path is refused. It sends requests to the `main` branch of the public repository of Runnel; every file is checked against the SHA-256 of the index. The closed environment passes no `RUNNEL_SOURCES_URL`, so the tool always reads the public repository, unless that variable is named with `--pass-env`.
+
 `pipeline_create` accepts lists such as `source_value` and `destination_value` for `NAME=VALUE` entries, and `source_secret` and `destination_secret` for `NAME=REFERENCE` entries. References use `env:VARIABLE` or `projects/PROJECT/secrets/NAME/versions/VERSION`. Creation runs without a prompt, writes only inside the working directory, and requires `force` to replace generated files or update an existing `product.lock`. A Pipeline allow-list applies to the new Pipeline path, and a destination allow-list requires the creation values to specify an allowed location.
 
-destination_check requires effects because the CLI probes write access and can create local store files or write probe objects. enrich_cache_prune also requires effects because opening a local cache can create its store. ops_history_index normally rebuilds an index. Its collect mode lists candidates and its apply flag deletes them. Deletion or reset flags require typed confirm in addition to the flag. `transform_run` and `enrich_run` take `stage` when the Pipeline holds more than one stage of the tool, and `pipeline_add` inserts a Runnel Transform or Runnel Enrich stage into an existing Pipeline without contacting a source, destination or model.
+destination_check requires effects because the CLI probes write access and can create local store files or write probe objects. enrich_cache_prune also requires effects because opening a local cache can create its store. `ops_migrate` moves the data of a Pipeline's destination to the current output contract version, in place (`runnel-ops migrate`): it rewrites committed data, so it is of the delete class and takes the typed `confirm` `<pipeline id>:migrate`. `dry_run` reports what would be rewritten or renamed and writes, renames and deletes nothing; a call with `dry_run` true needs no `confirm`, is the read class and does not count against `--max-destructive-calls`. `timeout_seconds` is 1 to 900 (the server stops any tool after 900 seconds, while the command's own bound is longer); a migration that stopped halfway is finished by calling the tool again. The tool takes the arguments of the command and validates them as it does: the Pipeline document, a deadline in seconds and the boolean. A destination that cannot be migrated, or a Pipeline whose run is active, is refused by the command, with its own code. `run` takes `max_runs` (1 to 1000, default 1, as the command's `--max-runs`): it runs again while each run succeeds leaving windows for the next, and a streaming source ignores it. ops_history_index normally rebuilds an index. Its collect mode lists candidates and its apply flag deletes them. Deletion or reset flags require typed confirm in addition to the flag. `transform_run` and `enrich_run` take `stage` when the Pipeline holds more than one stage of the tool, and `pipeline_add` inserts a Runnel Transform or Runnel Enrich stage into an existing Pipeline without contacting a source, destination or model.
 
 validate accepts either pipeline or serve_project. Every Pipeline named in a serve project goes through confinement and allow-list checks. Network and paid operations use credentials configured by the operator. Runnel Enrich plan makes no model calls. Runnel Enrich taxonomy proposal uses the same approval digest and model restrictions as enrich_run.
 
@@ -164,7 +168,7 @@ One rule applies to every tool, from the class of its effect. The server checks 
 
 **Read-only mode.** A server without `--allow-effects` is the read-only mode. It lists only the read class, and a call by name to any other tool is refused with `RNL-MCP-EFFECTS-DISABLED`. There is no second switch.
 
-**Typed confirmation.** A tool that deletes or resets takes `confirm`: the id of the Pipeline, the effect and the target argument when the tool has one, joined by `:` (`orders:state_reset:items`). A missing value, a boolean, a partial text and a text for another Pipeline or target are all refused with `RNL-MCP-CONFIRM-REQUIRED`, and the refusal names the text it expects. The same rule applies to every tool of the class. A refused confirmation does not count against `--max-destructive-calls`; after the last call that does, every tool of the class is refused with `RNL-MCP-DESTRUCTIVE-LIMIT` until the server is started again.
+**Typed confirmation.** A tool that deletes or resets takes `confirm`: the id of the Pipeline, the effect and the target argument when the tool has one, joined by `:` (`orders:state_reset:items`, and `orders:migrate` for `ops_migrate`, which has no target and needs none with `dry_run`). A missing value, a boolean, a partial text and a text for another Pipeline or target are all refused with `RNL-MCP-CONFIRM-REQUIRED`, and the refusal names the text it expects. The same rule applies to every tool of the class. A refused confirmation does not count against `--max-destructive-calls`; after the last call that does, every tool of the class is refused with `RNL-MCP-DESTRUCTIVE-LIMIT` until the server is started again.
 
 `repair_run` with `dedup: replace` or `dedup: when_changed` requires `<pipeline id>:repair_replace:<stream>` and counts against this limit, including calls for object-store pipelines. These modes replace rows: `replace` removes the rows of a window's period that the source no longer returns, on every destination, after the window is written and committed. An `append_deduped` stream takes no `dedup` argument (any value is refused), and a window's rows replace a stored row of the same key when they win by the stream's own rule. `skip_existing` only adds missing rows and requires `--allow-effects`.
 
@@ -177,7 +181,7 @@ One rule applies to every tool, from the class of its effect. The server checks 
 | `time` | UTC, to the millisecond. |
 | `tool`, `arguments` | The tool and its arguments. Every `--secret-env` value is masked as in the results, in the whole text, before a string longer than 2048 bytes is cut. Pipeline creation secret fields are redacted. |
 | `intent` | On the line that ends a call with an effect: the id of its intent line. |
-| `effect` | `none`, `writes_destination`, `spends` or `state_reset`; `unknown` for a name that is no tool. |
+| `effect` | `none`, `writes_destination`, `writes_files`, `changes_state`, `spends`, or the effect word of a tool of the delete class (`state_reset`, `gc`, `migrate`, `repair_replace` and the like); `unknown` for a name that is no tool. A call that depends on its arguments is recorded with the effect it had (`ops_migrate` with `dry_run` is `none`). |
 | `network` | Whether the tool sends requests to the source or to a store. |
 | `outcome` | `status` (`completed`, `refused`, `timed_out`, `cancelled` or `unknown_tool`), the `exit_code` of the command, the `codes` of its diagnostics (those on standard error and, for a failed command, the codes in the error object it wrote to standard output: `code` and the `code` of each of its `diagnostics`; codes only, never a message), and for a run stopped by a token limit, the `limit` (`level`, `key`, `used`, `limit`). |
 | `duration_ms` | How long the call took. |
