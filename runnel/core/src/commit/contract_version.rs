@@ -235,6 +235,23 @@ pub(crate) fn is_migrated_part(path: &str) -> bool {
     migrated_version(path).is_some()
 }
 
+/// Whether `uri`, the location a run's manifest names for an output, is where the part that a
+/// migration replaced with `migrated_path` was: the uri ends with that part's path as it was
+/// before any migration renamed it.
+pub(crate) fn names_the_part_replaced_by(uri: &str, migrated_path: &str) -> bool {
+    let (directory, name) = match migrated_path.rsplit_once('/') {
+        Some((directory, name)) => (Some(directory), name),
+        None => (None, migrated_path),
+    };
+    let Some(base) = migrated_base(name) else {
+        return false;
+    };
+    match directory {
+        Some(directory) => uri.ends_with(&format!("{directory}/{base}")),
+        None => uri.ends_with(base),
+    }
+}
+
 /// The paths the part at `path`, which a migration to `version` wrote, can have had before it, the
 /// newest first: the name without the prefix, then the name an earlier migration gave it.
 pub(crate) fn paths_before(path: &str, version: u32) -> Vec<String> {

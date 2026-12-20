@@ -701,6 +701,21 @@ fn recovery_before_a_run_reuses_the_manifest_of_a_run_whose_part_a_migration_rew
 }
 
 #[test]
+fn a_migrated_part_of_another_name_does_not_stand_for_the_part_the_manifest_names() {
+    let timeout = std::time::Duration::from_secs(1);
+    let mut store = committed_seed_with_manifest(timeout);
+    // The prefix alone is no proof: this part replaced some other part, not the one the run wrote.
+    replace_the_part_in_the_history(
+        &mut store,
+        "staging/conn/seed/attempt/contract-3-other.avro",
+    );
+    store
+        .corrupt_outputs
+        .insert("staging/conn/seed/attempt/part.avro".into());
+    assert!(recover_expired_run(&mut store, "conn", now(), timeout).is_err());
+}
+
+#[test]
 fn a_manifest_is_rebuilt_for_a_run_whose_part_a_migration_moved() {
     let timeout = std::time::Duration::from_secs(1);
     let mut store = committed_seed_with_manifest(timeout);

@@ -1050,7 +1050,10 @@ fn agrees_with_pointer(
                     // A part a migration rewrote replaced the one the run wrote, which is deleted
                     // by then: the manifest names that one, with its own generation, digest and
                     // size, and rebuilding the manifest would read it. The rows are the same.
-                    && (super::contract_version::is_migrated_part(&object.path)
+                    && (super::contract_version::names_the_part_replaced_by(
+                        &output.uri,
+                        &object.path,
+                    )
                         || (output.generation == object.generation
                             && output.sha256 == object.sha256
                             && output.bytes == object.bytes))
