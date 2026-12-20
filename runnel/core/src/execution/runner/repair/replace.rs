@@ -248,7 +248,7 @@ fn settled_event(
 /// `repair abandon` settles. A build without the feature has no such point and reads no variable.
 #[cfg(feature = "crash-points")]
 fn abort_before_delete() {
-    if std::env::var(runnel_core::product::env::TEST_ABORT_AT)
+    if std::env::var(crate::product::env::TEST_ABORT_AT)
         .is_ok_and(|point| point == "repair_before_delete")
     {
         eprintln!(

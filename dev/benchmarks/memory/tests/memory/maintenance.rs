@@ -40,6 +40,9 @@ impl OutputValidation {
             DestinationFormat::Orc => {
                 unreachable!("the maintenance gate covers Avro and Parquet only")
             }
+            DestinationFormat::Jsonl => {
+                unreachable!("the maintenance gate covers Avro and Parquet only")
+            }
         }
         .expect("output must decode");
         for mut row in rows {

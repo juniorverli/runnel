@@ -23,15 +23,18 @@ use std::time::Duration;
 use runnel_core::commit::{
     CasResult, CommitControlPort, CommitPointer, ObjectRef, STEPS, ViewCursor,
     output_contract_version_path, parse_pointer_object, pointer_path, read_schema_document,
-    record_output_schema, run_manifest_path, view_objects,
+    record_output_schema, run_manifest_path, view_objects, view_segment_path,
 };
 use runnel_core::execution::{Compression, ObjectPort};
 use runnel_core::mapping::{OutputIdentity, schema_document_identity};
 use serde_json::{Value, json};
 
-/// An object that was written again: the generation it had, and what it is now.
+/// An object that was written again: the generation it had, and what it is now. `to` is the path
+/// it has now, which is `path` except for a view segment: its path is the digest of its content,
+/// so a segment with other content is another object.
 struct Moved {
     path: String,
+    to: String,
     from: u64,
     generation: u64,
     sha256: String,
@@ -72,6 +75,9 @@ fn rename_references(value: &mut Value, moved: &Moved) {
                     .and_then(Value::as_str)
                     .is_some_and(|uri| uri.ends_with(&moved.path));
             if named && generation == Some(moved.from) {
+                if map.get("path").and_then(Value::as_str) == Some(moved.path.as_str()) {
+                    map.insert("path".into(), json!(moved.to));
+                }
                 map.insert("generation".into(), json!(moved.generation));
                 map.insert("sha256".into(), json!(moved.sha256));
                 map.insert("bytes".into(), json!(moved.bytes));
@@ -140,6 +146,15 @@ fn retarget_cursors(value: &mut Value, origin: &[ObjectRef]) {
             .for_each(|item| retarget_cursors(item, origin)),
         _ => {}
     }
+}
+
+/// The digest in the name of a view segment (`pipelines/<id>/view-segments/<digest>.json`), or the
+/// empty text for any other path.
+fn digest_of_path(path: &str) -> String {
+    path.rsplit_once("/view-segments/")
+        .and_then(|(_, name)| name.strip_suffix(".json"))
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// The path of every reference to an object in `value`: a map with a path, a generation and a
@@ -242,6 +257,7 @@ pub fn make_version_two<S: CommitControlPort + ObjectPort>(
                 };
                 moves.push(Moved {
                     path: object.path.clone(),
+                    to: object.path.clone(),
                     from: object.generation,
                     generation,
                     sha256: written.sha256.clone(),
@@ -313,17 +329,40 @@ pub fn make_version_two<S: CommitControlPort + ObjectPort>(
                 continue;
             }
             let bytes = serde_json::to_vec(&value).expect("encode a control object");
-            let written = store
-                .compare_and_swap(&path, Some(object.generation), bytes.clone(), timeout)
-                .expect("write a control object again");
-            let CasResult::Written { generation } = written else {
-                panic!("{path} changed while the fake was made");
+            let sha256 = runnel_core::digest::sha256_hex(&bytes);
+            let segment_of = value
+                .get("pipeline_id")
+                .and_then(Value::as_str)
+                .filter(|id| path == view_segment_path(id, &digest_of_path(&path)));
+            let (to, generation) = if let Some(id) = segment_of {
+                // The release wrote this segment under the digest of what it held then: the
+                // segment as it was is replaced by one at the path of its new content.
+                let to = view_segment_path(id, &sha256);
+                let generation = store
+                    .create_immutable(&to, bytes.clone(), timeout)
+                    .expect("write a view segment again");
+                assert!(
+                    store
+                        .delete_object_generation(&path, object.generation, timeout)
+                        .expect("delete the view segment as it was"),
+                    "the view segment {path} is gone already"
+                );
+                (to, generation)
+            } else {
+                let written = store
+                    .compare_and_swap(&path, Some(object.generation), bytes.clone(), timeout)
+                    .expect("write a control object again");
+                let CasResult::Written { generation } = written else {
+                    panic!("{path} changed while the fake was made");
+                };
+                (path.clone(), generation)
             };
             moves.push(Moved {
                 path: path.clone(),
+                to,
                 from: object.generation,
                 generation,
-                sha256: runnel_core::digest::sha256_hex(&bytes),
+                sha256,
                 bytes: bytes.len() as u64,
             });
             changed = true;

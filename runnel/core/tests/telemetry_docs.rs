@@ -175,10 +175,16 @@ const NOT_EVENTS: &[(&str, &str)] = &[
 ];
 
 /// An `"event"` key whose value is not a string literal (file, what it is).
-const EVENT_KEYS_WITHOUT_LITERAL: &[(&str, &str)] = &[(
-    "enrich/cli/src/taxonomy/drift.rs",
-    "a field of the JSON result of `taxonomy drift` (the fate of the proposed event), not a log event",
-)];
+const EVENT_KEYS_WITHOUT_LITERAL: &[(&str, &str)] = &[
+    (
+        "enrich/cli/src/taxonomy/drift.rs",
+        "a field of the JSON result of `taxonomy drift` (the fate of the proposed event), not a log event",
+    ),
+    (
+        "runnel/mcp/src/tools/output/enrich.rs",
+        "the property `event` in the result shape of `taxonomy drift`: a schema object that describes that field, not a log event",
+    ),
+];
 
 /// Instruments built through a helper (name, file, helper): the helper takes the name as its first
 /// argument and builds the instrument from a name it does not show to the extraction.

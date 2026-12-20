@@ -1,0 +1,26 @@
+{
+  "id": "api",
+  "lowered_sha256": "9e2130f616d0eb13ef614a6d0bd7a3dc578149a5a6a6fae0f7354652fa3ee102",
+  "manifest_sha256": "b74f3b4b308ef8fee8af9f842636f1e3d3390144b1fabf78e7b3ceca4cb449d7",
+  "streams": [
+    {
+      "cursor_definition_sha256": "1db7e07ee806e7cbf6a0633d908e89facdff6f255dae1feda0e061b016346aad",
+      "cursor_field": null,
+      "cursor_meaning": {
+        "stream": "[null,\"items\"]",
+        "version": 1
+      },
+      "definition_sha256": "d49507371000a4d9f0a343bc61b0c93f3198447aafc443caf5230e5db74179fe",
+      "name": "items",
+      "namespace": null,
+      "primary_key": [],
+      "schema_is_dynamic": false,
+      "schema_sha256": "ace586b31443a5126ec9820ec310f3aff894a24ec1f0d496e3244d0ccfc727bb",
+      "source_mode": "full_refresh",
+      "supported_sync_modes": [
+        "full_refresh"
+      ]
+    }
+  ],
+  "version": "0.1.0"
+}

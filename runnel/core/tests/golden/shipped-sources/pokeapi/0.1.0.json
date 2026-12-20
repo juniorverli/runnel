@@ -1,0 +1,26 @@
+{
+  "id": "pokeapi",
+  "lowered_sha256": "0fa07f7349ffc0c50c802737d3f3a58dbf0d851d45cbced42b8f35cbb8a2cc29",
+  "manifest_sha256": "1fd0adfc76845f8077179b32e2655295b117c50beffb4123a9e05ecd79872de5",
+  "streams": [
+    {
+      "cursor_definition_sha256": "5e37008e0b200d4e0c971dde23855493323e56b07788113b8753372bd21881e1",
+      "cursor_field": null,
+      "cursor_meaning": {
+        "stream": "[null,\"pokemon\"]",
+        "version": 1
+      },
+      "definition_sha256": "30de51333f516ed584535065f49714e59fd67a201b118a3a8d954ade581f0fcd",
+      "name": "pokemon",
+      "namespace": null,
+      "primary_key": [],
+      "schema_is_dynamic": false,
+      "schema_sha256": "bf315721c706abd8c19edc90457cb84404f094ca1bd00dd1c70f4c819ffefc21",
+      "source_mode": "full_refresh",
+      "supported_sync_modes": [
+        "full_refresh"
+      ]
+    }
+  ],
+  "version": "0.1.0"
+}

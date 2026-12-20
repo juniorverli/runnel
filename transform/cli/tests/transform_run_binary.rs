@@ -108,7 +108,7 @@ fn a_run_without_inputs_refuses_with_the_input_selection_code_and_exit_code_2() 
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output.stdout),
-        "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\",\"retry_class\":\"input\",\"retryable\":false}\n"
+        "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"hint\":\"Add --pipeline <file> with the path of the Pipeline document.\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\",\"retry_class\":\"input\",\"retryable\":false}\n"
     );
     assert_eq!(
         without_start_event(&text(&output.stderr)),

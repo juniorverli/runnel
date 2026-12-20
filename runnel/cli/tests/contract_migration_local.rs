@@ -1097,8 +1097,11 @@ fn a_transform_stage_over_a_migrated_origin_reads_only_new_records_and_its_outpu
 
     // 5. Nothing new in the origin: the stage is idle. It did not read the migrated parts again.
     let idle = succeeded(&transform_run(&workspace, &transform, "derived-3"));
+    // The result of the binary carries `idle` only when an idle run published something, so the
+    // evidence is that it wrote no object and the output keeps its two rows.
     assert_eq!(
-        idle["idle"], true,
+        idle["outputs"],
+        json!([]),
         "the stage read the migrated view again: {idle}"
     );
     assert_eq!(
@@ -1215,7 +1218,7 @@ fn a_destination_of_a_newer_contract_version_is_refused_by_a_run_a_stage_and_the
         let output = migrate(&workspace, &ops, extra);
         refused(&output);
         assert_eq!(output.status.code(), Some(2), "{}", rendered(&output));
-        assert_eq!(json_of(&output)["code"], "control_state_invalid");
+        assert_eq!(json_of(&output)["code"], "RNL-CONTRACT-VERSION-NEWER");
     }
     let derived_file = workspace.0.join("derived-pipeline.yaml");
     let output = migrate_pipeline(&workspace, &ops, &derived_file, &[]);
