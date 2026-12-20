@@ -197,7 +197,7 @@ pub fn output_documents_for(
         config["order_kind"] = json!(kind);
     }
     let family = json!({
-        "api_version": "runnel/v1",
+        "api_version": runnel_core::product::document::API_VERSION,
         "kind": "source",
         "id": SOURCE_TYPE,
         "type": SOURCE_TYPE,
@@ -248,7 +248,10 @@ pub fn output_documents_for(
         block.insert("secrets".to_owned(), Value::Object(secrets));
     }
     let pipeline = Map::from_iter([
-        ("api_version".to_owned(), json!("runnel/v1")),
+        (
+            "api_version".to_owned(),
+            json!(runnel_core::product::document::API_VERSION),
+        ),
         ("kind".to_owned(), json!("pipeline")),
         ("id".to_owned(), json!(pipeline_id)),
         (

@@ -24,21 +24,11 @@ pub const PIPELINE_ACTIVE: &str = "pipeline_active";
 /// Invalid command-line syntax or arguments.
 pub const EXIT_USAGE: u8 = 64;
 
-/// Parse a binary's arguments using the shared usage status and Clap's diagnostics.
-pub fn parse_cli<C: clap::Parser>() -> Result<C, ExitCode> {
-    C::try_parse().map_err(|error| {
-        let code = cli_diagnostic_code(&error);
-        let _ = error.print();
-        if let Some(note) = removed_flag_hint(&error) {
-            eprintln!("{note}");
-        }
-        ExitCode::from(code)
-    })
-}
-
 /// Parse a binary's arguments and rewrite usage refusals to name `<binary> help <path>`.
 ///
 /// Use this in binaries that expose the `help` subcommand wired through `runnel_runtime::help`.
+/// The four command line tools parse through [`crate::cli::parse_cli`], which also refuses a removed
+/// flag with its replacement.
 pub fn parse_cli_with_help<C: clap::Parser>() -> Result<C, ExitCode> {
     let args: Vec<OsString> = std::env::args_os().collect();
     parse_cli_from_with_help::<C>(&args)

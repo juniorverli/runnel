@@ -55,9 +55,9 @@ use crate::documents::{GCS, LOCAL};
 use crate::notice;
 use crate::store::{ProcessStores, ResultStore};
 
-pub const ENV_LIMIT: &str = "RUNNEL_TOKEN_LIMIT";
-pub const ENV_PERIOD: &str = "RUNNEL_TOKEN_LIMIT_PERIOD";
-pub const ENV_LEDGER: &str = "RUNNEL_TOKEN_LEDGER";
+pub const ENV_LIMIT: &str = runnel_core::product::env::TOKEN_LIMIT;
+pub const ENV_PERIOD: &str = runnel_core::product::env::TOKEN_LIMIT_PERIOD;
+pub const ENV_LEDGER: &str = runnel_core::product::env::TOKEN_LEDGER;
 
 /// The name a batch job's entry starts with: `job-<job id>`.
 pub const JOB_ENTRY_PREFIX: &str = "job-";

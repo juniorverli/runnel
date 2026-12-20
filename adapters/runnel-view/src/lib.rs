@@ -47,9 +47,9 @@ use serde_json::{Map, Value, json};
 pub const SOURCE_TYPE: &str = "view";
 
 /// The `kind` a view document declares.
-const DOCUMENT_KIND: &str = "runnel-view";
+const DOCUMENT_KIND: &str = runnel_core::product::document::VIEW_KIND;
 /// The only `api_version` a view document may declare.
-const API_VERSION: &str = "runnel/v1";
+const API_VERSION: &str = runnel_core::product::document::API_VERSION;
 /// The column that identifies an origin row: the column the destination deduplicates on and the
 /// stream's primary key.
 pub use runnel_core::mapping::RUNNEL_RAW_ID_COLUMN as RAW_ID_COLUMN;

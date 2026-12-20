@@ -20,8 +20,10 @@ use runnel_core::authoring::{
 /// The longest `notes`, in bytes.
 const MAX_NOTES_BYTES: usize = 4000;
 
-pub(crate) const MANIFEST_REFERENCE_URI: &str = "runnel://docs/reference/runnel-manifest.md";
-pub(crate) const GUIDE_URI: &str = "runnel://docs/operations/connector-from-documentation.md";
+pub(crate) const MANIFEST_REFERENCE_URI: &str =
+    runnel_core::resource_uri!("docs/reference/runnel-manifest.md");
+pub(crate) const GUIDE_URI: &str =
+    runnel_core::resource_uri!("docs/operations/connector-from-documentation.md");
 
 const PROMPT: &str = "create_connector";
 const DIAGNOSE: &str = "diagnose_run";

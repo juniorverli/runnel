@@ -8,7 +8,7 @@ use runnel_core::execution::{
 
 /// Names the memory of the instance the process runs in, in decimal bytes. A service sets it
 /// for each `runnel run` child to that child's share.
-const INSTANCE_MEMORY_ENV: &str = "RUNNEL_INSTANCE_MEMORY_BYTES";
+const INSTANCE_MEMORY_ENV: &str = runnel_core::product::env::INSTANCE_MEMORY_BYTES;
 
 /// The cgroup files that name the instance memory, in the order they are read: v2, then v1.
 #[cfg(target_os = "linux")]
@@ -135,10 +135,10 @@ fn dedup_buffer_limit_with(
 /// rows. Unset or empty leaves the system's temporary directory ([`default_dedup_spill`]). A
 /// runtime setting: never part of a document or of an output's identity.
 #[cfg(any(feature = "gcs", feature = "localfs", feature = "object"))]
-const DEDUP_SPILL_DIR_ENV: &str = "RUNNEL_DEDUP_SPILL_DIR";
+const DEDUP_SPILL_DIR_ENV: &str = runnel_core::product::env::DEDUP_SPILL_DIR;
 /// The most bytes one run's spill files may hold at once, in decimal bytes.
 #[cfg(any(feature = "gcs", feature = "localfs", feature = "object"))]
-const DEDUP_SPILL_MAX_BYTES_ENV: &str = "RUNNEL_DEDUP_SPILL_MAX_BYTES";
+const DEDUP_SPILL_MAX_BYTES_ENV: &str = runnel_core::product::env::DEDUP_SPILL_MAX_BYTES;
 
 /// The dedup spill the environment names, or `None` when it names none.
 #[cfg(any(feature = "gcs", feature = "localfs", feature = "object"))]

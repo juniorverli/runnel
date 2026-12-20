@@ -3883,6 +3883,302 @@ fn raw_sha256_digests_stay_at_recorded_sites() {
     );
 }
 
+/// The modules that define the names that carry the product name. A literal there is the
+/// definition, not a repeat.
+const PRODUCT_NAME_DEFINITIONS: &[&str] = &[
+    "runnel/core/src/product.rs",
+    "runnel/core/src/product/env.rs",
+];
+
+/// The source areas whose product code the count covers.
+const PRODUCT_NAME_AREAS: &[&str] = &[
+    "runnel/",
+    "transform/",
+    "enrich/",
+    "common/",
+    "providers/",
+    "adapters/",
+];
+
+/// The executables' names, as a whole literal.
+const PRODUCT_BINARY_LITERALS: &[&str] = &[
+    "runnel",
+    "runnel-ops",
+    "runnel-mcp",
+    "runnel-transform",
+    "runnel-enrich",
+];
+
+/// The telemetry prefixes that carry the product name: the namespace and each executable's service
+/// name.
+const PRODUCT_TELEMETRY_SERVICES: &[&str] = &["-ops", "-transform", "-enrich", "-mcp"];
+
+/// The ceiling of each category of literal that spells a name carrying the product name, outside
+/// the defining modules, in the non-test source of the product areas: (category, ceiling, what the
+/// literals are, and where the name is defined instead). A ceiling only goes down: a literal that
+/// is replaced by its constant lowers it, and a new literal does not raise it.
+const PRODUCT_NAME_CEILINGS: &[(&str, usize, &str)] = &[
+    (
+        "env",
+        28,
+        "an environment variable name (`runnel_core::product::env`); what is left is prose that names a variable, the JSON pointers of enrich, and the variable of the crate that cannot reach runnel-core",
+    ),
+    (
+        "diagnostic",
+        47,
+        "a message that quotes a diagnostic code, or the prefix of the codes (`runnel_core::product::diagnostic`); a whole code is a literal that the registry names and `diagnostic_registry` checks, so it is not counted",
+    ),
+    (
+        "header",
+        0,
+        "an HTTP header name (`runnel_core::product::header`)",
+    ),
+    (
+        "uri",
+        0,
+        "a resource URI (`runnel_core::product::mcp`, `runnel_core::resource_uri!`)",
+    ),
+    (
+        "document",
+        12,
+        "a document identifier (`runnel_core::product::document`); what is left is messages that quote it",
+    ),
+    (
+        "telemetry",
+        180,
+        "an instrument, span or service name (`runnel_core::product::telemetry`, `binary`); each is a literal that the telemetry guard reads",
+    ),
+    (
+        "binary",
+        0,
+        "an executable's name (`runnel_core::product::binary`)",
+    ),
+    (
+        "stored",
+        450,
+        "a stored name: a column, table, marker, metadata key, hashed identity or schema extension that users' data already holds, and that keeps its own definition beside its code",
+    ),
+    (
+        "prose",
+        274,
+        "text that says the product's name or a command line: a message, a hint, a description",
+    ),
+];
+
+/// The string literals of one line, as written between their quotes. Character literals such as
+/// `'"'` are skipped, and an unterminated literal runs to the end of the line.
+fn string_literals(line: &str) -> Vec<String> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut found = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] == '"' {
+            let mut end = index + 1;
+            while end < chars.len() && chars[end] != '"' {
+                end += if chars[end] == '\\' { 2 } else { 1 };
+            }
+            found.push(chars[index + 1..end.min(chars.len())].iter().collect());
+            index = end + 1;
+        } else if chars[index] == '\'' && chars.get(index + 2) == Some(&'\'') {
+            index += 3;
+        } else {
+            index += 1;
+        }
+    }
+    found
+}
+
+/// Whether `literal` is a telemetry name of the product: `runnel.` or the name of an executable,
+/// then `.`, then a lowercase letter.
+fn is_product_telemetry_name(literal: &str) -> bool {
+    let Some(rest) = literal.strip_prefix("runnel") else {
+        return false;
+    };
+    let rest = PRODUCT_TELEMETRY_SERVICES
+        .iter()
+        .find_map(|service| rest.strip_prefix(service))
+        .unwrap_or(rest);
+    rest.strip_prefix('.')
+        .and_then(|after| after.chars().next())
+        .is_some_and(|first| first.is_ascii_lowercase())
+}
+
+/// Whether `literal` is one whole diagnostic code: `RNL-`, then groups of capitals and digits joined
+/// by hyphens.
+fn is_diagnostic_code(literal: &str) -> bool {
+    literal.strip_prefix("RNL-").is_some_and(|groups| {
+        groups.split('-').all(|group| {
+            !group.is_empty()
+                && group
+                    .chars()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        })
+    })
+}
+
+/// The category of one string literal, from the first rule that matches; `None` when the literal
+/// does not spell a name that carries the product name.
+fn product_name_category(literal: &str) -> Option<&'static str> {
+    let lowered = literal.to_lowercase();
+    if literal.contains("RUNNEL_") {
+        Some("env")
+    } else if literal.contains("RNL-") {
+        (!is_diagnostic_code(literal)).then_some("diagnostic")
+    } else if lowered.contains("x-runnel-precision") || lowered.contains("x-runnel-scale") {
+        Some("stored")
+    } else if lowered.contains("x-runnel-") {
+        Some("header")
+    } else if literal.contains("runnel://") {
+        Some("uri")
+    } else if literal.contains("runnel/v1") || literal == "runnel-view" {
+        Some("document")
+    } else if is_product_telemetry_name(literal) {
+        Some("telemetry")
+    } else if PRODUCT_BINARY_LITERALS.contains(&literal) {
+        Some("binary")
+    } else if literal.contains("_runnel") || literal.contains("runnel_") {
+        Some("stored")
+    } else if lowered.contains("runnel") {
+        Some("prose")
+    } else {
+        None
+    }
+}
+
+/// The categories of the literals of one line that spell a name carrying the product name. A line
+/// that names the table prefix keeps the default prefix with the stored names. Comment lines have
+/// none.
+fn product_name_hits(line: &str) -> Vec<&'static str> {
+    if line.trim_start().starts_with("//") {
+        return Vec::new();
+    }
+    let table_prefix = line.contains("table_prefix") || line.contains("TABLE_PREFIX");
+    string_literals(line)
+        .iter()
+        .filter_map(|literal| product_name_category(literal))
+        .map(|category| {
+            if table_prefix && matches!(category, "binary" | "prose") {
+                "stored"
+            } else {
+                category
+            }
+        })
+        .collect()
+}
+
+/// The literals per category in the product code outside the defining modules. A literal `runnel`
+/// in an adapter or provider is the default table prefix, a stored name, and counts as one.
+fn product_name_counts(root: &Path) -> BTreeMap<&'static str, usize> {
+    let files = src_files_of_members(root);
+    assert!(!files.is_empty(), "member sources not found");
+    let mut counts: BTreeMap<&'static str, usize> = PRODUCT_NAME_CEILINGS
+        .iter()
+        .map(|(category, _, _)| (*category, 0))
+        .collect();
+    for (key, count) in count_hits(root, &files, product_name_hits) {
+        let (file, hit) = key.rsplit_once(" (").expect("a key is `file (hit)`");
+        let hit = hit.trim_end_matches(')');
+        if !PRODUCT_NAME_AREAS.iter().any(|area| file.starts_with(area))
+            || PRODUCT_NAME_DEFINITIONS.contains(&file)
+        {
+            continue;
+        }
+        let category = if hit == "binary"
+            && (file.starts_with("adapters/") || file.starts_with("providers/"))
+        {
+            "stored"
+        } else {
+            hit
+        };
+        *counts
+            .get_mut(category)
+            .unwrap_or_else(|| panic!("category {category} has no ceiling")) += count;
+    }
+    counts
+}
+
+#[test]
+fn product_names_are_defined_once() {
+    let counts = product_name_counts(&workspace_root());
+    let mut problems = Vec::new();
+    for (category, ceiling, what) in PRODUCT_NAME_CEILINGS {
+        let found = counts[category];
+        if found > *ceiling {
+            problems.push(format!(
+                "{category}: {found} literals, ceiling {ceiling} ({what}). A name that carries the product name is \
+                 defined once, in runnel/core/src/product.rs (and product/env.rs for the variables), and used by path; \
+                 do not raise the ceiling"
+            ));
+        } else if found < *ceiling {
+            problems.push(format!(
+                "{category}: {found} literals, ceiling {ceiling}: lower PRODUCT_NAME_CEILINGS[{category}] from {ceiling} to {found}"
+            ));
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "literals that spell a name carrying the product name, outside runnel/core/src/product.rs and product/env.rs:\n{}",
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn product_name_scanner_sorts_literals_into_categories() {
+    let cases: &[(&str, &[&str])] = &[
+        (r#"std::env::var("RUNNEL_QUIET")"#, &["env"]),
+        (r#"code: "RNL-LOG-LEVEL-INVALID","#, &[]),
+        (
+            r#"eprintln!("RNL-COMMAND-MOVED: {name} moved");"#,
+            &["diagnostic"],
+        ),
+        (r#"line.starts_with("RNL-MANIFEST-")"#, &["diagnostic"]),
+        (r#"let key = "X-Runnel-Token";"#, &["header"]),
+        (r#"property["x-runnel-scale"] = 1;"#, &["stored"]),
+        (r#"uri: "runnel://docs/guide","#, &["uri"]),
+        (r#"api_version: "runnel/v1","#, &["document"]),
+        (
+            r#"telemetry::command("runnel-ops.gc", run)"#,
+            &["telemetry"],
+        ),
+        (r#"observed("runnel.run.records")"#, &["telemetry"]),
+        (r#"let name = "runnel-transform";"#, &["binary"]),
+        (r#"let table = "_runnel_state";"#, &["stored"]),
+        (r#"let marker = ".runnel-tmp";"#, &["prose"]),
+        (
+            r#"Problem::refused("Runnel does not accept this")"#,
+            &["prose"],
+        ),
+        (
+            r#"let prefix = table_prefix.unwrap_or("runnel");"#,
+            &["stored"],
+        ),
+        (
+            r#"let a = "RUNNEL_LOG_LEVEL"; let b = "RNL-";"#,
+            &["env", "diagnostic"],
+        ),
+        ("// \"RUNNEL_QUIET\" in a comment", &[]),
+        (r#"let quote = '"'; let name = "runnel";"#, &["binary"]),
+        (r#"let other = "a name without it";"#, &[]),
+        (r#"let near = "runnel-opsx.gc";"#, &["prose"]),
+    ];
+    for (line, expected) in cases {
+        assert_eq!(
+            product_name_hits(line).as_slice(),
+            *expected,
+            "the categories of {line}"
+        );
+    }
+    assert_eq!(
+        PRODUCT_NAME_CEILINGS
+            .iter()
+            .map(|(category, _, _)| *category)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        PRODUCT_NAME_CEILINGS.len(),
+        "each category has one ceiling"
+    );
+}
+
 #[test]
 fn process_exit_only_inside_main() {
     let root = workspace_root();

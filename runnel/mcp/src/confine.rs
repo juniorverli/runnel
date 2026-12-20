@@ -296,7 +296,7 @@ impl Workdir {
                         // `kind: runnel-view`.
                         let source_type = match manifest_doc.get("kind").and_then(Value::as_str) {
                             None | Some("manifest") => "api",
-                            Some("runnel-view") => "view",
+                            Some(runnel_core::product::document::VIEW_KIND) => "view",
                             Some(kind) => kind,
                         };
                         match usage {

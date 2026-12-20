@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 
 /// The environment variable that overrides the root (the local `_runnel/`).
-pub(crate) const ENV: &str = "RUNNEL_CONFIG_DIR";
+pub(crate) const ENV: &str = runnel_core::product::env::CONFIG_DIR;
 
 /// The folder of the Pipeline documents inside a configuration bundle: the one name both the
 /// local resolver and the bucket snapshot read. `runnel pipeline create` writes the same name.
@@ -30,13 +30,14 @@ pub(crate) fn root() -> PathBuf {
         return PathBuf::from(dir);
     }
     if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
-        return PathBuf::from(dir).join("runnel");
+        return PathBuf::from(dir).join(runnel_core::product::CONFIG_DIRECTORY_NAME);
     }
     let home = std::env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_default();
-    home.join(".config").join("runnel")
+    home.join(".config")
+        .join(runnel_core::product::CONFIG_DIRECTORY_NAME)
 }
 
 /// Resolve a pipeline selector: a bare name is looked up in `<root>/config/pipelines/`, and

@@ -49,7 +49,7 @@ pub fn valid_idempotency_key(key: &str) -> bool {
 
 /// The configuration SHA-256 digest pin the operator set via `RUNNEL_PIPELINE_CONFIG_SHA256`, if any.
 pub fn configured_pipeline_digest() -> Option<String> {
-    std::env::var("RUNNEL_PIPELINE_CONFIG_SHA256").ok()
+    std::env::var(runnel_core::product::env::PIPELINE_CONFIG_SHA256).ok()
 }
 
 /// Whether the Pipeline document's digest matches the pinned one, or no pin is set.

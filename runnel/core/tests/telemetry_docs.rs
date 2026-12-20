@@ -357,26 +357,6 @@ const SPAN_STARTS_WITHOUT_LITERAL: &[(&str, &str, &str)] = &[
         "start_with_context",
         "`Operation::start` starts the span of the name it was given",
     ),
-    (
-        "runnel/cli/src/main.rs",
-        "telemetry::observed_command",
-        "the operation of the COMMAND_TELEMETRY table, read through `observed(..)` and `operation:`",
-    ),
-    (
-        "transform/cli/src/main.rs",
-        "telemetry::observed_command",
-        "the operation of the COMMAND_TELEMETRY table, read through `observed(..)` and `operation:`",
-    ),
-    (
-        "enrich/cli/src/main.rs",
-        "telemetry::observed_command",
-        "the operation of the COMMAND_TELEMETRY table, read through `observed(..)` and `operation:`",
-    ),
-    (
-        "runnel/ops/src/main.rs",
-        "telemetry::observed_command",
-        "the operation of the COMMAND_TELEMETRY table, read through `observed(..)` and `operation:`",
-    ),
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -536,6 +516,26 @@ fn site(source: &Source, offset: usize) -> String {
     format!("{}:{}", source.path, line_of(&source.text, offset))
 }
 
+/// The file that holds the one start of `ProcessTelemetry` the binaries share: it names no service
+/// of its own, so the service is read at each call of `start_telemetry`.
+const SHARED_START: &str = "common/runtime/src/cli.rs";
+
+/// The executable a constant of `runnel_core::product::binary` names, written as a path.
+fn product_binary(path: &str) -> Option<String> {
+    use runnel_core::product::binary;
+    let constant = path.strip_prefix("runnel_core::product::binary::")?;
+    [
+        ("CLI", binary::CLI),
+        ("OPS", binary::OPS),
+        ("MCP", binary::MCP),
+        ("TRANSFORM", binary::TRANSFORM),
+        ("ENRICH", binary::ENRICH),
+    ]
+    .iter()
+    .find(|(name, _)| *name == constant)
+    .map(|(_, value)| (*value).to_owned())
+}
+
 /// The binary a crate directory builds: the name of its first `[[bin]]`.
 fn binary_of(path: &str) -> Option<String> {
     let directory = path.split("/src/").next()?;
@@ -664,7 +664,7 @@ fn metrics_of(sources: &[Source], found: &mut Emitted) {
     let computed = Regex::new(&format!(r##"{INSTRUMENT}\s*(?P<arg>[^"\s)][^)]*)\)"##))
         .expect("computed instrument pattern");
     let service = Regex::new(
-        r##"ProcessTelemetry::from_environment\(\s*(?P<arg>"[^"]*"|env!\("CARGO_BIN_NAME"\)|[^,)\s]+)"##,
+        r##"(?:ProcessTelemetry::from_environment|\bstart_telemetry)\(\s*(?P<arg>"[^"]*"|env!\("CARGO_BIN_NAME"\)|[^,)\s]+)"##,
     )
     .expect("service pattern");
     let mut services: BTreeMap<String, String> = BTreeMap::new();
@@ -697,6 +697,10 @@ fn metrics_of(sources: &[Source], found: &mut Emitted) {
                 ));
             }
         }
+        // The shared start takes the service from its caller; each caller is read instead.
+        if source.path == SHARED_START {
+            continue;
+        }
         for captures in service.captures_iter(&source.text) {
             let (Some(whole), Some(arg)) = (captures.get(0), captures.name("arg")) else {
                 continue;
@@ -707,7 +711,7 @@ fn metrics_of(sources: &[Source], found: &mut Emitted) {
             } else if arg.starts_with("env!") {
                 binary_of(&source.path)
             } else {
-                None
+                product_binary(arg)
             };
             match name {
                 Some(name) => {
@@ -716,7 +720,7 @@ fn metrics_of(sources: &[Source], found: &mut Emitted) {
                         .or_insert_with(|| site(source, whole.start()));
                 }
                 None => found.unclassified.push(format!(
-                    "{}: `ProcessTelemetry::from_environment({arg}, ..)` names a service the test cannot read. Pass a literal or `env!(\"CARGO_BIN_NAME\")`",
+                    "{}: `{arg}` names a service the test cannot read. Pass a literal, `env!(\"CARGO_BIN_NAME\")` or a constant of `runnel_core::product::binary`",
                     site(source, whole.start())
                 )),
             }
@@ -742,7 +746,7 @@ fn metrics_of(sources: &[Source], found: &mut Emitted) {
         for &(name, _) in COMMAND_FAMILY {
             if !services.contains_key(name) {
                 found.unclassified.push(format!(
-                    "COMMAND_FAMILY lists `{name}` but no `ProcessTelemetry::from_environment` starts that service. Remove it from {THIS_TEST}, and its two rows from {PAGE}"
+                    "COMMAND_FAMILY lists `{name}` but no `ProcessTelemetry::from_environment` or `start_telemetry` starts that service. Remove it from {THIS_TEST}, and its two rows from {PAGE}"
                 ));
             }
         }
@@ -1419,7 +1423,8 @@ fn the_lists_of_this_test_match_the_code() {
         let binary = binary_of(&format!("{directory}/src/main.rs"));
         let starts = sources.iter().any(|source| {
             source.path.starts_with(directory)
-                && source.text.contains("ProcessTelemetry::from_environment(")
+                && (source.text.contains("ProcessTelemetry::from_environment(")
+                    || source.text.contains("start_telemetry("))
         });
         if !starts {
             stale.push(format!(

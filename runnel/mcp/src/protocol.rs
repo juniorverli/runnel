@@ -144,8 +144,8 @@ fn initialize(version: &'static str) -> Value {
             "prompts": {"listChanged": false},
         },
         "serverInfo": {
-            "name": "runnel-mcp",
-            "title": "Runnel",
+            "name": runnel_core::product::mcp::SERVER_NAME,
+            "title": runnel_core::product::mcp::SERVER_TITLE,
             "version": env!("CARGO_PKG_VERSION"),
         },
         "instructions": INSTRUCTIONS,

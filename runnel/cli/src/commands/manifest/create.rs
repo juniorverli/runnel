@@ -194,7 +194,10 @@ pub(crate) fn build(args: &CreateArgs) -> Result<Value, Vec<Problem>> {
     }
     let first = streams[0]["name"].clone();
     let mut manifest = Map::new();
-    manifest.insert("api_version".into(), json!("runnel/v1"));
+    manifest.insert(
+        "api_version".into(),
+        json!(runnel_core::product::document::API_VERSION),
+    );
     manifest.insert("kind".into(), json!("manifest"));
     manifest.insert("id".into(), json!(args.id));
     manifest.insert("version".into(), json!("0.1.0"));

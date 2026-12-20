@@ -29,16 +29,16 @@ pub const DIGEST_PREFIX: &str = "sha256:";
 /// The serve token variables of both services, the digest variables included. A child process
 /// never needs them.
 pub const SERVE_ENV_VARIABLES: [&str; 10] = [
-    "RUNNEL_SERVE_AUTH_TOKEN",
-    "RUNNEL_SERVE_AUTH_TOKEN_SHA256",
-    "RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN",
-    "RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN_SHA256",
-    "RUNNEL_SERVE_AUTH_HEADER",
-    "RUNNEL_TRANSFORM_SERVE_TOKEN",
-    "RUNNEL_TRANSFORM_SERVE_TOKEN_SHA256",
-    "RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN",
-    "RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN_SHA256",
-    "RUNNEL_TRANSFORM_SERVE_TOKEN_HEADER",
+    crate::product::env::SERVE_AUTH_TOKEN,
+    crate::product::env::SERVE_AUTH_TOKEN_SHA256,
+    crate::product::env::SERVE_AUTH_PREVIOUS_TOKEN,
+    crate::product::env::SERVE_AUTH_PREVIOUS_TOKEN_SHA256,
+    crate::product::env::SERVE_AUTH_HEADER,
+    crate::product::env::TRANSFORM_SERVE_TOKEN,
+    crate::product::env::TRANSFORM_SERVE_TOKEN_SHA256,
+    crate::product::env::TRANSFORM_SERVE_PREVIOUS_TOKEN,
+    crate::product::env::TRANSFORM_SERVE_PREVIOUS_TOKEN_SHA256,
+    crate::product::env::TRANSFORM_SERVE_TOKEN_HEADER,
 ];
 
 /// Remove every serve token and header-name variable from the environment `command` will start

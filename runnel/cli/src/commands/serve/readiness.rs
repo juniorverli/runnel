@@ -300,7 +300,7 @@ pub(super) fn control_target(
     if !runnel_core::destinations::supports_control_store(&loaded.destination_type) {
         return None;
     }
-    let configured_bucket = std::env::var("RUNNEL_CONTROL_BUCKET").ok();
+    let configured_bucket = std::env::var(runnel_core::product::env::CONTROL_BUCKET).ok();
     super::super::destination_control_bucket(&loaded.destination_type, configured_bucket.clone())
         .ok()?;
     let pipeline = args.pipeline.clone()?;

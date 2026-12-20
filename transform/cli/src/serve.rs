@@ -23,13 +23,14 @@ use crate::command::{self, Collect, ProcessStores, RunArgs};
 use crate::telemetry;
 
 const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
-const TOKEN_ENV: &str = "RUNNEL_TRANSFORM_SERVE_TOKEN";
-const TOKEN_DIGEST_ENV: &str = "RUNNEL_TRANSFORM_SERVE_TOKEN_SHA256";
-const PREVIOUS_TOKEN_ENV: &str = "RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN";
-const PREVIOUS_TOKEN_DIGEST_ENV: &str = "RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN_SHA256";
-const TOKEN_HEADER_ENV: &str = "RUNNEL_TRANSFORM_SERVE_TOKEN_HEADER";
+const TOKEN_ENV: &str = runnel_core::product::env::TRANSFORM_SERVE_TOKEN;
+const TOKEN_DIGEST_ENV: &str = runnel_core::product::env::TRANSFORM_SERVE_TOKEN_SHA256;
+const PREVIOUS_TOKEN_ENV: &str = runnel_core::product::env::TRANSFORM_SERVE_PREVIOUS_TOKEN;
+const PREVIOUS_TOKEN_DIGEST_ENV: &str =
+    runnel_core::product::env::TRANSFORM_SERVE_PREVIOUS_TOKEN_SHA256;
+const TOKEN_HEADER_ENV: &str = runnel_core::product::env::TRANSFORM_SERVE_TOKEN_HEADER;
 /// The header that carries the raw token unless `RUNNEL_TRANSFORM_SERVE_TOKEN_HEADER` renames it.
-const DEFAULT_TOKEN_HEADER: &str = "X-Runnel-Transform-Token";
+const DEFAULT_TOKEN_HEADER: &str = runnel_core::product::header::TRANSFORM_SERVE_TOKEN;
 
 /// Authentication of `runnel-transform serve`: the current and the previous token, accepted from
 /// `Authorization: Bearer <token>` or raw from the token header. Behind Cloud Run IAM the

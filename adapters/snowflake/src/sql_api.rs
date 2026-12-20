@@ -276,7 +276,10 @@ pub fn execute_statement(
         ("Authorization".to_owned(), auth_val),
         ("Content-Type".to_owned(), "application/json".to_owned()),
         ("Accept".to_owned(), "application/json".to_owned()),
-        ("User-Agent".to_owned(), "runnel-snowflake/0.1".to_owned()),
+        (
+            "User-Agent".to_owned(),
+            format!("{}-snowflake/0.1", runnel_core::product::NAME),
+        ),
     ];
     if let Some(tt) = token_type {
         headers.push((

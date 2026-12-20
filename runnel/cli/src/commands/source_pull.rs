@@ -16,7 +16,7 @@ use std::{
 
 /// The environment variable that points the command at a mirror of the `sources` folder: a base URL
 /// under which `index.json` and `<id>/<version>/manifest.yaml` are served.
-pub(crate) const SOURCES_URL: &str = "RUNNEL_SOURCES_URL";
+pub(crate) const SOURCES_URL: &str = runnel_core::product::env::SOURCES_URL;
 
 /// The most bytes read of the index and of a manifest.
 const MAX_INDEX_BYTES: usize = 1024 * 1024;

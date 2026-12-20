@@ -131,7 +131,8 @@ impl BrokerProducer {
             .enable_all()
             .build()
             .map_err(|_| ProduceFailure::Unreachable)?;
-        let mut builder = ClientBuilder::new(config.bootstrap_servers.clone()).client_id("runnel");
+        let mut builder = ClientBuilder::new(config.bootstrap_servers.clone())
+            .client_id(runnel_core::product::NAME);
         if config.tls {
             builder = builder.tls_config(tls_config()?);
         }

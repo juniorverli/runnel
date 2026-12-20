@@ -10,7 +10,7 @@ pub fn current_egress_policy(allow_hosts: Vec<String>) -> EgressPolicy {
     egress_policy(
         allow_hosts,
         cfg!(debug_assertions),
-        std::env::var_os("RUNNEL_TEST_EGRESS_STRICT").is_some(),
+        std::env::var_os(runnel_core::product::env::TEST_EGRESS_STRICT).is_some(),
     )
 }
 

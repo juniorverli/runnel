@@ -887,8 +887,8 @@ pub fn companion(
             .unwrap_or_else(|| json!("parquet")),
     );
     let origin = json!({
-        "api_version": "runnel/v1",
-        "kind": "runnel-view",
+        "api_version": crate::product::document::API_VERSION,
+        "kind": crate::product::document::VIEW_KIND,
         "origin": location,
         "streams": flat.inputs.iter().map(Input::view_stream).collect::<Vec<_>>(),
     });
@@ -898,14 +898,20 @@ pub fn companion(
             owned.insert(key.clone(), value.clone());
         }
     }
-    owned.insert("api_version".to_owned(), json!("runnel/v1"));
+    owned.insert(
+        "api_version".to_owned(),
+        json!(crate::product::document::API_VERSION),
+    );
     owned.insert("kind".to_owned(), json!("destination"));
     owned.insert("id".to_owned(), json!(destination_type));
     let mut output = flat.output;
     output.insert("schema".to_owned(), json!({"type": "object"}));
     output.insert("write_mode".to_owned(), json!("append_deduped"));
     let mut companion = Map::new();
-    companion.insert("api_version".to_owned(), json!("runnel/v1"));
+    companion.insert(
+        "api_version".to_owned(),
+        json!(crate::product::document::API_VERSION),
+    );
     companion.insert("kind".to_owned(), json!("pipeline"));
     companion.insert("id".to_owned(), json!(id));
     companion.insert("source".to_owned(), json!("source.yaml"));
@@ -919,7 +925,7 @@ pub fn companion(
     Ok(Companion {
         pipeline: Value::Object(companion),
         source: json!({
-            "api_version": "runnel/v1",
+            "api_version": crate::product::document::API_VERSION,
             "kind": "source",
             "id": id,
             "manifest": "origin.yaml",

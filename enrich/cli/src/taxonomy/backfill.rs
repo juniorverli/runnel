@@ -182,7 +182,10 @@ pub(crate) fn stub(
     );
     let stage = Value::Object(stage);
     let mut entries = vec![
-        ("api_version".to_owned(), YamlNode::text("runnel/v1")),
+        (
+            "api_version".to_owned(),
+            YamlNode::text(runnel_core::product::document::API_VERSION),
+        ),
         ("kind".to_owned(), YamlNode::text("pipeline")),
         ("id".to_owned(), YamlNode::text(&id)),
         (
@@ -215,8 +218,14 @@ pub(crate) fn stub(
 
     let output_pipeline = format!("{}--{stream}", valid.loaded.pipeline_id);
     let view = YamlNode::Map(vec![
-        ("api_version".to_owned(), YamlNode::text("runnel/v1")),
-        ("kind".to_owned(), YamlNode::text("runnel-view")),
+        (
+            "api_version".to_owned(),
+            YamlNode::text(runnel_core::product::document::API_VERSION),
+        ),
+        (
+            "kind".to_owned(),
+            YamlNode::text(runnel_core::product::document::VIEW_KIND),
+        ),
         (
             "origin".to_owned(),
             YamlNode::of(&origin(valid, &output_pipeline)?),

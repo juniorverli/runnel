@@ -14,6 +14,7 @@ pub const ICEBERG_COMPILED: bool = cfg!(feature = "iceberg-rest");
 
 pub mod budget;
 pub mod cancellation;
+pub mod cli;
 pub mod cloud_execution;
 pub mod companion;
 pub mod composition;

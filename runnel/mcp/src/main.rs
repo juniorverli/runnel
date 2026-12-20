@@ -58,7 +58,7 @@ const BASE_ENVIRONMENT: [&str; 13] = [
 
 #[derive(Parser)]
 #[command(
-    name = "runnel-mcp",
+    name = runnel_core::product::binary::MCP,
     version,
     disable_help_subcommand = true,
     subcommand_negates_reqs = true,
@@ -154,9 +154,9 @@ fn refusal(code: &str, message: &str) -> String {
 
 /// The variables of the installation's token limit, passed to every child that has them.
 const TOKEN_ENVIRONMENT: [&str; 3] = [
-    "RUNNEL_TOKEN_LIMIT",
-    "RUNNEL_TOKEN_LIMIT_PERIOD",
-    "RUNNEL_TOKEN_LEDGER",
+    runnel_core::product::env::TOKEN_LIMIT,
+    runnel_core::product::env::TOKEN_LIMIT_PERIOD,
+    runnel_core::product::env::TOKEN_LEDGER,
 ];
 
 /// The environment of a `runnel` child and the mask over the secret values in it.

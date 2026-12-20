@@ -24,14 +24,14 @@ const TIMEOUT: Duration = Duration::from_secs(120);
 /// The reason a publication names when its budget ran out before it started.
 pub use crate::budget::BUDGET_EXHAUSTED;
 /// The test-only variable that makes a run stop dead at a named point, as a crash does.
-pub const ABORT_ENV: &str = "RUNNEL_TEST_ABORT_AT";
+pub const ABORT_ENV: &str = runnel_core::product::env::TEST_ABORT_AT;
 /// The point after a run's first staged upload, before its commit.
 pub const ABORT_AFTER_UPLOAD: &str = "after_upload";
 /// The point after a run's commit, before its flat parts publication.
 pub const ABORT_BEFORE_PUBLICATION: &str = "before_flat_parts";
 /// The test-only variable that makes a run wait for good at a named point, so a test can kill it
 /// there with a signal. `after_upload:N` waits after the Nth staged part of the process.
-pub const HOLD_ENV: &str = "RUNNEL_TEST_HOLD_AT";
+pub const HOLD_ENV: &str = runnel_core::product::env::TEST_HOLD_AT;
 const HOLD_AFTER_UPLOAD_PREFIX: &str = "after_upload:";
 /// The WARNING line a held process prints once, so a test knows the point was reached.
 pub const HOLD_MESSAGE: &str = "runnel_test_hold";

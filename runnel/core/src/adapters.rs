@@ -45,7 +45,9 @@ pub fn not_compiled_diagnostic(
 /// runs manifests (`api_version: runnel/v1`, `kind: manifest`) only, in every build. Any other
 /// document is refused with `RNL-MANIFEST-INVALID`.
 pub fn require_runnel_manifest(document: &serde_json::Value) -> Result<(), Diagnostic> {
-    if document["api_version"] == "runnel/v1" && document["kind"] == "manifest" {
+    if document["api_version"] == crate::product::document::API_VERSION
+        && document["kind"] == "manifest"
+    {
         Ok(())
     } else {
         Err(crate::diagnostic(
