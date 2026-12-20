@@ -312,3 +312,105 @@ fn a_decoded_record_is_an_object_keyed_by_column_name() {
         vec![json!({"id": 7, "name": "é", "_runnel_record_json": "{\"k\":1}"})]
     );
 }
+
+/// The schema of `id_and_payload` after an optional column was added to the view.
+fn grown() -> Value {
+    json!({
+        "type": "object",
+        "required": ["id"],
+        "properties": {
+            "id": {"type": "integer"},
+            "name": {"type": "string"},
+            "region": {"type": "string"}
+        }
+    })
+}
+
+#[test]
+fn an_object_written_before_an_optional_column_was_added_reads_with_null_there() {
+    let old = b"{\"id\":1,\"name\":\"a\",\"_runnel_record_json\":\"{}\"}\n\
+                {\"id\":2,\"name\":null,\"_runnel_record_json\":\"{}\"}\n";
+    assert_eq!(
+        decode_jsonl_records(old, &grown(), 1 << 20, 10).unwrap(),
+        vec![
+            json!({"id": 1, "name": "a", "region": null, "_runnel_record_json": "{}"}),
+            json!({"id": 2, "name": null, "region": null, "_runnel_record_json": "{}"}),
+        ]
+    );
+    // The object under the schema it was written with reads as it did.
+    assert_eq!(
+        decode_jsonl_records(old, &id_and_payload(), 1 << 20, 10).unwrap(),
+        vec![
+            json!({"id": 1, "name": "a", "_runnel_record_json": "{}"}),
+            json!({"id": 2, "name": null, "_runnel_record_json": "{}"}),
+        ]
+    );
+    // An object written after the column was added holds it and reads as before.
+    let new = b"{\"id\":3,\"name\":\"c\",\"region\":\"north\",\"_runnel_record_json\":\"{}\"}\n";
+    assert_eq!(
+        decode_jsonl_records(new, &grown(), 1 << 20, 10).unwrap(),
+        vec![json!({"id": 3, "name": "c", "region": "north", "_runnel_record_json": "{}"})]
+    );
+}
+
+#[test]
+fn a_difference_other_than_an_added_optional_column_is_still_refused() {
+    let required_name = json!({
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}
+    });
+    let narrow = id_and_payload();
+    let widened = grown();
+    let retyped = json!({
+        "type": "object",
+        "required": ["id"],
+        "properties": {"id": {"type": "integer"}, "name": {"type": "integer"}}
+    });
+    let cases: [(&[u8], &Value, ExecutionError); 6] = [
+        // A column the view no longer has.
+        (
+            b"{\"id\":1,\"name\":\"a\",\"region\":\"x\",\"_runnel_record_json\":\"{}\"}\n",
+            &narrow,
+            ExecutionError::Unsupported,
+        ),
+        // A column the view requires, and the object does not hold.
+        (
+            b"{\"id\":1,\"_runnel_record_json\":\"{}\"}\n",
+            &required_name,
+            ExecutionError::Unsupported,
+        ),
+        // The same columns in another order, and a column under another name.
+        (
+            b"{\"id\":1,\"region\":\"x\",\"name\":\"a\",\"_runnel_record_json\":\"{}\"}\n",
+            &widened,
+            ExecutionError::Unsupported,
+        ),
+        (
+            b"{\"id\":1,\"label\":\"a\",\"_runnel_record_json\":\"{}\"}\n",
+            &widened,
+            ExecutionError::Unsupported,
+        ),
+        // A later line of another shape than the first's.
+        (
+            b"{\"id\":1,\"name\":\"a\",\"_runnel_record_json\":\"{}\"}\n\
+              {\"id\":2,\"name\":\"a\",\"region\":\"x\",\"_runnel_record_json\":\"{}\"}\n",
+            &widened,
+            ExecutionError::Sink,
+        ),
+        // A column whose type changed: its values are not the new type.
+        (
+            b"{\"id\":1,\"name\":\"a\",\"_runnel_record_json\":\"{}\"}\n",
+            &retyped,
+            ExecutionError::Sink,
+        ),
+    ];
+    for (bytes, schema, expected) in cases {
+        assert_eq!(
+            decode_jsonl_records(bytes, schema, 1 << 20, 10).unwrap_err(),
+            expected,
+            "{:?}",
+            String::from_utf8_lossy(bytes)
+        );
+    }
+}

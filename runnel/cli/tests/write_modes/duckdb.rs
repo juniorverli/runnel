@@ -164,6 +164,14 @@ impl Harness for DuckDb {
         false
     }
 
+    /// For `append_deduped` and `overwrite_deduped` the adapter reports the rows of the table after
+    /// the merge as the run's `records` (`adapters/duckdb/src/sink.rs`), not the rows the run
+    /// wrote: a caught-up run reports the two rows that are already there, and the table is
+    /// unchanged. The other modes report the rows written.
+    fn republishes_deduplicated_view(&self) -> bool {
+        true
+    }
+
     /// An empty overwrite is refused, the transaction rolls back and the view stays, but the run
     /// ends as `execution_failed`: the adapter's publication maps its `empty_overwrite_rejected`
     /// to the generic sink failure (`adapters/duckdb/src/run.rs`), where the object destinations

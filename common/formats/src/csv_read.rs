@@ -104,23 +104,48 @@ fn utf8(bytes: Vec<u8>) -> Result<String, ExecutionError> {
     String::from_utf8(bytes).map_err(|_| ExecutionError::Sink)
 }
 
-/// Checks the header row of an object against the columns of the stream's schema: the same names,
-/// in the same order. A file written under another schema is unsupported, not corrupt.
-pub(crate) fn check_header(
-    fields: &[Field],
+/// Which columns of the stream's schema an object holds, when it holds them in the schema's order
+/// and misses only columns the schema declares nullable: `held` yields what the object names (a
+/// header field, a key, a file column), and `is_column(named, index)` says whether it names column
+/// `index` of the schema. The columns it misses are the optional columns added to the view after
+/// the object was written, and read as null; the same rule the Parquet reader applies. Any other
+/// difference (a column removed, renamed, reordered, or a required one missing) is unsupported,
+/// not corrupt.
+pub(crate) fn held_columns<H>(
+    held: impl IntoIterator<Item = H>,
     columns: &ParquetColumns,
-) -> Result<(), ExecutionError> {
-    let names = columns.schema.fields();
-    let same = fields.len() == names.len()
-        && fields
-            .iter()
-            .zip(names.iter())
-            .all(|(field, name)| field.text == *name.name());
-    if same {
-        Ok(())
+    is_column: impl Fn(&H, usize) -> bool,
+) -> Result<Vec<bool>, ExecutionError> {
+    let mut held = held.into_iter().peekable();
+    let mut present = Vec::with_capacity(columns.schema.fields().len());
+    for (index, column) in columns.schema.fields().iter().enumerate() {
+        if held.peek().is_some_and(|named| is_column(named, index)) {
+            held.next();
+            present.push(true);
+        } else if column.is_nullable() {
+            present.push(false);
+        } else {
+            return Err(ExecutionError::Unsupported);
+        }
+    }
+    if held.next().is_none() {
+        Ok(present)
     } else {
         Err(ExecutionError::Unsupported)
     }
+}
+
+/// Checks the header row of an object against the columns of the stream's schema: the same names,
+/// in the same order, except that the optional columns added after the object was written are
+/// absent. Returns which columns of the schema the header holds. A file written under another
+/// schema is unsupported, not corrupt.
+pub(crate) fn check_header(
+    fields: &[Field],
+    columns: &ParquetColumns,
+) -> Result<Vec<bool>, ExecutionError> {
+    held_columns(fields, columns, |field, index| {
+        field.text == *columns.schema.field(index).name()
+    })
 }
 
 /// The JSON value of one field in a column of `data_type`. An empty unquoted field is null in a
@@ -224,7 +249,8 @@ pub(crate) fn visit_csv_records(
     if !reader.next_record(&mut fields)? {
         return Err(ExecutionError::Sink);
     }
-    check_header(&fields, columns)?;
+    let present = check_header(&fields, columns)?;
+    let held = present.iter().filter(|is_held| **is_held).count();
     let mut count = 0_usize;
     while reader.next_record(&mut fields)? {
         if count.is_multiple_of(256) {
@@ -233,15 +259,19 @@ pub(crate) fn visit_csv_records(
         if count == max_records {
             return Err(ExecutionError::Budget);
         }
-        if fields.len() != columns.schema.fields().len() {
+        if fields.len() != held {
             return Err(ExecutionError::Sink);
         }
+        let mut cells = fields.iter();
         let mut record = serde_json::Map::new();
-        for (field, column) in fields.iter().zip(columns.schema.fields()) {
-            record.insert(
-                column.name().clone(),
-                typed_value(field, column.data_type(), column.is_nullable())?,
-            );
+        for (column, is_held) in columns.schema.fields().iter().zip(&present) {
+            let value = if *is_held {
+                let field = cells.next().ok_or(ExecutionError::Sink)?;
+                typed_value(field, column.data_type(), column.is_nullable())?
+            } else {
+                Value::Null
+            };
+            record.insert(column.name().clone(), value);
         }
         visit(Value::Object(record))?;
         count += 1;

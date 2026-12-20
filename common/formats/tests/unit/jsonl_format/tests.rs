@@ -227,7 +227,7 @@ fn integers_past_two_to_the_53rd_keep_every_digit_and_read_back_exactly() {
         .collect();
     let schema =
         json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}});
-    let objects = jsonl_objects(&schema, &[rows.clone()], 10_000);
+    let objects = jsonl_objects(&schema, std::slice::from_ref(&rows), 10_000);
     let text = std::str::from_utf8(&objects[0]).unwrap();
     assert!(text.contains("{\"id\":9007199254740993,"), "{text}");
     assert!(text.contains("{\"id\":-9223372036854775808,"), "{text}");
@@ -247,7 +247,7 @@ fn integers_past_two_to_the_53rd_keep_every_digit_and_read_back_exactly() {
 fn the_payload_is_a_string_and_comes_back_byte_for_byte() {
     let payload = "{ \"b\" : 1.50 ,\"a\":[1e3, 12345678901234567890123] }";
     let rows = vec![json!({"id": 1, "name": "x", "_runnel_record_json": payload})];
-    let objects = jsonl_objects(&name_schema(), &[rows.clone()], 10);
+    let objects = jsonl_objects(&name_schema(), std::slice::from_ref(&rows), 10);
     let line: Value = serde_json::from_slice(&objects[0][..objects[0].len() - 1]).unwrap();
     assert_eq!(line["_runnel_record_json"], json!(payload));
     let decoded = decode_jsonl_records(&objects[0], &name_schema(), 1 << 20, 10).unwrap();
@@ -285,7 +285,7 @@ fn hostile_strings_are_escaped_and_read_back_unchanged() {
         .enumerate()
         .map(|(index, name)| json!({"id": index, "name": name, "_runnel_record_json": "{}"}))
         .collect();
-    let objects = jsonl_objects(&name_schema(), &[rows.clone()], 10_000);
+    let objects = jsonl_objects(&name_schema(), std::slice::from_ref(&rows), 10_000);
     let text = std::str::from_utf8(&objects[0]).unwrap();
     assert_eq!(
         text.matches('\n').count(),

@@ -543,10 +543,12 @@ pub trait Harness {
         true
     }
 
-    /// Whether a run of a deduplicating mode that read nothing new still publishes the merged view
-    /// again, as an object destination does when it merges the whole view on every run
-    /// (`incremental_merge: false`, the default): the run reports the rows of the view as its
-    /// output and the view does not change. A table destination merges in place and reports none.
+    /// Whether the records a run of a deduplicating mode reports are the rows of the merged view it
+    /// published, so a run that read nothing new reports the rows already there: an object
+    /// destination that merges its whole view on every run (`incremental_merge: false`, the
+    /// default) publishes the view again, and DuckDB reports the row count of the table the merge
+    /// left (`adapters/duckdb/src/sink.rs`, the figure its deduplication limits are checked on).
+    /// The view does not change either way.
     fn republishes_deduplicated_view(&self) -> bool {
         false
     }

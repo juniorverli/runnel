@@ -8,7 +8,7 @@
 //! value must be the canonical text of its type, which the writer produced: a string where a column
 //! is textual, a date, a time or a timestamp, and a bare token where it is a boolean, an integer, a
 //! number or a decimal. `null` is null where the column is nullable.
-use super::csv_read::{Field, typed_value as typed_text};
+use super::csv_read::{Field, held_columns, typed_value as typed_text};
 use super::parquet_encoding::ParquetColumns;
 use arrow_schema::DataType;
 use runnel_core::execution::ExecutionError;
@@ -139,22 +139,16 @@ pub(crate) fn parse_line<'a>(
 }
 
 /// Checks the keys of the first line of an object against the columns of the stream's schema: the
-/// same names, in the same order. A file written under another schema is unsupported, not corrupt.
+/// same names, in the same order, except that the optional columns added after the object was
+/// written are absent. Returns which columns of the schema the line holds. A file written under
+/// another schema is unsupported, not corrupt.
 pub(crate) fn check_keys(
     entries: &[Entry<'_>],
     columns: &ParquetColumns,
-) -> Result<(), ExecutionError> {
-    let names = columns.schema.fields();
-    let same = entries.len() == names.len()
-        && entries
-            .iter()
-            .zip(names.iter())
-            .all(|(entry, name)| entry.key == *name.name());
-    if same {
-        Ok(())
-    } else {
-        Err(ExecutionError::Unsupported)
-    }
+) -> Result<Vec<bool>, ExecutionError> {
+    held_columns(entries, columns, |entry, index| {
+        entry.key == *columns.schema.field(index).name()
+    })
 }
 
 /// The JSON value of one member in a column of `data_type`. `null` is null in a nullable column;
@@ -222,6 +216,8 @@ pub(crate) fn visit_jsonl_records(
     }
     let mut lines = Lines::new(bytes);
     let mut entries = Vec::new();
+    let mut present = Vec::new();
+    let mut held = 0_usize;
     let mut count = 0_usize;
     while let Some(line) = lines.next_line()? {
         if count.is_multiple_of(256) {
@@ -233,19 +229,24 @@ pub(crate) fn visit_jsonl_records(
         entries.clear();
         parse_line(line, &mut entries)?;
         if count == 0 {
-            check_keys(&entries, columns)?;
-        } else if entries.len() != columns.schema.fields().len() {
+            present = check_keys(&entries, columns)?;
+            held = present.iter().filter(|is_held| **is_held).count();
+        } else if entries.len() != held {
             return Err(ExecutionError::Sink);
         }
+        let mut members = entries.iter();
         let mut record = serde_json::Map::new();
-        for (entry, column) in entries.iter().zip(columns.schema.fields()) {
-            if entry.key != *column.name() {
-                return Err(ExecutionError::Sink);
-            }
-            record.insert(
-                column.name().clone(),
-                typed_value(entry.value, column.data_type(), column.is_nullable())?,
-            );
+        for (column, is_held) in columns.schema.fields().iter().zip(&present) {
+            let value = if *is_held {
+                let entry = members.next().ok_or(ExecutionError::Sink)?;
+                if entry.key != *column.name() {
+                    return Err(ExecutionError::Sink);
+                }
+                typed_value(entry.value, column.data_type(), column.is_nullable())?
+            } else {
+                Value::Null
+            };
+            record.insert(column.name().clone(), value);
         }
         visit(Value::Object(record))?;
         count += 1;

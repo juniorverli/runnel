@@ -331,7 +331,9 @@ manifest declares it, in the same folder of the destination.
   optional columns. `--count data` and the committed-row reads of `skip_existing` and `when_changed` decode each
   Parquet object under its own columns and read a column an older object lacks as null. An object whose columns
   differ in another way (a column removed, retyped or reordered) is still refused with
-  `RNL-EXECUTION-UNSUPPORTED`; the view of another format is read under one schema only.
+  `RNL-EXECUTION-UNSUPPORTED`. A CSV, ORC or JSON Lines object is read through the view's columns by the same rule: a
+  column an older object lacks reads as null when it is the only difference. An Avro view is read under one schema
+  only.
 - In this release `skip_existing` and `when_changed` read Parquet output only: an Avro, CSV or ORC stream is refused
   with `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED` before any request and needs `--dedup replace`. `--dedup replace`, and the
   merge of an `append_deduped` stream, work on all four formats. An Avro object is read under the schema it was
