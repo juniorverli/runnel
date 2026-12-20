@@ -400,8 +400,31 @@ reported as `skipped`. State under a stage id that the document no longer declar
 the stage back in the document, run the command, and remove it afterwards.
 
 Runs that already finished keep their history entries: an entry that names a superseded part names
-the part that took its place. A pointer that has an archive of older history keeps the superseded
-parts, because the archived entries name them and cannot be rewritten.
+the part that took its place. The records written before the migration (each run's commit record
+and manifest, the entries archived out of the pointer, a repartition's record, the cursor another
+pipeline keeps over the view) name the parts as they were and cannot be rewritten, so the migration
+keeps, for each part it replaces, a small immutable record of where the part went:
+`pipelines/<id>/contract-moved-v<N>/<sha256 of the old path>.json`. It names the old part (path,
+generation, digest, size, rows), the part that took its place, the stream and the output identity
+before and after. It is written before the pointer is published and is kept for good, and every
+reader that meets a part that is gone asks there before it concludes the part was lost: the rebuild
+of a run's manifest (a retried run id, `runnel-ops status`, a view stage's output keys), the proof
+that a repartition's inputs came from the runs that wrote them, and the cursor of a pipeline that
+reads the view, which therefore does not read the whole view again after the migration (a cursor
+the migration cannot translate, because a part has no record, reads it again as a compacted view
+and its consumers deduplicate, as before). A destination that nothing migrated reads no such
+record. Because readers resolve the old parts through these records, the old parts are deleted even
+when the pointer has an archive of older history. Garbage collection collects a migrated part
+(`contract-<N>-part-…`) like any other part once nothing names it, and only after the migration is
+recorded as complete (`output-contract/v<N>.json` exists); a part that an archived entry still names
+by its old name keeps the migrated part too. If the deletion record is too large for one record,
+or the store cannot delete objects, the superseded parts stay and the report says so; running the
+migration again deletes what an earlier attempt left. A part is read back and verified after it is
+written, before the pointer names it and before anything is deleted.
+
+Not covered: a tool of your own that reads an archived history entry and then reads the bytes of
+the part it names finds the part gone; resolve it through the record above or through the current
+view.
 
 The command takes the pipeline's lease, so it refuses while a run is active
 (`pipeline_active`). It is stepwise: a destination more than one version behind moves one version at
