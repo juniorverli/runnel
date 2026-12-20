@@ -11,6 +11,8 @@
 //! mapping policy hashes to, and its version record is removed, which is what a destination of the
 //! earlier release looks like.
 
+#[path = "support/companion_binary.rs"]
+mod companion_binary;
 #[path = "support/document_args.rs"]
 mod document_args;
 use std::{
@@ -216,33 +218,11 @@ fn bundle_pipeline(workspace: &Workspace) -> String {
     args[at + 1].clone()
 }
 
-/// The `runnel-ops` binary of the same build profile, built when it is not there, as the other
-/// companion binaries are in `local_destination.rs`.
+/// The `runnel-ops` binary of the same build profile, built with its default features into a
+/// directory of its own (`support/companion_binary.rs` says why), so the `runnel-ops` of the test
+/// run that the `runnel-ops` integration tests execute is never replaced.
 fn ops_binary() -> PathBuf {
-    let runnel = Path::new(env!("CARGO_BIN_EXE_runnel"));
-    let profile_dir = runnel.parent().expect("the binary has a directory");
-    let target_dir = profile_dir.parent().expect("the profile has a target dir");
-    let mut build = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    build
-        .args([
-            "build",
-            "--locked",
-            "-p",
-            "runnel-ops",
-            "--bin",
-            "runnel-ops",
-        ])
-        .arg("--target-dir")
-        .arg(target_dir);
-    if profile_dir
-        .file_name()
-        .is_some_and(|name| name == "release")
-    {
-        build.arg("--release");
-    }
-    let status = build.status().expect("run cargo build for runnel-ops");
-    assert!(status.success(), "the runnel-ops binary did not build");
-    profile_dir.join("runnel-ops")
+    companion_binary::companion_binary("runnel-ops", "runnel-ops")
 }
 
 fn migrate(workspace: &Workspace, binary: &Path, extra: &[&str]) -> Output {

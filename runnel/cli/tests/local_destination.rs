@@ -7,6 +7,8 @@
 //! `runnel-transform run` reads that raw through `runnel-view` and writes a deduplicated output to
 //! another directory. An idle rerun leaves the output's pointer as it was but for its epoch.
 
+#[path = "support/companion_binary.rs"]
+mod companion_binary;
 #[path = "support/document_args.rs"]
 mod document_args;
 use std::{
@@ -451,38 +453,11 @@ fn runnel_run(workspace: &Workspace, key: &str) -> Output {
         .expect("run runnel")
 }
 
-/// The `runnel-transform` binary of the same build profile, built when it is not there. `runnel-transform-cli` cannot
+/// The `runnel-transform` binary of the same build profile, built with its default features into a
+/// directory of its own (`support/companion_binary.rs` says why). `runnel-transform-cli` cannot
 /// be a dependency of this package, so the test builds the binary the way a user would.
 fn transform_binary() -> PathBuf {
-    let runnel = Path::new(env!("CARGO_BIN_EXE_runnel"));
-    let profile_dir = runnel.parent().expect("the binary has a directory");
-    let target_dir = profile_dir.parent().expect("the profile has a target dir");
-    let mut build = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    build
-        .args([
-            "build",
-            "--locked",
-            "-p",
-            "runnel-transform-cli",
-            "--bin",
-            "runnel-transform",
-        ])
-        .arg("--target-dir")
-        .arg(target_dir);
-    if profile_dir
-        .file_name()
-        .is_some_and(|name| name == "release")
-    {
-        build.arg("--release");
-    }
-    let status = build
-        .status()
-        .expect("run cargo build for runnel-transform");
-    assert!(
-        status.success(),
-        "the runnel-transform binary did not build"
-    );
-    profile_dir.join("runnel-transform")
+    companion_binary::companion_binary("runnel-transform-cli", "runnel-transform")
 }
 
 fn transform_run(workspace: &Workspace, binary: &Path, key: &str) -> Output {

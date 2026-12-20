@@ -5,12 +5,14 @@
 
 use std::process::{Command, Output, Stdio};
 
-/// Whether the `runnel-ops` binary under test refused the destination as not compiled. The answer
-/// comes from the binary: Cargo can build a binary and the test executable of the same package with
-/// different features of `runnel-destinations` (a workspace test run did), so the registry of this
-/// process says nothing about the child.
-fn refused_as_not_compiled(output: &Output) -> bool {
-    String::from_utf8_lossy(&output.stdout).contains("RNL-TYPE-NOT-COMPILED")
+/// Whether this build has a writer for the `duckdb` destination. The feature of this package is not the
+/// only way to it: a workspace build can turn on `duckdb` of `runnel-destinations` for another package.
+/// The `runnel-ops` binary of this package is built in the same Cargo invocation as this test
+/// executable, so both have the same answer, provided no test replaces the binary (the nested builds of
+/// the tests of other packages go to a target directory of their own).
+fn duckdb_compiled() -> bool {
+    runnel_destinations::register().expect("destination registration");
+    runnel_core::destinations::runtime("duckdb").is_some()
 }
 
 /// Runs `runnel-ops` with `args` in a fresh directory named `name` that holds no file.
@@ -122,16 +124,17 @@ fn history_audit_database_refusal_matches_the_runnel_matrix_row() {
     let output = run_in("database", args);
     let _ = std::fs::remove_dir_all(&dir);
     let mut mismatches = Vec::new();
-    // A refused `--json` command prints its document on stdout and the failing code on stderr.
-    let (stdout, stderr) = if refused_as_not_compiled(&output) {
-        (
-            "{\"code\":\"RNL-TYPE-NOT-COMPILED\",\"hint\":\"Rebuild with the Cargo feature the message names, or select another type. A type that is not available in this release has no such feature.\",\"message\":\"Destination type duckdb is not compiled into this build; rebuild with the Cargo feature `duckdb`.\"}\n",
-            "History audit failed: RNL-TYPE-NOT-COMPILED\n",
-        )
-    } else {
+    // A refused `--json` command prints its document on stdout and the failing code on stderr, the
+    // not-compiled refusal included (`refuse` in `commands/history.rs`).
+    let (stdout, stderr) = if duckdb_compiled() {
         (
             "{\"code\":\"history_unavailable\",\"hint\":\"Check the control store location and access.\"}\n",
             "History audit failed: history_unavailable\n",
+        )
+    } else {
+        (
+            "{\"code\":\"RNL-TYPE-NOT-COMPILED\",\"hint\":\"Rebuild with the Cargo feature the message names, or select another type. A type that is not available in this release has no such feature.\",\"message\":\"Destination type duckdb is not compiled into this build; rebuild with the Cargo feature `duckdb`.\"}\n",
+            "History audit failed: RNL-TYPE-NOT-COMPILED\n",
         )
     };
     compare(&mut mismatches, args, &output, 2, stdout, stderr);
