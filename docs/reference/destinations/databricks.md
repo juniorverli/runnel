@@ -68,7 +68,7 @@ This conformance is code only: no run has loaded these columns into a Databricks
 
 ## Write modes
 
-`write_mode` must be one of the four below. The pipeline document chooses it. The default is `overwrite` for a `full_refresh` stream and `append` for an `incremental` stream.
+`write_mode` must be one of the four below, and the pipeline document must set it: the destination type declares no default, so a document that omits it is refused with `RNL-DESTINATION-WRITE-MODE-INVALID` before anything runs. (The adapter holds a fallback of `overwrite` for a `full_refresh` stream and `append` for an `incremental` stream; validation refuses an omitted mode before that code can run, so do not rely on it.)
 
 | Source | `write_mode` | Effect |
 | --- | --- | --- |

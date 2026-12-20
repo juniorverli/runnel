@@ -91,9 +91,9 @@ fn described(mut schema: Value, text: &str) -> Value {
     schema
 }
 
-/// `runnel validate --json`: the report of a Pipeline, or the report of a serve project, or, when
-/// the Pipeline holds stages that a companion checks, the report followed by one text line for each
-/// stage, which is then text and not one JSON document.
+/// `runnel validate --json`: the report of a Pipeline, or the report of a serve project. The line
+/// for each valid stage that a companion checks goes to standard error, so standard output is one
+/// JSON document and the output is never text.
 fn validate() -> Value {
     let ignored = object(
         json!({
@@ -196,11 +196,10 @@ fn validate() -> Value {
         ],
     );
     json!({
-        "description": "The report of a valid Pipeline (the digests of its documents, the streams selected and the streams left out), or, with `serve_project`, the report of the project. A Pipeline with stages adds one text line for each stage after the report, and the output is then that text.",
+        "description": "The report of a valid Pipeline (the digests of its documents, the streams selected and the streams left out), or, with `serve_project`, the report of the project.",
         "anyOf": [
             pipeline,
-            serve_project,
-            {"type": "string"}
+            serve_project
         ]
     })
 }

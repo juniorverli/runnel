@@ -284,6 +284,23 @@ mod tests {
     }
 
     #[test]
+    fn the_validate_output_is_a_report_and_never_text() {
+        // `runnel validate --json` prints the line of a valid stage on standard error, so its
+        // standard output is always one document.
+        let schema = schema("validate");
+        let validator = jsonschema::validator_for(&schema).expect("a valid schema");
+        let report = recorded()
+            .into_iter()
+            .find(|(name, _)| name == "validate")
+            .expect("a recorded validate result")
+            .1;
+        assert!(validator.is_valid(&report), "{report}");
+        let mut text = report.clone();
+        text["output"] = json!("Stage items-clean (transform): valid.");
+        assert!(!validator.is_valid(&text), "text is not a report");
+    }
+
+    #[test]
     fn an_explanation_has_no_exit_code_and_a_shape_of_its_own() {
         let schema = schema("explain");
         let validator = jsonschema::validator_for(&schema).expect("a valid schema");

@@ -1873,6 +1873,19 @@ mod tests {
     }
 
     #[test]
+    fn the_state_reset_text_names_every_destination_type_its_guard_admits() {
+        // The guard of `state_reset` is `Use::Destination`: it takes no type out, so a `local`
+        // store is admitted, and the text says so beside `gcs` and `bigquery`.
+        let tool = TOOLS
+            .iter()
+            .find(|tool| tool.name == "state_reset")
+            .expect("the tool is in the catalog");
+        for name in ["`gcs`", "`local`", "`bigquery`"] {
+            assert!(tool.description.contains(name), "{name}");
+        }
+    }
+
+    #[test]
     fn a_malformed_request_is_a_failed_call_that_runs_nothing() {
         let server = plain_server();
         let id = json!(1);

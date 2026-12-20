@@ -221,7 +221,7 @@ What `output` (or the key named in the table) holds when the command succeeded, 
 
 | Tool | `output` of a success | Checked against a |
 |---|---|---|
-| `validate` | The report of the Pipeline: the digests of its documents, `selected_streams`, `ignored_streams`, and the notices that apply. With `serve_project`: the report of the project. A Pipeline with stages adds one text line per stage, and `output` is then that text. | real result and a recorded one |
+| `validate` | The report of the Pipeline: the digests of its documents, `selected_streams`, `ignored_streams`, and the notices that apply. With `serve_project`: the report of the project. The line `runnel validate --json` prints for each valid stage goes to standard error, so `output` is always the document. | real result and a recorded one |
 | `explain` | `code`, `summary`, `action` of the registered diagnostic. No `exit_code`: the server answers itself. | real result and a recorded one |
 | `discover` | `streams`: each stream with `name`, `namespace`, `json_schema`, `supported_sync_modes`, `source_mode`, `primary_key`, `cursor_field`. | real result and a recorded one |
 | `dry_run` | The execution report: `requests`, `pages`, `records`, `response_bytes`, `partitions`, `retries`, `schemas_validated`, the schema observations and the memory estimate. | real result and a recorded one |
