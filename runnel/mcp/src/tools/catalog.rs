@@ -10,6 +10,8 @@ const PIPELINE: &str = "Path of the Pipeline document (`kind: pipeline`), inside
 const RUNNEL_ENRICH_PIPELINE: &str = "Path of the Pipeline document (`kind: pipeline`) with an `enrich` block, inside the working directory. Its model endpoint must be Google's Vertex origin, and it has no `audio` block. An operator must approve its pricing and budget by passing its SHA-256 digest in RUNNEL_ENRICH_MCP_PIPELINE_SHA256. The Source, Destination and manifest it links must be inside it too.";
 /// What `confirm` is, for every tool that deletes or resets.
 const CONFIRM: &str = "Confirms the call: the id of the Pipeline, the effect and the stream, joined by `:`, such as `orders:state_reset:items`. A boolean, or any other text, is refused.";
+/// What `confirm` is for `ops_migrate`, which names no stream and needs none for a dry run.
+const MIGRATE_CONFIRM: &str = "Confirms the call: the id of the Pipeline and the effect, joined by `:`, as in `orders:migrate`. Required unless `dry_run` is true. A boolean, or any other text, is refused.";
 
 // Small commands use the same path handling and argument encoding as the hand-written wrappers.
 macro_rules! command_tool {
@@ -366,13 +368,18 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "run",
         title: "Run a pipeline",
-        description: "Run `runnel run --pipeline <path> --json`: read the selected streams and commit them to the destination, with the state. This writes. A destination `path` must be inside the working directory.",
+        description: "Run `runnel run --pipeline <path> --json`: read the selected streams and commit them to the destination, with the state. This writes. A destination `path` must be inside the working directory. `max_runs` (default 1) runs again while each run succeeds leaving windows for the next; the server stops a call after 900 seconds.",
         class: Class::Writes("writes_destination"),
         network: true,
         companion: None,
         one_of: &[],
         properties: &[
             required("pipeline", Kind::Pipeline(Use::Write), PIPELINE),
+            optional(
+                "max_runs",
+                Kind::Integer { min: 1, max: 1000 },
+                "Runs in all, up to 1000, while each succeeds leaving windows for the next. Default 1. A streaming source ignores it.",
+            ),
             optional(
                 "idempotency_key",
                 Kind::Text,
@@ -980,6 +987,29 @@ pub(crate) const TOOLS: &[Tool] = &[
                 "Remove the index from the commit pointer."
             ),
             OPTIONAL_CONFIRM,
+        ],
+        [],
+        ["--json"]
+    ),
+    command_tool!(
+        "ops_migrate",
+        "Move the data of a Pipeline's destination to the current output contract version, in place, one version at a time (`runnel-ops migrate`). This rewrites committed data. `confirm` is required, as `<pipeline id>:migrate`, unless `dry_run` is true: a dry run reports what would be rewritten or renamed, and writes, renames and deletes nothing. The server stops a call after 900 seconds; the command finishes a migration that stopped halfway when it runs again.",
+        Class::Deletes {
+            effect: "migrate",
+            scope: None
+        },
+        true,
+        Some(Companion::Ops),
+        ["migrate"],
+        [
+            DESTINATION_PIPELINE,
+            optional(
+                "dry_run",
+                Kind::Boolean,
+                "Report what would be rewritten or renamed, and write, rename and delete nothing. A dry run needs no `confirm`."
+            ),
+            TIMEOUT,
+            optional("confirm", Kind::Confirm, MIGRATE_CONFIRM),
         ],
         [],
         ["--json"]
