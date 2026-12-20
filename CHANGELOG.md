@@ -7,6 +7,8 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-20
+
 ### Added
 
 - **Official source manifests are published in immutable versions, and `runnel source pull` downloads one.** Each version of a manifest is a file that never changes at `sources/<id>/<x.y.z>/manifest.yaml` (`api` and `pokeapi` move to `0.1.0/`; the folder keeps its `README.md` with the versions and what changed). `sources/index.json` lists, for each id, every version with its `min_runnel` (the oldest Runnel that supports it), `date` and `files` (every file of the version as `path` and its own `sha256`). The version of a manifest moves independently of the version of Runnel. The Gate fails when the index and the files disagree, when a version is listed twice or is not `x.y.z`, when a version folder holds a file the index does not list or the index lists a file that is missing, when the image ships a version that is not the newest listed, and when an entry of the index of the base branch was changed or removed.
