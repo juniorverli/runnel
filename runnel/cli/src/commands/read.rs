@@ -67,7 +67,7 @@ fn checked_read(args: ReadArgs) -> Result<(), Exit> {
         &mut clock,
         &limits,
     )
-    .map_err(|failure| fail(failure.to_string()))?;
+    .map_err(|failure| fail_text(failure.stderr_text()))?;
     super::insecure_transport::warn_on_stderr(loaded.plan.insecure_http_hosts());
     let result = execute_source_read(
         &loaded,
@@ -77,7 +77,7 @@ fn checked_read(args: ReadArgs) -> Result<(), Exit> {
         &mut clock,
         &limits,
     )
-    .map_err(|message| fail(message.to_string()))?;
+    .map_err(|error| fail_text(error.stderr_text()))?;
 
     if !result.source_schema_observations.is_empty() {
         eprintln!(
@@ -274,6 +274,12 @@ fn read_state(path: Option<&std::path::Path>) -> Result<BTreeMap<String, Value>,
 
 pub(crate) fn decode_stream_key(key: &str) -> (Option<String>, String) {
     serde_json::from_str(key).expect("compiled selected stream keys are valid JSON tuples")
+}
+
+/// Refuse with a text that already ends in a newline and carries its own hint lines.
+fn fail_text(text: String) -> Exit {
+    eprint!("{text}");
+    Exit::code(EXIT_NOT_STARTED)
 }
 
 fn fail(message: String) -> Exit {

@@ -362,6 +362,33 @@ fn a_destination_at_the_current_version_is_reported_as_current_and_left_alone() 
     }
 }
 
+#[test]
+fn a_destination_written_by_a_newer_version_is_refused_with_an_upgrade_hint_and_left_alone() {
+    let workspace = Workspace::new();
+    workspace.commit_unversioned();
+    record_version(&mut workspace.open(), PIPELINE, 4, T).unwrap();
+    let before = workspace.listing();
+    for args in [&[][..], &["--dry-run"][..]] {
+        let output = workspace.migrate(args);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+        let refusal = json_of(&output);
+        assert_eq!(refusal["code"], "RNL-CONTRACT-VERSION-NEWER");
+        assert_eq!(refusal["version"], 4);
+        assert_eq!(refusal["supported_version"], 3);
+        assert!(
+            refusal["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("newer version") && hint.contains("upgrade")),
+            "the refusal names no upgrade hint: {refusal}"
+        );
+        assert_eq!(
+            workspace.listing(),
+            before,
+            "a refused migration wrote to the destination"
+        );
+    }
+}
+
 /// The command was counted once whatever it moved: the `runnel-ops.migrate` span is the only count
 /// and the only finish event, and the child span `runnel.migrate` keeps its `outcome` and `mode`
 /// attributes and is a span only, not a second count of the same command.

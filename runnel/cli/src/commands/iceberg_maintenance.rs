@@ -39,7 +39,7 @@ pub(crate) fn run(args: IcebergArgs) -> ExitCode {
         Ok(loaded) => loaded,
         Err(failure) => {
             eprintln!("runnel iceberg maintain configuration is invalid");
-            eprint!("{failure}");
+            eprint!("{}", failure.stderr_text());
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };

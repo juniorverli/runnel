@@ -1417,7 +1417,7 @@ The command starts the OpenTelemetry providers like `run`, `check`, `read` and `
 | `runnel-ops` | `runnel.migrate.tables_renamed` | counter | `{table}` | `mode` (`tables`) |
 | `runnel-ops` | `runnel.migrate.failures` | counter | `{failure}` | `stage` (`open`, `recover`, `version`, `identity`, `rewrite`, `objects`, `tables`, `external`, `record`) |
 | `runnel-mcp` | `runnel-mcp.commands` | counter | `{command}` | `operation`, `outcome`, `tool.name`, `refusal.code` |
-| `runnel-mcp` | `runnel-mcp.start_failures` | counter | `{failure}` | `class`. The instrument exists, as for every binary, but no code of `runnel-mcp` counts into it: a refused tool call is `runnel-mcp.commands` with the outcome `failed` |
+| `runnel-mcp` | `runnel-mcp.start_failures` | counter | `{failure}` | `class` (the same closed set as `runnel.start_failures`): one count when `runnel-mcp` refuses to start (exit code 2) because of its own options or environment: `arguments` for a working directory that is not a directory, an allow list that names a path outside the working directory or is empty, or `--allow-effects` without `--audit-log`; `configuration` for an audit log inside the working directory; `secrets` for a secret that cannot be masked; `environment` for an audit log that cannot be written or an executable that is not found; `other` for any other refusal. A refused tool call is not counted here: it is `runnel-mcp.commands` with the outcome `failed` |
 
 `operation` is the span name in the corresponding row. `outcome` is `succeeded`, `failed` or `cancelled`.
 Each run admitted by `runnel-transform serve` creates a `transform.run` child of the service span.
@@ -1444,7 +1444,8 @@ the audit log refuses (`RNL-MCP-AUDIT-LOG-FAILED`) is a span, a count and an eve
 with `tool.name` and `refusal.code` on the span, as labels of `runnel-mcp.commands`, and as top-level keys
 of the `runnel_command_finished` event that goes to OTLP (INFO level):
 
-- `tool.name` is a name of the compiled tool catalog, or `unknown` for a name no tool has.
+- `tool.name` is a name of the compiled tool catalog, or `unknown` for a name no tool has and for a
+  `tools/call` that carries no name. A `tools/call` whose `arguments` is not an object is also `unknown`.
 - `refusal.code` is `none` when no guard refused the call (the call succeeded, failed in `runnel`, or
   was cancelled). Otherwise it is the code of the refusal, from a closed list: `RNL-MCP-PATH-OUTSIDE-WORKDIR`,
   `RNL-MCP-ARGUMENT-INVALID`, `RNL-MCP-SOURCE-TYPE-REFUSED`, `RNL-MCP-DESTINATION-TYPE-REFUSED`,
@@ -1452,7 +1453,9 @@ of the `runnel_command_finished` event that goes to OTLP (INFO level):
   `RNL-MCP-AUDIT-LOG-EXPOSED`, `RNL-MCP-AUDIT-LOG-FAILED`, `RNL-MCP-EFFECTS-DISABLED`,
   `RNL-MCP-RUNNEL-UNAVAILABLE`, `RNL-MCP-COMPANION-UNAVAILABLE`, `RNL-MCP-ENDPOINT-REFUSED`,
   `RNL-MCP-AUDIO-REFUSED`, `RNL-PIPELINE-WRITE-REFUSED` and `RNL-COMMAND-NOT-COMPILED`; `unknown_tool` for
-  a call to a name no tool has; `other` for a refusal code outside the list. The path, the argument and the
+  a call to a name no tool has; `other` for a refusal code outside the list. A `tools/call` with no name, or
+  with `arguments` that is not an object, is answered as invalid params and ends with `RNL-MCP-ARGUMENT-INVALID`
+  and outcome `failed`; it runs nothing and has no audit line. The path, the argument and the
   message of a refusal are never exported.
 
 The label sets are bounded by the tool catalog and this list. A refused call has outcome `failed`.

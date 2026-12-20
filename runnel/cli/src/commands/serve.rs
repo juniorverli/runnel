@@ -215,13 +215,13 @@ pub(crate) fn serve(mut args: ServeArgs) -> ExitCode {
         Ok(report) => report,
         Err(failure) => {
             eprintln!("runnel serve configuration is invalid");
-            eprint!("{failure}");
+            eprint!("{}", failure.stderr_text());
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };
     if let Err(failure) = super::check_transform(&loaded) {
         eprintln!("runnel serve configuration is invalid");
-        eprint!("{failure}");
+        eprint!("{}", failure.stderr_text());
         return ExitCode::from(EXIT_NOT_STARTED);
     }
     if let Err(message) = check_control_store(&loaded) {

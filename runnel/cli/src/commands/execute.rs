@@ -43,7 +43,7 @@ pub(crate) fn execute(args: ExecutionArgs, check: bool) -> ExitCode {
                     serde_json::to_string(&failure.0).expect("diagnostics serialize")
                 );
             } else {
-                eprint!("{failure}");
+                eprint!("{}", failure.stderr_text());
             }
             ExitCode::from(EXIT_NOT_STARTED)
         }
@@ -58,7 +58,10 @@ pub(crate) fn execute(args: ExecutionArgs, check: bool) -> ExitCode {
                     super::source_failure::SourceOperationError::from(error).structured_json()
                 );
             } else {
-                eprintln!("{error}");
+                eprint!(
+                    "{}",
+                    super::source_failure::SourceOperationError::from(error).stderr_text()
+                );
             }
             ExitCode::from(EXIT_NOT_STARTED)
         }

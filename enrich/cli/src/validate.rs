@@ -65,6 +65,23 @@ impl Failure {
     }
 }
 
+impl Failure {
+    /// The failure as a text error on standard error: the lines of [`std::fmt::Display`], the
+    /// registry action of each code under its first line, and the line that names `explain`.
+    pub fn stderr_text(&self) -> String {
+        diagnostics_stderr_text(&self.0)
+    }
+}
+
+/// Diagnostics as a text error on standard error, as [`Failure::stderr_text`] writes them.
+pub fn diagnostics_stderr_text(diagnostics: &[Diagnostic]) -> String {
+    runnel_core::diagnostic_stderr_text(
+        diagnostics
+            .iter()
+            .map(|diagnostic| (diagnostic.code, format!("{diagnostic}\n"))),
+    )
+}
+
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for diagnostic in &self.0 {
@@ -597,7 +614,7 @@ pub fn execute(args: &ValidateArgs, console: &mut dyn Console) -> u8 {
             if args.json {
                 console.err(&serde_json::to_string(&failure.0).expect("diagnostics serialize"));
             } else {
-                console.err_raw(&failure.to_string());
+                console.err_raw(&failure.stderr_text());
             }
             EXIT_NOT_STARTED
         }

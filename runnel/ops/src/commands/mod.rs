@@ -37,6 +37,21 @@ pub(crate) fn refuse_destination_type(json: bool, destination_type: &str) -> Exi
     Exit::code(EXIT_NOT_STARTED)
 }
 
+/// Print a text failure on standard error: the first block (the command's own line, which holds
+/// the code), the lines of the diagnostics, the registry action of each code under its first line,
+/// and the line that names `runnel explain`. JSON forms and standard output do not come through
+/// here.
+#[cfg_attr(not(any(feature = "gcs", feature = "local")), allow(dead_code))]
+pub(crate) fn eprint_failure(first: String, code: &str, diagnostics: &[runnel_core::Diagnostic]) {
+    let lines = diagnostics
+        .iter()
+        .map(|diagnostic| (diagnostic.code, format!("{}\n", diagnostic.line())));
+    eprint!(
+        "{}",
+        runnel_core::diagnostic_stderr_text(std::iter::once((code, first)).chain(lines))
+    );
+}
+
 /// Load the Pipeline document a command names, with the Source and Destination documents it
 /// links.
 #[cfg_attr(not(any(feature = "gcs", feature = "local")), allow(dead_code))]

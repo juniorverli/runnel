@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-898 codes in 107 families.
+899 codes in 107 families.
 
 ## adapter
 
@@ -41,13 +41,13 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-APPEND-IDENTITY-MISMATCH` | Append requires byte-identical canonical output-schema and format identities. |  |
+| `RNL-APPEND-IDENTITY-MISMATCH` | Append requires byte-identical canonical output-schema and format identities. | Write with the output schema and format the stream already has, set schema_drift for additive changes, or write to a new location. |
 
 ## async
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-ASYNC-DOWNLOAD-ORIGINS-INVALID` | async_download_origins must be a list of at most 16 origins, each written https://host or https://host:port with no path, query, fragment or credentials. |  |
+| `RNL-ASYNC-DOWNLOAD-ORIGINS-INVALID` | async_download_origins must be a list of at most 16 origins, each written https://host or https://host:port with no path, query, fragment or credentials. | List at most 16 origins in async_download_origins, each as https://host or https://host:port, with no path, query, fragment or credentials. |
 
 ## attachments
 
@@ -88,10 +88,10 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-AUTH-JWT-UNSUPPORTED` | A JWT authenticator uses an algorithm, token_duration, template, or request option outside the supported subset. | Use a supported JWT algorithm and a token_duration of 1 to 86400 seconds, with config-only templates. |
 | `RNL-AUTH-OAUTH-ENDPOINT-CONFIG-UNSAFE` | A config value in the OAuth token_refresh_endpoint has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-OAUTH-ENDPOINT-UNSAFE` | The OAuth token_refresh_endpoint is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set token_refresh_endpoint to an https URL without query, userinfo, or fragment, built from non-secret config only. |
-| `RNL-AUTH-OAUTH-PROFILE-ASSERTION` | An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuth`. |  |
+| `RNL-AUTH-OAUTH-PROFILE-ASSERTION` | An OAuth `profile_assertion` needs `use_profile_assertion: true` and a `JwtAuth`. | Set use_profile_assertion: true together with a JwtAuth block, or remove the profile_assertion. |
 | `RNL-AUTH-OAUTH-REFRESH-TOKEN-UPDATER` | An OAuth token_rotation is malformed, or its refresh_token_config_path is not the grant's refresh_token secret. | Set refresh_token_name and the config paths to strings on a refresh_token grant, naming the grant's refresh_token secret. |
 | `RNL-AUTH-OAUTH-UNSUPPORTED` | An OAuth authenticator uses a field, header, or template outside the supported refresh-token, client-credentials, and access-token forms. | Use a supported OAuth form, refresh-token, client-credentials, or access-token, with only its supported fields. |
-| `RNL-AUTH-OPTION-COLLISION` | Token authentication conflicts with a request option; remove one of the duplicate fields. |  |
+| `RNL-AUTH-OPTION-COLLISION` | Token authentication conflicts with a request option; remove one of the duplicate fields. | Keep either the token authentication or the request option or body field that sets the same place, and remove the other. |
 | `RNL-AUTH-SELECTIVE-CHILD-UNSUPPORTED` | The authenticator a selective authenticator selects is one Runnel does not run, such as a custom or rate-limited one. | Select an authenticator Runnel runs; custom and rate-limited multiple-token authenticators are rejected. |
 | `RNL-AUTH-SELECTIVE-SELECTION-MISSING` | The auth_selection_path names no value in the pipeline's non-secret config. | Add a non-secret config value at auth_selection_path, or correct the path. |
 | `RNL-AUTH-SELECTIVE-SELECTION-UNKNOWN` | The value at auth_selection_path names no entry of the selective authenticator's authenticators map. | Set the config value at auth_selection_path to a key of authenticators. |
@@ -99,7 +99,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-AUTH-SESSION-ENDPOINT-CONFIG-UNSAFE` | A config value in a session login or validation URL has a character that is not safe in a URL component. | Use config values with no slash, question mark, hash, at sign, backslash, colon, percent, whitespace, or control character. |
 | `RNL-AUTH-SESSION-ENDPOINT-UNSAFE` | A session login or validation URL is not an https URL built from non-secret config, without query, userinfo, or fragment. | Set the login and validation URLs to https URLs without query, userinfo, or fragment, built from non-secret config only. |
 | `RNL-AUTH-SESSION-UNSUPPORTED` | A session token authenticator uses a field or login form outside the supported subset. | Use a session login form inside the supported subset that the message lists. |
-| `RNL-AUTH-SIGV4-UNSUPPORTED` | A SigV4 signer is refused where Runnel cannot sign every request it sends. |  |
+| `RNL-AUTH-SIGV4-UNSUPPORTED` | A SigV4 signer is refused where Runnel cannot sign every request it sends. | Set access_key_id, secret_access_key, region and service, optionally session_token and content_type, and no other field; service is never s3. |
 | `RNL-AUTH-TOKEN-POOL-UNSUPPORTED` | A token pool uses a field, a credential or a place outside the supported subset. | Give two to sixteen different secret config keys as credentials, set only header, prefix and default_rest_seconds, and keep the pool off jobs and files. |
 
 ## batch
@@ -117,10 +117,10 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-BIGQUERY-CONFIG-INVALID` | The BigQuery source pipeline has a missing or invalid config object or endpoint URL. | Provide project and dataset in source.config, and use https:// (or loopback) for api_root if set. |
 | `RNL-BIGQUERY-CURSOR-INVALID` | A BigQuery source stream cursor_field is not a safe SQL column identifier. | Set cursor_field to a valid column name. |
 | `RNL-BIGQUERY-CURSOR-KIND-INVALID` | A BigQuery source stream cursor_kind is neither incrementing nor datetime, or is set without cursor_field. | Use cursor_kind: incrementing or datetime together with cursor_field. |
-| `RNL-BIGQUERY-DESTINATION-INVALID` | The Destination document or the schema of a BigQuery destination is invalid or unsupported. |  |
+| `RNL-BIGQUERY-DESTINATION-INVALID` | The Destination document or the schema of a BigQuery destination is invalid or unsupported. | Fix the Destination document or the schema the message names; runnel destination describe bigquery lists the values this destination takes. |
 | `RNL-BIGQUERY-IDENTIFIER-INVALID` | A BigQuery project, dataset, table, or stream name is not a valid identifier. | Use valid BigQuery project, dataset, table, and stream identifiers. |
-| `RNL-BIGQUERY-PRIMARY-KEY-INVALID` | BigQuery table schema must contain the selected primary-key columns as non-JSON fields. |  |
-| `RNL-BIGQUERY-PRIMARY-KEY-UNSUPPORTED` | BigQuery primary keys must name top-level output columns. |  |
+| `RNL-BIGQUERY-PRIMARY-KEY-INVALID` | BigQuery table schema must contain the selected primary-key columns as non-JSON fields. | Add the selected primary-key columns to the table schema as fields that are not JSON. |
+| `RNL-BIGQUERY-PRIMARY-KEY-UNSUPPORTED` | BigQuery primary keys must name top-level output columns. | Name only top-level output columns in the primary key. |
 | `RNL-BIGQUERY-SCHEMA-INVALID` | A BigQuery source stream json_schema is not a JSON Schema object. | Set json_schema to a valid JSON Schema object. |
 | `RNL-BIGQUERY-SELECTION-INVALID` | The BigQuery pipeline stream selection is invalid: missing, undeclared, duplicate, or bad sync_mode. | Select each declared stream once with sync_mode full_refresh or incremental. |
 | `RNL-BIGQUERY-SOURCE-INVALID` | The BigQuery source document has an unknown top-level field or a kind other than bigquery. | Set kind to bigquery and include streams. |
@@ -129,7 +129,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-BIGQUERY-STREAMS-INVALID` | The BigQuery source must declare between 1 and 256 streams. | Declare between 1 and 256 streams in the source document. |
 | `RNL-BIGQUERY-TABLE-ADOPTION-REQUIRED` | A committed stream points at a table other than its pipeline-scoped target table. | Reset the stream, or re-point it to the pipeline-scoped target table. |
 | `RNL-BIGQUERY-TABLE-METADATA-PERMISSION-DENIED` | BigQuery denied the read-only preflight that checks the ownership metadata of the destination table. | Grant the runtime identity read access to the destination table metadata. |
-| `RNL-BIGQUERY-TABLE-NOT-OWNED` | An existing BigQuery table lacks this pipeline's runnel-pipeline label, so Runnel refuses it. |  |
+| `RNL-BIGQUERY-TABLE-NOT-OWNED` | An existing BigQuery table lacks this pipeline's runnel-pipeline label, so Runnel refuses it. | Use a table name that is free, or label the existing table for this pipeline once you have checked that nothing else owns it. |
 
 ## budget
 
@@ -153,7 +153,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-CLI-PIPELINE-REQUIRED` | Provide --pipeline. |  |
+| `RNL-CLI-PIPELINE-REQUIRED` | Provide --pipeline. | Add --pipeline <file> with the path of the Pipeline document. |
 
 ## clickhouse
 
@@ -161,14 +161,14 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-CLICKHOUSE-DESTINATION-CONTROL-STATE-INVALID` | The control table, the claim of the run or a publication marker of ClickHouse does not match this run, or another run holds the claim. The step names which. | Run again once no other run of this pipeline is active. If it repeats, the step names the record that does not match. |
 | `RNL-CLICKHOUSE-DESTINATION-DATABASE-FAILED` | ClickHouse refused, or the connection lost, a statement of the run; the step names which. | Check the server, the account privileges and the network, then run again. |
-| `RNL-CLICKHOUSE-DESTINATION-INVALID` | The Destination document or the schema of a ClickHouse destination is invalid. |  |
-| `RNL-CLICKHOUSE-DESTINATION-MISMATCH` | ClickHouse destination output identity does not match the selected pipeline. |  |
+| `RNL-CLICKHOUSE-DESTINATION-INVALID` | The Destination document or the schema of a ClickHouse destination is invalid. | Fix the Destination document or the schema the message names; runnel destination describe clickhouse lists the values this destination takes. |
+| `RNL-CLICKHOUSE-DESTINATION-MISMATCH` | ClickHouse destination output identity does not match the selected pipeline. | Use the destination the earlier runs of this pipeline wrote, or a new table prefix for this pipeline. |
 
 ## client
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-CLIENT-CERTIFICATE-DYNAMIC-UNSUPPORTED` | A client certificate is not supported together with dynamic streams that resolve over HTTP. |  |
+| `RNL-CLIENT-CERTIFICATE-DYNAMIC-UNSUPPORTED` | A client certificate is not supported together with dynamic streams that resolve over HTTP. | Remove network.client_certificate, or declare the streams in the manifest instead of resolving them over HTTP. |
 
 ## columns
 
@@ -190,40 +190,40 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-COMMIT-APPEND-IDENTITY-MISMATCH` | An append would write under an output-schema or format identity other than the committed one; the stream's schema_drift policy decides which changes continue. | Set schema_drift to apply additive changes, or run runnel state reset --pipeline <file> --stream-key <key> --confirm <key>, or use a new location. |
-| `RNL-COMMIT-ARCHIVE-ENTRY-TOO-LARGE` | One history, outcome or audit entry is too large for any archive segment, so the commit pointer cannot shed it. |  |
-| `RNL-COMMIT-CANCELLED` | The commit was cancelled before its conditional write, so nothing was published. |  |
+| `RNL-COMMIT-ARCHIVE-ENTRY-TOO-LARGE` | One history, outcome or audit entry is too large for any archive segment, so the commit pointer cannot shed it. | Reduce what one run records, for example by selecting fewer streams, so one entry fits an archive segment; see docs/operations/commit-pointer-archive.md. |
+| `RNL-COMMIT-CANCELLED` | The commit was cancelled before its conditional write, so nothing was published. | Nothing was published. Run again; the next run starts from the committed state. |
 | `RNL-COMMIT-CONCURRENT-MODIFICATION` | The commit pointer changed between this run's read and its conditional write, so the write was refused. | Run again; the next run starts from the committed state. |
-| `RNL-COMMIT-CURSOR-STATE-TOO-LARGE` | The state to commit is larger than the commit pointer may hold. |  |
+| `RNL-COMMIT-CURSOR-STATE-TOO-LARGE` | The state to commit is larger than the commit pointer may hold. | Select fewer incremental streams, or split the pipeline into several pipelines, so its state fits the commit pointer. |
 | `RNL-COMMIT-DESTINATION-NOT-COMPILED` | Control state names a destination type this build leaves out; the message names the Cargo feature that provides it. | Use a build that includes the destination type. |
 | `RNL-COMMIT-DURABILITY-UNCONFIRMED` | A local store holds a write whose directory entry could not be confirmed on disk, and this read-only handle cannot recover it, so it returns no object. | Run a writable command on the local store, such as runnel run, so a writer syncs it and clears the marker. If the sync keeps failing, check the disk. |
 | `RNL-COMMIT-FENCED-OWNER` | The run no longer owns the pipeline's lease, so its write is refused. | Run again once no other run holds the pipeline. |
-| `RNL-COMMIT-FULL-REFRESH-ONLY` | The requested commit applies only to a full_refresh stream. |  |
-| `RNL-COMMIT-GRANULARITY-INVALID` | commit_granularity window needs a stream that is not a child or partitioned by routers, with a stepped datetime cursor (cursor_sync with a step). |  |
-| `RNL-COMMIT-HISTORY-READ-CANCELLED` | Reading the commit history was cancelled before it finished. |  |
+| `RNL-COMMIT-FULL-REFRESH-ONLY` | The requested commit applies only to a full_refresh stream. | Select a stream whose sync_mode is full_refresh, or use a command that applies to incremental streams. |
+| `RNL-COMMIT-GRANULARITY-INVALID` | commit_granularity window needs a stream that is not a child or partitioned by routers, with a stepped datetime cursor (cursor_sync with a step). | Use commit_granularity window only on a stream that is not a child and has no routers, with a stepped datetime cursor (cursor_sync with a step). |
+| `RNL-COMMIT-HISTORY-READ-CANCELLED` | Reading the commit history was cancelled before it finished. | Run the command again; reading the history writes nothing. |
 | `RNL-COMMIT-HISTORY-READ-DEADLINE-EXCEEDED` | Reading the commit history did not finish within its deadline. | Retry, or narrow the range of history the command reads. |
-| `RNL-COMMIT-HISTORY-READ-INVALID-SEGMENT` | A segment of the commit history fails verification or cannot be decoded. |  |
+| `RNL-COMMIT-HISTORY-READ-INVALID-SEGMENT` | A segment of the commit history fails verification or cannot be decoded. | Run runnel-ops history audit --pipeline <file> to name the segment that fails, and restore the control store from a copy if it is damaged. |
 | `RNL-COMMIT-HISTORY-READ-STORAGE-FAILED` | The control store failed while a segment of the commit history was read. | Check storage availability and permissions, then retry. |
-| `RNL-COMMIT-HISTORY-READ-UNREGISTERED-DESTINATION` | The commit history names a destination type this process has not registered. |  |
+| `RNL-COMMIT-HISTORY-READ-UNREGISTERED-DESTINATION` | The commit history names a destination type this process has not registered. | Use a build that includes the destination type the history names, or run the command from the release that wrote it. |
 | `RNL-COMMIT-INCREMENTAL-REQUIRES-APPEND` | An incremental stream must be committed with an append write mode. | Use append or append_deduped for the incremental stream. |
 | `RNL-COMMIT-INVALID-LEASE-POLICY` | The lease duration and renewal settings are outside their allowed ranges. | Check the lease duration and renewal settings. |
-| `RNL-COMMIT-INVALID-PIPELINE-ID` | The pipeline id cannot name a control path. |  |
-| `RNL-COMMIT-INVALID-POINTER` | The commit pointer cannot be decoded or fails its own consistency checks. |  |
-| `RNL-COMMIT-INVALID-PREPARED-OUTPUT` | What the run staged does not match what it declared to commit, so nothing is committed and the state does not move. |  |
+| `RNL-COMMIT-INVALID-PIPELINE-ID` | The pipeline id cannot name a control path. | Give the pipeline an id of lowercase letters, digits, hyphens and underscores, with no path separator or dot-segment. |
+| `RNL-COMMIT-INVALID-POINTER` | The commit pointer cannot be decoded or fails its own consistency checks. | Check that the control location is the one this pipeline wrote and run runnel-ops history audit --pipeline <file> to see what fails; do not edit the pointer. |
+| `RNL-COMMIT-INVALID-PREPARED-OUTPUT` | What the run staged does not match what it declared to commit, so nothing is committed and the state does not move. | Nothing was committed and the state did not move. Run again; if it repeats, check the destination's schema and format against the stream. |
 | `RNL-COMMIT-LEASE-ALREADY-HELD` | Another run holds the pipeline's lease. | Wait for that run to end, or for its lease to expire. |
 | `RNL-COMMIT-LEASE-EXPIRED` | The run's lease expired before its commit, so the commit is refused. | Run again; the next run starts from the committed state. |
 | `RNL-COMMIT-OUTCOME-UNKNOWN` | A conditional commit pointer write may have landed, but its result could not be verified. | Verify the run with `runnel status` before retrying. |
 | `RNL-COMMIT-POINTER-TOO-LARGE` | The commit pointer would exceed its size limit. | At preflight, standard error names the pointer's bytes and the streams with the largest cursor states: select fewer incremental streams, or split the pipeline. |
-| `RNL-COMMIT-PROVIDER-RECONCILIATION-REQUIRED` | The destination holds the effect of an earlier run that control state does not record yet; it must be reconciled first. |  |
-| `RNL-COMMIT-RENEWAL-TOO-EARLY` | A lease renewal was requested before its renewal interval had passed. |  |
-| `RNL-COMMIT-RUN-ALREADY-TERMINAL` | The run already has a terminal outcome, which a later write cannot change. |  |
-| `RNL-COMMIT-RUN-INDEX-UNAVAILABLE` | The commit pointer predates the run index, so there is no index to collect. |  |
-| `RNL-COMMIT-RUN-RECORD-INTEGRITY` | A run record does not match the digest or size that control state records for it. |  |
-| `RNL-COMMIT-RUN-RECORD-INVALID` | A run record cannot be decoded or lacks a required field. |  |
-| `RNL-COMMIT-SINGLE-STREAM-REQUIRED` | The requested commit needs a pipeline that selects exactly one stream. |  |
-| `RNL-COMMIT-STAGING-LIMIT-EXCEEDED` | A staging listing holds more objects than the operation may retain, so garbage collection deletes nothing. |  |
+| `RNL-COMMIT-PROVIDER-RECONCILIATION-REQUIRED` | The destination holds the effect of an earlier run that control state does not record yet; it must be reconciled first. | Run runnel status --pipeline <file> to see what the earlier run did, and reconcile the destination with it before you run again. |
+| `RNL-COMMIT-RENEWAL-TOO-EARLY` | A lease renewal was requested before its renewal interval had passed. | Run again; a lease renews only after its renewal interval has passed. |
+| `RNL-COMMIT-RUN-ALREADY-TERMINAL` | The run already has a terminal outcome, which a later write cannot change. | Start a new run with a new idempotency key; this run already ended and its outcome cannot change. |
+| `RNL-COMMIT-RUN-INDEX-UNAVAILABLE` | The commit pointer predates the run index, so there is no index to collect. | Run the pipeline once with this release so the commit pointer gains its run index, then repeat the command. |
+| `RNL-COMMIT-RUN-RECORD-INTEGRITY` | A run record does not match the digest or size that control state records for it. | Run runnel-ops history audit --pipeline <file> to find the damaged record, and restore the control store from a copy; do not edit records. |
+| `RNL-COMMIT-RUN-RECORD-INVALID` | A run record cannot be decoded or lacks a required field. | Run runnel-ops history audit --pipeline <file> to find the record, and restore the control store from a copy if it is damaged. |
+| `RNL-COMMIT-SINGLE-STREAM-REQUIRED` | The requested commit needs a pipeline that selects exactly one stream. | Select exactly one stream in the pipeline, or use a pipeline file that selects one. |
+| `RNL-COMMIT-STAGING-LIMIT-EXCEEDED` | A staging listing holds more objects than the operation may retain, so garbage collection deletes nothing. | Nothing was deleted. Run runnel-ops gc --max-objects with a larger limit, or narrow the scope, then run it again. |
 | `RNL-COMMIT-STORE-FAILURE` | The control store failed or refused a read or a write. The provider's text is never printed. | Check storage availability and permissions, then retry. |
-| `RNL-COMMIT-UNREGISTERED-DESTINATION` | Control state names a destination type or prefix that is neither built in nor registered in this process. |  |
-| `RNL-COMMIT-VIEW-MATERIALIZATION-LIMIT-EXCEEDED` | Reading the committed view would exceed its materialization bound. |  |
+| `RNL-COMMIT-UNREGISTERED-DESTINATION` | Control state names a destination type or prefix that is neither built in nor registered in this process. | Use a build that includes the destination type or prefix the control state names, or run the command from the release that wrote it. |
+| `RNL-COMMIT-VIEW-MATERIALIZATION-LIMIT-EXCEEDED` | Reading the committed view would exceed its materialization bound. | Read less of the view: select one stream, or use runnel-ops export --max-records instead of materializing the whole view. |
 | `commit_concurrent_modification` | Another writer changed the control pointer while this run was committing. | Run the pipeline again; if it repeats, check for a second process that writes the same pipeline. |
 | `commit_cursor_state_too_large` | The stored state of the pipeline would exceed its size limit. | Narrow incremental.step or split the stream so fewer partitions are tracked, then run again. |
 | `commit_failed` | The commit operation failed. | Check the operation logs and control store before retrying. |
@@ -250,6 +250,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-CONTRACT-MIGRATION-IDENTITY-UNAVAILABLE` | A stream of the destination holds data but its output identity or schema document is missing, so its parts cannot be migrated. | Restore the identity records of the stream or reset the stream, then run runnel-ops migrate --pipeline <file> again. |
 | `RNL-CONTRACT-MIGRATION-REQUIRED` | The destination holds data written under an older output contract version, so this run, repair or companion refuses before it writes. | Run runnel-ops migrate --pipeline <file>, which moves the destination and the stages the file declares to the current output contract version in place. |
 | `RNL-CONTRACT-MIGRATION-UNSUPPORTED` | This destination type or publication cannot be moved to the current output contract version in place. | An Iceberg-published destination is not migrated in place: publish the stream to a new table, as the output says, or keep running the earlier release. |
+| `RNL-CONTRACT-VERSION-NEWER` | The destination holds data written under a newer output contract version than this build writes, so this run, repair or companion refuses before it writes. | This destination was written by a newer version: upgrade this binary and its companions to that release, then run again. Nothing was changed. |
 
 ## control
 
@@ -309,17 +310,17 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-DESTINATION-BUCKET-INVALID` | Object destination data storage namespace is invalid. |  |
-| `RNL-DESTINATION-BUCKET-REQUIRED` | Object destination requires a data storage namespace. |  |
+| `RNL-DESTINATION-BUCKET-INVALID` | Object destination data storage namespace is invalid. | Set the bucket, container or path of the Destination document to a valid name for its storage type. |
+| `RNL-DESTINATION-BUCKET-REQUIRED` | Object destination requires a data storage namespace. | Add the bucket, container or path to the Destination document. |
 | `RNL-DESTINATION-CHECK-DEADLINE` | The destination check was given a zero timeout, so it does not run. | Pass a --timeout-seconds value above zero. |
-| `RNL-DESTINATION-CHECK-FAILED` | The live access check of the destination failed. The destination type does not print its error detail. |  |
-| `RNL-DESTINATION-COMPACTION-INVALID` | compact_every_runs must be a whole number from 1 to 1000, with write_mode append_deduped and an incremental stream selected. |  |
+| `RNL-DESTINATION-CHECK-FAILED` | The live access check of the destination failed. The destination type does not print its error detail. | Check the destination location and the credentials in secrets with the access a run would have, then run runnel destination check --pipeline <file> again. |
+| `RNL-DESTINATION-COMPACTION-INVALID` | compact_every_runs must be a whole number from 1 to 1000, with write_mode append_deduped and an incremental stream selected. | Set compact_every_runs to a whole number from 1 to 1000, with write_mode append_deduped and an incremental stream selected. |
 | `RNL-DESTINATION-COMPRESSION-INVALID` | The compression or compression_level setting is not supported by the object destination's format. | Avro snappy, deflate, zstd, none; Parquet snappy, zstd, gzip, lz4, none; ORC snappy, zstd, lz4, none; CSV none; compression_level needs deflate, gzip or zstd. |
 | `RNL-DESTINATION-CONFIG-INVALID` | The merged destination of a Pipeline fails a document check of its destination type. | Correct the destination block of the Pipeline to match `runnel destination describe <id>`. |
-| `RNL-DESTINATION-CONTRACT-INVALID` | The Destination document of an object destination and the selected write modes are inconsistent. |  |
+| `RNL-DESTINATION-CONTRACT-INVALID` | The Destination document of an object destination and the selected write modes are inconsistent. | Align the Destination document with the write modes of the selected streams; the message names the setting that conflicts. |
 | `RNL-DESTINATION-DATE-PARTITIONING-INVALID` | The date_partitioning setting or its effective output schema is invalid for this destination or stream. | Use a nonempty source_path, a date or date-time source_type, direct layout, run-level publication, immediate compaction, and no full-refresh continuation. |
-| `RNL-DESTINATION-DECIMAL-INVALID` | decimal needs precision from 1 to 38 and scale from 0 to precision, no other keys, and no stream with a schema, write_mode or date_partitioning of its own. |  |
-| `RNL-DESTINATION-EMPTY-OVERWRITE-POLICY-INVALID` | reject_empty_overwrite must be a boolean. |  |
+| `RNL-DESTINATION-DECIMAL-INVALID` | decimal needs precision from 1 to 38 and scale from 0 to precision, no other keys, and no stream with a schema, write_mode or date_partitioning of its own. | Set decimal precision from 1 to 38 and scale from 0 to the precision, no other keys, and no stream with its own schema, write_mode or date_partitioning. |
+| `RNL-DESTINATION-EMPTY-OVERWRITE-POLICY-INVALID` | reject_empty_overwrite must be a boolean. | Set reject_empty_overwrite to true or false. |
 | `RNL-DESTINATION-EMPTY-PART-INVALID` | empty_part must be a boolean and requires layout flat_parts and format parquet. | Set empty_part to true only with layout flat_parts and format parquet, or remove it. |
 | `RNL-DESTINATION-EVENTS-ATTRIBUTES-INVALID` | The events attributes are not a map of names to row templates, name a ce- or content-type attribute, or number more than 95. | Fix the events attributes. |
 | `RNL-DESTINATION-EVENTS-CONDITION-INVALID` | The events condition is empty, is not a record filter condition, or reads something other than the row. | Fix the events condition. |
@@ -334,18 +335,18 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DESTINATION-EVENTS-SOURCE-REQUIRED` | The events block has no source, the CloudEvents source every event carries. | Add a source such as urn:runnel:example-org:pipelines:example-pipeline. |
 | `RNL-DESTINATION-EVENTS-TOPIC-INVALID` | The events topic is missing, empty, malformed for its provider, or has spaces or control characters. | Set the topic to a valid topic name. |
 | `RNL-DESTINATION-FORMAT-FEATURE-UNSUPPORTED` | A csv or orc destination cannot be compacted: flat-parts --compact merges Parquet files only. | Remove --compact for a csv or orc destination, or write the stream as Parquet to compact it. |
-| `RNL-DESTINATION-FORMAT-INVALID` | Destination format must be avro, parquet, csv, or orc. |  |
-| `RNL-DESTINATION-ICEBERG-CATALOG-INVALID` | The catalog must be biglake with an https uri and a non-empty warehouse. |  |
-| `RNL-DESTINATION-ICEBERG-COMPACTION-INVALID` | append_deduped on an Iceberg table needs compact_every_runs 1, so each snapshot is duplicate-free. |  |
-| `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` | An Iceberg table writes Parquet data files. |  |
+| `RNL-DESTINATION-FORMAT-INVALID` | Destination format must be avro, parquet, csv, or orc. | Set format to avro, parquet, csv or orc. |
+| `RNL-DESTINATION-ICEBERG-CATALOG-INVALID` | The catalog must be biglake with an https uri and a non-empty warehouse. | Set iceberg.catalog to a catalog of type biglake with an https uri and a non-empty warehouse. |
+| `RNL-DESTINATION-ICEBERG-COMPACTION-INVALID` | append_deduped on an Iceberg table needs compact_every_runs 1, so each snapshot is duplicate-free. | Set compact_every_runs to 1 for write_mode append_deduped on an Iceberg table. |
+| `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` | An Iceberg table writes Parquet data files. | Set format to parquet for an Iceberg table. |
 | `RNL-DESTINATION-ICEBERG-GLUE-INVALID` | The AWS Glue catalog settings break a Glue rule: account ID, s3 destination, table location or lowercase names. | Set warehouse to the 12-digit account ID, use an s3 destination and iceberg.table_location, and use lowercase names. Unverified. |
 | `RNL-DESTINATION-ICEBERG-IDENTIFIER-INVALID` | Iceberg names are 1-128 letters, digits, underscores or hyphens; a namespace has up to 8 dot-separated levels; a table may hold one {stream}. | Use a name or template that meets the rule, and select streams whose table names differ. |
-| `RNL-DESTINATION-ICEBERG-INVALID` | An Iceberg table requires iceberg.catalog, iceberg.namespace and iceberg.table. |  |
+| `RNL-DESTINATION-ICEBERG-INVALID` | An Iceberg table requires iceberg.catalog, iceberg.namespace and iceberg.table. | Set iceberg.catalog, iceberg.namespace and iceberg.table in the Destination document. |
 | `RNL-DESTINATION-ICEBERG-NOT-COMPILED` | The destination writes an Apache Iceberg table, and this build leaves out the iceberg feature, so the table is refused. | Rebuild with the iceberg feature, or remove the Iceberg table settings. |
 | `RNL-DESTINATION-ICEBERG-PARTITIONING-INVALID` | An Iceberg table takes date_partitioning in the output block only; a stream cannot set its own. | Move date_partitioning to the Pipeline's output block and remove it from the stream. |
 | `RNL-DESTINATION-ICEBERG-STREAM-COUNT` | A plain iceberg.table publishes exactly one selected stream; a {stream} template publishes each selected stream to its own table. | Select one stream, or write iceberg.table as a template with one {stream}. |
 | `RNL-DESTINATION-ICEBERG-WAREHOUSE-INVALID` | The Iceberg warehouse is not a BigLake warehouse URI. | Set the warehouse to bl://projects/PROJECT/catalogs/CATALOG. |
-| `RNL-DESTINATION-ICEBERG-WRITE-MODE-INVALID` | An Iceberg table supports append, append_deduped, overwrite and overwrite_deduped. |  |
+| `RNL-DESTINATION-ICEBERG-WRITE-MODE-INVALID` | An Iceberg table supports append, append_deduped, overwrite and overwrite_deduped. | Set write_mode to append, append_deduped, overwrite or overwrite_deduped for an Iceberg table. |
 | `RNL-DESTINATION-INCREMENTAL-MERGE-INVALID` | incremental_merge must be a boolean and requires an unpartitioned incremental stream with write_mode append_deduped and compact_every_runs 1. | Set incremental_merge to true only when an unpartitioned incremental stream writes append_deduped with compact_every_runs 1. |
 | `RNL-DESTINATION-LAYOUT-INVALID` | The destination layout is not staging or flat_parts. | Set layout to staging, set it to flat_parts, or remove it. |
 | `RNL-DESTINATION-LAYOUT-WITH-ICEBERG` | The destination asks for layout flat_parts and an Iceberg table, which are not combined. | Remove layout flat_parts, or remove table iceberg. |
@@ -353,24 +354,24 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DESTINATION-MAPPING-UNSUPPORTED` | A destination property has a type, decimal precision, or Avro field name that the output format cannot write. | Use a supported scalar type, a decimal precision of 1 to 38 with scale not above it, and valid Avro field names for avro. |
 | `RNL-DESTINATION-METADATA-COLLISION` | A source schema property has the name of a metadata column that Runnel reserves in the destination. | Rename the source property that matches a reserved destination metadata column. |
 | `RNL-DESTINATION-OPERATION-UNSUPPORTED` | The destination type does not implement the requested operation in this build. | Select a pipeline whose destination type supports the command; the output names the refused type. |
-| `RNL-DESTINATION-OPTION-UNSUPPORTED` | The requested operation does not support this option of the Destination document. |  |
+| `RNL-DESTINATION-OPTION-UNSUPPORTED` | The requested operation does not support this option of the Destination document. | Remove the option the message names from the Destination document, or use a destination type that supports it. |
 | `RNL-DESTINATION-PATH-INVALID` | A local destination path has a parent, empty or dot segment, a trailing slash, a backslash or a control character; a leading ./ is allowed. | Use a clean absolute path or a path relative to the destination YAML, such as data/raw. |
 | `RNL-DESTINATION-PATH-RELATIVE` | A local destination received a relative path without its document directory. | Load the destination through its YAML document so relative paths resolve from that file. |
 | `RNL-DESTINATION-PATH-REQUIRED` | A local destination has no path, so it names no directory to keep its data and control state in. | Set path to the store directory, absolute or relative to the destination YAML. |
 | `RNL-DESTINATION-PAYLOAD-RESERVED` | The destination schema declares _runnel_record_json, a property Runnel reserves for unmapped source fields. | Rename or remove the _runnel_record_json property from the destination schema. |
-| `RNL-DESTINATION-PREFIX-INVALID` | Object prefix must be relative and cannot contain dot-segments or backslashes. |  |
+| `RNL-DESTINATION-PREFIX-INVALID` | Object prefix must be relative and cannot contain dot-segments or backslashes. | Set the prefix to a relative path with no dot-segments and no backslashes. |
 | `RNL-DESTINATION-PREFIX-RESERVED` | The destination prefix starts with _runnel or a control directory, where Runnel keeps its own records. | Choose a prefix whose first segment is not _runnel, pipelines, runs, commits, outcomes or maintenance. |
 | `RNL-DESTINATION-RAW-PATH-INVALID` | The output raw_path is not one path segment of letters, digits, dots, underscores or hyphens starting with a letter or a digit. | Set output.raw_path to a name such as orders, or remove it to use the pipeline ID. |
 | `RNL-DESTINATION-REGISTRATION-FAILED` | Destination type registration failed at startup. | Check the compiled features and retry. |
 | `RNL-DESTINATION-RESUME-INVALID` | A resume_full_refresh or resume_max_age_seconds setting does not fit the write mode or the selected streams. | Correct the resume setting the message names, and use resume_full_refresh only with full-refresh streams. |
 | `RNL-DESTINATION-SCHEMA-INCOMPATIBLE` | The output schema gives a column a type that no value of the manifest's schema for the stream can have. | Give the column a type the manifest's schema allows, or remove the schema to write the stream with the manifest's. |
-| `RNL-DESTINATION-SCHEMA-INVALID` | Destination schema must be a valid self-contained JSON Schema; remote references are not loaded. |  |
+| `RNL-DESTINATION-SCHEMA-INVALID` | Destination schema must be a valid self-contained JSON Schema; remote references are not loaded. | Make the destination schema a valid JSON Schema that holds every definition it uses, with no remote references. |
 | `RNL-DESTINATION-SCHEMA-REQUIRED` | A selected stream has no schema: neither the source nor the pipeline declares one. | Declare output.schema, or the stream's schema, in the Pipeline document. |
 | `RNL-DESTINATION-TABLE-INVALID` | The destination table names no table format this build writes, so it must be files or a registered table format. | Set table to files or to a table format the message names. |
-| `RNL-DESTINATION-TYPE-UNAVAILABLE` | This build has no runtime or specification for the destination type, so Runnel cannot check it. |  |
+| `RNL-DESTINATION-TYPE-UNAVAILABLE` | This build has no runtime or specification for the destination type, so Runnel cannot check it. | Install a build that includes the destination type, or choose one this build has; runnel destination list shows what it includes. |
 | `RNL-DESTINATION-UNSUPPORTED` | The destination type is not registered in this build. | Set destination type to one of the supported types the message names. |
-| `RNL-DESTINATION-WRITE-MODE-INVALID` | Destination write_mode is invalid. |  |
-| `RNL-DESTINATION-WRITE-MODE-UNSUPPORTED` | The requested operation does not support this destination write mode. |  |
+| `RNL-DESTINATION-WRITE-MODE-INVALID` | Destination write_mode is invalid. | Set write_mode to a mode the destination supports; runnel destination describe <id> lists them. |
+| `RNL-DESTINATION-WRITE-MODE-UNSUPPORTED` | The requested operation does not support this destination write mode. | Run the operation on a pipeline whose write_mode supports it; runnel destination describe <id> lists the modes. |
 | `destination_not_gcs` | The operation requires a GCS destination. | Select a pipeline with a GCS destination. |
 
 ## devnull
@@ -383,17 +384,17 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-DOCUMENT-CANONICALIZATION` | Document cannot be represented as canonical JSON. |  |
-| `RNL-DOCUMENT-FIELD-MISPLACED` | output holds only pipeline-owned destination fields. |  |
-| `RNL-DOCUMENT-ID-INVALID` | Document id must be a lowercase identifier using letters, digits, hyphens, and underscores. |  |
-| `RNL-DOCUMENT-INVALID-UTF8` | Document must be valid UTF-8. |  |
-| `RNL-DOCUMENT-KIND-INVALID` | Document must be a mapping that declares its kind. |  |
+| `RNL-DOCUMENT-CANONICALIZATION` | Document cannot be represented as canonical JSON. | Replace values that have no canonical JSON form, such as a number out of range, then validate again. |
+| `RNL-DOCUMENT-FIELD-MISPLACED` | output holds only pipeline-owned destination fields. | Move the field the message names out of output, which holds only pipeline-owned destination fields, into the Destination document. |
+| `RNL-DOCUMENT-ID-INVALID` | Document id must be a lowercase identifier using letters, digits, hyphens, and underscores. | Set id to a lowercase identifier of letters, digits, hyphens and underscores. |
+| `RNL-DOCUMENT-INVALID-UTF8` | Document must be valid UTF-8. | Save the file as UTF-8 and validate again. |
+| `RNL-DOCUMENT-KIND-INVALID` | Document must be a mapping that declares its kind. | Write the document as a mapping that declares api_version and kind at its top level. |
 | `RNL-DOCUMENT-KIND-RETIRED` | Source and Destination documents no longer exist: a Pipeline holds both in its source and destination blocks. | Create the Pipeline with runnel pipeline create. |
-| `RNL-DOCUMENT-MALFORMED` | Document is not valid JSON. |  |
+| `RNL-DOCUMENT-MALFORMED` | Document is not valid JSON. | Fix the syntax error the message names, so that the document parses as JSON. |
 | `RNL-DOCUMENT-OUTPUT-PREFIX-INVALID` | Output prefix, table_prefix and raw_path must each be a string. | Set the output field to a string. |
-| `RNL-DOCUMENT-TOO-LARGE` | Document exceeds the 16 MiB validation limit. |  |
-| `RNL-DOCUMENT-UNKNOWN-FIELD` | Document contains an unknown field; remove it or use a supported field. |  |
-| `RNL-DOCUMENT-VERSION-INVALID` | Document api_version must be runnel/v1. |  |
+| `RNL-DOCUMENT-TOO-LARGE` | Document exceeds the 16 MiB validation limit. | Split the document or remove parts it does not use; a document may hold at most 16 MiB. |
+| `RNL-DOCUMENT-UNKNOWN-FIELD` | Document contains an unknown field; remove it or use a supported field. | Remove the field at the reported path, or replace it with a supported field. |
+| `RNL-DOCUMENT-VERSION-INVALID` | Document api_version must be runnel/v1. | Set api_version to runnel/v1. |
 
 ## duckdb
 
@@ -404,8 +405,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DUCKDB-CURSOR-KIND-INVALID` | A DuckDB source stream cursor_kind is neither incrementing nor datetime, or is set without cursor_field. | Use cursor_kind: incrementing or datetime together with cursor_field. |
 | `RNL-DUCKDB-DESTINATION-CONTROL-STATE-INVALID` | The control tables, the commit pointer or the run record of the DuckDB database do not match this run. Nothing of the run was published. | Run again. If it repeats, the step names the record that does not match. |
 | `RNL-DUCKDB-DESTINATION-DATABASE-FAILED` | DuckDB refused a statement of the run, or its database file could not be used; the step names which. Nothing of the run was published. | Check the database file, its free disk space and the access of the account to it, then run again. |
-| `RNL-DUCKDB-DESTINATION-INVALID` | The Destination document or the schema of a DuckDB destination is invalid. |  |
-| `RNL-DUCKDB-DESTINATION-MISMATCH` | DuckDB destination output identity does not match the selected pipeline. |  |
+| `RNL-DUCKDB-DESTINATION-INVALID` | The Destination document or the schema of a DuckDB destination is invalid. | Fix the Destination document or the schema the message names; runnel destination describe duckdb lists the values this destination takes. |
+| `RNL-DUCKDB-DESTINATION-MISMATCH` | DuckDB destination output identity does not match the selected pipeline. | Use the destination the earlier runs of this pipeline wrote, or a new table prefix for this pipeline. |
 | `RNL-DUCKDB-IDENTIFIER-INVALID` | A DuckDB schema, table, or stream name is not a safe SQL identifier. | Start each name with a letter or underscore and use only letters, digits, and underscores. |
 | `RNL-DUCKDB-PRIMARY-KEY-INVALID` | A DuckDB source stream primary_key is not a non-empty list of safe column names. | Set primary_key to a non-empty array of simple column names. |
 | `RNL-DUCKDB-SCHEMA-INVALID` | A DuckDB source stream json_schema is not a JSON Schema object. | Set json_schema to a valid JSON Schema object. |
@@ -468,18 +469,18 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-EXECUTION-ASYNC-JOB-IGNORED` | A response rule ignores an asynchronous job's request, so the job yields no data; the stop never reaches the caller. |  |
-| `RNL-EXECUTION-ASYNC-TOKEN-EXPIRED` | An asynchronous job outlives the token it started with, so the job is refused rather than sent unauthenticated. |  |
+| `RNL-EXECUTION-ASYNC-JOB-IGNORED` | A response rule ignores an asynchronous job's request, so the job yields no data; the stop never reaches the caller. | Change the response rule so it does not ignore the request of the asynchronous job, or remove the rule for that request. |
+| `RNL-EXECUTION-ASYNC-TOKEN-EXPIRED` | An asynchronous job outlives the token it started with, so the job is refused rather than sent unauthenticated. | Use a token that lives longer than the job, or shorten the job; the job is not sent unauthenticated. |
 | `RNL-EXECUTION-BUDGET-GROUP-MISMATCH` | A run's budget_group members in this process declare other api_budget limits, so the run stops before its first request. | Give every source in the group the same api_budget limits, or name another group. |
 | `RNL-EXECUTION-BUDGET-GROUP-WAIT-EXCEEDED` | A request would wait for its budget_group window or pause past 300 seconds or the run deadline, so the run stops before waiting. | Spread the group's runs out, raise the group's limit if the provider allows it, or give the runs a longer deadline_seconds. |
-| `RNL-EXECUTION-CANCELLED` | The run stops because cancellation was requested, for example by Ctrl-C. |  |
-| `RNL-EXECUTION-CHECKPOINT-COMMIT` | A checkpoint cannot be published in the commit protocol, so the run ends as a commit failure. |  |
-| `RNL-EXECUTION-CHECKPOINT-NO-PROGRESS` | A checkpointed stream's partition limit is too small for its lookback, so its cursor cannot move. |  |
-| `RNL-EXECUTION-COLLISION` | Two values claim the same request field, secret, pin, or state, so the run refuses to merge them. |  |
-| `RNL-EXECUTION-CONCURRENCY` | A worker task panicked during a bounded concurrent run, so the run stops. |  |
-| `RNL-EXECUTION-CONFIGURATION` | A source or pipeline field has a value Runnel does not accept, such as a wrong type, an out-of-range value, or a missing required option. |  |
+| `RNL-EXECUTION-CANCELLED` | The run stops because cancellation was requested, for example by Ctrl-C. | Run again when ready; the next run starts from the committed state. |
+| `RNL-EXECUTION-CHECKPOINT-COMMIT` | A checkpoint cannot be published in the commit protocol, so the run ends as a commit failure. | Run runnel destination check --pipeline <file> to test the destination and its control store, then run again. |
+| `RNL-EXECUTION-CHECKPOINT-NO-PROGRESS` | A checkpointed stream's partition limit is too small for its lookback, so its cursor cannot move. | Raise the stream's partition limit above its lookback, or lower the lookback, so that the cursor can move. |
+| `RNL-EXECUTION-COLLISION` | Two values claim the same request field, secret, pin, or state, so the run refuses to merge them. | Rename or remove one of the values that claim the same request field, secret, pin or state. |
+| `RNL-EXECUTION-CONCURRENCY` | A worker task panicked during a bounded concurrent run, so the run stops. | Run again; if it repeats, reduce the concurrency of the pipeline and keep the log lines of the failed run. |
+| `RNL-EXECUTION-CONFIGURATION` | A source or pipeline field has a value Runnel does not accept, such as a wrong type, an out-of-range value, or a missing required option. | Fix the field the message names: give it the right type, a value in range, or the missing required option. |
 | `RNL-EXECUTION-CURSOR-BEYOND-CEILING` | A record is dated after the cursor ceiling (the earlier of the window end and the run clock); incremental.beyond is fail, so the run stops. | Set incremental.end to the real end of the data, fix the source's date, or choose incremental.beyond: clamp or drop. |
-| `RNL-EXECUTION-DEADLINE` | The run's time limit ran out before its work finished, so the run stops. |  |
+| `RNL-EXECUTION-DEADLINE` | The run's time limit ran out before its work finished, so the run stops. | Run again with a larger --deadline-seconds, or narrow the work; the next run starts from the committed state. |
 | `RNL-EXECUTION-DEDUP-BUFFER-EXCEEDED` | The in-memory dedup buffer is full: the rows of a deduplicating stream passed its budget (64 MiB at 512 MiB of instance memory) with no spill directory set. | Set RUNNEL_DEDUP_SPILL_DIR to an absolute writable directory on a mounted volume or disk, so the deduplicating merge spills to disk instead of memory. |
 | `RNL-EXECUTION-DEDUP-SPILL-CAP-EXCEEDED` | The opt-in dedup spill files would pass their byte cap, so the run stops before publishing; the spill directory is removed. | Raise RUNNEL_DEDUP_SPILL_MAX_BYTES within the disk the spill directory has, or append and deduplicate in the warehouse. |
 | `RNL-EXECUTION-DEDUP-SPILL-UNUSABLE` | The opt-in dedup spill directory is missing, relative, unwritable or full, or its byte cap is not a positive integer, so the run stops. | Set RUNNEL_DEDUP_SPILL_DIR to an absolute writable directory on a mounted volume or disk, and RUNNEL_DEDUP_SPILL_MAX_BYTES to a positive integer. |
@@ -490,31 +491,31 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-EXECUTION-INCOMPLETE-PAGINATION` | An IGNORE rule matched after pagination had started, leaving the read incomplete. | Review the source response and the manifest error handler before retrying. |
 | `RNL-EXECUTION-INSECURE-HTTP-REFUSED` | A request used plain http:// for a host that network.insecure_http_hosts does not list, or a scheme other than http and https. It is not sent. | Use https://, or list the host in network.insecure_http_hosts. A URL that changes scheme or host at request time is refused the same way. |
 | `RNL-EXECUTION-JWT-SIGNING` | The JWT signing key cannot sign with the declared algorithm, or the signed token cannot be sent. | Use an unencrypted PKCS#1 or PKCS#8 PEM private key for the declared algorithm. |
-| `RNL-EXECUTION-LEASE` | The run's destination lease could not be renewed or has expired, so the run stops. |  |
-| `RNL-EXECUTION-NEXT-PAGE-URL-REJECTED` | A next-page URL left the stream's base URL origin, or carried userinfo or a fragment. |  |
-| `RNL-EXECUTION-OAUTH-TOKEN-ENDPOINT` | The OAuth token endpoint could not be reached or answered with a non-2xx status. |  |
-| `RNL-EXECUTION-OAUTH-TOKEN-MALFORMED` | The OAuth token response was not a JSON object, or its access token was not a usable string. |  |
-| `RNL-EXECUTION-OAUTH-TOKEN-MISSING` | The OAuth token response carried no access token. |  |
-| `RNL-EXECUTION-PAGE-TOKEN-REPEATED` | A cursor pagination token repeated within one stream partition. |  |
-| `RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS` | A pagination reset could not advance the cursor window safely. |  |
-| `RNL-EXECUTION-PAGINATION-RESET-REQUESTED` | A response rule chose RESET_PAGINATION, so the runner restarts the window's pagination instead of failing. |  |
+| `RNL-EXECUTION-LEASE` | The run's destination lease could not be renewed or has expired, so the run stops. | Run again; the next run starts from the committed state. If it repeats, check that the control store is reachable. |
+| `RNL-EXECUTION-NEXT-PAGE-URL-REJECTED` | A next-page URL left the stream's base URL origin, or carried userinfo or a fragment. | Check the next-page URL the source returns: it must stay on the origin of the stream's base URL, with no userinfo or fragment. |
+| `RNL-EXECUTION-OAUTH-TOKEN-ENDPOINT` | The OAuth token endpoint could not be reached or answered with a non-2xx status. | Check token_refresh_endpoint and the client credentials in secrets, and that the host is reachable, then run again. |
+| `RNL-EXECUTION-OAUTH-TOKEN-MALFORMED` | The OAuth token response was not a JSON object, or its access token was not a usable string. | Check that the token endpoint answers with a JSON object whose access token is a string, and that token_refresh_endpoint names the right endpoint. |
+| `RNL-EXECUTION-OAUTH-TOKEN-MISSING` | The OAuth token response carried no access token. | Check the grant and its scopes: the token endpoint answered without an access token. |
+| `RNL-EXECUTION-PAGE-TOKEN-REPEATED` | A cursor pagination token repeated within one stream partition. | Fix the pagination setting: the source returned the same page token twice, so correct the token path or the stop condition. |
+| `RNL-EXECUTION-PAGINATION-RESET-NO-PROGRESS` | A pagination reset could not advance the cursor window safely. | Narrow the cursor window, or fix the response rule that resets pagination, so that each reset moves the cursor. |
+| `RNL-EXECUTION-PAGINATION-RESET-REQUESTED` | A response rule chose RESET_PAGINATION, so the runner restarts the window's pagination instead of failing. | No step is needed unless it repeats; then review the response rule that chooses RESET_PAGINATION and the cursor window. |
 | `RNL-EXECUTION-PROTOBUF-BODY` | A response body does not decode as the protobuf message that the stream's decoder names. | Check that the endpoint answers with a protobuf body of decoder.message (an error page or JSON does not decode) and that the descriptor matches the API. |
 | `RNL-EXECUTION-PROTOBUF-BODY-TOO-LARGE` | A response body is larger than the response limit, so a protobuf decoder does not read it. | Raise limits.max_response_bytes in the pipeline if the body is expected, or ask the endpoint for less. A retry fails the same way. |
 | `RNL-EXECUTION-PROTOBUF-DESCRIPTOR` | The descriptor of a protobuf decoder is empty, or is not a valid descriptor set (a file it imports may be missing from the set). | Build the descriptor with protoc --include_imports --descriptor_set_out from the proto files of the API, and name it in decoder.descriptor. |
 | `RNL-EXECUTION-PROTOBUF-MESSAGE` | A protobuf decoder names a message that its descriptor does not define. | Set decoder.message to the full name (package.Message) of a message in the descriptor set. |
 | `RNL-EXECUTION-REQUEST-WINDOW-SPLIT-AFTER-DELIVERY` | The source refused a request window after a page of it was delivered, and splitting it would deliver that page twice. | Narrow the request window with incremental.step in the manifest, or the pipeline start and end. A retry fails the same way. |
-| `RNL-EXECUTION-REQUEST-WINDOW-SPLIT-NO-PROGRESS` | A request window could not be split within its configured bounds, so the request cannot make progress. |  |
-| `RNL-EXECUTION-REQUEST-WINDOW-SPLIT-REQUESTED` | A response rule chose SPLIT_REQUEST_WINDOW, so the runner queues the two halves of the request window. |  |
-| `RNL-EXECUTION-RESPONSE` | A source response does not parse in its declared format, or a cursor value in it does not parse. |  |
-| `RNL-EXECUTION-RESPONSE-IGNORED` | A response filter chose IGNORE, so the response yields no records and the stream moves on. |  |
-| `RNL-EXECUTION-SECRET` | A secret the source reads is missing, or cannot be used where the source reads it. |  |
-| `RNL-EXECUTION-SESSION-LOGIN-ENDPOINT` | The session login endpoint could not be reached or answered with a non-2xx status. |  |
-| `RNL-EXECUTION-SESSION-TOKEN-MALFORMED` | The session login response was not JSON, or its session token was not a usable string. |  |
-| `RNL-EXECUTION-SESSION-TOKEN-MISSING` | The session login response carried no session token. |  |
-| `RNL-EXECUTION-SINGLE-STREAM-COMMIT-REQUIRED` | The durable commit path needs exactly one selected stream, and this run selected a different number. |  |
-| `RNL-EXECUTION-SINK` | Writing a page to the destination sink, or reading a committed output object, failed, so the run stops. |  |
+| `RNL-EXECUTION-REQUEST-WINDOW-SPLIT-NO-PROGRESS` | A request window could not be split within its configured bounds, so the request cannot make progress. | Raise the split limit of the window, or fix the response rule that splits it, so that the request can make progress. |
+| `RNL-EXECUTION-REQUEST-WINDOW-SPLIT-REQUESTED` | A response rule chose SPLIT_REQUEST_WINDOW, so the runner queues the two halves of the request window. | No step is needed unless it repeats; then review the response rule that chooses SPLIT_REQUEST_WINDOW. |
+| `RNL-EXECUTION-RESPONSE` | A source response does not parse in its declared format, or a cursor value in it does not parse. | Check that the source answers in its declared format, and that the cursor field holds a value of the declared type. |
+| `RNL-EXECUTION-RESPONSE-IGNORED` | A response filter chose IGNORE, so the response yields no records and the stream moves on. | No step is needed if the rule is meant; otherwise change the response filter that chooses IGNORE. |
+| `RNL-EXECUTION-SECRET` | A secret the source reads is missing, or cannot be used where the source reads it. | Set the secret the source reads, in its environment variable or secret entry, and use it only where the source reads it. |
+| `RNL-EXECUTION-SESSION-LOGIN-ENDPOINT` | The session login endpoint could not be reached or answered with a non-2xx status. | Check the login URL and the credentials in secrets, and that the host is reachable, then run again. |
+| `RNL-EXECUTION-SESSION-TOKEN-MALFORMED` | The session login response was not JSON, or its session token was not a usable string. | Check that the login endpoint answers with JSON whose session token is a string. |
+| `RNL-EXECUTION-SESSION-TOKEN-MISSING` | The session login response carried no session token. | Check the login request and the credentials in secrets: the login answered without a session token. |
+| `RNL-EXECUTION-SINGLE-STREAM-COMMIT-REQUIRED` | The durable commit path needs exactly one selected stream, and this run selected a different number. | Select exactly one stream in the pipeline, or split the streams across several pipelines, then run again. |
+| `RNL-EXECUTION-SINK` | Writing a page to the destination sink, or reading a committed output object, failed, so the run stops. | Run runnel destination check --pipeline <file> to test the storage and permissions of the destination, then run again. |
 | `RNL-EXECUTION-SOURCE-CURSOR-INVALID` | A committed source cursor cannot be read: it is corrupt or of another schema version, so the run refuses to start from it. | Reset the stream with runnel state reset (--stream-key, --confirm). The next run reads the whole origin view: the destination must deduplicate. |
-| `RNL-EXECUTION-SOURCE-JOB-CONTROL` | Durable async-source job state could not be read or fenced safely. |  |
+| `RNL-EXECUTION-SOURCE-JOB-CONTROL` | Durable async-source job state could not be read or fenced safely. | Run again once no other run holds the pipeline; docs/operations/async-source-jobs.md says how an interrupted job resumes. |
 | `RNL-EXECUTION-SOURCE-OBJECT-INTEGRITY` | An origin object does not match the reference its committed pointer records, or its bytes do not decode, so nothing from it is emitted. | Check the origin's committed objects against its pointer; if the origin republished the view, run the origin again, then run this stream. |
 | `RNL-EXECUTION-SOURCE-ORIGIN-MISMATCH` | The origin a view reads does not carry the _runnel_* control columns in its committed schema, so the run refuses before it emits a row. | Read an origin that a pipeline committed with the control columns. The cursor did not advance. |
 | `RNL-EXECUTION-STREAM-EVENT-TOO-LARGE` | A streaming read met one event larger than the stream's max_event_bytes, and the event is never truncated or skipped. | Raise streaming.max_event_bytes in the manifest if the event is expected, or find why the source sends an event this large. A retry fails the same way. |
@@ -522,14 +523,14 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-EXECUTION-STREAM-GRPC-DESCRIPTOR` | A gRPC streaming read could not use its descriptor: it is invalid, the request does not fit the request message, or a response does not decode. | Build the descriptor with protoc --include_imports from the server's proto files, check the request's field names and types, and match the server's version. |
 | `RNL-EXECUTION-STREAM-GRPC-METHOD` | A gRPC streaming read named a method that the descriptor does not define or that is not server-streaming, or the server does not offer it. | Check streaming.grpc.method (package.Service/Method) against the descriptor and against the server, and that the method is a server-streaming one. |
 | `RNL-EXECUTION-STREAM-RECONNECTS-EXHAUSTED` | A streaming read could not reconnect to its source within streaming.reconnect.max_attempts failures in a row. | Check that the source is reachable and that it accepts the resumption position the stream sends. A later run starts again from the committed position. |
-| `RNL-EXECUTION-TEMPLATE` | A template or expression in the source is outside the supported grammar, or reads a value its place does not allow. |  |
+| `RNL-EXECUTION-TEMPLATE` | A template or expression in the source is outside the supported grammar, or reads a value its place does not allow. | Rewrite the template or expression in the supported grammar, and read only values its place allows. |
 | `RNL-EXECUTION-TEMPLATE-UNSUPPORTED` | A template uses a name, function, filter, test, method or statement outside the engine's supported set, or reads config without naming a key. | Rewrite the template with the forms in docs/compatibility/template-engine-supported-set.md. |
 | `RNL-EXECUTION-TOKEN-POOL-EXHAUSTED` | Every credential of a token pool was refused with an authentication failure, so the run has none left to send with. | Replace the refused credentials and run again. |
-| `RNL-EXECUTION-UNKNOWN` | A source operation failed and its error carries no registered code. |  |
-| `RNL-EXECUTION-UNSAFE-REQUEST` | A request would carry a secret or an unsafe value where the source places it, so the request is refused. |  |
-| `RNL-EXECUTION-UNSUPPORTED` | A source or pipeline uses a feature that this build does not implement. |  |
-| `RNL-EXECUTION-WAIT-EXCEEDS-BUDGET` | A backoff or API-budget wait does not fit the retry-delay budget or the time left before the run deadline. |  |
-| `RNL-EXECUTION-WAIT-EXCEEDS-MAXIMUM` | A server-directed wait reached the strategy's max_waiting_time_in_seconds, so the run stops instead of waiting. |  |
+| `RNL-EXECUTION-UNKNOWN` | A source operation failed and its error carries no registered code. | Read the log lines of the failed run for the step and the cause, and run runnel check --pipeline <file> to test the source. |
+| `RNL-EXECUTION-UNSAFE-REQUEST` | A request would carry a secret or an unsafe value where the source places it, so the request is refused. | Put the secret in a header or body field the manifest allows, not in the URL; add the host to network.allow_hosts if the egress policy refused it. |
+| `RNL-EXECUTION-UNSUPPORTED` | A source or pipeline uses a feature that this build does not implement. | Remove the feature the message names from the source or pipeline, or use a build that implements it. |
+| `RNL-EXECUTION-WAIT-EXCEEDS-BUDGET` | A backoff or API-budget wait does not fit the retry-delay budget or the time left before the run deadline. | Raise limits.max_retry_delay_seconds or --deadline-seconds, or run again after the rate limit of the source has reset. |
+| `RNL-EXECUTION-WAIT-EXCEEDS-MAXIMUM` | A server-directed wait reached the strategy's max_waiting_time_in_seconds, so the run stops instead of waiting. | Raise max_waiting_time_in_seconds of the strategy, or run again after the wait the source asks for. |
 | `RNL-EXECUTION-XML-NAME-COLLISION` | An xml decoder with namespaces: strip met two names that become equal once their prefixes are dropped (a:id and b:id), so it refuses the body. | Set namespaces: keep to read the names as written, or ask the endpoint for a response whose names differ without their prefixes. A retry fails the same way. |
 
 ## export
@@ -548,7 +549,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-EXTENSION-FORBIDDEN` | A manifest may not name a Runnel extension class; only explicit import rules add one. |  |
+| `RNL-EXTENSION-FORBIDDEN` | A manifest may not name a Runnel extension class; only explicit import rules add one. | Remove the extension class from the manifest; only an explicit import rule may add one. |
 
 ## field
 
@@ -561,7 +562,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-FILE-READ` | A document file could not be opened or read from its path. |  |
+| `RNL-FILE-READ` | A document file could not be opened or read from its path. | Check that the file exists, that the path is right and that this process may read it. |
 
 ## files
 
@@ -666,20 +667,20 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-ICEBERG-PUBLICATION-CATALOG` | The Iceberg catalog refused or failed a publication request, so the snapshot did not move. |  |
-| `RNL-ICEBERG-PUBLICATION-FORMAT-VERSION` | The Iceberg table is not format version 2, so the publication writes nothing. |  |
-| `RNL-ICEBERG-PUBLICATION-INVALID` | The publication does not fit the Iceberg destination contract, so it writes nothing. |  |
-| `RNL-ICEBERG-PUBLICATION-LOCATION-BUCKET` | The Iceberg table lies in another bucket than the destination, so the publication refuses it before writing anything. |  |
-| `RNL-ICEBERG-PUBLICATION-SCHEMA-CHANGE` | The publication removes, renames, reorders or retypes a column the table holds, or makes a required column optional. |  |
-| `RNL-ICEBERG-PUBLICATION-STALE` | The catalog holds a different snapshot than the publication expected, so it is refused and not merged. |  |
-| `RNL-ICEBERG-PUBLICATION-STORAGE` | The publication could not write its metadata objects to the table storage. |  |
-| `RNL-ICEBERG-PUBLICATION-VIEW-MISMATCH` | The catalog already holds this origin generation with another view, so the publication is refused. |  |
+| `RNL-ICEBERG-PUBLICATION-CATALOG` | The Iceberg catalog refused or failed a publication request, so the snapshot did not move. | Check the catalog address, the credentials and the warehouse, then run again; the snapshot did not move. |
+| `RNL-ICEBERG-PUBLICATION-FORMAT-VERSION` | The Iceberg table is not format version 2, so the publication writes nothing. | Create the Iceberg table as format version 2, or write to a new table, then run again. |
+| `RNL-ICEBERG-PUBLICATION-INVALID` | The publication does not fit the Iceberg destination contract, so it writes nothing. | Check the Destination document against the Iceberg destination: catalog, namespace, table, format and write mode. |
+| `RNL-ICEBERG-PUBLICATION-LOCATION-BUCKET` | The Iceberg table lies in another bucket than the destination, so the publication refuses it before writing anything. | Use a table whose location is in the bucket of the destination, or point the destination at the bucket of the table. |
+| `RNL-ICEBERG-PUBLICATION-SCHEMA-CHANGE` | The publication removes, renames, reorders or retypes a column the table holds, or makes a required column optional. | Only add columns to the schema, or publish to a new table. |
+| `RNL-ICEBERG-PUBLICATION-STALE` | The catalog holds a different snapshot than the publication expected, so it is refused and not merged. | Run again; the next publication reads the snapshot the catalog holds now. |
+| `RNL-ICEBERG-PUBLICATION-STORAGE` | The publication could not write its metadata objects to the table storage. | Check that the storage of the table accepts writes with the credentials of the destination, then run again. |
+| `RNL-ICEBERG-PUBLICATION-VIEW-MISMATCH` | The catalog already holds this origin generation with another view, so the publication is refused. | Check that the table is the one this pipeline published before; publish a different view to a new table. |
 
 ## inline
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-INLINE-SECRET` | Credential-like values must be supplied by reference in secrets, not embedded in a document. |  |
+| `RNL-INLINE-SECRET` | Credential-like values must be supplied by reference in secrets, not embedded in a document. | Give the credential with --source-secret or --destination-secret, or keep it in secrets, and never write its value in the document. |
 
 ## input
 
@@ -736,9 +737,9 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-MANIFEST-BUDGET-EXCEEDED` | Conditional streams exceed the bounded stream expansion limit. |  |
+| `RNL-MANIFEST-BUDGET-EXCEEDED` | Conditional streams exceed the bounded stream expansion limit. | Reduce the conditional streams so that the manifest expands to fewer streams than the bounded limit. |
 | `RNL-MANIFEST-COMPONENT-UNSUPPORTED` | The manifest uses a component, field or template outside the subset Runnel runs. | Remove or replace the element at the reported path. |
-| `RNL-MANIFEST-CONFIG-SCHEMA-INVALID` | The config schema of the manifest or of the source type is absent from its place, malformed or unsupported. |  |
+| `RNL-MANIFEST-CONFIG-SCHEMA-INVALID` | The config schema of the manifest or of the source type is absent from its place, malformed or unsupported. | Declare a valid config_schema in the manifest, or fix the one the message names. |
 | `RNL-MANIFEST-CONFIG-SCHEMA-MISSING` | The manifest or the registered source type does not declare a config schema. | Declare config_schema in the manifest. |
 | `RNL-MANIFEST-CONFIG-SCHEMA-OPEN` | An object in a manifest's config_schema does not set additionalProperties: false, so a mistyped value name would be ignored. | Set additionalProperties: false on the object the pointer names. |
 | `RNL-MANIFEST-CONFIG-UNDECLARED` | A template of a manifest reads a config value that its config_schema does not declare. | Declare the value under properties in config_schema, or remove the read. |
@@ -752,30 +753,30 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-MANIFEST-DETECT-LIMIT` | A sampled HTTP response for pagination detection exceeded the byte limit. | Use a smaller sample or adjust the pagination response size. |
 | `RNL-MANIFEST-DETECT-NO-RESPONSE` | Pagination detection received no HTTP response or sample payload to inspect. | Pass a sample response file or ensure the endpoint returns a JSON response. |
 | `RNL-MANIFEST-DETECT-NON-JSON` | Pagination detection received a non-JSON response payload. | Provide a JSON response body for pagination detection. |
-| `RNL-MANIFEST-DYNAMIC-RESOLUTION-FAILED` | HTTP dynamic stream resolution failed within the configured bounds. |  |
-| `RNL-MANIFEST-DYNAMIC-RESOLUTION-REQUIRES-PORTS` | HTTP dynamic streams require the port-aware source loader. |  |
-| `RNL-MANIFEST-DYNAMIC-STREAM-INVALID` | Resolved dynamic streams require a non-empty name. |  |
+| `RNL-MANIFEST-DYNAMIC-RESOLUTION-FAILED` | HTTP dynamic stream resolution failed within the configured bounds. | Check that the URL that resolves the streams answers within the configured bounds, then run again. |
+| `RNL-MANIFEST-DYNAMIC-RESOLUTION-REQUIRES-PORTS` | HTTP dynamic streams require the port-aware source loader. | Use a command that loads the source with its ports, such as runnel run, or declare the streams in the manifest. |
+| `RNL-MANIFEST-DYNAMIC-STREAM-INVALID` | Resolved dynamic streams require a non-empty name. | Make the resolver return a non-empty name for every dynamic stream. |
 | `RNL-MANIFEST-ID-AMBIGUOUS` | A manifest under manifests/ has the id of a manifest this binary ships, with other bytes. | Rename one of the two ids, or restore the local manifest to the shipped bytes. |
 | `RNL-MANIFEST-INFER-LIMIT` | The sample payload for schema inference exceeded the configured size or record limit. | Reduce the sample payload size or split the sample. |
 | `RNL-MANIFEST-INFER-NO-RECORDS` | Schema inference found no JSON object records at the stream record selector. | Check the stream record selector or provide a sample containing at least one object record. |
 | `RNL-MANIFEST-INVALID` | The manifest cannot be parsed, does not match its schema, or has inconsistent fields. | Correct the field identified by the diagnostic. |
-| `RNL-MANIFEST-LOADING-UNSUPPORTED` | Registered source type does not support its own source-document format. |  |
+| `RNL-MANIFEST-LOADING-UNSUPPORTED` | Registered source type does not support its own source-document format. | Use a source type that reads its own source-document format, or select another source type. |
 | `RNL-MANIFEST-NOT-FOUND` | No manifest has the id a Pipeline names. | Put the manifest at <bundle>/manifests/<id>/manifest.yaml, or name a destination that is compiled into the binary. |
-| `RNL-MANIFEST-PLAN-INVALID` | Source type returned an invalid compiled plan. |  |
-| `RNL-MANIFEST-PLAN-TOO-LARGE` | Source type execution plan exceeds the 1 MiB limit. |  |
-| `RNL-MANIFEST-REFERENCE-INVALID` | Local reference is missing, cyclic, or exceeds graph limits. |  |
-| `RNL-MANIFEST-SELECTION-INVALID` | Pipeline must select at least one supported source stream. |  |
+| `RNL-MANIFEST-PLAN-INVALID` | Source type returned an invalid compiled plan. | Use a build of the source type that returns a valid plan; keep the log of the failure. |
+| `RNL-MANIFEST-PLAN-TOO-LARGE` | Source type execution plan exceeds the 1 MiB limit. | Select fewer streams or simplify the manifest so that the execution plan fits the 1 MiB limit. |
+| `RNL-MANIFEST-REFERENCE-INVALID` | Local reference is missing, cyclic, or exceeds graph limits. | Fix the local reference at the reported path: it must exist, must not form a cycle and must stay within the graph limits. |
+| `RNL-MANIFEST-SELECTION-INVALID` | Pipeline must select at least one supported source stream. | Select at least one stream that the source supports. |
 | `RNL-MANIFEST-SERIALIZE-FAILED` | The updated manifest could not be serialized to YAML. | Ensure all inferred schema values are valid YAML/JSON data. |
 | `RNL-MANIFEST-STREAM-AMBIGUOUS` | The stream name is declared in several namespaces of the manifest. | Name the stream as NAMESPACE/NAME. |
 | `RNL-MANIFEST-STREAM-CUSTOM-UNSUPPORTED` | A selected stream depends on a Custom component of the manifest (a custom Python class), which Runnel does not run. The other streams of the manifest still run. | Select only streams the manifest does not mark Custom. `runnel validate` lists the ignored streams and the Custom class each one reaches. |
-| `RNL-MANIFEST-STREAM-DUPLICATE` | Source document contains a duplicate stream identity. |  |
-| `RNL-MANIFEST-STREAM-INVALID` | Source stream identity is invalid. |  |
-| `RNL-MANIFEST-STREAM-METADATA-INVALID` | Source stream mode, cursor, or primary-key metadata is invalid. |  |
+| `RNL-MANIFEST-STREAM-DUPLICATE` | Source document contains a duplicate stream identity. | Remove or rename one of the streams that share an identity. |
+| `RNL-MANIFEST-STREAM-INVALID` | Source stream identity is invalid. | Give the stream a valid name and namespace. |
+| `RNL-MANIFEST-STREAM-METADATA-INVALID` | Source stream mode, cursor, or primary-key metadata is invalid. | Fix the sync mode, cursor field or primary key of the stream that the message names. |
 | `RNL-MANIFEST-STREAM-NOT-FOUND` | The requested stream name was not found in the manifest. | Pass a stream name that exists in the manifest streams list. |
-| `RNL-MANIFEST-STREAM-SCHEMA-INVALID` | Source stream schema must be a self-contained JSON Schema object. |  |
-| `RNL-MANIFEST-STREAM-SCHEMA-TOO-LARGE` | The stream schemas of the source exceed the 16 MiB limit of a run plan. |  |
+| `RNL-MANIFEST-STREAM-SCHEMA-INVALID` | Source stream schema must be a self-contained JSON Schema object. | Make the stream schema a self-contained JSON Schema object. |
+| `RNL-MANIFEST-STREAM-SCHEMA-TOO-LARGE` | The stream schemas of the source exceed the 16 MiB limit of a run plan. | Drop unused stream schemas or select fewer streams so that the schemas fit within 16 MiB. |
 | `RNL-MANIFEST-STREAM-UNSUPPORTED` | A selected stream fails a validation pass or does not compile, so Runnel does not run it. The other streams of the manifest still run. | Select only streams the manifest does not mark ignored. `runnel validate` lists the ignored streams with the cause and the diagnostic code each one fails with. |
-| `RNL-MANIFEST-STREAMS-INVALID` | Source document must define between 1 and 10000 streams. |  |
+| `RNL-MANIFEST-STREAMS-INVALID` | Source document must define between 1 and 10000 streams. | Declare between 1 and 10000 streams in the source document. |
 | `RNL-MANIFEST-UNSUPPORTED` | The manifest requests behavior the compiler cannot preserve. | Use a supported manifest strategy or setting. |
 | `RNL-MANIFEST-VALIDATE-IO` | The manifest or sample input file could not be read. | Check that the file path exists and is readable. |
 | `RNL-MANIFEST-WRITE-FAILED` | The updated manifest could not be written to the output path. | Check that the output path directory exists and is writable. |
@@ -784,13 +785,13 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-MAPPING-INCOMPATIBLE` | A mapped value does not fit its destination column's type or constraints, so the record fails. |  |
-| `RNL-MAPPING-METADATA-COLLISION` | A source record already has a field named like one of Runnel's metadata columns. |  |
-| `RNL-MAPPING-METADATA-INVALID` | The record's run context or source metadata is invalid, so its metadata cannot be written. |  |
-| `RNL-MAPPING-PAYLOAD-COLLISION` | A source record already has a _runnel_record_json field, which Runnel reserves for unmapped fields. |  |
-| `RNL-MAPPING-PAYLOAD-INVALID` | Unmapped fields or a JSON-encoded field of a record cannot be serialized as lossless JSON. |  |
-| `RNL-MAPPING-RECORD-INVALID` | A source record is not a JSON object, so it cannot be mapped. |  |
-| `RNL-MAPPING-REQUIRED` | A source record lacks a field that the mapping marks as required. |  |
+| `RNL-MAPPING-INCOMPATIBLE` | A mapped value does not fit its destination column's type or constraints, so the record fails. | Change the destination column to a type that holds the value, or correct the source value; the message names the column. |
+| `RNL-MAPPING-METADATA-COLLISION` | A source record already has a field named like one of Runnel's metadata columns. | Rename the source field that has the name of a Runnel metadata column; the message names it. |
+| `RNL-MAPPING-METADATA-INVALID` | The record's run context or source metadata is invalid, so its metadata cannot be written. | Run again; if it repeats, check the record metadata and the run context of the pipeline for a value outside its allowed form. |
+| `RNL-MAPPING-PAYLOAD-COLLISION` | A source record already has a _runnel_record_json field, which Runnel reserves for unmapped fields. | Rename the source field called _runnel_record_json; Runnel reserves that name for unmapped fields. |
+| `RNL-MAPPING-PAYLOAD-INVALID` | Unmapped fields or a JSON-encoded field of a record cannot be serialized as lossless JSON. | Check that unmapped and JSON-encoded fields hold values JSON can carry without loss, such as finite numbers. |
+| `RNL-MAPPING-RECORD-INVALID` | A source record is not a JSON object, so it cannot be mapped. | Check that the source returns each record as a JSON object, and fix the record path in the manifest. |
+| `RNL-MAPPING-REQUIRED` | A source record lacks a field that the mapping marks as required. | Make the source return the required field, or remove it from the required list of the mapping. |
 
 ## mcp
 
@@ -845,9 +846,9 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-MSSQL-CURSOR-KIND-INVALID` | A SQL Server source stream cursor_kind is neither incrementing nor datetime, or is set without cursor_field. | Use cursor_kind: incrementing or datetime together with cursor_field. |
 | `RNL-MSSQL-DESTINATION-CONTROL-STATE-INVALID` | The control table, the lease or the run record does not match this run, or a foreign table has the control table's name. Nothing of the run was published. | Run again. If it repeats, see runnel_control_objects in the target schema and the delivery guarantees. |
 | `RNL-MSSQL-DESTINATION-DATABASE-FAILED` | SQL Server refused, or the connection lost, a statement of the run; the step names which. Nothing of the run was published. | Check the server, the account privileges and the network, then run again. |
-| `RNL-MSSQL-DESTINATION-INVALID` | The Destination document or the schema of a SQL Server destination is invalid. |  |
+| `RNL-MSSQL-DESTINATION-INVALID` | The Destination document or the schema of a SQL Server destination is invalid. | Fix the Destination document or the schema the message names; runnel destination describe mssql lists the values this destination takes. |
 | `RNL-MSSQL-DESTINATION-KEY-CONFLICT` | The table was built for another key policy (keyed or not, other key fields, or another cursor), and a table is never rebuilt in place. | Use another table_prefix, or drop the table yourself, or return to the earlier write mode and keys. |
-| `RNL-MSSQL-DESTINATION-MISMATCH` | SQL Server destination output identity does not match the selected pipeline. |  |
+| `RNL-MSSQL-DESTINATION-MISMATCH` | SQL Server destination output identity does not match the selected pipeline. | Use the destination the earlier runs of this pipeline wrote, or a new table prefix for this pipeline. |
 | `RNL-MSSQL-DESTINATION-TABLE-NAME-CONFLICT` | A stream table would have the name of the control table, the owner table or another stream table. | Change table_prefix, or rename one of the streams. |
 | `RNL-MSSQL-DESTINATION-TABLE-NAME-INVALID` | A stream table name is not a safe identifier or is over 128 characters. | Shorten table_prefix or the stream name. |
 | `RNL-MSSQL-DESTINATION-TABLE-NOT-OWNED` | A table of that name exists that this pipeline and stream did not create, so it is neither written nor dropped. | Use another table_prefix, schema or database, or remove the table yourself. |
@@ -873,7 +874,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-MYSQL-DESTINATION-CONTROL-STATE-INVALID` | The control table, the lease or the run record does not match this run, or a foreign table has the control table's name. Nothing of the run was published. | Run again. If it repeats, see runnel_control_objects in the database and the run log, or use another database. |
 | `RNL-MYSQL-DESTINATION-CURSOR-INVALID` | A deduplicating stream ranks rows by a cursor field that the schema does not declare as a typed column. | Declare the cursor field in the schema with a type, or choose another cursor_field. |
 | `RNL-MYSQL-DESTINATION-DATABASE-FAILED` | MySQL refused, or the connection lost, a statement of the run; the step names which. Nothing of the run was published. | Check the server, the account privileges and the network, then run again. |
-| `RNL-MYSQL-DESTINATION-INVALID` | The Destination document or the schema of a MySQL destination is invalid. |  |
+| `RNL-MYSQL-DESTINATION-INVALID` | The Destination document or the schema of a MySQL destination is invalid. | Fix the Destination document or the schema the message names; runnel destination describe mysql lists the values this destination takes. |
 | `RNL-MYSQL-DESTINATION-KEY-CONFLICT` | The table was built for another key policy (keyed or not, or other key fields), and a table is never rebuilt in place. | Use another table_prefix, or drop the table yourself, or return to the earlier write mode. |
 | `RNL-MYSQL-DESTINATION-TABLE-NAME-CONFLICT` | A stream table would have the name of the control table or of another stream table. | Change table_prefix, or rename one of the streams. |
 | `RNL-MYSQL-DESTINATION-TABLE-NAME-INVALID` | A stream table name is not a safe identifier or is over 64 characters. | Shorten table_prefix or the stream name. |
@@ -934,22 +935,22 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-PIPELINE-ADD-FLOW-STYLE` | pipeline add found the tool's stages written in flow style, which it does not extend line by line. | Add the stage by hand, or rewrite the tool's stages as a block. |
 | `RNL-PIPELINE-ADD-REFUSED` | pipeline add refused its flags or the result: nothing was written. | Read the message, fix the flag, and run the command again. |
 | `RNL-PIPELINE-BUNDLE-MISSING` | A Pipeline document lives in a folder named pipelines, beside the manifests folder that holds its manifest. | Move the Pipeline file to <bundle>/pipelines/<id>/pipeline.yaml, with its manifest at <bundle>/manifests/<id>/manifest.yaml. |
-| `RNL-PIPELINE-CLIENT-CERTIFICATE-INVALID` | network.client_certificate must be the name of one secrets key, at most 128 bytes. |  |
-| `RNL-PIPELINE-DESTINATION-MISMATCH` | Selected destination type does not match the type of the destination document. |  |
+| `RNL-PIPELINE-CLIENT-CERTIFICATE-INVALID` | network.client_certificate must be the name of one secrets key, at most 128 bytes. | Set network.client_certificate to the name of one key in secrets, at most 128 bytes. |
+| `RNL-PIPELINE-DESTINATION-MISMATCH` | Selected destination type does not match the type of the destination document. | Select a destination whose type is the type of the destination document, or change the document's type to match. |
 | `RNL-PIPELINE-DESTINATION-REQUIRED` | The command writes to or reads from a destination, and the Pipeline has no destination block. | Add the block with runnel pipeline create --destination. read, discover, check and dry-run need none. |
-| `RNL-PIPELINE-FIELD-INVALID` | Configured schema properties must be an object within the property and byte limits. |  |
-| `RNL-PIPELINE-ID-INVALID` | Pipeline requires a valid id. |  |
-| `RNL-PIPELINE-ID-REQUIRED` | Source execution requires a stable pipeline identity. |  |
+| `RNL-PIPELINE-FIELD-INVALID` | Configured schema properties must be an object within the property and byte limits. | Declare the schema properties as an object within the property count and byte limits. |
+| `RNL-PIPELINE-ID-INVALID` | Pipeline requires a valid id. | Set the pipeline id to a lowercase identifier of letters, digits, hyphens and underscores. |
+| `RNL-PIPELINE-ID-REQUIRED` | Source execution requires a stable pipeline identity. | Set id in the Pipeline document; a run needs a stable pipeline identity. |
 | `RNL-PIPELINE-INTERACTIVE-REFUSED` | pipeline create was asked to ask (--interactive) but stdin is not a terminal. | Run it on a terminal, or give every value with --source-value, --source-secret, --destination-value and --destination-secret and pass --yes. |
 | `RNL-PIPELINE-LIMITS-INVALID` | A pipeline's limits block has a field Runnel does not know, or a value outside its allowed range. | Set only the limits fields the message names, each as a whole number within its range (soft_stop as a fraction from 0.1 to 1). |
 | `RNL-PIPELINE-RAW-NAME-DUPLICATE` | Two selected streams of the pipeline would publish to the same raw folder. | Give one of the streams its own raw_name. |
 | `RNL-PIPELINE-RAW-NAME-INVALID` | A stream's raw_name is not one path segment of letters, digits, dots, underscores or hyphens starting with a letter or a digit. | Set raw_name to a name such as conversations, or remove it to use the stream's name. |
 | `RNL-PIPELINE-STREAM-INVALID` | A --stream names no stream of the manifest, an unsupported sync mode, a stream of several namespaces without its namespace, or the same stream twice. | Run `runnel source describe <id>` for the streams and their sync modes, and name each stream once. |
-| `RNL-PIPELINE-STREAM-POLICY-AMBIGUOUS` | A stream with a write_mode or date_partitioning of its own needs a name unique across source namespaces. |  |
-| `RNL-PIPELINE-STREAM-POLICY-INVALID` | A stream's own write_mode and date_partitioning must be valid settings. |  |
-| `RNL-PIPELINE-STREAM-POLICY-UNKNOWN` | A stream with a write_mode or date_partitioning of its own is not declared by the source. |  |
-| `RNL-PIPELINE-STREAM-SCHEMA-INVALID` | A stream's schema must be a valid self-contained JSON Schema object. |  |
-| `RNL-PIPELINE-STREAM-SCHEMA-UNKNOWN` | A stream schema names a stream the source does not declare. |  |
+| `RNL-PIPELINE-STREAM-POLICY-AMBIGUOUS` | A stream with a write_mode or date_partitioning of its own needs a name unique across source namespaces. | Rename the streams so each stream with its own write_mode or date_partitioning has a name that no other source namespace uses. |
+| `RNL-PIPELINE-STREAM-POLICY-INVALID` | A stream's own write_mode and date_partitioning must be valid settings. | Set the stream's own write_mode and date_partitioning to values the destination supports; the message names the setting. |
+| `RNL-PIPELINE-STREAM-POLICY-UNKNOWN` | A stream with a write_mode or date_partitioning of its own is not declared by the source. | Remove the stream's own write_mode or date_partitioning, or name a stream the source declares. |
+| `RNL-PIPELINE-STREAM-SCHEMA-INVALID` | A stream's schema must be a valid self-contained JSON Schema object. | Make the stream's schema a valid, self-contained JSON Schema object with no remote references. |
+| `RNL-PIPELINE-STREAM-SCHEMA-UNKNOWN` | A stream schema names a stream the source does not declare. | Rename the schema entry to a stream the source declares, or remove it. |
 | `RNL-PIPELINE-WRITE-REFUSED` | pipeline create did not write: a file exists with other content, a path holds a link, product.lock differs from this binary, or a directory cannot be written. | Use --force to replace the files runnel generated, choose another --pipeline or --dir, or remove the link. |
 | `pipeline_active` | The pipeline has an active lease or needs reconciliation. | Wait for the active operation or reconcile its provider state before retrying. |
 | `pipeline_not_found` | No committed control state was found for the pipeline. | Check the pipeline ID and control location and confirm the pipeline has run. |
@@ -968,9 +969,9 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-POSTGRES-DESTINATION-CONTROL-STATE-INVALID` | The control table, the lease or the run record does not match this run; the step names which. Nothing of the run was published. | Run again. If it repeats, see the control table of the target schema and the run log. |
 | `RNL-POSTGRES-DESTINATION-CURSOR-INVALID` | A deduplicating stream ranks rows by a cursor field that the schema does not declare as a typed column. | Declare the cursor field in the schema with a type, or choose another cursor_field. |
 | `RNL-POSTGRES-DESTINATION-DATABASE-FAILED` | PostgreSQL refused, or the connection lost, a statement of the run; the step names which. Nothing of the run was published. | Check the server, the role privileges and the statement timeout, then run again. |
-| `RNL-POSTGRES-DESTINATION-INVALID` | The Destination document or the schema of a PostgreSQL destination is invalid. |  |
+| `RNL-POSTGRES-DESTINATION-INVALID` | The Destination document or the schema of a PostgreSQL destination is invalid. | Fix the Destination document or the schema the message names; runnel destination describe postgres lists the values this destination takes. |
 | `RNL-POSTGRES-DESTINATION-KEY-CONFLICT` | The unique index on the primary key cannot be created: the table already holds duplicate keys, or an index of that name differs. | Remove the duplicates or the index yourself, or use another table_prefix. |
-| `RNL-POSTGRES-DESTINATION-MISMATCH` | PostgreSQL destination output identity does not match the selected pipeline. |  |
+| `RNL-POSTGRES-DESTINATION-MISMATCH` | PostgreSQL destination output identity does not match the selected pipeline. | Use the destination the earlier runs of this pipeline wrote, or a new table prefix for this pipeline. |
 | `RNL-POSTGRES-DESTINATION-TABLE-NAME-CONFLICT` | A stream table would have the name of the control table or of another stream table. | Change table_prefix, or rename one of the streams. |
 | `RNL-POSTGRES-DESTINATION-TABLE-NAME-INVALID` | A stream table name is not a safe identifier or is over 63 bytes, which PostgreSQL would truncate. | Shorten table_prefix or the stream name. |
 | `RNL-POSTGRES-DESTINATION-TABLE-NOT-OWNED` | A table of that name exists that this pipeline did not create, so it is neither written nor dropped. | Use another table_prefix or target_schema, or remove the table yourself. |
@@ -1000,8 +1001,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-PRIMARY-KEY-INVALID` | The source primary_key is not a field name, a list of top-level fields, or a list of non-empty nested paths, or it repeats a path. | Declare primary_key as one field, or as a list of distinct, non-empty field paths. |
-| `RNL-PRIMARY-KEY-REQUIRED` | Deduplicated destination modes require a non-empty source primary_key. |  |
-| `RNL-PRIMARY-KEY-SCHEMA-MISMATCH` | Every primary-key path must resolve to a declared field in the stream's local schema. |  |
+| `RNL-PRIMARY-KEY-REQUIRED` | Deduplicated destination modes require a non-empty source primary_key. | Declare a non-empty primary_key for the stream in the manifest, or use write_mode append or overwrite. |
+| `RNL-PRIMARY-KEY-SCHEMA-MISMATCH` | Every primary-key path must resolve to a declared field in the stream's local schema. | Declare each primary-key path as a field in the local schema of the stream, or correct the path. |
 
 ## prompt
 
@@ -1058,7 +1059,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-REDSHIFT-CONFIG` | The Destination document of a Redshift destination is invalid. | Correct the value at the reported path. The database schema is target_schema; schema is the record schema of the pipeline. |
 | `RNL-REDSHIFT-DESTINATION-BATCH-TOO-LARGE` | The run needs more statements, or a larger one, than one Redshift Data API batch takes, so it cannot be one transaction. Nothing was published. | Select fewer streams: a batch holds 40 statements, which is 17 streams with overwrite and 35 with append. |
 | `RNL-REDSHIFT-DESTINATION-LAYOUT-MISMATCH` | A stream table has other columns, column types or order than the run writes, or no mark of this pipeline and stream. Nothing was changed. | Drop or rename the table, or select another target_schema. An earlier release left no mark: drop the table or mark it as the destination page says. |
-| `RNL-REDSHIFT-DESTINATION-MISMATCH` | Redshift destination output identity does not match the selected pipeline. |  |
+| `RNL-REDSHIFT-DESTINATION-MISMATCH` | Redshift destination output identity does not match the selected pipeline. | Use the destination the earlier runs of this pipeline wrote, or a new table prefix for this pipeline. |
 | `RNL-REDSHIFT-DESTINATION-ROW-TOO-LARGE` | A record needs a staging statement over 100 KB, which the Data API does not take. Text with a backslash takes twice its length. Nothing was published. | Shorten the long fields or the records at the source. Such text of about 49,000 bytes cannot be staged. |
 | `RNL-REDSHIFT-DESTINATION-TABLE-NAME-CONFLICT` | Two selected streams would write the same Redshift table. Names are compared without regard to case. | Rename one of the streams, or select them in separate pipelines with different target_schema values. |
 | `RNL-REDSHIFT-DESTINATION-TABLE-NAME-INVALID` | A stream table name is empty, longer than 127 bytes, or starts with the reserved prefix _runnel_. | Rename the stream. |
@@ -1153,7 +1154,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-RUN-BUDGET` | A declared or measured count, size, or memory use exceeds a Runnel limit, so the run or compile stops. |  |
+| `RNL-RUN-BUDGET` | A declared or measured count, size, or memory use exceeds a Runnel limit, so the run or compile stops. | Raise the limit the message names, such as the memory limit, or reduce the page size or the work of the run, then run again. |
 | `RNL-RUN-IDEMPOTENCY-KEY-INVALID` | --idempotency-key is not 1 to 128 ASCII letters, digits, `.`, `_`, `:` or `-`, so the run did not start. | Pass a key in that form, or leave it out to have one generated. |
 | `RNL-RUN-MAX-RUNS-INVALID` | --max-runs is outside 1 to 1000, so the run did not start. | Pass a --max-runs from 1 to 1000. |
 | `RNL-RUN-NO-PROGRESS` | A run succeeded but advanced no cursor and wrote no record, though a stream could have moved: its stepped window or its parent's window did not finish. | Shorten the stream's incremental step or raise the run's deadline; for a child stream, do the same for its parent. A caught-up stream is not reported. |
@@ -1166,13 +1167,13 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-SCHEDULE-INVALID` | An optional schedule must be a five-field numeric Unix-cron expression (minute hour day-of-month month day-of-week). |  |
+| `RNL-SCHEDULE-INVALID` | An optional schedule must be a five-field numeric Unix-cron expression (minute hour day-of-month month day-of-week). | Write schedule as five numeric Unix-cron fields: minute hour day-of-month month day-of-week. |
 
 ## schema
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-SCHEMA-BUNDLE-READ` | The directory of the manifest's schema files could not be read. |  |
+| `RNL-SCHEMA-BUNDLE-READ` | The directory of the manifest's schema files could not be read. | Check that the directory of the manifest's schema files exists and that this process may read it. |
 | `RNL-SCHEMA-DRIFT-ADDITIVE` | A stream's schema has a new nullable field (experimental). The run adds the column, or refuses when schema_drift.additive is refuse. | Leave schema_drift.additive at apply, or set refuse and reset the stream with runnel state reset. |
 | `RNL-SCHEMA-DRIFT-BREAKING` | A stream's schema changed a type in a lossy way, added a required field, or changed the key or cursor (experimental). The run is refused before any write. | Run runnel state reset for the stream as a refresh, or write it under a new stream name. |
 | `RNL-SCHEMA-DRIFT-POLICY-INVALID` | A schema_drift value is not a mapping of additive, removal, widening (apply, keep or refuse as each allows) and undeclared (ignore, warn or refuse). | Use only those keys and values in the output block and in an item of streams. |
@@ -1180,12 +1181,12 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-SCHEMA-DRIFT-REMOVAL` | A stream's schema no longer declares a field of the committed output (experimental). The column stays and gets null, or the run is refused. | Declare the field again, keep schema_drift.removal at keep, or reset the stream with runnel state reset. |
 | `RNL-SCHEMA-DRIFT-UNDECLARED` | A commit unit's records carry a top-level field the schema does not declare and schema_drift.undeclared is refuse (experimental): no commit, cursor not moved. | Declare the field in the stream's schema (runnel manifest infer-schema --write reads it from a sample), or set schema_drift.undeclared to warn or ignore. |
 | `RNL-SCHEMA-DRIFT-WIDENING` | A stream's field changed to a type that holds every earlier value (experimental). Refused unless schema_drift.widening is apply and the destination allows it. | Set schema_drift.widening to apply, declare the old type again, or reset the stream with runnel state reset. |
-| `RNL-SCHEMA-FILE-INVALID` | Bundled JSON schema loader requires a relative file path. |  |
-| `RNL-SCHEMA-FILE-MALFORMED` | Bundled schema file must contain valid JSON. |  |
-| `RNL-SCHEMA-FILE-OUTSIDE-BUNDLE` | A schema file path must stay inside the directory of the manifest. |  |
-| `RNL-SCHEMA-FILE-READ` | Bundled JSON schema file could not be read. |  |
-| `RNL-SCHEMA-FILE-TOO-LARGE` | Bundled JSON schema exceeds the 1 MiB limit. |  |
-| `RNL-SCHEMA-FILE-UNSUPPORTED` | Bundled JSON schema loader uses unsupported options. |  |
+| `RNL-SCHEMA-FILE-INVALID` | Bundled JSON schema loader requires a relative file path. | Give the schema file as a relative path inside the directory of the manifest. |
+| `RNL-SCHEMA-FILE-MALFORMED` | Bundled schema file must contain valid JSON. | Fix the JSON syntax of the schema file. |
+| `RNL-SCHEMA-FILE-OUTSIDE-BUNDLE` | A schema file path must stay inside the directory of the manifest. | Move the schema file into the directory of the manifest, and name it with a relative path inside that directory. |
+| `RNL-SCHEMA-FILE-READ` | Bundled JSON schema file could not be read. | Check that the schema file exists and that this process may read it. |
+| `RNL-SCHEMA-FILE-TOO-LARGE` | Bundled JSON schema exceeds the 1 MiB limit. | Reduce the schema file to 1 MiB or less, or split it into several files. |
+| `RNL-SCHEMA-FILE-UNSUPPORTED` | Bundled JSON schema loader uses unsupported options. | Remove the unsupported option from the declaration of the schema file, and name only its relative path. |
 
 ## secret
 
@@ -1193,9 +1194,9 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-SECRET-BACKEND-UNAVAILABLE` | The secret backend cannot be opened, or an env: reference names a variable with no value. | Set the variable named by each env: reference, or fix RUNNEL_LOCAL_SECRETS_FILE. |
 | `RNL-SECRET-ENV-RESERVED` | A secret given as env: names a variable that holds a serve token (runnel serve or runnel-transform serve), which a document may not read. | Reference another variable or a secret manager entry; see docs/reference/cli.md for the four reserved names. |
-| `RNL-SECRET-REFERENCE-INVALID` | A source names each secret by its config field name, not by a dotted path. |  |
-| `RNL-SECRET-REFERENCE-REQUIRED` | API key authentication must take its config field from secrets. |  |
-| `RNL-SECRET-WRITER-UNAVAILABLE` | The plan needs coordinated secret rotation, which the local secret backend cannot write. |  |
+| `RNL-SECRET-REFERENCE-INVALID` | A source names each secret by its config field name, not by a dotted path. | Name each secret by its config field name, such as api_key, not by a dotted path. |
+| `RNL-SECRET-REFERENCE-REQUIRED` | API key authentication must take its config field from secrets. | Take the config field of the API key from secrets, not from a plain config value. |
+| `RNL-SECRET-WRITER-UNAVAILABLE` | The plan needs coordinated secret rotation, which the local secret backend cannot write. | Use a secret backend that can be written, or rotate the secrets by hand and run again. |
 
 ## serve
 
@@ -1232,8 +1233,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-SNOWFLAKE-CONFIG` | The Destination document of a Snowflake destination is invalid. |  |
-| `RNL-SNOWFLAKE-DESTINATION-MISMATCH` | Snowflake destination output identity does not match the selected pipeline. |  |
+| `RNL-SNOWFLAKE-CONFIG` | The Destination document of a Snowflake destination is invalid. | Fix the Destination document the message names; runnel destination describe snowflake lists the values this destination takes. |
+| `RNL-SNOWFLAKE-DESTINATION-MISMATCH` | Snowflake destination output identity does not match the selected pipeline. | Use the destination the earlier runs of this pipeline wrote, or a new table prefix for this pipeline. |
 
 ## source
 
@@ -1241,9 +1242,9 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | --- | --- | --- |
 | `RNL-SOURCE-BUDGET-GROUP-INVALID` | budget_group is not a lowercase name of at most 64 bytes: a letter, then letters, digits, hyphens or underscores. | Write budget_group as a name such as example-api-main. |
 | `RNL-SOURCE-BUDGET-GROUP-WITHOUT-BUDGET` | The source names a budget_group but its manifest declares no api_budget, so there is no window to share. | Remove budget_group, or use a manifest that declares an api_budget. |
-| `RNL-SOURCE-CONFIG-INVALID` | A source-declared configuration validation failed. |  |
+| `RNL-SOURCE-CONFIG-INVALID` | A source-declared configuration validation failed. | Fix the config value the message names so that it satisfies the config_schema of the manifest. |
 | `RNL-SOURCE-DEDUPLICATION-REQUIRED` | A source that can deliver a record again needs each selected stream written with a deduplicating mode keyed only on its record column. | Set write_mode to append_deduped for the stream, with the record column as its only primary key. |
-| `RNL-SOURCE-HTTP` | A source HTTP request failed; the message gives its status, failure category, retry action and attempts. |  |
+| `RNL-SOURCE-HTTP` | A source HTTP request failed; the message gives its status, failure category, retry action and attempts. | Read the status, category and attempts in the message: fix the credentials on a 401 or 403, or run again later on a 429 or a 5xx. |
 | `RNL-SOURCE-IDENTITY-INVALID` | source_identity must be 1 to 128 ASCII letters, digits, dots, hyphens, underscores, or single slashes, and never a reference to a secret. | Set source_identity to a non-secret operator label of 1 to 128 allowed characters, or omit it. |
 | `RNL-SOURCE-PULL-ARGUMENT-INVALID` | source pull was given an argument that is not <id> or <id>@<version> with the version as x.y.z, so nothing was fetched. | Write the id from runnel source list, optionally followed by @ and a version such as 0.1.0. |
 | `RNL-SOURCE-PULL-HASH-MISMATCH` | A file downloaded by source pull does not match the SHA-256 of the index, so no file of that version was written. | Retry, or use another mirror; a file that does not verify is never installed. |
@@ -1256,8 +1257,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-SOURCE-PULL-VERSION-UNKNOWN` | The index lists no such version of the manifest asked for, or no version at all. | Pick one of the versions the message lists, or run runnel source list. |
 | `RNL-SOURCE-PULL-VERSION-UNSUPPORTED` | The version asked for needs a newer Runnel than this binary, or every version of the id does. | Upgrade Runnel, or pull a version whose min_runnel this binary meets. |
 | `RNL-SOURCE-PULL-WRITE-FAILED` | source pull could not write the files of the version: a link or a file is in the way, the folder is not writable or the disk is full. | Remove what is in the way, or choose another --dir, and run it again. |
-| `RNL-SOURCE-TYPE-UNSUPPORTED` | Selected source type is not registered in this build. |  |
-| `RNL-SOURCE-VERSION-INVALID` | The version of the manifest must be a string. |  |
+| `RNL-SOURCE-TYPE-UNSUPPORTED` | Selected source type is not registered in this build. | Choose a source type this build includes, or install a build that includes the one the pipeline names. |
+| `RNL-SOURCE-VERSION-INVALID` | The version of the manifest must be a string. | Write the version of the manifest as a string, for example 1.0.0. |
 
 ## spend
 
@@ -1313,20 +1314,20 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `ENR-STREAM-SCHEMA-PROPERTY-UNKNOWN` | A property of a table's schema is neither an input column nor a column an operation or the row produces. | Remove it, or fix the name; `runnel-enrich describe` lists the columns. |
 | `ENR-STREAM-SCHEMA-UNKNOWN-TABLE` | A table schema is declared for a table that is not an output of the enrich stage. | Remove the schema or add the output under enrich.<stage>.outputs. |
 | `ENR-STREAM-UNKNOWN` | The enrich stream is not one of the pipeline's streams. | Name a stream of the pipeline. |
-| `RNL-STREAM-DESCRIPTOR-INVALID` | Each selected stream requires a non-empty name and optional string namespace. |  |
-| `RNL-STREAM-DUPLICATE` | Stream is selected more than once. |  |
+| `RNL-STREAM-DESCRIPTOR-INVALID` | Each selected stream requires a non-empty name and optional string namespace. | Give each selected stream a non-empty name and, when it has one, a string namespace. |
+| `RNL-STREAM-DUPLICATE` | Stream is selected more than once. | Select each stream once. |
 | `RNL-STREAM-DYNAMIC-INSTANCE-MISSING` | A selected stream is not one the manifest generates now, and the manifest generates streams from a list: the instance it came from may have disappeared. | Check the list the manifest reads, then restore the instance or remove the stream from the Pipeline's streams. |
-| `RNL-STREAM-LIMIT-EXCEEDED` | A pipeline may select at most 256 streams. |  |
-| `RNL-STREAM-SELECTION-REQUIRED` | Source execution could not resolve any streams to select. |  |
-| `RNL-STREAM-UNDECLARED` | Selected stream is not declared in the manifest of the source. |  |
+| `RNL-STREAM-LIMIT-EXCEEDED` | A pipeline may select at most 256 streams. | Select at most 256 streams, or split the pipeline into several pipelines. |
+| `RNL-STREAM-SELECTION-REQUIRED` | Source execution could not resolve any streams to select. | Select at least one stream, and check that the source declares streams the pipeline can resolve. |
+| `RNL-STREAM-UNDECLARED` | Selected stream is not declared in the manifest of the source. | Select a stream the manifest declares; runnel source describe <id> lists them. |
 
 ## sync
 
 | Code | Meaning | Action |
 | --- | --- | --- |
-| `RNL-SYNC-DESTINATION-INCOMPATIBLE` | The selected source sync mode is incompatible with this destination operation. |  |
-| `RNL-SYNC-MODE-INCOMPATIBLE` | Incremental mode requires a supported cursor in the source stream. |  |
-| `RNL-SYNC-MODE-INVALID` | sync_mode must be full_refresh or incremental. |  |
+| `RNL-SYNC-DESTINATION-INCOMPATIBLE` | The selected source sync mode is incompatible with this destination operation. | Use a sync mode the destination supports for this operation, or choose another destination; runnel destination describe <id> lists the write modes. |
+| `RNL-SYNC-MODE-INCOMPATIBLE` | Incremental mode requires a supported cursor in the source stream. | Declare a supported cursor in the source stream, or select full_refresh for it. |
+| `RNL-SYNC-MODE-INVALID` | sync_mode must be full_refresh or incremental. | Set sync_mode to full_refresh or incremental. |
 
 ## table
 

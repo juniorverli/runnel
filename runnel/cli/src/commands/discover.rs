@@ -104,7 +104,7 @@ fn fail(args: &DiscoverArgs, message: SourceOperationError) -> Exit {
     if args.json {
         eprintln!("{}", message.json("error"));
     } else {
-        eprintln!("{message}");
+        eprint!("{}", message.stderr_text());
     }
     Exit::code(EXIT_NOT_STARTED)
 }

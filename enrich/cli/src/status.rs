@@ -47,9 +47,7 @@ fn refuse(console: &mut dyn Console, json: bool, diagnostics: &[runnel_enrich::D
     if json {
         console.err(&serde_json::to_string(diagnostics).expect("diagnostics serialize"));
     } else {
-        for diagnostic in diagnostics {
-            console.err_raw(&format!("{diagnostic}\n"));
-        }
+        console.err_raw(&crate::validate::diagnostics_stderr_text(diagnostics));
     }
     EXIT_NOT_STARTED
 }

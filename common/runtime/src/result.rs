@@ -753,9 +753,11 @@ pub fn print_run_error(
 
 /// Prints a run failure or startup error with optional history-read diagnostics to `console`.
 ///
-/// The text diagnostic, with its code, is always written to standard error. With `json`, standard
-/// output also carries the one JSON error object, so a wrapper reads one document from standard
-/// output for every outcome of a run and finds the code on standard error without parsing.
+/// The text diagnostic, with its code, is always written to standard error. Under the code it
+/// carries the registry action of the code and the command that explains it (`runnel explain`).
+/// With `json`, standard output also carries the one JSON error object, so a wrapper reads one
+/// document from standard output for every outcome of a run and finds the code on standard error
+/// without parsing; the object is not changed by the text lines.
 pub fn print_run_error_with_history(
     console: &mut dyn Console,
     json: bool,
@@ -791,8 +793,9 @@ pub fn print_run_error_in_chain(
     history_error: Option<&HistoryReadDiagnostic>,
     run_ids: &[String],
 ) {
-    // The text form is written from this copy: the JSON object takes the failure itself.
-    let details_text = details.as_ref().map(ToString::to_string);
+    // The text form is written from this copy: the JSON object takes the failure itself. It keeps
+    // the diagnostic lines and adds the registry action of each code and the `explain` command.
+    let details_text = details.as_ref().map(ValidationFailure::stderr_text);
     if json {
         let mut value = run_error_value(run_id, idempotency_key, code, details, history_error);
         if run_ids.len() > 1 {
@@ -805,8 +808,17 @@ pub fn print_run_error_in_chain(
     } else {
         console.err(code);
     }
+    // The registry action of the code and the command that explains it, under the code. A commit
+    // failure has its own sentence, which is its hint in the JSON form too.
     if let Some((_, message)) = commit_failure_outcome(code) {
         console.err(message);
+        if let Some(line) = runnel_core::diagnostic_explain_line(&[code]) {
+            console.err(&line);
+        }
+    } else {
+        for line in runnel_core::diagnostic_hint_lines(code) {
+            console.err(&line);
+        }
     }
     if let Some(key) = idempotency_key {
         console.err(&format!("Idempotency key: {key}"));

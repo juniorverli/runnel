@@ -14,7 +14,7 @@
 use super::migrate_stages::{self, Found, Target};
 use runnel_core::commit::{
     self, CommitControlPort, CommitError, DataVersion, MIGRATION_IDENTITY_UNAVAILABLE,
-    MIGRATION_UNSUPPORTED, Step,
+    MIGRATION_UNSUPPORTED, Step, VERSION_NEWER,
 };
 use runnel_core::destinations::{
     ContractMigration, ContractRenameRequest, ControlAccess, ControlOpenError, ControlRequest,
@@ -647,9 +647,9 @@ fn walk<C: CommitControlPort>(
         DataVersion::Version(version) => version,
     };
     if from > CONTRACT_VERSION {
-        note_failure(stage::VERSION, "control_state_invalid");
+        note_failure(stage::VERSION, VERSION_NEWER);
         return Err(Failure::refused(json!({
-            "code": "control_state_invalid",
+            "code": VERSION_NEWER,
             "version": from,
             "supported_version": CONTRACT_VERSION,
         })));

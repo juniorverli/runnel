@@ -545,7 +545,7 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
         Ok(project) => project,
         Err(failure) => {
             eprintln!("runnel serve configuration is invalid");
-            eprint!("{failure}");
+            eprint!("{}", failure.stderr_text());
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };

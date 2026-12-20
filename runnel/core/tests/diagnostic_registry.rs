@@ -72,6 +72,28 @@ const TODO_LIMIT_CLI: usize = 0;
 // other.tsv
 const TODO_LIMIT_OTHER: usize = 0;
 
+// Rows whose action is still empty, per file. A row with no action prints no hint in a text error
+// and none in the JSON `hint`, so every code names its next step. Each change that writes actions
+// lowers one of these; a higher count means a new code with no next step.
+
+// core-1.tsv
+const EMPTY_ACTION_LIMIT_CORE_1: usize = 0;
+
+// core-2.tsv
+const EMPTY_ACTION_LIMIT_CORE_2: usize = 0;
+
+// cli.tsv
+const EMPTY_ACTION_LIMIT_CLI: usize = 0;
+
+// other.tsv
+const EMPTY_ACTION_LIMIT_OTHER: usize = 0;
+
+// ops.tsv
+const EMPTY_ACTION_LIMIT_OPS: usize = 0;
+
+// enrich/engine/registry/diagnostics.tsv
+const EMPTY_ACTION_LIMIT_ENRICH: usize = 0;
+
 /// The header line every registry file starts with.
 const HEADER: &str = "code\tfamily\tcrate\tsummary\taction";
 
@@ -670,6 +692,43 @@ fn unwritten_summaries_ratchet() {
 }
 
 #[test]
+fn unwritten_actions_ratchet() {
+    let limits = [
+        ("core-1.tsv", EMPTY_ACTION_LIMIT_CORE_1),
+        ("core-2.tsv", EMPTY_ACTION_LIMIT_CORE_2),
+        ("cli.tsv", EMPTY_ACTION_LIMIT_CLI),
+        ("other.tsv", EMPTY_ACTION_LIMIT_OTHER),
+        ("ops.tsv", EMPTY_ACTION_LIMIT_OPS),
+        (RUNNEL_ENRICH_REGISTRY, EMPTY_ACTION_LIMIT_ENRICH),
+    ];
+    let mut problems = Vec::new();
+    for (name, limit) in limits {
+        let empty: Vec<String> = read_registry_file(name)
+            .iter()
+            .filter(|row| {
+                row.fields
+                    .get(4)
+                    .is_some_and(|action| action.trim().is_empty())
+            })
+            .map(|row| row.fields[0].clone())
+            .collect();
+        if empty.len() > limit {
+            problems.push(format!(
+                "{name}: {} rows have no action but the limit is {limit}; write the next step of {empty:?}, do not raise the limit",
+                empty.len()
+            ));
+        } else if empty.len() < limit {
+            problems.push(format!(
+                "{name}: {} rows have no action; lower its limit from {limit} to {}",
+                empty.len(),
+                empty.len()
+            ));
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
 fn reference_is_current() {
     let expected = render_reference();
     let actual = fs::read_to_string(root().join(REFERENCE)).unwrap_or_default();
@@ -740,4 +799,95 @@ fn json_diagnostics_include_registry_actions_when_available() {
     }
     let unknown = json!({"code": "unknown"});
     assert_eq!(with_hint(unknown.clone()), unknown);
+}
+
+#[test]
+fn a_text_error_shows_the_registry_action_and_the_explain_command() {
+    use runnel_core::{
+        Diagnostic, ValidationFailure, diagnostic, diagnostic_explain_line, diagnostic_hint_lines,
+    };
+
+    let code = "RNL-FILE-READ";
+    let action = lookup(code).expect("registered").action.as_str();
+    assert!(!action.is_empty());
+    let explain = format!("Run `runnel explain {code}` for what this code means.");
+
+    // One line of a failure: the code line is as it was, and the action and the command follow it.
+    let failure = ValidationFailure(vec![diagnostic(
+        code,
+        "pipeline",
+        "",
+        "Document file could not be read.",
+    )]);
+    assert_eq!(
+        failure.to_string(),
+        "RNL-FILE-READ [pipeline] Document file could not be read.\n",
+        "the Display text is the text of every other form and does not change"
+    );
+    assert_eq!(
+        failure.stderr_text(),
+        format!(
+            "RNL-FILE-READ [pipeline] Document file could not be read.\n  Action: {action}\n{explain}\n"
+        )
+    );
+    // The JSON form of the diagnostics is the one it was: no text line enters it.
+    let json = serde_json::to_string(&failure.0).unwrap();
+    assert!(
+        !json.contains("explain") && !json.contains("Action:"),
+        "{json}"
+    );
+
+    // A code twice has one action; two codes have the placeholder line.
+    let twice = ValidationFailure(vec![
+        diagnostic(code, "pipeline", "/a", "Document file could not be read."),
+        diagnostic(code, "pipeline", "/b", "Document file could not be read."),
+    ]);
+    assert_eq!(twice.stderr_text().matches("  Action: ").count(), 1);
+    assert!(twice.stderr_text().ends_with(&format!("{explain}\n")));
+    let other = "RNL-CLI-PIPELINE-REQUIRED";
+    let both = ValidationFailure(vec![
+        diagnostic(code, "pipeline", "", "Document file could not be read."),
+        diagnostic(other, "pipeline", "", "Provide --pipeline."),
+    ]);
+    let text = both.stderr_text();
+    assert_eq!(text.matches("  Action: ").count(), 2, "{text}");
+    assert!(
+        text.ends_with("Run `runnel explain <code>` for what a code above means.\n"),
+        "{text}"
+    );
+
+    // A code that is not registered gets nothing added, so `explain` is never offered for it.
+    let unknown: Diagnostic = diagnostic("RNL-NO-SUCH-CODE", "pipeline", "", "m");
+    let unregistered = ValidationFailure(vec![unknown]);
+    assert_eq!(unregistered.stderr_text(), unregistered.to_string());
+    assert!(diagnostic_hint_lines("RNL-NO-SUCH-CODE").is_empty());
+    assert_eq!(diagnostic_explain_line(&["RNL-NO-SUCH-CODE"]), None);
+
+    // A one-line failure gets the same two lines under its code.
+    assert_eq!(
+        diagnostic_hint_lines(code),
+        [format!("Action: {action}"), explain]
+    );
+}
+
+#[test]
+fn a_text_that_is_already_rendered_gets_the_action_of_the_code_each_line_starts_with() {
+    use runnel_core::diagnostic_stderr_text_of_lines;
+
+    let code = "RNL-FILE-READ";
+    let action = lookup(code).expect("registered").action.as_str();
+    let line = "RNL-FILE-READ [pipeline] Document file could not be read.";
+    assert_eq!(
+        diagnostic_stderr_text_of_lines(line),
+        format!(
+            "{line}\n  Action: {action}\nRun `runnel explain {code}` for what this code means.\n"
+        )
+    );
+    // A colon after the code is not part of it, and a text with no registered code is unchanged.
+    let colon = diagnostic_stderr_text_of_lines("RNL-FILE-READ: detail");
+    assert!(colon.contains("  Action: "), "{colon}");
+    assert_eq!(
+        diagnostic_stderr_text_of_lines("Unable to read the file."),
+        "Unable to read the file.\n"
+    );
 }

@@ -357,9 +357,12 @@ fn the_document_flags_of_transform_run_load_the_documents_with_the_same_diagnost
         .split_inclusive('\n')
         .filter(|line| !line.contains("\"event\":\"runnel_run_start_failed\""))
         .collect();
+    // Under its code the refusal shows the registry action of the code and the `explain` command;
+    // the diagnostics follow as `validate` prints them.
+    let hint = runnel_core::diagnostic_hint_lines("configuration_invalid").join("\n");
     assert_eq!(
         run_stderr,
-        format!("configuration_invalid\n{}", text(&alone.stderr))
+        format!("configuration_invalid\n{hint}\n{}", text(&alone.stderr))
     );
 }
 

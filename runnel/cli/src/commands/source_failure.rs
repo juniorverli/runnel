@@ -34,6 +34,15 @@ impl SourceOperationError {
         }
     }
 
+    /// The failure as a text error on standard error: its text, the registry action of its code
+    /// under it, and the line that names `runnel explain`. The JSON forms do not carry these lines.
+    pub(crate) fn stderr_text(&self) -> String {
+        match self {
+            Self::Validation(failure) => failure.stderr_text(),
+            _ => runnel_core::diagnostic_stderr_text([(self.code().as_str(), self.to_string())]),
+        }
+    }
+
     pub(crate) fn json(&self, message_key: &str) -> serde_json::Value {
         let mut value = serde_json::json!({message_key: self.to_string()});
         if let Some(diagnostic) = self.http_error() {

@@ -319,6 +319,14 @@ every output pipeline `<stage>--<table>` first, before it reads the origin, runs
 model, so no output commits and no model call is paid for before the refusal. Runnel never writes version 3 rows into a version 2 folder or
 table. A destination that holds nothing and records no version is new, and is created as version 3.
 
+A destination that holds data of a version above the current one, written by a newer release, is
+refused as well, by a run, a repair, a `runnel-transform` or `runnel-enrich` run and `runnel-ops
+migrate`, with `RNL-CONTRACT-VERSION-NEWER`. Nothing is written and nothing is migrated: upgrade
+this binary and its companions to the release that wrote the destination. Releases 0.1.8 and 0.1.9
+refuse the same data as `control_state_invalid`, which carries no such hint. A run that ends with
+this code counts as `other` in the `error_class` label of `runnel.runs`, as
+`RNL-CONTRACT-MIGRATION-REQUIRED` does.
+
 ### Migrating a destination
 
 `runnel-ops migrate --pipeline <file>` moves a destination to the current version in place. When
