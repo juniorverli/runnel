@@ -917,7 +917,14 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
                 "{name}: {entry:?} changed before the swap"
             );
         }
-        let new_parts = stopped_at
+        // The bucket holds the destination of the other flow of this format too, with its own
+        // rewritten parts: only the objects under this destination's prefix are counted.
+        let mine = format!("{}/", self.prefix);
+        let here: Vec<&(String, u64)> = stopped_at
+            .iter()
+            .filter(|(path, _)| path.starts_with(&mine))
+            .collect();
+        let new_parts = here
             .iter()
             .filter(|(path, _)| {
                 path.rsplit('/')
@@ -928,13 +935,21 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         assert_eq!(
             new_parts,
             seeded.old_parts.len(),
-            "{name}: the rewritten parts are stored: {stopped_at:?}"
+            "{name}: the rewritten parts are stored: {here:?}"
+        );
+        let moved_records = here
+            .iter()
+            .filter(|(path, _)| path.contains("/contract-moved-v3/"))
+            .count();
+        assert_eq!(
+            moved_records,
+            seeded.old_parts.len(),
+            "{name}: where each part went is written down before the swap: {here:?}"
         );
         assert!(
-            stopped_at
-                .iter()
+            here.iter()
                 .any(|(path, _)| path.ends_with("contract-migration-v3-superseded.json")),
-            "{name}: the superseded parts are written down before the swap: {stopped_at:?}"
+            "{name}: the superseded parts are written down before the swap: {here:?}"
         );
         assert_eq!(
             read_data_version(&mut self.control(), &id, TIMEOUT).expect("read the version"),
