@@ -181,11 +181,12 @@ fn generic_object_contract_does_not_implicitly_admit_maintenance() {
 }
 
 #[test]
-fn object_repartition_admits_avro_and_parquet_and_refuses_csv_and_orc() {
+fn object_repartition_admits_avro_and_parquet_and_refuses_csv_orc_and_jsonl() {
     let formats = crate::destinations::OBJECT_REPARTITION_CAPABILITIES.formats;
     assert_eq!(formats, &["avro", "parquet"][..]);
     assert!(!formats.contains(&"csv"));
     assert!(!formats.contains(&"orc"));
+    assert!(!formats.contains(&"jsonl"));
 }
 
 #[test]

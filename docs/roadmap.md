@@ -31,7 +31,7 @@ Change data capture (reading a database's log or change history instead of query
 | Wave | Family | Runtime approach & what is missing | Example planned destinations | Expected guarantee |
 |---|---|---|---|---|
 | **Wave 1** | DuckDB / warehouse | `runnel-duckdb` refuses `md:` paths today; needs run-time extension investigation and remote write path | MotherDuck | Atomic |
-| **Wave 1** | File / local | `runnel-local` writes Parquet, Avro, CSV and ORC; a JSON encoder is still missing | Local JSON | Atomic (local rename) |
+| **Wave 1** | File / local | `runnel-local` writes Parquet, Avro, CSV, ORC and JSON Lines; a single JSON array document per file is not written | Local JSON document | Atomic (local rename) |
 | **Wave 1** | PostgreSQL wire protocol | `runnel-postgres` writes `type: postgres` today (`COPY` staging, one transaction, the control table in the target schema). Tested in this repository against PostgreSQL 17 only (the test script starts one container); the other servers speak the protocol but are not exercised here | pgvector, YugabyteDB, Xata, Yellowbrick (SQL/DDL) | Atomic |
 | **Wave 1** | Document store | No Firestore code exists; needs a Firestore adapter and a control store | Google Firestore | Atomic batch / upsert |
 | **Wave 2** (cloud storage expansion) | Object storage | Pure-Rust HTTP PUT/multipart with SigV4. Azure Blob Storage is built as `azure_blob`, see its [destination page](reference/destinations/azure_blob.md). Amazon S3 is built as `s3`, not verified against Amazon | Cloudflare R2 and other S3-compatible stores | Atomic |

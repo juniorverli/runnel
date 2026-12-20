@@ -23,6 +23,7 @@ pub(super) fn synthesize_manifest_inputs(
             DestinationFormat::Parquet => "parquet",
             DestinationFormat::Csv => "csv",
             DestinationFormat::Orc => "orc",
+            DestinationFormat::Jsonl => "jsonl",
         },
         "write_mode": destination.write_mode.as_str(),
         "schema": destination.schema,

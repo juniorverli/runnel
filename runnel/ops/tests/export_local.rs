@@ -84,6 +84,7 @@ impl Fixture {
             DestinationFormat::Avro => "avro",
             DestinationFormat::Csv => "csv",
             DestinationFormat::Orc => "orc",
+            DestinationFormat::Jsonl => "jsonl",
         };
         let fixture = Self { dir, format };
         fixture.write("manifests/sample-source/manifest.yaml", MANIFEST_YAML);
@@ -207,6 +208,12 @@ impl Fixture {
                 let mapper = runnel_core::mapping::Mapper::compile_with_metadata(schema, "orc");
                 let format_schema = mapper.unwrap().format_schema().clone();
                 runnel_formats::decode_orc_records(&bytes, &format_schema, MAX_BYTES, 1_000)
+                    .unwrap()
+            }
+            DestinationFormat::Jsonl => {
+                let mapper = runnel_core::mapping::Mapper::compile_with_metadata(schema, "jsonl");
+                let format_schema = mapper.unwrap().format_schema().clone();
+                runnel_formats::decode_jsonl_records(&bytes, &format_schema, MAX_BYTES, 1_000)
                     .unwrap()
             }
             DestinationFormat::Csv => {
@@ -336,6 +343,7 @@ fn exports_committed_records_for_every_format_without_mutating_store() {
         ("avro", DestinationFormat::Avro, "avro"),
         ("csv", DestinationFormat::Csv, "csv"),
         ("orc", DestinationFormat::Orc, "orc"),
+        ("jsonl", DestinationFormat::Jsonl, "jsonl"),
     ] {
         let fixture = Fixture::new(label, format, &["alpha", "beta"]);
         fixture.commit(

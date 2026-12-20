@@ -2,7 +2,7 @@
 
 `runnel-ops attachments sync` reads one exact committed source view, inventories attachment metadata, then rereads that pinned view and copies each eligible observation. It uses a reviewed HTTPS origin allowlist; it does not send source credentials to download URLs. Configure network egress and DNS so the allowlisted service cannot resolve to unintended private destinations. Signed URLs remain in the source data and memory; they are not included in receipts, run markers or command output. The command ships in the separate `runnel-ops` binary, which the `ops` image target builds; `runnel` refuses it with `RNL-COMMAND-MOVED`.
 
-The source must use a direct, permissive unmapped Avro, Parquet, CSV or ORC schema. Provide the exact GCS commit-pointer generation, the stream (its name, or `namespace/name`) and a JSON descriptor with explicit paths. For example, this describes an image array; paths and size semantics must be verified for the provider and stream before use:
+The source must use a direct, permissive unmapped Avro, Parquet, CSV, ORC or JSON Lines schema. Provide the exact GCS commit-pointer generation, the stream (its name, or `namespace/name`) and a JSON descriptor with explicit paths. For example, this describes an image array; paths and size semantics must be verified for the provider and stream before use:
 
 ```json
 {"resource":"images","parent_id":["id"],"declared_count":["images_count"],"collection":{"kind":"array","path":["images"],"item_id":["id"],"url":["file_url"],"size":["file_size"],"observed_version":null},"max_items_per_parent":1000,"max_item_bytes":104857600}

@@ -214,7 +214,7 @@ fn destination_specification_declares_the_gcs_fields_and_every_native_write_mode
     );
     assert_eq!(
         native_schema["properties"]["format"]["enum"],
-        serde_json::json!(["avro", "parquet", "csv", "orc"])
+        serde_json::json!(["avro", "parquet", "csv", "orc", "jsonl"])
     );
     assert!(
         native_schema["required"]

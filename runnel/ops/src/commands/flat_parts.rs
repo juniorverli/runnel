@@ -159,6 +159,9 @@ fn backend(args: FlatPartsArgs) -> Result<ExitCode, Exit> {
         runnel_core::execution::DestinationFormat::Orc => Some(
             "An orc destination cannot be compacted: flat-parts --compact merges Parquet files only.",
         ),
+        runnel_core::execution::DestinationFormat::Jsonl => Some(
+            "A jsonl destination cannot be compacted: flat-parts --compact merges Parquet files only.",
+        ),
         runnel_core::execution::DestinationFormat::Avro
         | runnel_core::execution::DestinationFormat::Parquet => None,
     };

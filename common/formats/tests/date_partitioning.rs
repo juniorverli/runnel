@@ -140,6 +140,7 @@ fn inspect_date_schema(format: DestinationFormat, bytes: &[u8]) {
     match format {
         DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
         DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+        DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
         DestinationFormat::Avro => {
             let reader = apache_avro::Reader::new(bytes).unwrap();
             let Schema::Record(record) = reader.writer_schema() else {

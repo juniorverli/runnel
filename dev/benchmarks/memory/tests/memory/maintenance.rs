@@ -259,6 +259,9 @@ fn run(format: &str, default_batch: bool) {
         }
         DestinationFormat::Csv => unreachable!("the maintenance gate covers Avro and Parquet only"),
         DestinationFormat::Orc => unreachable!("the maintenance gate covers Avro and Parquet only"),
+        DestinationFormat::Jsonl => {
+            unreachable!("the maintenance gate covers Avro and Parquet only")
+        }
     }
     .unwrap();
     assert_eq!(expected.len(), PAGE_SIZE);

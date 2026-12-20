@@ -543,7 +543,7 @@ impl Mapper {
                     resolve_scalar_type(schema, property)
                 };
                 let supports_kind = match format {
-                    "avro" | "parquet" | "csv" | "orc" => {
+                    "avro" | "parquet" | "csv" | "orc" | "jsonl" => {
                         matches!(
                             kind.as_deref(),
                             Some("boolean" | "integer" | "number" | "string")

@@ -542,7 +542,7 @@ pub fn confirm_repartition_input<S: CommitControlPort + ?Sized>(
             .and_then(|v| v.parse::<u64>().ok())
             .ok_or(CommitError::InvalidPreparedOutput)?;
         if stem != format!("part-{number:05}")
-            || !matches!(extension, "avro" | "parquet" | "csv" | "orc")
+            || !matches!(extension, "avro" | "parquet" | "csv" | "orc" | "jsonl")
             || directory.len() > 1024
             || !directory.contains("/partition_date=")
         {

@@ -361,7 +361,7 @@ Staged output under `<prefix>/_runnel/staging/<pipeline_id>/` is also never safe
 age-based lifecycle rule: committed views and history reference those objects in
 place. `runnel-ops gc --pipeline <c>` takes the pipeline ID, bucket and prefix from the pipeline's GCS
 documents and lists the staged parts nothing references: a path of exactly
-`<prefix>/_runnel/staging/<pipeline_id>/<run>/<attempt>/<stream dir>/part-NNNNN.<avro|parquet|csv|orc>`
+`<prefix>/_runnel/staging/<pipeline_id>/<run>/<attempt>/<stream dir>/part-NNNNN.<avro|parquet|csv|orc|jsonl>`
 (`<stream dir>` is `stream=<name>`, or `stream=<namespace>.<name>`, each
 percent-encoded outside `[A-Za-z0-9_-]`; output staged before named directories,
 or for a name longer than the 200-byte segment

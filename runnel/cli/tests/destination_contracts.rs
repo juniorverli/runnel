@@ -291,6 +291,83 @@ fn registry_specs_and_preflight_agree_with_the_declared_native_run() {
     }
 }
 
+/// The write modes are a property of the destination type, not of the format it writes. Every
+/// output format of an object destination, JSON Lines included, accepts the same four modes, the same
+/// source and mode pairs and refuses the same three, and an absent or unknown mode is refused for
+/// every format alike. The expectations are written here, not calculated by the production resolvers.
+#[test]
+#[cfg(feature = "gcs")]
+fn every_output_format_of_an_object_destination_has_the_same_write_mode_contract() {
+    use runnel_core::commit::{SourceSyncMode as Source, WriteMode as Mode};
+    use runnel_core::destinations::{self, DestinationOperation as Operation};
+    register_destinations().unwrap();
+
+    let fixture = Fixture::new();
+    let spec = destinations::specification("gcs").unwrap();
+    let validator = jsonschema::validator_for(&spec["connection_specification"]).unwrap();
+    let pairs = [
+        (Source::FullRefresh, Mode::Append, "append", true),
+        (Source::FullRefresh, Mode::Overwrite, "overwrite", true),
+        (
+            Source::FullRefresh,
+            Mode::OverwriteDeduped,
+            "overwrite_deduped",
+            true,
+        ),
+        (Source::Incremental, Mode::Append, "append", true),
+        (
+            Source::Incremental,
+            Mode::AppendDeduped,
+            "append_deduped",
+            true,
+        ),
+        (
+            Source::FullRefresh,
+            Mode::AppendDeduped,
+            "append_deduped",
+            false,
+        ),
+        (Source::Incremental, Mode::Overwrite, "overwrite", false),
+        (
+            Source::Incremental,
+            Mode::OverwriteDeduped,
+            "overwrite_deduped",
+            false,
+        ),
+    ];
+    for format in ["avro", "parquet", "csv", "orc", "jsonl"] {
+        for mode in ["append", "overwrite", "append_deduped", "overwrite_deduped"] {
+            let mut destination = fixture.destination("gcs", mode);
+            destination["format"] = json!(format);
+            assert!(validator.is_valid(&destination), "{format}/{mode}: {spec}");
+        }
+        let mut invalid = fixture.destination("gcs", "append");
+        invalid["format"] = json!(format);
+        invalid["write_mode"] = json!("invented_mode");
+        assert!(
+            !validator.is_valid(&invalid),
+            "{format}: unknown modes must fail"
+        );
+        for (source, mode, text, supported) in pairs {
+            let mut config = fixture.destination("gcs", text);
+            config["format"] = json!(format);
+            let preflight =
+                destinations::preflight_operation("gcs", Operation::NativeRun, &config, &[source]);
+            assert_eq!(
+                preflight.is_ok(),
+                supported,
+                "{format}/{source:?}/{mode:?}: {preflight:?}"
+            );
+        }
+    }
+    let mut unknown = fixture.destination("gcs", "append");
+    unknown["format"] = json!("json");
+    assert!(
+        !validator.is_valid(&unknown),
+        "a format outside the contract is refused"
+    );
+}
+
 /// Every directory of `destinations/` names a destination type some documented build writes to:
 /// `runnel destination describe` reports it available when its feature is compiled. A type the release
 /// reports as unavailable has no writer in any build, so it is checked separately below. A

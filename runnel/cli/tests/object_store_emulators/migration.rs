@@ -1010,6 +1010,7 @@ pub(crate) fn migration_battery<S, F>(
         "parquet" => DestinationFormat::Parquet,
         "avro" => DestinationFormat::Avro,
         "csv" => DestinationFormat::Csv,
+        "jsonl" => DestinationFormat::Jsonl,
         other => panic!("the proof reads no {other} part"),
     };
     let ops =
@@ -1062,7 +1063,7 @@ mod gcs {
         }
         let endpoint = std::env::var("RUNNEL_FLOCI_GCP_ENDPOINT")
             .unwrap_or_else(|_| "http://127.0.0.1:4588".to_owned());
-        for format in ["parquet", "avro", "csv"] {
+        for format in ["parquet", "avro", "csv", "jsonl"] {
             let bucket = crate::gcs_proof::create_bucket(&endpoint);
             let dest = format!(
                 "destination:\n  manifest: gcs\n  config:\n    bucket: {bucket}\n    format: {format}\n"
@@ -1099,7 +1100,7 @@ mod s3 {
         }
         let endpoint = std::env::var("FLOCI_AWS_ENDPOINT")
             .unwrap_or_else(|_| "http://127.0.0.1:4566".to_owned());
-        for format in ["parquet", "avro", "csv"] {
+        for format in ["parquet", "avro", "jsonl"] {
             let bucket = crate::s3_proof::create_bucket(&endpoint);
             let dest = format!(
                 "destination:\n  manifest: s3\n  config:\n    bucket: {bucket}\n    region: us-east-1\n    endpoint: {endpoint}\n    allow_insecure_loopback: true\n    format: {format}\n"
@@ -1141,7 +1142,7 @@ mod azure {
         let key = std::env::var(KEY_ENV).unwrap_or_else(|_| KEY_DEFAULT.to_owned());
         runnel_azure_blob::register_azure_blob().unwrap();
         runnel_core::secrets::register_syntax(std::sync::Arc::new(runnel_core::secrets::EnvSyntax));
-        for format in ["parquet", "avro", "csv"] {
+        for format in ["parquet", "avro", "jsonl"] {
             let container = crate::azure_proof::create_container(&base);
             let dest = format!(
                 "destination:\n  manifest: azure_blob\n  config:\n    account: {ACCOUNT}\n    container: {container}\n    endpoint: {base}\n    allow_insecure_loopback: true\n    auth: shared_key\n    format: {format}\n  secrets:\n    secret: env:{KEY_ENV}\n"

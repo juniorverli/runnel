@@ -2,7 +2,7 @@
 //! the bucket to a flat, stable prefix that a plain external table can read,
 //!
 //! ```text
-//! [<prefix>/]raw/<raw_path>/<raw_name>/[dt=YYYY-MM-DD/]part-<number>.<avro|parquet|csv>
+//! [<prefix>/]raw/<raw_path>/<raw_name>/[dt=YYYY-MM-DD/]part-<number>.<avro|parquet|csv|orc|jsonl>
 //! ```
 //!
 //! (`raw_path` and `raw_name` default to the pipeline ID and the stream's name; see
@@ -226,7 +226,7 @@ fn staged_extension(staged: &str) -> Result<&str, CommitError> {
         .ok_or(CommitError::InvalidPointer)?;
     file.rsplit_once('.')
         .map(|(_, extension)| extension)
-        .filter(|extension| matches!(*extension, "avro" | "parquet" | "csv" | "orc"))
+        .filter(|extension| matches!(*extension, "avro" | "parquet" | "csv" | "orc" | "jsonl"))
         .ok_or(CommitError::InvalidPointer)
 }
 
@@ -300,7 +300,7 @@ pub fn published_name(stream_prefix: &str, name: &str) -> Option<PublishedName> 
         None => (None, rest),
     };
     let (stem, extension) = file.strip_prefix("part-")?.rsplit_once('.')?;
-    if !matches!(extension, "avro" | "parquet" | "csv" | "orc") {
+    if !matches!(extension, "avro" | "parquet" | "csv" | "orc" | "jsonl") {
         return None;
     }
     let sequence = |digits: &str| {

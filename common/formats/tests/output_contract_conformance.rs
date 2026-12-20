@@ -1,9 +1,10 @@
-//! The Parquet, Avro, CSV and ORC writers every object destination uses (GCS, S3, Azure Blob Storage,
+//! The Parquet, Avro, CSV, ORC and JSON Lines writers every object destination uses (GCS, S3, Azure Blob Storage,
 //! the local directory and the Iceberg data files) conform to the output contract: the rows they
 //! write, read back by name, pass `runnel_core::output_contract::conformance::verify`, and a retried
 //! attempt of a run writes the raw ids of one that was not retried. Parquet and Avro files carry the
-//! contract version in their metadata. CSV and ORC files carry none: CSV has no metadata, and the
-//! ORC library writes none. The version is asserted absent for both, so a change to that is noticed.
+//! contract version in their metadata. CSV, ORC and JSON Lines files carry none: CSV and JSON Lines have
+//! no metadata, and the ORC library writes none. The version is asserted absent for all three, so a
+//! change to that is noticed.
 use apache_avro::{Reader, Schema, types::Value as AvroValue};
 use arrow_array::{Array, Int64Array, RecordBatch, StringArray, TimestampMicrosecondArray};
 use arrow_schema::{DataType, TimeUnit};
@@ -18,7 +19,7 @@ use runnel_core::{
     },
 };
 use runnel_formats::{
-    AvroRecordSink, BatchLimits, CsvRecordSink, OrcRecordSink, ParquetRecordSink,
+    AvroRecordSink, BatchLimits, CsvRecordSink, JsonlRecordSink, OrcRecordSink, ParquetRecordSink,
 };
 use serde_json::{Value, json};
 use std::{
@@ -112,6 +113,20 @@ fn written(format: &str, context: &RecordContext) -> Vec<u8> {
         }
         "orc" => {
             let mut sink = OrcRecordSink::new(
+                store,
+                base,
+                pipeline,
+                run,
+                attempt,
+                mapper.format_schema(),
+                limits(),
+            )
+            .unwrap();
+            sink.page(0, &rows).unwrap();
+            sink.finish().unwrap();
+        }
+        "jsonl" => {
+            let mut sink = JsonlRecordSink::new(
                 store,
                 base,
                 pipeline,
@@ -340,6 +355,49 @@ fn csv_rows(bytes: Vec<u8>) -> (Vec<NormalizedRow>, Option<String>) {
     (rows, None)
 }
 
+/// Every record of a JSON Lines object, read with the standard JSON reader. The object must start
+/// without a byte-order mark and end each record with a line feed alone. A number is an integer, and
+/// a timestamp is text that this reads as microseconds, as the other readers return it.
+fn jsonl_rows(bytes: Vec<u8>) -> (Vec<NormalizedRow>, Option<String>) {
+    assert!(!bytes.starts_with(b"\xEF\xBB\xBF"), "a byte-order mark");
+    assert!(bytes.ends_with(b"\n"), "a record without its line feed");
+    assert!(!bytes.contains(&b'\r'), "a carriage return");
+    let text = std::str::from_utf8(&bytes).unwrap();
+    let rows = text
+        .split_terminator('\n')
+        .map(|line| {
+            let Value::Object(members) = serde_json::from_str::<Value>(line).unwrap() else {
+                panic!("a line that is not an object: {line}");
+            };
+            row(members
+                .into_iter()
+                .map(|(name, value)| {
+                    let value = match value {
+                        Value::Null => Value::Null,
+                        Value::Number(number) => json!(number.as_i64().expect("an integer")),
+                        Value::String(text)
+                            if matches!(
+                                name.as_str(),
+                                "_runnel_extracted_at" | "_runnel_loaded_at"
+                            ) =>
+                        {
+                            json!(
+                                chrono::DateTime::parse_from_rfc3339(&text)
+                                    .unwrap()
+                                    .timestamp_micros()
+                            )
+                        }
+                        Value::String(text) => json!(text),
+                        other => panic!("unexpected value {other:?}"),
+                    };
+                    (name, value)
+                })
+                .collect())
+        })
+        .collect();
+    (rows, None)
+}
+
 fn avro_value(value: AvroValue) -> Value {
     match value {
         AvroValue::Null => Value::Null,
@@ -425,6 +483,17 @@ fn orc_conforms_to_output_contract() {
 }
 
 #[test]
+fn jsonl_conforms_to_output_contract() {
+    let context = conformance::context();
+    let (rows, version) = jsonl_rows(written("jsonl", &context));
+    conformance::verify(&facts(&context), &rows).unwrap_or_else(|violation| panic!("{violation}"));
+    assert_eq!(
+        version, None,
+        "a JSON Lines file carries no contract version"
+    );
+}
+
+#[test]
 fn a_retried_attempt_writes_the_raw_ids_of_a_run_that_was_not_retried() {
     type ReadRows = fn(Vec<u8>) -> (Vec<NormalizedRow>, Option<String>);
     let first = conformance::context();
@@ -437,6 +506,7 @@ fn a_retried_attempt_writes_the_raw_ids_of_a_run_that_was_not_retried() {
         ("avro", avro_rows as ReadRows),
         ("csv", csv_rows as ReadRows),
         ("orc", orc_rows as ReadRows),
+        ("jsonl", jsonl_rows as ReadRows),
     ] {
         let (clean, _) = read(written(format, &first));
         let (retried, _) = read(written(format, &retry));

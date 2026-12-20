@@ -44,7 +44,7 @@ fn built_in_destination_spec_reports_the_validated_configuration_contract() {
     assert_eq!(schema["additionalProperties"], false);
     assert_eq!(
         schema["properties"]["format"]["enum"],
-        serde_json::json!(["avro", "parquet", "csv", "orc"])
+        serde_json::json!(["avro", "parquet", "csv", "orc", "jsonl"])
     );
     assert_eq!(schema["properties"]["prefix"]["default"], "");
     assert!(

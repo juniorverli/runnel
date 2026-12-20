@@ -632,6 +632,23 @@ fn csv_sink(store: Store, max_records: usize, max_bytes: usize) -> CsvRecordSink
     .unwrap()
 }
 
+fn jsonl_sink(store: Store, max_records: usize, max_bytes: usize) -> JsonlRecordSink<Store> {
+    JsonlRecordSink::new(
+        store,
+        "base".into(),
+        "pipeline".into(),
+        "run".into(),
+        "attempt".into(),
+        &schema(),
+        BatchLimits {
+            records: max_records,
+            bytes: max_bytes,
+            upload_timeout: Duration::from_secs(1),
+        },
+    )
+    .unwrap()
+}
+
 fn parquet_sink(store: Store, max_records: usize, max_bytes: usize) -> ParquetRecordSink<Store> {
     ParquetRecordSink::new(
         store,
@@ -657,6 +674,7 @@ fn encoded_output_merge_deduplicates_committed_and_new_rows_for_every_format() {
         DestinationFormat::Parquet,
         DestinationFormat::Csv,
         DestinationFormat::Orc,
+        DestinationFormat::Jsonl,
     ] {
         let store = Store::default();
         let inspect = store.clone();
@@ -681,6 +699,11 @@ fn encoded_output_merge_deduplicates_committed_and_new_rows_for_every_format() {
             }
             DestinationFormat::Orc => {
                 let mut writer = orc_sink(store, 10, 4096);
+                writer.page(0, std::slice::from_ref(&old)).unwrap();
+                writer.finish().unwrap();
+            }
+            DestinationFormat::Jsonl => {
+                let mut writer = jsonl_sink(store, 10, 4096);
                 writer.page(0, std::slice::from_ref(&old)).unwrap();
                 writer.finish().unwrap();
             }
@@ -747,6 +770,7 @@ fn encoded_output_merge_rejects_corrupt_committed_objects_for_every_format() {
         DestinationFormat::Parquet,
         DestinationFormat::Csv,
         DestinationFormat::Orc,
+        DestinationFormat::Jsonl,
     ] {
         assert_eq!(
             merge_output_records(
@@ -822,6 +846,7 @@ fn configured_dedup_sink_buffers_then_stages_only_compacted_rows() {
         let decoded = match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+            DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), 2).unwrap(),
             DestinationFormat::Parquet => decode_parquet_records(bytes, bytes.len(), 2).unwrap(),
         };
@@ -1179,6 +1204,7 @@ fn compact_through_sink(
         match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+            DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Avro => {
                 let mut writer =
                     AvroRecordSink::new(store, "base".into(), ids.0, ids.1, ids.2, schema, limits)
@@ -1259,6 +1285,7 @@ fn compact_through_sink(
         .flat_map(|(_, bytes)| match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+            DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), 64).unwrap(),
             DestinationFormat::Parquet => decode_parquet_records(bytes, bytes.len(), 64).unwrap(),
         })
@@ -1726,6 +1753,7 @@ fn typed_number_round_trips_exact_large_integers_and_preserves_fractional_binary
             match format {
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Avro => {
                     let mut sink = AvroRecordSink::new(
                         store.clone(),
@@ -1761,6 +1789,7 @@ fn typed_number_round_trips_exact_large_integers_and_preserves_fractional_binary
             let rows = match format {
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), 1),
                 DestinationFormat::Parquet => decode_parquet_records(bytes, bytes.len(), 1),
             }
@@ -2155,6 +2184,7 @@ fn pages_accumulate_into_one_part_written_as_they_arrive() {
         let decoded = match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+            DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), 900).unwrap(),
             DestinationFormat::Parquet => decode_parquet_records(bytes, bytes.len(), 900).unwrap(),
         };
@@ -2221,6 +2251,7 @@ fn every_part_is_a_whole_file_with_its_own_header_and_metadata() {
             match format {
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Avro => {
                     let reader = apache_avro::Reader::new(bytes.as_slice()).unwrap();
                     assert_eq!(
@@ -2250,6 +2281,7 @@ fn every_part_is_a_whole_file_with_its_own_header_and_metadata() {
             let decoded = match format {
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), rows).unwrap(),
                 DestinationFormat::Parquet => {
                     decode_parquet_records(bytes, bytes.len(), rows).unwrap()

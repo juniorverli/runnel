@@ -315,7 +315,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DESTINATION-CHECK-DEADLINE` | The destination check was given a zero timeout, so it does not run. | Pass a --timeout-seconds value above zero. |
 | `RNL-DESTINATION-CHECK-FAILED` | The live access check of the destination failed. The destination type does not print its error detail. | Check the destination location and the credentials in secrets with the access a run would have, then run runnel destination check --pipeline <file> again. |
 | `RNL-DESTINATION-COMPACTION-INVALID` | compact_every_runs must be a whole number from 1 to 1000, with write_mode append_deduped and an incremental stream selected. | Set compact_every_runs to a whole number from 1 to 1000, with write_mode append_deduped and an incremental stream selected. |
-| `RNL-DESTINATION-COMPRESSION-INVALID` | The compression or compression_level setting is not supported by the object destination's format. | Avro snappy, deflate, zstd, none; Parquet snappy, zstd, gzip, lz4, none; ORC snappy, zstd, lz4, none; CSV none; compression_level needs deflate, gzip or zstd. |
+| `RNL-DESTINATION-COMPRESSION-INVALID` | The compression or compression_level setting is not supported by the object destination's format. | Avro snappy, deflate, zstd, none; Parquet snappy, zstd, gzip, lz4, none; ORC snappy, zstd, lz4, none; CSV, JSON Lines none; levels need deflate, gzip or zstd. |
 | `RNL-DESTINATION-CONFIG-INVALID` | The merged destination of a Pipeline fails a document check of its destination type. | Correct the destination block of the Pipeline to match `runnel destination describe <id>`. |
 | `RNL-DESTINATION-CONTRACT-INVALID` | The Destination document of an object destination and the selected write modes are inconsistent. | Align the Destination document with the write modes of the selected streams; the message names the setting that conflicts. |
 | `RNL-DESTINATION-DATE-PARTITIONING-INVALID` | The date_partitioning setting or its effective output schema is invalid for this destination or stream. | Use a nonempty source_path, a date or date-time source_type, direct layout, run-level publication, immediate compaction, and no full-refresh continuation. |
@@ -334,8 +334,8 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-DESTINATION-EVENTS-SOURCE-INVALID` | The events source is not a URI-reference of at most 1024 bytes, carries credentials, or is a reference to a secret. | Set source to a URI-reference that names this pipeline, with no credentials. |
 | `RNL-DESTINATION-EVENTS-SOURCE-REQUIRED` | The events block has no source, the CloudEvents source every event carries. | Add a source such as urn:runnel:example-org:pipelines:example-pipeline. |
 | `RNL-DESTINATION-EVENTS-TOPIC-INVALID` | The events topic is missing, empty, malformed for its provider, or has spaces or control characters. | Set the topic to a valid topic name. |
-| `RNL-DESTINATION-FORMAT-FEATURE-UNSUPPORTED` | A csv or orc destination cannot be compacted: flat-parts --compact merges Parquet files only. | Remove --compact for a csv or orc destination, or write the stream as Parquet to compact it. |
-| `RNL-DESTINATION-FORMAT-INVALID` | Destination format must be avro, parquet, csv, or orc. | Set format to avro, parquet, csv or orc. |
+| `RNL-DESTINATION-FORMAT-FEATURE-UNSUPPORTED` | A csv, orc or jsonl destination cannot be compacted: flat-parts --compact merges Parquet files only. | Remove --compact for a csv, orc or jsonl destination, or write the stream as Parquet to compact it. |
+| `RNL-DESTINATION-FORMAT-INVALID` | Destination format must be avro, parquet, csv, orc, or jsonl. | Set format to avro, parquet, csv, orc or jsonl. |
 | `RNL-DESTINATION-ICEBERG-CATALOG-INVALID` | The catalog must be biglake with an https uri and a non-empty warehouse. | Set iceberg.catalog to a catalog of type biglake with an https uri and a non-empty warehouse. |
 | `RNL-DESTINATION-ICEBERG-COMPACTION-INVALID` | append_deduped on an Iceberg table needs compact_every_runs 1, so each snapshot is duplicate-free. | Set compact_every_runs to 1 for write_mode append_deduped on an Iceberg table. |
 | `RNL-DESTINATION-ICEBERG-FORMAT-INVALID` | An Iceberg table writes Parquet data files. | Set format to parquet for an Iceberg table. |
@@ -1433,7 +1433,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-VIEW-FIELD-UNKNOWN` | The document of a view source has a field that the type does not accept. | Remove the field at the reported path; a runnel-view document takes only kind, origin and streams. |
-| `RNL-VIEW-ORIGIN-INVALID` | The runnel-view origin pipeline, location (bucket or path) or format is missing or invalid. | Set origin to an object with a valid pipeline_id, exactly one of bucket and path, and a format of avro, parquet, or csv. |
+| `RNL-VIEW-ORIGIN-INVALID` | The runnel-view origin pipeline, location (bucket or path) or format is missing or invalid. | Set origin to an object with a valid pipeline_id, exactly one of bucket and path, and a format of avro, parquet, csv, orc, or jsonl. |
 | `RNL-VIEW-SOURCE-INVALID` | The source document is not a runnel-view document. | Set kind to runnel-view at the top level of the source document. |
 | `RNL-VIEW-STREAM-DUPLICATE` | A runnel-view source selects the same origin stream twice. | Name each origin stream once in the streams list. |
 | `RNL-VIEW-STREAM-INVALID` | A runnel-view stream entry is not an object with a valid name. | Give each streams entry an object whose only field is a name of 1 to 512 characters, with no control characters. |

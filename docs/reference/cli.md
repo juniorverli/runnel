@@ -427,7 +427,7 @@ Supported destination types are `local` and `gcs` (when compiled with their feat
 # Print at most five committed rows as JSON Lines on standard output
 runnel-ops export --pipeline pipeline.yaml --jsonl --max-records 5
 
-# Export committed Parquet, Avro, CSV or ORC parts as plain files, grouped in one folder per stream
+# Export committed Parquet, Avro, CSV, ORC or JSON Lines parts as plain files, grouped in one folder per stream
 runnel-ops export --pipeline pipeline.yaml --out ./exported
 ```
 
@@ -435,7 +435,7 @@ runnel-ops export --pipeline pipeline.yaml --out ./exported
 |---|---|
 | `--pipeline PATH` | Required. Path to the Pipeline document. |
 | `--stream STREAM` | Limit export to one committed stream: its name, `namespace/name`, or raw stream key. An unknown stream exits 64 and lists the streams that exist. |
-| `--out DIR` | Write each committed part as a plain `.parquet`, `.avro`, `.csv` or `.orc` file under `<DIR>/<stream>/part-NNNNNNNN.<ext>` and print a summary (streams, parts, bytes, and committed records; add `--json` for JSON summary output). Refuses to overwrite an existing file (exits 2). Mutually exclusive with `--jsonl`. |
+| `--out DIR` | Write each committed part as a plain `.parquet`, `.avro`, `.csv`, `.orc` or `.jsonl` file under `<DIR>/<stream>/part-NNNNNNNN.<ext>` and print a summary (streams, parts, bytes, and committed records; add `--json` for JSON summary output). Refuses to overwrite an existing file (exits 2). Mutually exclusive with `--jsonl`. |
 | `--jsonl` | Decode committed records and print them as JSON Lines on standard output in a stable order (streams sorted by label, parts in committed view order, rows in file order). Nothing else is written to standard output in this mode. Mutually exclusive with `--out`. |
 | `--max-records N` | With `--jsonl`, stop after printing at most `N` records (default: `100`; `0` exits 64). |
 

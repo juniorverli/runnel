@@ -23,8 +23,9 @@ The table and file destinations write the typed columns of the stream's schema, 
 contract column is nullable in the database destinations and in BigQuery, because a reader finds a
 null in the rows written before a column existed. The Parquet and Avro files declare
 `_runnel_raw_id`, `_runnel_extracted_at`, `_runnel_loaded_at` and `_runnel_metadata_json` as
-required, because a file is written with its rows. CSV and ORC files declare no types or nullability:
-a reader takes both from the stream's schema.
+required, because a file is written with its rows. CSV, ORC and JSON Lines files declare no types or nullability
+(an ORC file declares its column types, and its reader needs the stream's schema for decimals and times): a reader takes both
+from the stream's schema.
 
 | Column | Present | Logical type | Meaning |
 | --- | --- | --- | --- |
@@ -67,6 +68,7 @@ cannot take source data for destination data.
 | Avro files | `string` | `long`, `timestamp-micros` | `long` | `string`, JSON text | `string`, JSON text |
 | CSV files | text | RFC 3339 text in UTC with a `Z` suffix | decimal text | JSON text in a quoted field | JSON text in a quoted field |
 | ORC files | `string` | `timestamp`, microseconds, UTC | `bigint` | `string`, JSON text | `string`, JSON text |
+| JSON Lines files | JSON string | JSON string, RFC 3339 in UTC with a `Z` suffix | JSON number | JSON string holding JSON text | JSON string holding JSON text |
 | Iceberg tables | `string` | `timestamptz` | `long` | `string`, JSON text | `string`, JSON text |
 | Snowflake | `VARCHAR` | `TIMESTAMP_TZ` | `NUMBER(38, 0)` | `VARIANT` | `VARCHAR`, the record's JSON text |
 | Redshift | `VARCHAR(65535)` | `TIMESTAMPTZ` | `BIGINT` | `VARCHAR(65535)`, JSON text | `VARCHAR(65535)`, JSON text |
@@ -87,12 +89,14 @@ the source wrote them.
 
 Database tables hold the typed columns, `_runnel_record_json`, and then the control columns in the
 order of the table above. A reader matches columns by name and must not depend on the order.
-Avro, Parquet, CSV and ORC files write one order: the control columns in byte order of their names, then the
+Avro, Parquet, CSV, ORC and JSON Lines files write one order: the control columns in byte order of their names, then the
 declared columns in byte order of theirs (not the order the schema lists them), then
 `_runnel_record_json`. The order of Avro and Parquet is pinned by
 `plain_and_metadata_mappers_write_their_documented_column_order` in
 `common/formats/tests/column_order.rs`; the CSV header row is read back in that order by
-`json_text_timestamps_and_embedded_line_breaks_read_back_with_a_standard_reader`.
+`json_text_timestamps_and_embedded_line_breaks_read_back_with_a_standard_reader`, and the keys of a JSON Lines
+object are the same list in the same order (`the_dialect_is_exact_for_a_small_object` in
+`common/formats/tests/unit/jsonl_format/tests.rs`).
 
 ## CSV files
 
@@ -138,6 +142,65 @@ names and types from the ORC footer. Runnel's own reader also needs the stream's
 values are text in the file. The library also refuses a timestamp from `1969-12-31T23:59:59.001000Z` up to the
 epoch, and the write fails there. The [destination page](../compatibility/destination-output-contract.md#orc-output)
 gives the type mapping and that limit.
+
+## JSON Lines files
+
+A JSON Lines destination (`format: jsonl`) writes one object per part. Each object is newline-delimited JSON: UTF-8
+without a byte-order mark, one JSON object per record, no whitespace between tokens, each line ended by a line feed
+alone (`\n`, never CRLF), and no header. The dialect is fixed in this release. There is no compression: `compression`
+is `none` or absent, and a file is `part-NNNNN.jsonl`.
+
+The keys of every object are the columns of [Column order](#column-order), the same list as the header of a CSV file.
+Every column is a key on every line, a null included, so a line never leaves a column out and a loader that reads
+the first line sees every column. Control columns are keys like any other: `_runnel_raw_id`,
+`_runnel_extracted_at`, `_runnel_loaded_at`, `_runnel_generation_id`, `_runnel_metadata_json` and
+`_runnel_record_json` when the stream has them.
+
+| Column type | Written as |
+| --- | --- |
+| boolean | `true` or `false` |
+| integer | a JSON number of its decimal digits, whatever its size. A value past 2^53 keeps every digit, so a reader must parse integers exactly: a reader that reads every number as a double changes `9007199254740993` |
+| number (a double) | a JSON number: the shortest text that reads back to the same double, never an exponent. NaN and infinity have no JSON form, and the write fails with `RNL-EXECUTION-SINK` before the part is stored, as for CSV |
+| exact decimal | a JSON number with exactly `scale` fraction digits, `12.30` for a scale of 2: no digit is lost, and a reader that parses it as a double loses what a double cannot hold |
+| string | a JSON string. `"`, `\` and the control characters below U+0020 are escaped (`\n`, `\t`, `\r`, `\b`, `\f` or `\u00xx` in lower case). Every other character is written as UTF-8, U+2028, U+2029 and DEL included |
+| date | a JSON string, `YYYY-MM-DD` |
+| time | a JSON string, `HH:MM:SS`, with a fraction of 3 or 6 digits only when it is not zero |
+| timestamp | a JSON string, RFC 3339 in UTC with a `Z` suffix and 0, 3 or 6 fraction digits: `"2026-01-02T03:04:05.123Z"` |
+| object or array value | a JSON string holding its JSON text: the column is a string column, as in every format |
+| `_runnel_record_json`, `_runnel_metadata_json` | a JSON string holding the JSON text: **a string, not an embedded value** |
+| null | `null`. An empty string is `""`, so the two stay apart |
+
+**The payload is a string.** `_runnel_record_json` is the record exactly as the source sent it, with its key order and the
+spelling of its number tokens. An embedded object would be parsed and written again by every JSON tool that touches the
+file, and that can change it (a number past a double, an exponent, the order of keys), so the column would stop being
+the record. As a string it is byte-exact, it has the same type here as in Parquet, Avro, CSV and ORC, and a loader sees
+one type for the column on every line. The cost is a second parse for a reader that wants the fields inside:
+parsing the string again: `JSON.parse(line._runnel_record_json)` in a script, or the JSON parse function of the loader.
+The same holds for `_runnel_metadata_json`.
+
+**Deterministic bytes.** The bytes are a function of the records: no map, clock or random value takes part, each key
+comes from the column list and each value is written by one rule above. A retry, and a contract migration that rewrites
+a part, write the same bytes.
+
+**Reading.** A JSON Lines file has no schema. A reader takes each column's name and type from the stream's schema,
+checks that the keys of the first line are the stream's columns in order and refuses any other first line as
+unsupported, and refuses a damaged line, a blank line, a CRLF, a byte-order mark and a missing final line feed as a
+damaged object. A column added to the stream's schema appears in the lines written after the change, where its name
+falls in byte order. The output identity includes the schema and the format name, so a changed schema starts a new view
+([Existing data](#existing-data)), and a destination that never used `jsonl` keeps the identity it has.
+
+**Memory.** The writer streams like the CSV writer. It holds the bytes of the open part in memory, counted against the
+destination's buffer limit, and stores the part when it reaches its record or size limit. A page arrives in slices of
+at most 256 KiB of JSON, each converted to a batch whose lines are appended to the open part before the next slice
+is read, so memory is bounded by the part limits and the buffer limit, not by the stream.
+
+Not written: a single JSON array in one file. A reader that wants one has the lines to wrap.
+
+The tests are `the_dialect_is_exact_for_a_small_object`, `each_logical_type_is_written_as_the_table_of_the_module_says`
+and `integers_past_two_to_the_53rd_keep_every_digit_and_read_back_exactly` in
+`common/formats/tests/unit/jsonl_format/tests.rs`, `jsonl_sink_output_is_pinned_and_reads_back_as_the_parquet_decode_gives_it`
+in `common/formats/tests/sink_golden.rs`, and `jsonl_conforms_to_output_contract` in
+`common/formats/tests/output_contract_conformance.rs`.
 
 ## Derivation
 
@@ -335,7 +398,7 @@ the document declares stages (`transform`, `enrich`), the same command moves the
 command does it for every destination type that can be migrated. `--dry-run` reports what it would
 do and writes nothing, and `--json` prints the same report as one JSON object.
 
-* **Object stores** (local, GCS, S3, Azure Blob, in Parquet, Avro, CSV or ORC). Each committed part
+* **Object stores** (local, GCS, S3, Azure Blob, in Parquet, Avro, CSV, ORC or JSON Lines; S3 and Azure Blob write Parquet, Avro or JSON Lines). Each committed part
   is read, written again with the column renamed (same rows, same order, same compression, the
   version in the file's metadata where the format has one) under a new name, and the commit pointer
   is published once, atomically, with the new parts. The new version is recorded after that, and the

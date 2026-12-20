@@ -3,7 +3,8 @@
 use crate::dedup::{IncrementalOutcome, merge_incremental_with_progress};
 use crate::retained::RetainedMeter;
 use crate::{
-    AvroRecordSink, BatchLimits, CsvRecordSink, NoopDeduplicationProgress, merge_output_records,
+    AvroRecordSink, BatchLimits, CsvRecordSink, JsonlRecordSink, NoopDeduplicationProgress,
+    merge_output_records,
 };
 use runnel_core::dedup::{CursorColumn, CursorType};
 use runnel_core::execution::{DestinationFormat, ExecutionError, ObjectPort, RecordSink};
@@ -304,6 +305,30 @@ fn encode_csv(rows: &[Value]) -> Vec<u8> {
     objects[0].clone()
 }
 
+/// One committed JSON Lines object holding `rows`, as an earlier run staged it.
+fn encode_jsonl(rows: &[Value]) -> Vec<u8> {
+    let store = Objects::default();
+    let mut sink = JsonlRecordSink::new(
+        store.clone(),
+        "base".into(),
+        "pipeline".into(),
+        "run".into(),
+        "attempt".into(),
+        &schema(),
+        BatchLimits {
+            records: MAX_RECORDS,
+            bytes: MAX_BYTES,
+            upload_timeout: Duration::from_secs(1),
+        },
+    )
+    .unwrap();
+    sink.page(0, rows).unwrap();
+    sink.finish().unwrap();
+    let objects = store.0.lock().unwrap();
+    assert_eq!(objects.len(), 1, "one object for one page");
+    objects[0].clone()
+}
+
 /// The stream's incremental merge of `new_rows` over `committed`: the objects it rewrites and the
 /// rows it stages.
 fn staged(
@@ -344,6 +369,27 @@ fn the_incremental_merge_reads_csv_objects_like_avro_and_rewrites_only_the_chang
     assert_eq!(csv.0, vec![0], "only the object holding key 2 is rewritten");
     assert_eq!(
         csv.1,
+        vec![row(1, "a", 1), row(2, "changed", 2), row(4, "d", 1)]
+    );
+}
+
+#[test]
+fn the_incremental_merge_reads_jsonl_objects_like_avro_and_rewrites_only_the_changed_one() {
+    let rows_of_first = [row(1, "a", 1), row(2, "b", 1)];
+    let rows_of_second = [row(3, "c", 1)];
+    let new_rows = vec![row(2, "changed", 2), row(4, "d", 1)];
+    let jsonl_committed = vec![encode_jsonl(&rows_of_first), encode_jsonl(&rows_of_second)];
+    let avro_committed = vec![encode(&rows_of_first), encode(&rows_of_second)];
+    let jsonl = staged(DestinationFormat::Jsonl, &jsonl_committed, new_rows.clone());
+    let avro = staged(DestinationFormat::Avro, &avro_committed, new_rows);
+    assert_eq!(jsonl, avro);
+    assert_eq!(
+        jsonl.0,
+        vec![0],
+        "only the object holding key 2 is rewritten"
+    );
+    assert_eq!(
+        jsonl.1,
         vec![row(1, "a", 1), row(2, "changed", 2), row(4, "d", 1)]
     );
 }

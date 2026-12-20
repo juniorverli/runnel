@@ -367,6 +367,7 @@ fn rows(store: &mut GcsStore, format: DestinationFormat) -> Vec<Value> {
                 }
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             }
             .unwrap()
         })

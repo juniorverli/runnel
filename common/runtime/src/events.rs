@@ -143,9 +143,10 @@ pub fn publish_after_commit_with<C: CommitControlPort, P: EventPublisher>(
         Some("parquet") => DestinationFormat::Parquet,
         Some("csv") => DestinationFormat::Csv,
         Some("orc") => DestinationFormat::Orc,
+        Some("jsonl") => DestinationFormat::Jsonl,
         _ => {
             eprintln!(
-                "events: the destination's format is not avro, parquet, csv or orc; no event was published"
+                "events: the destination's format is not avro, parquet, csv, orc or jsonl; no event was published"
             );
             return 0;
         }
