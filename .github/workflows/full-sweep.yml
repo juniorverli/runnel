@@ -47,7 +47,7 @@ jobs:
       SHARD: ${{ matrix.shard }}
       RUNNEL_SWEEP_LOG_DIR: ${{ github.workspace }}/target/ci/sweep/package-tests
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -61,7 +61,7 @@ jobs:
         run: dev/scripts/sweep-package-tests.sh "$SHARD" 4
       - name: Retain the package test logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-package-tests-${{ matrix.shard }}
           path: target/ci/sweep
@@ -86,7 +86,7 @@ jobs:
           --health-cmd "pg_isready --username=runnel_test --dbname=runnel_test"
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -123,7 +123,7 @@ jobs:
         run: docker rm --force runnel-postgres-cdc >/dev/null 2>&1 || true
       - name: Retain the PostgreSQL logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-postgres
           path: target/ci/sweep
@@ -147,7 +147,7 @@ jobs:
           --health-cmd "mysqladmin ping --silent --host=127.0.0.1 --user=root --password=runnel-test"
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -160,7 +160,7 @@ jobs:
         run: dev/scripts/test-mysql-local.sh --external 2>&1 | tee target/ci/sweep/mysql.log
       - name: Retain the MySQL logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-mysql
           path: target/ci/sweep
@@ -184,7 +184,7 @@ jobs:
           --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Runnel-Test-1 -Q 'SELECT 1' -b"
           --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -199,7 +199,7 @@ jobs:
           dev/scripts/test-mssql-local.sh --external 2>&1 | tee target/ci/sweep/mssql.log
       - name: Retain the SQL Server logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-mssql
           path: target/ci/sweep
@@ -220,7 +220,7 @@ jobs:
           --health-cmd "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping"
           --health-interval 5s --health-timeout 5s --health-retries 24
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
       - name: ClickHouse write modes and recovery against the service container
@@ -232,7 +232,7 @@ jobs:
           dev/scripts/count-executed-tests.sh 'ClickHouse integration' target/ci/sweep/clickhouse.log 1
       - name: Retain the ClickHouse logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-clickhouse
           path: target/ci/sweep
@@ -244,7 +244,7 @@ jobs:
       RUNNEL_TEST_KAFKA_DISPOSABLE: '1'
       RUNNEL_TEST_KAFKA_PORT: '19092'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
       - name: Start a disposable Redpanda broker
@@ -272,7 +272,7 @@ jobs:
         run: docker rm --force runnel-kafka-test >/dev/null 2>&1 || true
       - name: Retain the Kafka logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-kafka
           path: target/ci/sweep
@@ -289,7 +289,7 @@ jobs:
       DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -315,7 +315,7 @@ jobs:
           dev/scripts/count-executed-tests.sh 'Write-mode suite (resume after a crash)' target/ci/sweep/write-modes.log 1
       - name: Retain the full profile logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-full-profile
           path: target/ci/sweep
@@ -341,7 +341,7 @@ jobs:
       STORE: ${{ matrix.store }}
       SCRIPT: ${{ matrix.script }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
       - name: Require Podman
@@ -352,7 +352,7 @@ jobs:
           "$SCRIPT" 2>&1 | tee "target/ci/sweep/emulator-$STORE.log"
       - name: Retain the emulator logs
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-emulator-${{ matrix.store }}
           path: target/ci/sweep

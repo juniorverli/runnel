@@ -45,7 +45,7 @@ jobs:
       DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch the published index of main (the immutability test reads it)
         run: dev/scripts/fetch-sources-index-base.sh
       - name: Free disk space
@@ -74,7 +74,7 @@ jobs:
           cargo test --locked -p runnel-formats --test date_partition_routing 2>&1 | tee target/ci/date-partition-routing/tests.log
       - name: Retain gate evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: in-repository-five-conformance
           path: |
@@ -107,7 +107,7 @@ jobs:
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
       FEATURE_GROUP: ${{ matrix.group }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Fetch the published index of main (runnel-core's tests read it)
         run: dev/scripts/fetch-sources-index-base.sh
       - name: Free disk space
@@ -121,7 +121,7 @@ jobs:
         run: dev/scripts/check-features.sh "$FEATURE_GROUP" 2>&1 | tee "target/ci/features/matrix-$FEATURE_GROUP.log"
       - name: Retain feature matrix evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feature-matrix-${{ matrix.group }}
           path: target/ci/features
@@ -164,7 +164,7 @@ jobs:
           --health-cmd "pg_isready --username=runnel_test --dbname=runnel_test"
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -200,7 +200,7 @@ jobs:
         run: bash dev/scripts/measure-postgres-hosted.sh
       - name: Retain PostgreSQL evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: postgres
           path: target/ci/postgres
@@ -223,7 +223,7 @@ jobs:
           --health-cmd "mysqladmin ping --silent --host=127.0.0.1 --user=root --password=runnel-test"
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -251,7 +251,7 @@ jobs:
           dev/scripts/count-executed-tests.sh 'MySQL repair proof' target/ci/mysql/repair-tests.log 13
       - name: Retain MySQL evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mysql
           path: target/ci/mysql
@@ -282,7 +282,7 @@ jobs:
         options: >-
           --memory 768m
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/record-ci-environment.sh target/ci/gcs-emulator
       - name: Wait for the emulator and record its image
@@ -327,7 +327,7 @@ jobs:
         run: docker logs ${{ job.services.floci-gcp.id }} > target/ci/gcs-emulator/emulator.log 2>&1 || true
       - name: Retain emulator evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gcs-emulator
           path: target/ci/gcs-emulator
@@ -355,7 +355,7 @@ jobs:
           --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Runnel-Test-1 -Q 'SELECT 1' -b"
           --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -379,7 +379,7 @@ jobs:
           dev/scripts/count-executed-tests.sh 'SQL Server repair proof' target/ci/mssql/repair-tests.log 13
       - name: Retain SQL Server evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mssql
           path: target/ci/mssql
@@ -419,7 +419,7 @@ jobs:
         options: >-
           --memory 768m
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/record-ci-environment.sh target/ci/repair-emulators
       - name: Wait for the three emulators and record their images
@@ -450,7 +450,7 @@ jobs:
           dev/scripts/count-executed-tests.sh 'Repair proof (object stores)' target/ci/repair-emulators/tests.log 33+
       - name: Retain repair proof evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: repair-emulators
           path: target/ci/repair-emulators
