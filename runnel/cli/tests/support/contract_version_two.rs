@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use runnel_core::commit::{
-    CasResult, CommitControlPort, CommitPointer, ObjectRef, STEPS, ViewCursor,
+    CasResult, CommitControlPort, CommitPointer, ObjectRef, RunManifest, STEPS, ViewCursor,
     output_contract_version_path, parse_pointer_object, pointer_path, read_schema_document,
     record_output_schema, run_manifest_path, view_objects, view_segment_path,
 };
@@ -328,7 +328,16 @@ pub fn make_version_two<S: CommitControlPort + ObjectPort>(
             if value == before {
                 continue;
             }
-            let bytes = serde_json::to_vec(&value).expect("encode a control object");
+            // The manifest of a run is the projection of its record, and a run that is replayed
+            // compares it byte for byte with the projection it computes again: it is written in
+            // the field order of its type, as the release wrote it, not in the order of a map.
+            let bytes = if path.starts_with("runs/") {
+                let manifest: RunManifest = serde_json::from_value(value.clone())
+                    .expect("the manifest of a run is a manifest");
+                serde_json::to_vec(&manifest).expect("encode a run manifest")
+            } else {
+                serde_json::to_vec(&value).expect("encode a control object")
+            };
             let sha256 = runnel_core::digest::sha256_hex(&bytes);
             let segment_of = value
                 .get("pipeline_id")

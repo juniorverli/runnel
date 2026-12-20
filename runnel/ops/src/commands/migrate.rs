@@ -657,11 +657,24 @@ fn walk<C: CommitControlPort>(
     }
     // A run that stopped with its lease unexpired is a run the next version check would refuse:
     // recover it, so the data is not held by a run no process owns. A run still alive is refused
-    // by the step itself. Recovery changes no version, so the one read above stands.
+    // by the step itself. Recovery changes no version, so the one read above stands. Only a
+    // pipeline that a run holds is recovered: recovery of one that no run holds would still write
+    // the manifest of its newest outcome when that was never written (a repartition leaves none),
+    // and a migration that finds nothing to move writes nothing.
     if !args.dry_run {
-        match commit::recover_expired_run(control, &loaded.pipeline_id, chrono::Utc::now(), timeout)
-        {
-            Ok(_) | Err(CommitError::LeaseAlreadyHeld) => {}
+        match commit::require_no_active_run(control, &loaded.pipeline_id, timeout) {
+            Ok(()) => {}
+            Err(CommitError::LeaseAlreadyHeld) => {
+                match commit::recover_expired_run(
+                    control,
+                    &loaded.pipeline_id,
+                    chrono::Utc::now(),
+                    timeout,
+                ) {
+                    Ok(_) | Err(CommitError::LeaseAlreadyHeld) => {}
+                    Err(error) => return Err(failed(stage::RECOVER, &error)),
+                }
+            }
             Err(error) => return Err(failed(stage::RECOVER, &error)),
         }
     }
