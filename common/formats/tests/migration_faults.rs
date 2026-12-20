@@ -373,7 +373,11 @@ fn inspect(format: &str, bytes: &[u8]) -> (Vec<String>, u64) {
                 .iter()
                 .map(str::to_owned)
                 .collect();
-            let rows = reader.records().map(|record| record.unwrap()).count();
+            let mut rows = 0_usize;
+            for record in reader.records() {
+                record.unwrap();
+                rows += 1;
+            }
             (names, rows as u64)
         }
         "orc" => {

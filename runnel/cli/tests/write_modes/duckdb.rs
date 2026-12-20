@@ -163,6 +163,15 @@ impl Harness for DuckDb {
     fn reports_reuse(&self) -> bool {
         false
     }
+
+    /// An empty overwrite is refused, the transaction rolls back and the view stays, but the run
+    /// ends as `execution_failed`: the adapter's publication maps its `empty_overwrite_rejected`
+    /// to the generic sink failure (`adapters/duckdb/src/run.rs`), where the object destinations
+    /// and the Redshift runtime report `RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED`. A difference
+    /// between the destinations that the owner decides; this records it.
+    fn names_empty_overwrite_refusal(&self) -> bool {
+        false
+    }
 }
 
 /// Runs the scenario `name`.

@@ -826,7 +826,7 @@ fn run_job_scenario(target: &mut dyn Target) {
         "{label}: day 4 had one job: {jobs:?}"
     );
     assert!(
-        jobs.iter().any(|window| *window == (day(5), day(5))),
+        jobs.contains(&(day(5), day(5))),
         "{label}: day 5 had a job: {jobs:?}"
     );
     let partial = target.rows();

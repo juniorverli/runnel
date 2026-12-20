@@ -475,17 +475,19 @@ impl RunReport {
         self.json["idle"] == true
     }
 
-    /// The records the run wrote, summed over its outputs.
+    /// The records the run wrote, summed over its outputs: the objects of an object destination
+    /// (`outputs`) and the tables of a table destination (`duckdb_outputs`, `bigquery_outputs`, and
+    /// so on: every list the result names `*_outputs`).
     pub fn records(&self) -> u64 {
-        self.json["outputs"]
-            .as_array()
-            .map(|outputs| {
-                outputs
-                    .iter()
-                    .map(|output| output["records"].as_u64().unwrap_or(0))
-                    .sum()
-            })
-            .unwrap_or(0)
+        self.json
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(key, _)| key.as_str() == "outputs" || key.ends_with("_outputs"))
+            .filter_map(|(_, outputs)| outputs.as_array())
+            .flatten()
+            .map(|output| output["records"].as_u64().unwrap_or(0))
+            .sum()
     }
 
     /// Whether the run's output names `code`.
@@ -538,6 +540,22 @@ pub trait Harness {
     /// Whether the JSON result of a repeated run says `reused`. A destination whose result has not
     /// been read for that flag says `false` and the scenario asserts the view only.
     fn reports_reuse(&self) -> bool {
+        true
+    }
+
+    /// Whether a run of a deduplicating mode that read nothing new still publishes the merged view
+    /// again, as an object destination does when it merges the whole view on every run
+    /// (`incremental_merge: false`, the default): the run reports the rows of the view as its
+    /// output and the view does not change. A table destination merges in place and reports none.
+    fn republishes_deduplicated_view(&self) -> bool {
+        false
+    }
+
+    /// Whether an empty overwrite that the destination refuses is reported under its own code
+    /// (`empty_overwrite_rejected`, `RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED`). A destination that
+    /// refuses it under the generic `execution_failed` says `false`, and the scenario asserts that
+    /// code instead: the refusal itself, a failed run and a view that did not change, is the same.
+    fn names_empty_overwrite_refusal(&self) -> bool {
         true
     }
 }
@@ -851,15 +869,31 @@ fn empty_run(harness: &mut dyn Harness, pair: Pair) {
     let report = harness.run(&RunRequest::new("run-2"));
     if pair.replaces() {
         assert_eq!(report.exit, Some(3), "{context}: {report:?}");
-        assert!(
-            report.mentions("empty_overwrite_rejected")
-                || report.mentions("RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED"),
-            "{context}: an empty overwrite names its refusal: {report:?}"
-        );
+        if harness.names_empty_overwrite_refusal() {
+            assert!(
+                report.mentions("empty_overwrite_rejected")
+                    || report.mentions("RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED"),
+                "{context}: an empty overwrite names its refusal: {report:?}"
+            );
+        } else {
+            assert_eq!(
+                report.json["code"], "execution_failed",
+                "{context}: the generic code this destination refuses under: {report:?}"
+            );
+        }
         assert_view(harness, &context, pair, &[first_rows()]);
     } else {
         assert_succeeded(&report, &context);
-        assert_eq!(report.records(), 0, "{context}: {report:?}");
+        let published = if pair.deduplicates() && harness.republishes_deduplicated_view() {
+            first_rows().len() as u64
+        } else {
+            0
+        };
+        assert_eq!(
+            report.records(),
+            published,
+            "{context}: an empty run adds no row (the merged view it publishes again is counted): {report:?}"
+        );
         assert_view(harness, &context, pair, &[first_rows(), Vec::new()]);
     }
     assert_eq!(

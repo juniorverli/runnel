@@ -233,7 +233,7 @@ runnel source pull pokeapi --replace       # replace the manifest the bundle alr
   `RNL-MANIFEST-CREATE-FILE-EXISTS`, also when another process creates the file while the manifest is
   being written: the file appears complete or not at all). `--report-json` prints a JSON report on stderr; a refusal is a
   JSON array of diagnostics there, each with `code`, `document`, `path` (a JSON Pointer into the
-  manifest) and `message`, and the command exits 2 without writing. The codes are
+  manifest) and `message`, and `hint` when the registry has an action for the code, and the command exits 2 without writing. The codes are
   `RNL-MANIFEST-CREATE-ID-INVALID`, `-BASE-URL-INVALID`, `-STREAM-INVALID`, `-AUTH-INVALID` and
   `-DOCUMENTATION-INVALID`. To start a connector from documentation, see
   [Create a connector from documentation](../operations/connector-from-documentation.md).

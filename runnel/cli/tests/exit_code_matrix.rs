@@ -27,7 +27,7 @@ fn rows() -> Vec<Row> {
             args: &["validate", "--json"],
             code: 2,
             stdout: "",
-            stderr: "[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Provide --pipeline.\"}]\n",
+            stderr: "[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Provide --pipeline.\",\"hint\":\"Add --pipeline <file> with the path of the Pipeline document.\"}]\n",
         },
         Row {
             args: &["validate", "--pipeline", "missing.yaml"],
@@ -39,7 +39,7 @@ fn rows() -> Vec<Row> {
             args: &["validate", "--pipeline", "missing.yaml", "--json"],
             code: 2,
             stdout: "",
-            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Document file could not be read.\"}]\n",
+            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Document file could not be read.\",\"hint\":\"Check that the file exists, that the path is right and that this process may read it.\"}]\n",
         },
         Row {
             args: &["manifest", "config-schema", "--source", "missing.yaml"],
@@ -57,13 +57,13 @@ fn rows() -> Vec<Row> {
             args: &["dry-run", "--pipeline", "missing.yaml", "--json"],
             code: 2,
             stdout: "",
-            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Document file could not be read.\"}]\n",
+            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Document file could not be read.\",\"hint\":\"Check that the file exists, that the path is right and that this process may read it.\"}]\n",
         },
         Row {
             args: &["check", "--pipeline", "missing.yaml", "--json"],
             code: 2,
             stdout: "",
-            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Document file could not be read.\"}]\n",
+            stderr: "[{\"code\":\"RNL-FILE-READ\",\"document\":\"pipeline\",\"path\":\"\",\"message\":\"Document file could not be read.\",\"hint\":\"Check that the file exists, that the path is right and that this process may read it.\"}]\n",
         },
         Row {
             args: &["read", "--pipeline", "missing.yaml"],
@@ -164,7 +164,7 @@ fn rows() -> Vec<Row> {
         Row {
             args: &["run", "--json"],
             code: 2,
-            stdout: "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\",\"retry_class\":\"input\",\"retryable\":false}\n",
+            stdout: "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"hint\":\"Add --pipeline <file> with the path of the Pipeline document.\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\",\"retry_class\":\"input\",\"retryable\":false}\n",
             stderr: "configuration_invalid\nAction: Run runnel validate against the same pipeline and fix the diagnostics.\nRun `runnel explain configuration_invalid` for what this code means.\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n  Action: Add --pipeline <file> with the path of the Pipeline document.\nRun `runnel explain RNL-CLI-PIPELINE-REQUIRED` for what this code means.\n",
         },
         Row {
@@ -489,7 +489,7 @@ fn file_rows() -> Vec<FileRow> {
             files: &TRIO,
             code: 2,
             stdout: "",
-            stderr: "{\"code\":\"RNL-RUN-BUDGET\",\"message\":\"RNL-RUN-BUDGET\"}\n",
+            stderr: "{\"code\":\"RNL-RUN-BUDGET\",\"hint\":\"Raise the limit the message names, such as the memory limit, or reduce the page size or the work of the run, then run again.\",\"message\":\"RNL-RUN-BUDGET\"}\n",
         },
     ]
 }

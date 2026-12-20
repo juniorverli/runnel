@@ -993,16 +993,29 @@ fn transform_run(workspace: &Workspace, binary: &Path, key: &str) -> Output {
         .expect("run runnel-transform")
 }
 
-/// The rows the newest committed run of `pipeline` in the store at `root` wrote.
-fn newest_run_rows(root: &Path, pipeline: &str) -> u64 {
-    pointer_of(root, pipeline)
-        .history
-        .last()
-        .expect("the pipeline committed a run")
-        .objects
+/// The files of `parts` moved out of the store at `root`, with where they went. A part is the file
+/// named by the digest of its path (`adapters/local`), so a part put back under that name has the
+/// generation and the digest the records name.
+fn hide_parts(root: &Path, parts: &[ObjectRef]) -> Vec<(PathBuf, PathBuf)> {
+    parts
         .iter()
-        .map(|object| object.records)
-        .sum()
+        .map(|part| {
+            let file = root
+                .join("objects")
+                .join(runnel_core::digest::sha256_hex(&part.path));
+            let hidden = file.with_extension("hidden");
+            std::fs::rename(&file, &hidden)
+                .unwrap_or_else(|error| panic!("hide {}: {error}", part.path));
+            (file, hidden)
+        })
+        .collect()
+}
+
+/// Puts back what [`hide_parts`] moved.
+fn restore_parts(hidden: Vec<(PathBuf, PathBuf)>) {
+    for (file, hidden) in hidden {
+        std::fs::rename(&hidden, &file).expect("put a part back");
+    }
 }
 
 /// A Runnel Transform stage reads the origin through its view. After the origin is migrated, the
@@ -1110,20 +1123,23 @@ fn a_transform_stage_over_a_migrated_origin_reads_only_new_records_and_its_outpu
     );
 
     // 6. The origin gets one new record. The stage reads that record alone, and the output holds
-    // one row for each key.
+    // one row for each key. The proof that it reads nothing else: the parts of before are out of
+    // the store while the stage runs, so a read of the whole view fails on the first of them. (The
+    // rows of the stage's newest output run do not say how much it read: the output merges by key
+    // and rewrites its whole view.)
+    let migrated_origin = view_objects_of(&workspace.store());
+    assert!(!migrated_origin.is_empty());
     api.set_rows(vec![item(3, "gamma")]);
     succeeded(&runnel_run(&workspace, "raw-2"));
     let runs_before = pointer_of(&workspace.derived(), OUTPUT).history.len();
-    succeeded(&transform_run(&workspace, &transform, "derived-4"));
+    let hidden = hide_parts(&workspace.store(), &migrated_origin);
+    let read_new = transform_run(&workspace, &transform, "derived-4");
+    restore_parts(hidden);
+    succeeded(&read_new);
     assert_eq!(
         pointer_of(&workspace.derived(), OUTPUT).history.len(),
         runs_before + 1,
         "the stage committed no run of its output"
-    );
-    assert_eq!(
-        newest_run_rows(&workspace.derived(), OUTPUT),
-        1,
-        "the stage did not read the new record alone"
     );
     let output_rows = rows_of(&workspace.derived(), OUTPUT, "items_clean");
     assert_eq!(

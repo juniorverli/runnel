@@ -248,7 +248,7 @@ every scenario that applies to them; the other pairs are refused offline and are
 | `crash_before_commit` | all | A run that stops before its commit leaves the previous view and cursor; its run key then completes it once. |
 | `dedup_key_and_winner` | `append_deduped`, `overwrite_deduped` | One row per key; the highest cursor wins over a later position; a newer cursor replaces the committed row. |
 | `schema_drift_addition` | all | A new nullable column is applied by default and the old rows read back with no value for it. |
-| `empty_run` | all | An empty answer is refused by `overwrite` and `overwrite_deduped` with the previous data kept, and adds nothing to the others. |
+| `empty_run` | all | An empty answer is refused by `overwrite` and `overwrite_deduped` with the previous data kept, and adds no row to the others. Two differences between destinations are recorded in the suite and not hidden: `duckdb` refuses the empty overwrite under the generic code `execution_failed` where an object destination reports `RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED`; and an object destination that merges its whole view on every run (`append_deduped` without `incremental_merge`) publishes the merged view again, unchanged, as the output of a run that read nothing. |
 
 Each destination declares one guarantee class, and the runner skips the scenarios the class does not state, so a
 destination that does less than the contract runs a declared, weaker set and is never left out by omission:

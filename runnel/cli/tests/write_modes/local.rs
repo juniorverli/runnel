@@ -13,8 +13,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use runnel_core::commit::{CommitControlPort, ObjectRef, ViewCursor, read_view_increment};
+use runnel_core::commit::{
+    CommitControlPort, ObjectRef, PreparedCommitRecord, ViewCursor, read_view_increment,
+};
 use runnel_core::execution::DestinationFormat;
+use runnel_core::mapping::OutputIdentity;
 use runnel_local::LocalObjectStore;
 use serde_json::Value;
 
@@ -82,6 +85,41 @@ impl Local {
     }
 }
 
+/// The identity the part `object` was written under: the one the commit record of its run names
+/// for the stream that holds the part, `fallback` (the view's) when the part is not found there.
+fn written_under(
+    store: &mut LocalObjectStore,
+    object: &ObjectRef,
+    fallback: &OutputIdentity,
+) -> OutputIdentity {
+    let names: Vec<&str> = object.path.split('/').collect();
+    let Some([_, pipeline, run, attempt]) = names
+        .windows(4)
+        .find(|window| window[0] == "staging")
+        .map(|window| <[&str; 4]>::try_from(window).expect("four names"))
+    else {
+        return fallback.clone();
+    };
+    let Ok(Some(stored)) = store.read(&format!("commits/{pipeline}/{run}/{attempt}.json"), TIMEOUT)
+    else {
+        return fallback.clone();
+    };
+    let Ok(record) = serde_json::from_slice::<PreparedCommitRecord>(&stored.bytes) else {
+        return fallback.clone();
+    };
+    record
+        .streams
+        .iter()
+        .find(|stream| {
+            stream
+                .objects
+                .iter()
+                .chain(&stream.kept_objects)
+                .any(|held| held.path == object.path)
+        })
+        .map_or_else(|| fallback.clone(), |stream| stream.identity.clone())
+}
+
 /// Every row of the stream's committed view in a local store, decoded as `runnel-view` decodes it.
 fn view_rows(root: &Path, format: DestinationFormat) -> Vec<Value> {
     let mut store = LocalObjectStore::open_existing(root.to_owned()).expect("open the store");
@@ -93,16 +131,21 @@ fn view_rows(root: &Path, format: DestinationFormat) -> Vec<Value> {
         &key,
         TIMEOUT,
         None::<&ViewCursor>,
-        |store, identity, batch: &[ObjectRef]| {
-            let schema = runnel_core::commit::read_schema_document(
-                store,
-                PIPELINE_ID,
-                &identity.schema,
-                TIMEOUT,
-            )
-            .map_err(|e| format!("{e:?}"))?
-            .ok_or("no schema document")?;
+        |store, view_identity, batch: &[ObjectRef]| {
             for object in batch {
+                // A part is read under the identity it was written under: after a column was
+                // added, the parts of the earlier runs lack it, and only a Parquet object is
+                // decoded under the identity of the newer view.
+                let identity = written_under(store, object, view_identity);
+                let identity = &identity;
+                let schema = runnel_core::commit::read_schema_document(
+                    store,
+                    PIPELINE_ID,
+                    &identity.schema,
+                    TIMEOUT,
+                )
+                .map_err(|e| format!("{e:?}"))?
+                .ok_or("no schema document")?;
                 let bytes = store
                     .read_output(object, 64 << 20, TIMEOUT)
                     .map_err(|e| format!("{e:?}"))?;
@@ -181,6 +224,13 @@ impl Harness for Local {
 
     fn resume_wait(&self) -> Duration {
         LEASE_WAIT
+    }
+
+    /// `append_deduped` merges the whole view on every run unless `incremental_merge` is set
+    /// (`destinations/local/manifest.yaml`), so a run that read nothing publishes the two rows of
+    /// the view again, unchanged, and says so in its outputs.
+    fn republishes_deduplicated_view(&self) -> bool {
+        true
     }
 }
 

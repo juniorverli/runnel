@@ -48,6 +48,8 @@ This release was assembled from nine branches, each written without a build or a
   Written without a build or a test run.
 - **Every action of the diagnostics registry is written.** 176 registry rows that had no action have one (a concrete next step of at most 160 characters, in glossary words). `docs/reference/diagnostics.md` lists 900 codes in 107 families (the 898 of 0.1.9, `RNL-CONTRACT-VERSION-NEWER` and `RNL-SOURCE-PULL-MANIFEST-INVALID`).
   Written without a build or a test run.
+- **JSON diagnostics carry the registry `hint` where the registry has an action.** The array of diagnostics that `validate --json`, `dry-run --json` and `check --json` print on standard error, the `diagnostics` of the `configuration_invalid` result of `run --json`, and the `RNL-RUN-BUDGET` error object each gain the key `hint` (the action of the code) for the codes whose action is new in this release. The key was already optional in these objects, and is already listed in the output schema of `runnel-mcp` (the objects of `diagnostics` are open); no field is removed or renamed, and the order of the existing keys is unchanged. A reader that rejects unknown keys in these objects must accept `hint`.
+  Written without a build or a test run.
 
 ### Fixed
 
@@ -78,6 +80,8 @@ This release was assembled from nine branches, each written without a build or a
 - **`destination_contracts.rs` is table-driven over every destination type of the catalog:** specification, the native validation of the eight pairs, the registry and the preflight, and the object-store formats from the manifest.
 - **Pins moved to their true values:** `POSTGRES_CARGO_RUNS` 37 and `MYSQL_CARGO_RUNS` 39 in `script_safety.rs` (the server scripts run 37, 39 and 31 destination tests of PostgreSQL, MySQL and SQL Server).
 - **`validate --json` keeps standard output one document.** `transform_block.rs` runs a stage whose companion accepts it and checks that standard output is one JSON document and the stage line is on standard error (Unix only); a unit test of the MCP schema keeps the `validate` output a report. A migration test asserts that the last progress of a stream is listed after a migration that left no later run.
+- **Two migration and write-mode proofs state what they can see.** The stage test no longer counts the rows of the newest output run (an `append_deduped` output merges its whole view, so that count never said how much the stage read): the parts of the origin from before the migration are out of the store while the stage reads the new record, so a read of the whole view fails. The write-mode suite counts the records of every `*_outputs` list of a result (a table destination reports `duckdb_outputs`), reads each part of a local view under the identity it was written under, and records the two differences between destinations that an empty run shows (Known issues).
+  Written without a build or a test run.
 
 ### Known issues
 
@@ -85,6 +89,12 @@ This release was assembled from nine branches, each written without a build or a
 - **`runnel repair` stays experimental on Snowflake, Redshift and Iceberg.** On Snowflake and Redshift only in-repository stand-ins have run it (the unit tests of the statements and the run-level tests of this release; no run through the binary, no resume, `abandon` or telemetry test, and no service). On `table: iceberg` no repair test exists, a repair's run is followed by the Iceberg publication of the whole committed view, and a snapshot published before a `replace` keeps listing the data files the repair deletes; a repair cannot be more stable than the Iceberg destination, which is experimental.
 - **`jsonl` has no compression** (`none` only), no compaction, no repartition and no `empty_part`.
 - **Repair and the migration fault tests do not cover `jsonl`.** `migration_faults.rs` runs Parquet, Avro, CSV and ORC, and the repair tests run Avro, CSV and ORC; a release before this one wrote no `jsonl` part, so there is nothing to migrate.
+- **DuckDB refuses an empty `overwrite` under the generic code `execution_failed`.** The refusal is real (the transaction rolls back and the view stays), but the adapter's publication maps its `empty_overwrite_rejected` to the generic sink failure (`adapters/duckdb/src/run.rs`), where the object destinations and Redshift report `RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED`. The write-mode suite records the difference (`names_empty_overwrite_refusal`); an owner decision.
+  Written without a build or a test run.
+- **The Databricks connection specification is open.** `runnel destination describe databricks` publishes a specification with no `additionalProperties: false`, although the native validation refuses a field the adapter does not list. `OPEN_SPECIFICATIONS` in `destination_contracts.rs` records it; an owner decision.
+  Written without a build or a test run.
+- **Only a Parquet object written before an optional column was added reads back under the newer view.** `decode_committed_records` fills the missing optional columns with null for Parquet. For Avro it compares the writer schema of the object with the view's and returns `Unsupported`, and the CSV reader checks the header against the view's columns (read in the code, not run). The write-mode suite found it with an Avro view after `schema_drift_addition`; its reader now decodes each part under the identity its commit record names, and the product is unchanged. A stage that reads such a view through `runnel-view` is the case to check.
+  Written without a build or a test run.
 
 ## [0.1.9] - 2026-12-20
 
