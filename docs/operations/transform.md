@@ -113,7 +113,7 @@ rules, the per-object budget, the cursor and its bound, and the refusals.
 
 | | `files` | `view` |
 | --- | --- | --- |
-| Who wrote the data | Anything that writes Parquet to GCS: no Runnel commit needed | A Runnel pipeline, through its commit protocol |
+| Who wrote the data | Anything that writes Parquet to an object store the build reads (GCS; Amazon S3 and Azure Blob Storage in a build with the `s3` or `azure` feature): no Runnel commit needed | A Runnel pipeline, through its commit protocol |
 | Incremental unit | An object (name and generation) not yet consumed, in `(update time, name, generation)` order | A committed view object the cursor has not consumed |
 | Rewritten objects | Read again in full; outputs (`append_deduped`) converge by key | A rewritten view is read again in full; outputs converge by key |
 | Deleted objects | Not detected: rows read earlier stay in the outputs | The origin's view is the authority: only committed objects are read |

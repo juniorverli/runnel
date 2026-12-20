@@ -225,6 +225,11 @@ path = "tests/duckdb_pokeapi.rs"
 name = "egress_refusal"
 path = "tests/egress_refusal.rs"
 
+# standalone: dev/scripts/test-{s3,azure}-emulator.sh run it with `--test emulator_files_source`, and it reads environment variables
+[[test]]
+name = "emulator_files_source"
+path = "tests/emulator_files_source.rs"
+
 # standalone: dev/scripts/test-{gcs,s3,azure}-emulator.sh and the `repair-emulators` job of .github/workflows/gate.yml run it with `--test emulator_repair`, and it reads environment variables
 [[test]]
 name = "emulator_repair"

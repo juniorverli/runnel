@@ -14,7 +14,7 @@ Source adapters exist today for declarative HTTP API manifests, PostgreSQL, MySQ
 | Warehouses and query engines | Snowflake, Redshift, Databricks, ClickHouse, Databend, Doris, SelectDB, StarRocks, Firebolt, Trino, Starburst Galaxy, MotherDuck, Yellowbrick, Rockset, Timeplus |
 | Document and key-value stores | MongoDB, DynamoDB, Firestore, Cassandra, ScyllaDB, Astra DB, Couchbase, Convex, Redis, SurrealDB, Xata, Elasticsearch, Meilisearch, Typesense |
 | Vector stores | pgvector, Pinecone, Qdrant, Milvus, Weaviate, Chroma, Vectara |
-| Object storage and files | Amazon S3, S3 Data Lake, AWS Data Lake, Google Cloud Storage, GCS Data Lake, Azure Blob Storage, Cloudflare R2, SFTP JSON |
+| Object storage and files | S3 Data Lake, AWS Data Lake, GCS Data Lake, SFTP JSON. Built, not listed here: the `files` source reads Parquet, CSV, JSON, JSONL, Avro, ORC and Excel under local, Google Cloud Storage, Amazon S3 (and S3-compatible services such as Cloudflare R2) and Azure Blob Storage prefixes ([files source](reference/sources/files.md#object-stores)) |
 | Streams and queues | Kafka, Redpanda, Pulsar, Kinesis, Pub/Sub, Amazon SQS, RabbitMQ, MQTT |
 | Applications | HubSpot, Customer.io, Keen |
 
