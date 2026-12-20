@@ -101,7 +101,7 @@ jobs:
     # A tag publishes only a commit whose Gate checks passed. The checks are read from the commit
     # with the workflow token (`checks: read`): `gate`, the one `feature-matrix` check that joins the
     # feature groups, `postgres`, `mysql`, `mssql` and `repair-emulators`, all of the Gate workflow (.github/workflows/gate.yml).
-    # `gcs-emulator` reports and does not gate yet, and the memory gate runs in the next job. A
+    # `gcs-emulator` fails the Gate workflow when it fails but is not read here, and the memory gate runs in the next job. A
     # manual dry run has no tag to publish and passes this job without a query.
     needs: verify
     runs-on: ubuntu-24.04

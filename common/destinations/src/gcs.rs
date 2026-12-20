@@ -128,10 +128,12 @@ impl DestinationRuntime for GcsRuntime {
         let bucket = destination["bucket"]
             .as_str()
             .ok_or("RNL-DESTINATION-CONFIG-INVALID")?;
-        let mut store = runnel_gcs::GcsObjectStore::new(
-            bucket.to_owned(),
-            runnel_gcs_client::GoogleStorageClient::default(),
-        );
+        // The client a run uses, so that the check reaches the same endpoint and identity: with
+        // `RUNNEL_GCS_LOOPBACK_ENDPOINT` set (test only) it is the loopback one, and the real
+        // endpoint is never a fallback.
+        let client = runnel_runtime::composition::gcs_client()
+            .map_err(|_| "RNL-DESTINATION-CHECK-FAILED")?;
+        let mut store = runnel_gcs::GcsObjectStore::new(bucket.to_owned(), client);
         store
             .check_write_access(timeout)
             .map_err(|_| "RNL-DESTINATION-CHECK-FAILED")

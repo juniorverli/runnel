@@ -1,0 +1,7 @@
+release: 0.1.10
+commit: e28f19beb65870db6bb70357bdc357cfd838f531
+Tag v0.1.10 points at this commit. The only schema that differs from 0.1.9 is runnel-view.schema.json: the format value jsonl was added.
+Taken without compiling, byte for byte:
+  for f in $(git ls-tree --name-only e28f19beb65870db6bb70357bdc357cfd838f531 schemas/ | grep '\.schema\.json$'); do git show e28f19beb65870db6bb70357bdc357cfd838f531:$f > 0.1.10/$(basename $f); done
+  (cd 0.1.10 && sha256sum *.schema.json > SHA256SUMS)
+Never edit these files: they are what that release published.

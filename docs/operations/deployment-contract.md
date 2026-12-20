@@ -27,12 +27,12 @@ The runtime image contains all five release binaries: `runnel`, `runnel-ops`, `r
 ### Resolve a release image
 
 ```sh
-deploy/resolve-image.sh 0.1.10                                 # prints ghcr.io/<owner>/runnel@sha256:<digest>, after cosign verify
-deploy/resolve-image.sh --ops 0.1.10                           # the operations image
-deploy/resolve-image.sh --mirror <registry>/<path> 0.1.10      # copies the verified digest, prints the mirrored reference
+deploy/resolve-image.sh 0.1.11                                 # prints ghcr.io/<owner>/runnel@sha256:<digest>, after cosign verify
+deploy/resolve-image.sh --ops 0.1.11                           # the operations image
+deploy/resolve-image.sh --mirror <registry>/<path> 0.1.11      # copies the verified digest, prints the mirrored reference
 ```
 
-The script is an example that was not run (see its header). It needs `docker` (for `buildx imagetools`), `cosign` v2 and, for `--mirror`, `docker` with a login to the target registry. It prints one line to standard output and every message to standard error, so `IMAGE=$(deploy/resolve-image.sh 0.1.10)` is the reference to put in a manifest. The digest it prints is the one that `cosign verify` accepted; it never prints a reference it did not verify. For a fork or another repository, set the variable `RUNNEL_IMAGE_REPOSITORY=<owner>/<name>` for the script (it is read by the script, not by `runnel`, so it is not in the table below); the image path and the signature identity follow from it.
+The script is an example that was not run (see its header). It needs `docker` (for `buildx imagetools`), `cosign` v2 and, for `--mirror`, `docker` with a login to the target registry. It prints one line to standard output and every message to standard error, so `IMAGE=$(deploy/resolve-image.sh 0.1.11)` is the reference to put in a manifest. The digest it prints is the one that `cosign verify` accepted; it never prints a reference it did not verify. For a fork or another repository, set the variable `RUNNEL_IMAGE_REPOSITORY=<owner>/<name>` for the script (it is read by the script, not by `runnel`, so it is not in the table below); the image path and the signature identity follow from it.
 
 ### Scheduled transform and enrich jobs
 
@@ -182,7 +182,7 @@ Do not set these in a production deployment.
 | `RUNNEL_TEST_EGRESS_STRICT` | `runnel/cli/src/commands/mod.rs:193` | No | Test only. Makes a debug build's source client refuse private, loopback and metadata destinations as a release build does (`egress_policy`, `runnel/cli/src/commands/mod.rs:203`). A release build is strict without it, so it has no effect there. See `docs/operations/egress.md`. |
 | `RUNNEL_TEST_ABORT_AT` | `common/runtime/src/flat_parts.rs` (`abort_at`) | No | Test only. Names a point (`after_upload`, `before_flat_parts`) at which the run stops dead, as a killed instance does, so a test can inspect what it left behind. |
 | `RUNNEL_TEST_HOLD_AT` | `common/runtime/src/flat_parts.rs` (`hold_at`) | No | Test only. `after_upload:N` makes the run wait for good, after one `runnel_test_hold` WARNING line on stderr, once the Nth part of the process is staged and before its commit, so a test can kill it there with a signal. |
-| `RUNNEL_GCS_LOOPBACK_ENDPOINT` | `runnel/cli/src/commands/composition.rs` (`gcs_client`) | No | Test only. Points the GCS data client and the control client of a `runnel run` at an `http://` loopback endpoint (`127.0.0.0/8`, `[::1]` or `localhost`, with an explicit port) with anonymous credentials (`providers/gcp/gcs-client/src/loopback.rs`). A value that is not such an endpoint fails the run; the real endpoint is never a fallback. A set variable prints one `runnel_gcs_loopback_endpoint_active` WARNING line on stderr for each client it builds. |
+| `RUNNEL_GCS_LOOPBACK_ENDPOINT` | `common/runtime/src/composition.rs` (`gcs_client`) | No | Test only. Points the GCS data client and the control client of a `runnel run`, and the client of `runnel destination check` for a `gcs` destination, at an `http://` loopback endpoint (`127.0.0.0/8`, `[::1]` or `localhost`, with an explicit port) with anonymous credentials (`providers/gcp/gcs-client/src/loopback.rs`). A value that is not such an endpoint fails the run; the real endpoint is never a fallback. A set variable prints one `runnel_gcs_loopback_endpoint_active` WARNING line on stderr for each client it builds. |
 
 ## Configuration pin
 

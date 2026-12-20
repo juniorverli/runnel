@@ -9,6 +9,7 @@ mod google;
 mod loopback;
 
 pub use google::{
-    GoogleStorageClient, ObjectError, ObjectMetadata, StreamingUpload, take_storage_class,
+    GoogleStorageClient, ObjectError, ObjectMetadata, RUN_PERMISSIONS, StreamingUpload,
+    take_storage_class,
 };
 pub use runnel_object_store::{ListingFailure, StorageClient};

@@ -3,7 +3,7 @@
   "output": {
     "schema_version": 1,
     "binary": "runnel",
-    "version": "0.1.10",
+    "version": "0.1.11",
     "global_arguments": [
       {
         "long": "--log-level",
@@ -102,7 +102,7 @@
         "binary": "runnel-transform",
         "available": true,
         "path": "/usr/local/bin/runnel-transform",
-        "version": "0.1.10"
+        "version": "0.1.11"
       },
       {
         "binary": "runnel-enrich",

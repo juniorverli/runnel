@@ -11,6 +11,31 @@ use runnel_gcp_auth::LazyRuntime;
 use runnel_object_store::{ListingFailure, StorageClient};
 use std::time::Duration;
 
+/// The permissions a run needs on its bucket, which `check_write_access` asks the service about.
+/// A run creates the staged parts, creates the commit pointer and then replaces it, and Cloud
+/// Storage requires `storage.objects.delete` as well as `storage.objects.create` to replace an
+/// object, so an identity that may only create objects passes the first run and fails the second.
+/// It reads and verifies what it wrote (`get`) and lists a prefix to recover a run and to find
+/// the staged objects of a collection (`list`).
+pub const RUN_PERMISSIONS: [&str; 4] = [
+    "storage.objects.create",
+    "storage.objects.delete",
+    "storage.objects.get",
+    "storage.objects.list",
+];
+
+/// The permissions of [`RUN_PERMISSIONS`] that `granted` (the service's answer) does not hold.
+fn missing_permissions(granted: &[String]) -> Vec<&'static str> {
+    RUN_PERMISSIONS
+        .into_iter()
+        .filter(|needed| {
+            !granted
+                .iter()
+                .any(|permission| permission.as_str() == *needed)
+        })
+        .collect()
+}
+
 fn verify_output_metadata(
     expected: &runnel_core::commit::ObjectRef,
     generation: u64,
@@ -382,15 +407,11 @@ impl StorageClient for GoogleStorageClient {
                     .ok_or(ExecutionError::Sink)?
                     .test_iam_permissions()
                     .set_resource(format!("projects/_/buckets/{bucket}"))
-                    .set_permissions(["storage.objects.create"])
+                    .set_permissions(RUN_PERMISSIONS)
                     .send()
                     .await
                     .map_err(|_| ExecutionError::Sink)?;
-                if response
-                    .permissions
-                    .iter()
-                    .any(|permission| permission == "storage.objects.create")
-                {
+                if missing_permissions(&response.permissions).is_empty() {
                     Ok(())
                 } else {
                     Err(ExecutionError::Sink)

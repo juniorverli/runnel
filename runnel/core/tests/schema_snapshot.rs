@@ -752,7 +752,7 @@ fn changes_between_releases() -> Vec<(String, Differences)> {
 #[test]
 fn the_snapshots_of_the_released_tags_are_kept() {
     let names: Vec<String> = releases().into_iter().map(|(_, name, _)| name).collect();
-    for expected in ["0.1.7", "0.1.8", "0.1.9"] {
+    for expected in ["0.1.7", "0.1.8", "0.1.9", "0.1.10"] {
         assert!(
             names.iter().any(|name| name == expected),
             "the snapshot of release {expected} is missing: {names:?}"
@@ -899,11 +899,12 @@ fn every_allowed_break_is_a_real_difference_with_a_reason() {
     }
 }
 
-/// What the three snapshots say about the schemas, as a check on the data and on the reading of
-/// it: 0.1.8 changed no schema, and 0.1.9 changed three, adding one decoder alternative to the
-/// manifest schema and rewording two descriptions (a description is not a difference).
+/// What the four snapshots say about the schemas, as a check on the data and on the reading of
+/// it: 0.1.8 changed no schema, 0.1.9 changed three, adding one decoder alternative to the
+/// manifest schema and rewording two descriptions (a description is not a difference), and 0.1.10
+/// added the format value `jsonl` to the view schema.
 #[test]
-fn the_history_of_the_schemas_from_0_1_7_to_0_1_9_is_additive() {
+fn the_history_of_the_schemas_from_0_1_7_to_0_1_10_is_additive() {
     let history = changes_between_releases();
     let of = |release: &str| release_changes(&history, release);
     assert!(
@@ -927,6 +928,17 @@ fn the_history_of_the_schemas_from_0_1_7_to_0_1_9_is_additive() {
         [format!(
             "{MANIFEST_SCHEMA} #/$defs/stream/properties/decoder/oneOf/3: subschema added"
         )]
+    );
+    let added: Vec<String> = of("0.1.10")
+        .iter()
+        .map(|(schema, change)| {
+            assert_eq!(change.kind, Kind::Additive, "{schema}: {}", change.key());
+            format!("{schema} {}", change.what)
+        })
+        .collect();
+    assert_eq!(
+        added,
+        ["runnel-view.schema.json enum value \"jsonl\" added".to_owned()]
     );
 }
 

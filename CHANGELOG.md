@@ -7,6 +7,30 @@ Releases are cut by `.github/workflows/release.yml`: before tagging `vX.Y.Z` (or
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-21
+
+A small release: the `gcs` destination only, plus the snapshot of the schemas of 0.1.10. It was written without a build or a test run on the machine that wrote it; the hosted gate compiles and runs everything below for the first time.
+
+### Fixed
+
+- **`runnel destination check` of a `gcs` destination asks for what a run needs.** It asked only for `storage.objects.create`, so an identity that could create objects but not replace them passed the check and failed the second commit, which replaces the commit pointer. It now asks for `create`, `delete`, `get` and `list` and fails with `RNL-DESTINATION-CHECK-FAILED` when one is missing. It also uses the client a run uses, so `RUNNEL_GCS_LOOPBACK_ENDPOINT` reaches it.
+  Written without a build or a test run.
+
+### Tests
+
+- **`gcs` takes part in the write-mode suite, and the `gcs-emulator` job gates.** `runnel/cli/tests/write_modes/gcs.rs` runs the eight scenarios of the suite for the five sync-mode pairs, for each of `parquet`, `avro`, `csv`, `orc` and `jsonl`, through the shipped `runnel` binary against the floci-gcp emulator, with a run killed after its first staged upload and resumed once its lease has expired (`full_gcs_resumes_after_a_crash`). The `gcs-emulator` job of the Gate has no `continue-on-error` and also runs the end-to-end proof, the schema drift proof and this suite (32 pinned tests, was 21); it keeps the emulator's log. `dev/scripts/test-gcs-emulator.sh` runs the suite too. Whether the job blocks a merge is the ruleset's decision.
+  Written without a build or a test run.
+- **The schemas of 0.1.10 are snapshotted.** `runnel/core/tests/golden/schema-snapshot/0.1.10/` holds the nine schemas as the tag `v0.1.10` published them, and `schema_snapshot.rs` reads the step from 0.1.9: one added value (`jsonl`) in `runnel-view.schema.json`, additive.
+  Written without a build or a test run.
+
+### Documentation
+
+- **The gcs page says what the destination needs and what proves it.** It names the credentials, the four permissions, the retry behaviour and the proof jobs, and says what no test in this repository exercises (permissions, quotas and managed-folder grants of Cloud Storage itself). The source path of `RUNNEL_GCS_LOOPBACK_ENDPOINT` in the deployment contract is corrected, and the release and contributing pages no longer say that the `gcs-emulator` job reports and does not gate.
+
+### Known issues
+
+- **The `gcs` proof is an emulator's.** The null-key and cursor-tie scenarios of the write-mode suite do not run on `gcs` through the binary (the suite's source cannot produce them yet), `runnel-ops migrate` of an ORC view from contract version 2 to 3 has no `gcs` test, and a `files` source that reads `gs://` ignores `RUNNEL_GCS_LOOPBACK_ENDPOINT`. Managed-folder grants against bucket-level permission tests, uniform bucket-level access, real 429 and 503 retries and uploads of 16 MiB and more need a real bucket and have not run.
+
 ## [0.1.10] - 2026-12-20
 
 This release was assembled from nine branches, each written without a build or a test run on the machine that wrote it. The hosted gate compiles and runs everything below for the first time.

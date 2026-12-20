@@ -256,17 +256,19 @@ jobs:
           name: mysql
           path: target/ci/mysql
   gcs-emulator:
-    # This job reports and does not gate a merge yet (continue-on-error). It runs the Cloud Storage
-    # client against the third-party floci-gcp emulator, which is new here: until the job has a
-    # record of stable runs, a failure may be the emulator's or the runner's, and it must not block
-    # an unrelated change. A pass shows that Runnel sends the conditional-write preconditions and
-    # that an independent implementation of the contract lets exactly one racer win. It does not
-    # show anything about Google's service.
+    # The Cloud Storage client, the commit path, the contract migration and the write-mode suite
+    # (five sync-mode pairs, every output format) against the third-party floci-gcp emulator. The
+    # job has no `continue-on-error`: a failure fails the workflow run. Whether it also blocks a
+    # merge is the ruleset's decision (a required check named `gcs-emulator`), which this file does
+    # not change, and a release tag does not read it (`require-gate` in release.yml). A pass shows
+    # that Runnel sends the conditional-write preconditions, that an independent implementation of
+    # the contract lets exactly one racer win and that the one write-mode contract holds over the
+    # store's protocol. It does not show anything about Google's service.
     runs-on: ubuntu-24.04
     # 45 minutes: the migration proof builds the `runnel-ops` binary the way a user would, in a
-    # target directory of its own (runnel/cli/tests/support/companion_binary.rs).
+    # target directory of its own (runnel/cli/tests/support/companion_binary.rs), and the write-mode
+    # suite waits 100 seconds once, for the lease of the runs it killed.
     timeout-minutes: 45
-    continue-on-error: true
     env:
       RUNNEL_TEST_FLOCI_GCP: '1'
       RUNNEL_FLOCI_GCP_ENDPOINT: http://127.0.0.1:4588
@@ -307,7 +309,10 @@ jobs:
             cargo test --locked -p runnel-gcs --test emulator_conformance -- --ignored --nocapture
             cargo test --locked -p runnel-runtime --features gcs --test emulator_flat_parts_run -- --ignored --nocapture
             cargo test --locked -p runnel --test audit_regression -- --ignored emulator:: --nocapture
+            cargo test --locked -p runnel --test object_store_emulators -- --ignored gcs_proof:: --nocapture
+            cargo test --locked -p runnel --test object_store_emulators -- --ignored drift::gcs --nocapture
             cargo test --locked -p runnel --test object_store_emulators -- --ignored migration::gcs --nocapture
+            cargo test --locked -p runnel --test write_modes -- --ignored gcs:: --nocapture
           } 2>&1 | tee target/ci/gcs-emulator/tests.log
           # A test that finds no emulator returns early and counts as passed, so a skip fails the job.
           if grep -q ': skipped, ' target/ci/gcs-emulator/tests.log; then
@@ -315,8 +320,11 @@ jobs:
             exit 1
           fi
           # How many tests ran, were ignored or filtered out; fails when none ran.
-          # 21 = 12 (the client: 10 and 2 in two files), 2 (conformance), 4 (flat parts run), 2 (audit battery) and 1 (contract migration proof).
-          dev/scripts/count-executed-tests.sh 'Cloud Storage emulator (gate subset)' target/ci/gcs-emulator/tests.log 21
+          # 32 = 12 (the client: 10 and 2 in two files), 2 (conformance), 4 (flat parts run), 2 (audit battery), 1 (end-to-end proof), 1 (schema drift proof), 1 (contract migration proof) and 9 (write-mode suite: the 8 scenarios and the resume after a crash, each over every output format).
+          dev/scripts/count-executed-tests.sh 'Cloud Storage emulator (gate subset)' target/ci/gcs-emulator/tests.log 32
+      - name: Retain the emulator's own log
+        if: always()
+        run: docker logs ${{ job.services.floci-gcp.id }} > target/ci/gcs-emulator/emulator.log 2>&1 || true
       - name: Retain emulator evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
