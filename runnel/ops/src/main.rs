@@ -20,13 +20,13 @@ use commands::gc::GcArgs;
 use commands::history::HistoryArgs;
 use commands::migrate::MigrateArgs;
 use commands::repartition::RepartitionArgs;
-use runnel_runtime::exit::EXIT_NOT_STARTED;
+use runnel_runtime::cli::{self as bootstrap, REASON_DUCKDB_PATH, REASON_PIPELINE_ID, RemovedFlag};
+use runnel_runtime::panic_hook;
 use runnel_runtime::telemetry::{CommandTelemetry, observed};
-use runnel_runtime::{log, panic_hook};
 
 #[derive(Parser)]
 #[command(
-    name = "runnel-ops",
+    name = runnel_core::product::binary::OPS,
     version,
     disable_help_subcommand = true,
     arg_required_else_help = true,
@@ -216,150 +216,59 @@ const COMMAND_TELEMETRY: &runnel_runtime::telemetry::CommandTable = &[
     (&["help"], CommandTelemetry::Skipped),
 ];
 
-/// Extract up to two leading subcommand names from `args`, skipping global flags before them.
-fn command_path_from_args(args: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut path = Vec::new();
-    let mut iter = args.into_iter().skip(1);
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            break;
-        }
-        if path.is_empty() {
-            if arg == "--log-level" || arg == "--log_level" {
-                let _ = iter.next();
-                continue;
-            }
-            if arg.starts_with('-') {
-                continue;
-            }
-            path.push(arg);
-        } else if arg.starts_with('-') {
-            break;
-        } else {
-            path.push(arg);
-            if path.len() == 2 {
-                break;
-            }
-        }
-    }
-    path
-}
-
-/// If `error` is a removed location flag, return a diagnostic that names the flag, its
-/// replacement (`--pipeline`), and the command's help path.
-fn removed_flag_diagnostic(error: &clap::Error) -> Option<String> {
-    if error.kind() != clap::error::ErrorKind::UnknownArgument {
-        return None;
-    }
-    let raw = match error.get(clap::error::ContextKind::InvalidArg)? {
-        clap::error::ContextValue::String(value) => value.as_str(),
-        _ => return None,
-    };
-    let flag = raw.split('=').next().unwrap_or(raw);
-    let path = command_path_from_args(std::env::args());
-    let (help_path, reason) = match (
-        path.first().map(String::as_str),
-        path.get(1).map(String::as_str),
-        flag,
-    ) {
-        (Some("history"), Some("audit"), "--pipeline-id") => (
-            "runnel-ops history audit --help",
-            "the pipeline id is read from the Pipeline document",
-        ),
-        (Some("history"), Some("audit"), "--database") => (
-            "runnel-ops history audit --help",
-            "the DuckDB path is read from the Pipeline document",
-        ),
-        (Some("history"), Some("index"), "--pipeline-id") => (
-            "runnel-ops history index --help",
-            "the pipeline id is read from the Pipeline document",
-        ),
-        (Some("history"), Some("index"), "--database") => (
-            "runnel-ops history index --help",
-            "the DuckDB path is read from the Pipeline document",
-        ),
-        (Some("attachments"), Some("inventory"), "--pipeline-id") => (
-            "runnel-ops attachments inventory --help",
-            "the pipeline id is read from the Pipeline document",
-        ),
-        (Some("attachments"), Some("sync"), "--pipeline-id") => (
-            "runnel-ops attachments sync --help",
-            "the pipeline id is read from the Pipeline document",
-        ),
-        _ => return None,
-    };
-    Some(format!(
-        "error: `{flag}` was removed; pass `--pipeline` ({reason}). See `{help_path}`."
-    ))
-}
-
-fn parse_cli() -> Result<Cli, ExitCode> {
-    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    Cli::try_parse_from(&args).map_err(|error| {
-        if let Some(diagnostic) = removed_flag_diagnostic(&error) {
-            eprintln!("{diagnostic}");
-            return ExitCode::from(runnel_runtime::exit::EXIT_USAGE);
-        }
-        let cmd = <Cli as clap::CommandFactory>::command();
-        let (code, to_stderr, text) = runnel_runtime::exit::format_cli_error(&cmd, &args, &error);
-        if to_stderr {
-            eprint!("{text}");
-        } else {
-            print!("{text}");
-        }
-        ExitCode::from(code)
-    })
-}
+/// The flags that `--pipeline` replaced, each refused with its replacement and the help of its
+/// command (`runnel_runtime::cli::parse_cli`).
+const REMOVED_FLAGS: &[RemovedFlag] = &[
+    RemovedFlag {
+        path: &["history", "audit"],
+        flag: "--pipeline-id",
+        reason: REASON_PIPELINE_ID,
+    },
+    RemovedFlag {
+        path: &["history", "audit"],
+        flag: "--database",
+        reason: REASON_DUCKDB_PATH,
+    },
+    RemovedFlag {
+        path: &["history", "index"],
+        flag: "--pipeline-id",
+        reason: REASON_PIPELINE_ID,
+    },
+    RemovedFlag {
+        path: &["history", "index"],
+        flag: "--database",
+        reason: REASON_DUCKDB_PATH,
+    },
+    RemovedFlag {
+        path: &["attachments", "inventory"],
+        flag: "--pipeline-id",
+        reason: REASON_PIPELINE_ID,
+    },
+    RemovedFlag {
+        path: &["attachments", "sync"],
+        flag: "--pipeline-id",
+        reason: REASON_PIPELINE_ID,
+    },
+];
 
 fn main() -> ExitCode {
     // Before any other effect, so a panic anywhere writes its `runnel_panic` line.
     panic_hook::install();
     register::register_destinations();
-    let cli = match parse_cli() {
+    let cli = match bootstrap::parse_cli::<Cli>(REMOVED_FLAGS) {
         Ok(cli) => cli,
         Err(code) => return code,
     };
     // Before any other effect: an invalid level refuses the command with exit code 2.
-    let level = match log::resolve_level(
-        cli.log_level.as_deref(),
-        std::env::var("RUNNEL_LOG_LEVEL").ok().as_deref(),
-    ) {
-        Ok(level) => level,
-        Err(()) => {
-            eprintln!("{}", log::INVALID_LEVEL_CODE);
-            return ExitCode::from(EXIT_NOT_STARTED);
-        }
-    };
-    log::set_level(
-        if (cli.quiet || std::env::var("RUNNEL_QUIET").ok().as_deref() == Some("1"))
-            && cli.log_level.is_none()
-        {
-            log::resolve_level(Some("error"), None).unwrap()
-        } else {
-            level
-        },
-    );
-    runnel_core::commit::set_run_index_warning_sink(log::emit);
-    let _telemetry = runnel_runtime::telemetry::ProcessTelemetry::from_environment(
-        env!("CARGO_BIN_NAME"),
-        env!("CARGO_PKG_VERSION"),
-    );
-    // One span, count and finish event for each command that has none of its own.
-    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let telemetry = runnel_runtime::telemetry::telemetry_of(
-        COMMAND_TELEMETRY,
-        &runnel_runtime::telemetry::invoked_path(Cli::command(), &args),
-    );
-    if let Some(&CommandTelemetry::Observed {
-        operation,
-        start_failure_class,
-    }) = telemetry
+    if let Err(code) =
+        bootstrap::start_logging(&bootstrap::RUNTIME_LOG, cli.log_level.as_deref(), cli.quiet)
     {
-        return runnel_runtime::telemetry::observed_command(operation, start_failure_class, || {
-            dispatch(cli)
-        });
+        return code;
     }
-    dispatch(cli)
+    let _telemetry = bootstrap::start_telemetry(env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+    // One span, count and finish event for each command that has none of its own.
+    let telemetry = bootstrap::command_telemetry(Cli::command(), COMMAND_TELEMETRY);
+    bootstrap::run_observed(telemetry, || dispatch(cli))
 }
 
 /// The command, inside the span of the wrapper in [`main`] when `COMMAND_TELEMETRY` observes it.
@@ -388,7 +297,11 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::Completions { shell } => {
             let subcommands = runnel_runtime::help::top_level_subcommands(&Cli::command());
             let names: Vec<&str> = subcommands.iter().map(String::as_str).collect();
-            runnel_runtime::exit::print_shell_completions("runnel-ops", &shell, &names)
+            runnel_runtime::exit::print_shell_completions(
+                runnel_core::product::binary::OPS,
+                &shell,
+                &names,
+            )
         }
         Command::Help { path } => runnel_runtime::help::run_help_command(
             &Cli::command(),
