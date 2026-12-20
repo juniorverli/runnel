@@ -292,3 +292,112 @@ fn the_schema_requires_a_stability_and_refuses_another_word() {
     );
     assert!(!validator.is_valid(&other), "another word is refused");
 }
+
+// ---- The schema drift table of docs/reference/schema-drift.md ----
+
+fn drift_page() -> String {
+    std::fs::read_to_string(repo_root().join("docs/reference/schema-drift.md"))
+        .expect("docs/reference/schema-drift.md")
+}
+
+/// The text of a page between `from` and the first line that starts with `until` after it.
+fn between<'a>(page: &'a str, from: &str, until: &str) -> &'a str {
+    let start = page
+        .find(from)
+        .unwrap_or_else(|| panic!("the page has no `{}`", from.trim()))
+        + from.len();
+    let rest = &page[start..];
+    &rest[..rest.find(until).unwrap_or(rest.len())]
+}
+
+/// The backticked words of a table cell.
+fn backticked(cell: &str) -> BTreeSet<String> {
+    cell.split('`')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The cells of the rows of a Markdown table that start with a backticked word.
+fn backticked_rows(text: &str) -> Vec<Vec<String>> {
+    text.lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(|line| {
+            line.trim()
+                .trim_matches('|')
+                .split('|')
+                .map(|cell| cell.trim().to_owned())
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn the_schema_drift_table_of_the_reference_page_lists_what_each_manifest_declares() {
+    let page = drift_page();
+    let table = between(&page, "\n## Support by destination\n", "\n### ");
+    let mut seen = BTreeSet::new();
+    for row in backticked_rows(table) {
+        assert_eq!(row.len(), 5, "a row has five cells: {row:?}");
+        for id in backticked(&row[0]) {
+            assert!(seen.insert(id.clone()), "{id} has two rows in the table");
+            let manifest = destination_manifest(&id)
+                .unwrap_or_else(|| panic!("the table names {id}, which has no manifest"));
+            for (class, cell) in ["additive", "removal", "widening"].iter().zip(&row[1..4]) {
+                let declared: BTreeSet<String> = manifest["schema_drift"][*class]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{id}: schema_drift.{class} is a list"))
+                    .iter()
+                    .map(|value| value.as_str().expect("a policy value").to_owned())
+                    .collect();
+                let stated = if cell == "none" {
+                    BTreeSet::new()
+                } else {
+                    backticked(cell)
+                };
+                assert_eq!(
+                    stated, declared,
+                    "{id}: {class} on schema-drift.md and in destinations/{id}/manifest.yaml differ"
+                );
+            }
+        }
+    }
+    let expected: BTreeSet<String> = destination_manifest_ids()
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        seen, expected,
+        "the table has one row for each destination type"
+    );
+}
+
+#[test]
+fn the_destinations_that_cannot_type_columns_are_the_manifests_that_say_so() {
+    let page = drift_page();
+    let table = between(&page, "\n### Destinations that cannot\n", "\n## ");
+    let stated: BTreeSet<String> = backticked_rows(table)
+        .into_iter()
+        .map(|row| backticked(&row[0]).into_iter().next().expect("a type"))
+        .collect();
+    let declared: BTreeSet<String> = destination_manifest_ids()
+        .into_iter()
+        .filter(|id| destination_manifest(id).unwrap()["schema_drift"]["typed_columns"] == false)
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        stated, declared,
+        "schema-drift.md and the manifests differ on which destinations write no typed columns"
+    );
+    for id in &declared {
+        let manifest = destination_manifest(id).unwrap();
+        for class in ["additive", "removal", "widening"] {
+            assert_eq!(
+                manifest["schema_drift"][class].as_array().map(Vec::len),
+                Some(0),
+                "{id} has no typed columns and still lists {class} values"
+            );
+        }
+    }
+}

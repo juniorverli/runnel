@@ -6,6 +6,12 @@
 //! The repair table of `docs/reference/repair.md` (destination by operation) and the repair row of each
 //! page are compared with the repair block of each manifest, its stability, and the jobs of
 //! `.github/workflows/gate.yml` that prove it.
+//! The write-mode contract of `docs/reference/delivery-guarantees.md` (the matrix of destination by write
+//! mode, the commit and default columns, the divergence table and the refusals of an absent mode), the
+//! mode columns of the destination index, the sync-mode matrix of
+//! `docs/compatibility/destination-output-contract.md` and the table of what a commit makes visible are
+//! compared with the manifests, with the pairs each compiled type declares, and with the refusal each
+//! compiled type gives an absent mode today.
 //! A page cannot drift from the code without this test failing.
 
 use std::collections::BTreeSet;
@@ -13,8 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 use runnel_core::destinations::{
-    DestinationOperation, REPAIR_DESTINATION_UNSUPPORTED, capabilities, catalog_entry, catalog_ids,
-    parse_source_mode, parse_write_mode, repair_dedup_declared, stability_declared,
+    DestinationOperation, REPAIR_DESTINATION_UNSUPPORTED, STANDARD_MODE_PAIRS, StreamSelection,
+    capabilities, catalog_entry, catalog_ids, parse_source_mode, parse_write_mode,
+    preflight_operation, registered, repair_dedup_declared, stability_declared,
 };
 
 fn root() -> PathBuf {
@@ -753,5 +760,725 @@ fn a_table_destination_that_repairs_by_replace_checks_the_bounds_of_its_cursor_c
     assert!(
         !page.contains("do not run it"),
         "repair.md says that a table destination does not run the bounds check"
+    );
+}
+
+// ---- Write modes: the single contract of docs/reference/delivery-guarantees.md ----
+
+const CONTRACT_PAGE: &str = "docs/reference/delivery-guarantees.md";
+/// The write modes, in the order of the columns of the matrix.
+const WRITE_MODE_ORDER: [&str; 4] = ["append", "overwrite", "append_deduped", "overwrite_deduped"];
+/// The destination types that keep no cursor and so take full refresh only, whatever their manifest
+/// lists: `devnull` stores nothing, so an incremental read would start again on every run.
+const FULL_REFRESH_ONLY: [&str; 1] = ["devnull"];
+
+/// What a destination type answers today to a write mode its manifest does not list: the type, the
+/// mode, and the code of the diagnostic that `runnel validate` shows. The codes are existing codes and
+/// are not unified here (that is a decision of the owner); a change of any of them fails the tests
+/// below, so it is seen.
+const ABSENT_MODE_CODES: [(&str, &str, &str); 14] = [
+    (
+        "clickhouse",
+        "append_deduped",
+        "RNL-CLICKHOUSE-DESTINATION-INVALID",
+    ),
+    ("snowflake", "append_deduped", "RNL-SNOWFLAKE-CONFIG"),
+    ("snowflake", "overwrite_deduped", "RNL-SNOWFLAKE-CONFIG"),
+    ("redshift", "append_deduped", "RNL-REDSHIFT-CONFIG"),
+    ("redshift", "overwrite_deduped", "RNL-REDSHIFT-CONFIG"),
+    ("sheets", "append_deduped", "RNL-SHEETS-DESTINATION-INVALID"),
+    (
+        "sheets",
+        "overwrite_deduped",
+        "RNL-SHEETS-DESTINATION-INVALID",
+    ),
+    ("pubsub", "overwrite", "RNL-PUBSUB-DESTINATION-INVALID"),
+    ("pubsub", "append_deduped", "RNL-PUBSUB-DESTINATION-INVALID"),
+    (
+        "pubsub",
+        "overwrite_deduped",
+        "RNL-PUBSUB-DESTINATION-INVALID",
+    ),
+    ("kafka", "overwrite", "RNL-KAFKA-DESTINATION-INVALID"),
+    ("kafka", "append_deduped", "RNL-KAFKA-DESTINATION-INVALID"),
+    (
+        "kafka",
+        "overwrite_deduped",
+        "RNL-KAFKA-DESTINATION-INVALID",
+    ),
+    (
+        "devnull",
+        "append_deduped",
+        "RNL-SYNC-DESTINATION-INCOMPATIBLE",
+    ),
+];
+
+/// The commit boundary the contract page states for the types whose manifest has no `repair` block
+/// (the others state the word of `repair.commit`, which a test compares).
+const UNREPAIRED_COMMIT_CLASSES: [(&str, &str); 7] = [
+    ("bigquery", "job, then control state"),
+    ("databricks", "statement or steps"),
+    ("clickhouse", "table swap, then markers"),
+    ("sheets", "request"),
+    ("pubsub", "request"),
+    ("kafka", "request"),
+    ("devnull", "none"),
+];
+
+/// A pair of sync mode and write mode, as the words of the documents.
+type Pair = (String, String);
+
+/// The write modes a destination type lists in its manifest.
+fn declared_modes(id: &str) -> BTreeSet<String> {
+    let manifest = catalog_entry(id)
+        .unwrap_or_else(|| panic!("{id} has no manifest"))
+        .manifest;
+    manifest["write_modes"]
+        .as_array()
+        .expect("write_modes")
+        .iter()
+        .map(|mode| mode.as_str().expect("a write mode").to_owned())
+        .collect()
+}
+
+/// `stable` or `experimental`, as the manifest says.
+fn stability_of(id: &str) -> String {
+    let manifest = catalog_entry(id)
+        .unwrap_or_else(|| panic!("{id} has no manifest"))
+        .manifest;
+    manifest["stability"]
+        .as_str()
+        .expect("stability")
+        .to_owned()
+}
+
+fn standard_pairs() -> BTreeSet<Pair> {
+    STANDARD_MODE_PAIRS
+        .iter()
+        .map(|pair| {
+            (
+                pair.source.as_str().to_owned(),
+                pair.destination.as_str().to_owned(),
+            )
+        })
+        .collect()
+}
+
+/// The pairs of sync mode and write mode a type takes part in, as its manifest says: the standard
+/// five that use a mode it lists, and for a type that keeps no cursor, those of full refresh. A test
+/// compares this rule with the pairs each compiled type declares in code.
+fn implied_pairs(id: &str) -> BTreeSet<Pair> {
+    let modes = declared_modes(id);
+    standard_pairs()
+        .into_iter()
+        .filter(|(source, mode)| {
+            modes.contains(mode) && !(FULL_REFRESH_ONLY.contains(&id) && source == "incremental")
+        })
+        .collect()
+}
+
+/// The write modes the manifest of `id` does not list, in the order of the matrix.
+fn absent_modes(id: &str) -> Vec<&'static str> {
+    let declared = declared_modes(id);
+    WRITE_MODE_ORDER
+        .into_iter()
+        .filter(|mode| !declared.contains(*mode))
+        .collect()
+}
+
+/// The code pinned for an absent mode of a type.
+fn pinned_code(id: &str, mode: &str) -> &'static str {
+    ABSENT_MODE_CODES
+        .iter()
+        .find(|(kind, absent, _)| *kind == id && *absent == mode)
+        .map(|(_, _, code)| *code)
+        .unwrap_or_else(|| {
+            panic!("{id} does not list {mode} and the test pins no refusal code for it")
+        })
+}
+
+/// The rows of the table between `<!-- {name}:begin -->` and `<!-- {name}:end -->`: its header and
+/// its body rows, as cells.
+fn marked_table(page: &str, name: &str) -> (Vec<String>, Vec<Vec<String>>) {
+    let begin = format!("<!-- {name}:begin -->");
+    let end = format!("<!-- {name}:end -->");
+    let from = page
+        .find(&begin)
+        .unwrap_or_else(|| panic!("the page has no {begin}"))
+        + begin.len();
+    let to = page
+        .find(&end)
+        .unwrap_or_else(|| panic!("the page has no {end}"));
+    let mut lines = page[from..to].lines().filter(|line| line.starts_with('|'));
+    let header = table_cells(lines.next().expect("a header row"));
+    let rows = lines
+        .filter(|line| !line.starts_with("|---"))
+        .map(table_cells)
+        .collect();
+    (header, rows)
+}
+
+#[test]
+fn every_manifest_lists_the_write_modes_of_the_pairs_it_takes_part_in() {
+    assert_eq!(
+        standard_pairs().len(),
+        5,
+        "the standard pairs are five: {:?}",
+        standard_pairs()
+    );
+    for id in destination_types() {
+        let modes = declared_modes(&id);
+        assert!(modes.contains("append"), "{id} does not list `append`");
+        let paired: BTreeSet<String> = implied_pairs(&id)
+            .into_iter()
+            .map(|(_, mode)| mode)
+            .collect();
+        assert_eq!(
+            modes, paired,
+            "{id}: a write mode its manifest lists takes part in no pair the type can accept"
+        );
+    }
+}
+
+#[test]
+fn the_pairs_each_compiled_type_declares_are_the_ones_its_manifest_implies() {
+    for id in register_compiled() {
+        let declared = capabilities(id, DestinationOperation::NativeRun)
+            .unwrap_or_else(|| panic!("{id}: no native run capabilities"));
+        let actual: BTreeSet<Pair> = declared
+            .mode_pairs
+            .iter()
+            .map(|pair| {
+                (
+                    pair.source.as_str().to_owned(),
+                    pair.destination.as_str().to_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            actual,
+            implied_pairs(id),
+            "{id}: the mode pairs of the code and the write modes of destinations/{id}/manifest.yaml differ"
+        );
+    }
+}
+
+#[test]
+fn the_mode_columns_of_the_destination_index_are_the_pairs_each_manifest_implies() {
+    let index = read("docs/reference/destinations/README.md");
+    for id in destination_types() {
+        let (row, header) = index_row_and_header(&index, &id);
+        for (name, source) in [
+            ("Full refresh modes", "full_refresh"),
+            ("Incremental modes", "incremental"),
+        ] {
+            let column = header
+                .iter()
+                .position(|cell| cell == name)
+                .unwrap_or_else(|| panic!("the index table has no {name} column"));
+            let implied: BTreeSet<String> = implied_pairs(&id)
+                .into_iter()
+                .filter(|(pair_source, _)| pair_source == source)
+                .map(|(_, mode)| mode)
+                .collect();
+            assert_eq!(
+                mode_set(&row[column]),
+                implied,
+                "{id}: `{name}` in the index and the pairs of its manifest differ"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_sync_mode_matrix_of_the_compatibility_page_is_what_the_manifests_imply() {
+    let page = read("docs/compatibility/destination-output-contract.md");
+    let table = section(&page, "Sync-mode matrix");
+    let columns = [
+        ("full_refresh", "overwrite"),
+        ("full_refresh", "append"),
+        ("full_refresh", "overwrite_deduped"),
+        ("incremental", "append"),
+        ("incremental", "append_deduped"),
+    ];
+    let header = table
+        .lines()
+        .find(|line| line.starts_with("| Destination |"))
+        .map(table_cells)
+        .expect("the matrix has a header");
+    assert_eq!(
+        header,
+        [
+            "Destination",
+            "Full Refresh - Overwrite",
+            "Full Refresh - Append",
+            "Full Refresh - Overwrite + Deduped",
+            "Incremental - Append",
+            "Incremental - Append + Deduped",
+        ]
+    );
+    let mut seen = BTreeSet::new();
+    for row in backticked_rows(&table) {
+        assert_eq!(row.len(), 6, "{row:?}");
+        let id = first_quoted(&row[0]);
+        assert!(seen.insert(id.clone()), "{id} has two rows");
+        let implied = implied_pairs(&id);
+        let stable = stability_of(&id) == "stable";
+        for ((source, mode), cell) in columns.iter().zip(&row[1..]) {
+            let taken = implied.contains(&((*source).to_owned(), (*mode).to_owned()));
+            let expected = match (taken, stable) {
+                (false, _) => "Not accepted",
+                (true, true) => "Implemented",
+                (true, false) => "Experimental",
+            };
+            assert!(
+                cell.starts_with(expected),
+                "{id}: {source} with {mode} says {cell:?}; its manifest and pairs say {expected}"
+            );
+        }
+    }
+    let expected: BTreeSet<String> = destination_types().into_iter().collect();
+    assert_eq!(
+        seen, expected,
+        "the sync-mode matrix has one row for each destination type"
+    );
+}
+
+/// What a cell of the contract matrix says of `mode` on `id`.
+fn expected_matrix_cell(id: &str, mode: &str) -> String {
+    if declared_modes(id).contains(mode) {
+        if stability_of(id) == "stable" {
+            "supported".to_owned()
+        } else {
+            "experimental".to_owned()
+        }
+    } else {
+        format!("refused ({})", pinned_code(id, mode))
+    }
+}
+
+#[test]
+fn the_write_mode_matrix_of_the_contract_page_is_what_the_manifests_declare() {
+    let page = read(CONTRACT_PAGE);
+    let (header, rows) = marked_table(&page, "write-modes");
+    let mut expected_header = vec!["Destination".to_owned()];
+    expected_header.extend(WRITE_MODE_ORDER.iter().map(|mode| format!("`{mode}`")));
+    assert_eq!(header, expected_header);
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        assert_eq!(row.len(), header.len(), "{row:?}");
+        let id = first_quoted(&row[0]);
+        assert!(seen.insert(id.clone()), "{id} has two rows");
+        for (mode, cell) in WRITE_MODE_ORDER.iter().zip(&row[1..]) {
+            let expected = if id == "iceberg" {
+                // An option of its host: no manifest, experimental.
+                "experimental".to_owned()
+            } else {
+                expected_matrix_cell(&id, mode)
+            };
+            assert_eq!(
+                cell, &expected,
+                "{id}: `{mode}` on the contract page and in destinations/{id}/manifest.yaml differ"
+            );
+        }
+    }
+    let expected: BTreeSet<String> = destination_types()
+        .into_iter()
+        .chain(["iceberg".to_owned()])
+        .collect();
+    assert_eq!(
+        seen, expected,
+        "the matrix has one row for each destination type and one for iceberg"
+    );
+    assert!(
+        catalog_entry("iceberg").is_none(),
+        "iceberg has a manifest now: its row is read from it"
+    );
+    for host in ["gcs", "s3", "azure_blob"] {
+        assert_eq!(
+            absent_modes(host),
+            Vec::<&str>::new(),
+            "{host} hosts iceberg, which takes every write mode of its host"
+        );
+    }
+}
+
+#[test]
+fn the_pinned_codes_of_an_absent_mode_cover_exactly_the_modes_the_manifests_do_not_list() {
+    let pinned: BTreeSet<(String, String)> = ABSENT_MODE_CODES
+        .iter()
+        .map(|(id, mode, _)| ((*id).to_owned(), (*mode).to_owned()))
+        .collect();
+    assert_eq!(
+        pinned.len(),
+        ABSENT_MODE_CODES.len(),
+        "a cell is pinned twice"
+    );
+    let mut absent = BTreeSet::new();
+    for id in destination_types() {
+        for mode in absent_modes(&id) {
+            absent.insert((id.clone(), mode.to_owned()));
+        }
+    }
+    assert_eq!(
+        pinned, absent,
+        "a write mode that a manifest does not list needs its refusal code pinned here"
+    );
+}
+
+#[test]
+fn the_refusal_table_of_the_contract_page_is_the_pinned_codes() {
+    let page = read(CONTRACT_PAGE);
+    let (header, rows) = marked_table(&page, "write-mode-refusals");
+    assert_eq!(
+        header,
+        ["Destination", "Modes not accepted", "Code", "Where"]
+    );
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        assert_eq!(row.len(), 4, "{row:?}");
+        let id = first_quoted(&row[0]);
+        assert!(seen.insert(id.clone()), "{id} has two rows");
+        let stated: BTreeSet<String> = quoted(&row[1]);
+        let absent: BTreeSet<String> = absent_modes(&id).into_iter().map(str::to_owned).collect();
+        assert_eq!(stated, absent, "{id}: the modes of the refusal table");
+        let code = first_quoted(&row[2]);
+        for mode in &absent {
+            assert_eq!(pinned_code(&id, mode), code, "{id}/{mode}");
+        }
+        assert!(row[3].starts_with("`/write_mode`"), "{id}: {}", row[3]);
+    }
+    let expected: BTreeSet<String> = destination_types()
+        .into_iter()
+        .filter(|id| !absent_modes(id).is_empty())
+        .collect();
+    assert_eq!(
+        seen, expected,
+        "the refusal table has one row for each type that does not list every mode"
+    );
+}
+
+/// A destination document of `id` that is valid in every field but, perhaps, the write mode.
+fn document_with_mode(id: &str, mode: &str) -> serde_json::Value {
+    use serde_json::json;
+    let schema = json!({"type": "object", "properties": {"id": {"type": "integer"}}});
+    match id {
+        "clickhouse" => json!({
+            "type": "clickhouse",
+            "url": "https://clickhouse.example:8443",
+            "database": "db",
+            "table_prefix": "runnel",
+            "user_secret": "env:RUNNEL_TEST_CLICKHOUSE_USER",
+            "password_secret": "env:RUNNEL_TEST_CLICKHOUSE_PASSWORD",
+            "write_mode": mode,
+            "schema": schema,
+        }),
+        "snowflake" => json!({
+            "type": "snowflake",
+            "account": "myorg-account",
+            "database": "ANALYTICS",
+            "oauth_token_secret": "env:RUNNEL_TEST_SNOWFLAKE_TOKEN",
+            "write_mode": mode,
+            "schema": schema,
+        }),
+        "redshift" => json!({
+            "type": "redshift",
+            "region": "us-east-1",
+            "database": "dev",
+            "target_schema": "analytics",
+            "workgroup_name": "workgroup",
+            "s3_bucket": "bucket",
+            "iam_role_arn": "arn:aws:iam::123456789012:role/RedshiftRead",
+            "write_mode": mode,
+            "schema": schema,
+        }),
+        "sheets" => json!({
+            "type": "sheets",
+            "spreadsheet_id": "sheet-1",
+            "write_mode": mode,
+            "schema": schema,
+        }),
+        "pubsub" => json!({
+            "type": "pubsub",
+            "project": "project-1",
+            "topic": "items",
+            "write_mode": mode,
+            "schema": schema,
+        }),
+        "kafka" => json!({
+            "type": "kafka",
+            "bootstrap_servers": ["localhost:9092"],
+            "topic": "items",
+            "write_mode": mode,
+            "schema": schema,
+        }),
+        "devnull" => json!({
+            "type": "devnull",
+            "write_mode": mode,
+            "schema": schema,
+        }),
+        other => panic!("the test has no document for {other}"),
+    }
+}
+
+fn full_refresh_stream() -> StreamSelection {
+    StreamSelection {
+        index: 0,
+        name: Some("items".to_owned()),
+        sync_mode: Some("full_refresh".to_owned()),
+        primary_key: Ok(None),
+        cursor: None,
+    }
+}
+
+#[test]
+fn an_absent_write_mode_is_refused_before_any_write_on_every_compiled_destination() {
+    // `validate` and `preflight_operation` are offline: no source is read, no secret is resolved and
+    // no destination is contacted, so a refusal here is a refusal before any write. The code is the
+    // one `runnel validate` shows today (the type's own check runs before the core's); the core's own
+    // answer for a mode no pair of the type holds is one code for every type.
+    let compiled = register_compiled();
+    assert!(compiled.contains(&"devnull"));
+    let mut checked = Vec::new();
+    for (id, mode, code) in ABSENT_MODE_CODES {
+        if !compiled.contains(&id) {
+            continue;
+        }
+        let registration = registered(id).unwrap_or_else(|| panic!("{id} is not registered"));
+        let streams = [full_refresh_stream()];
+        // The same document with a mode the type lists is accepted, so the refusal below is the
+        // write mode and nothing else in it.
+        let clean = registration
+            .contract
+            .validate(&document_with_mode(id, "append"), &streams);
+        assert!(
+            clean.is_empty(),
+            "{id}: the document is not valid: {clean:?}"
+        );
+        let document = document_with_mode(id, mode);
+        let errors = registration.contract.validate(&document, &streams);
+        assert!(
+            !errors.is_empty(),
+            "{id}: `{mode}` is not in its manifest and validation accepted it"
+        );
+        for error in &errors {
+            assert_eq!(error.code, code, "{id}/{mode}: the code of the refusal");
+            assert_eq!(error.path, "/write_mode", "{id}/{mode}: the path");
+        }
+        let refusal = preflight_operation(id, DestinationOperation::NativeRun, &document, &[])
+            .expect_err("preflight must refuse a mode no pair of the type holds");
+        assert_eq!(
+            refusal.code, "RNL-DESTINATION-WRITE-MODE-UNSUPPORTED",
+            "{id}/{mode}: the core's answer"
+        );
+        checked.push(id);
+    }
+    assert!(
+        checked.contains(&"devnull"),
+        "the refusal of devnull is checked in every build"
+    );
+}
+
+#[test]
+fn the_commit_and_default_columns_of_the_contract_page_agree_with_the_code_and_the_divergence_table()
+ {
+    let compiled = register_compiled();
+    let page = read(CONTRACT_PAGE);
+    let (header, rows) = marked_table(&page, "write-mode-classes");
+    assert_eq!(
+        header,
+        [
+            "Destination",
+            "Commit boundary",
+            "When `write_mode` is omitted",
+            "Divergences"
+        ]
+    );
+    let mut seen = BTreeSet::new();
+    let mut listed: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
+    let mut without_default = BTreeSet::new();
+    for row in &rows {
+        assert_eq!(row.len(), 4, "{row:?}");
+        let id = first_quoted(&row[0]);
+        assert!(seen.insert(id.clone()), "{id} has two rows");
+        let class = &row[1];
+        if id != "iceberg" {
+            let manifest = catalog_entry(&id)
+                .unwrap_or_else(|| panic!("{id} has no manifest"))
+                .manifest;
+            match manifest["repair"]["commit"].as_str() {
+                Some(commit) => assert_eq!(
+                    class.split(',').next().expect("a class").trim(),
+                    commit,
+                    "{id}: the commit boundary and `repair.commit` of its manifest differ"
+                ),
+                None => {
+                    let pinned = UNREPAIRED_COMMIT_CLASSES
+                        .iter()
+                        .find(|(kind, _)| *kind == id)
+                        .unwrap_or_else(|| panic!("{id} has no repair block and no pinned class"))
+                        .1;
+                    assert_eq!(class, pinned, "{id}");
+                }
+            }
+        }
+        let omitted = &row[2];
+        if omitted.starts_with("refused") {
+            assert!(omitted.starts_with("refused (RNL-"), "{id}: {omitted}");
+            without_default.insert(id.clone());
+        }
+        if compiled.contains(&id.as_str()) {
+            let default = capabilities(&id, DestinationOperation::NativeRun)
+                .unwrap_or_else(|| panic!("{id}: no native run capabilities"))
+                .default_write_mode;
+            match default {
+                Some(mode) => assert_eq!(omitted, mode.as_str(), "{id}: the default"),
+                None => assert!(
+                    omitted.starts_with("refused"),
+                    "{id} declares no default write mode and the page says {omitted}"
+                ),
+            }
+        }
+        for label in row[3].split(',').map(str::trim) {
+            listed
+                .entry(label.to_owned())
+                .or_default()
+                .insert(id.clone());
+        }
+    }
+    let expected: BTreeSet<String> = destination_types()
+        .into_iter()
+        .chain(["iceberg".to_owned()])
+        .collect();
+    assert_eq!(
+        seen, expected,
+        "one row for each destination type and iceberg"
+    );
+
+    // The divergence table names the same types as the rows above, label by label.
+    let (div_header, div_rows) = marked_table(&page, "write-mode-divergences");
+    assert_eq!(div_header, ["Label", "What differs", "Where"]);
+    let mut named: std::collections::BTreeMap<String, BTreeSet<String>> = Default::default();
+    for row in div_rows {
+        assert_eq!(row.len(), 3, "{row:?}");
+        assert!(
+            named.insert(row[0].clone(), quoted(&row[2])).is_none(),
+            "{} is defined twice",
+            row[0]
+        );
+    }
+    assert_eq!(
+        listed, named,
+        "the Divergences column and the Where column of the divergence table name different types"
+    );
+
+    // Four labels follow from the manifests, so they are derived and compared.
+    let with_absent_mode: BTreeSet<String> = destination_types()
+        .into_iter()
+        .filter(|id| !absent_modes(id).is_empty())
+        .collect();
+    assert_eq!(
+        named["W1"], with_absent_mode,
+        "W1: types with a refused cell"
+    );
+    let mut no_default = without_default;
+    no_default.insert("iceberg".to_owned());
+    assert_eq!(
+        named["W2"], no_default,
+        "W2: types with no default write mode"
+    );
+    // `devnull` stores nothing, so what an overwrite or a key means does not apply to it.
+    let with_overwrite: BTreeSet<String> = destination_types()
+        .into_iter()
+        .filter(|id| id != "devnull" && declared_modes(id).contains("overwrite"))
+        .collect();
+    assert_eq!(named["W3"], with_overwrite, "W3: types that overwrite");
+    let with_dedup: BTreeSet<String> = destination_types()
+        .into_iter()
+        .filter(|id| {
+            id != "devnull"
+                && declared_modes(id)
+                    .iter()
+                    .any(|mode| mode.ends_with("_deduped"))
+        })
+        .collect();
+    assert_eq!(named["W4"], with_dedup, "W4: types that deduplicate");
+}
+
+/// The Rust source of the crates that hold the tests the commit table names.
+fn test_sources() -> String {
+    [
+        "adapters",
+        "providers",
+        "common",
+        "runnel",
+        "transform",
+        "enrich",
+    ]
+    .iter()
+    .map(|dir| rust_sources(&root().join(dir)))
+    .collect()
+}
+
+#[test]
+fn the_commit_table_of_delivery_guarantees_has_a_row_for_every_type_and_names_tests_that_exist() {
+    // The first cell of each row of "What a commit makes visible", and the types the row covers.
+    let rows_of: [(&str, &[&str]); 16] = [
+        ("GCS and local directory", &["gcs", "local"]),
+        ("DuckDB", &["duckdb"]),
+        ("PostgreSQL", &["postgres"]),
+        ("SQL Server", &["mssql"]),
+        ("ClickHouse", &["clickhouse"]),
+        ("BigQuery", &["bigquery"]),
+        ("Snowflake", &["snowflake"]),
+        ("Databricks", &["databricks"]),
+        ("MySQL", &["mysql"]),
+        ("Amazon S3", &["s3"]),
+        ("Azure Blob Storage", &["azure_blob"]),
+        ("Amazon Redshift", &["redshift"]),
+        ("Google Sheets", &["sheets"]),
+        ("Pub/Sub", &["pubsub"]),
+        ("Kafka-compatible topics", &["kafka"]),
+        ("devnull", &["devnull"]),
+    ];
+    let page = read(CONTRACT_PAGE);
+    let table = section(&page, "What a commit makes visible");
+    let rows: Vec<Vec<String>> = table
+        .lines()
+        .filter(|line| line.starts_with("| ") && !line.starts_with("| Destination |"))
+        .filter(|line| !line.starts_with("| ---"))
+        .map(table_cells)
+        .collect();
+    assert_eq!(
+        rows.len(),
+        rows_of.len(),
+        "the commit table has one row for each entry of this test"
+    );
+    let sources = test_sources();
+    let mut covered = BTreeSet::new();
+    for (label, ids) in rows_of {
+        let matching: Vec<&Vec<String>> = rows
+            .iter()
+            .filter(|row| row[0].starts_with(label))
+            .collect();
+        assert_eq!(matching.len(), 1, "{label}: rows of the commit table");
+        let row = matching[0];
+        assert_eq!(row.len(), 3, "{label}: {row:?}");
+        covered.extend(ids.iter().map(|id| (*id).to_owned()));
+        // A test the row names has a function of that name in the tree: a word of five or more
+        // parts joined by underscores is a test name.
+        for name in quoted(&row[2]) {
+            if name.matches('_').count() >= 4 && !name.starts_with('_') {
+                assert!(
+                    sources.contains(&format!("fn {name}(")),
+                    "{label}: the commit table names the test `{name}`, which no source defines"
+                );
+            }
+        }
+    }
+    let expected: BTreeSet<String> = destination_types().into_iter().collect();
+    assert_eq!(
+        covered, expected,
+        "the commit table must cover every destination type"
     );
 }

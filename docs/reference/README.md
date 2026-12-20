@@ -7,6 +7,7 @@
 - [Schema drift](schema-drift.md): experimental. How a change in a stream's schema is classified (additive, removal, widening, breaking), the `schema_drift` policy (including `undeclared`, for fields the schema does not declare), typed columns and the support of each destination.
 - [Change capture](change-capture.md): experimental. What PostgreSQL, MySQL, SQL Server and BigQuery need before `replication_method: cdc` runs, and the limits of each.
 - [CLI reference](cli.md) and [diagnostic codes](diagnostics.md).
+- [Write modes: one contract](delivery-guarantees.md#write-modes-one-contract): what `append`, `overwrite`, `append_deduped` and `overwrite_deduped` promise on any destination, the matrix of destination by write mode (supported, experimental, or refused with its code), and each divergence, checked against the manifests and the code by tests.
 - [Evidence per destination](evidence.md): which tests exist for a killed writer, a lost acknowledgement and a schema change on a later run, per destination type, checked against the code by a test.
 - [Source conformance](source-conformance.md): generated. For each shipped source, whether a recording of its HTTP exchanges exists and replays (`dry-run --replay`). Experimental.
 - [Data-quality checks](quality-checks.md): `quality` on a stream, with `min_records`, `not_null`, `freshness` and `valid_records`, evaluated before a commit for every destination. Experimental.
