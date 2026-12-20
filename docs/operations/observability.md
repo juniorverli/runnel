@@ -1203,10 +1203,13 @@ publication, see [Object-store destination failures](#object-store-destination-f
 [Destination failure steps](#destination-failure-steps).
 
 - **`runnel_destination_retry`** (WARNING), one for each repeat of a call. Fields: `component`,
-  `step`, `reason`, `attempt` (the attempt that failed, from 1) and `max_attempts`. Only BigQuery
+  `step`, `reason`, `attempt` (the attempt that failed, from 1) and `max_attempts`. BigQuery
   repeats a request itself, a read (`read`), a delete (`delete`) or the insert of staged rows
   (`insert_rows`), up to 3 attempts with a wait of 250 ms that doubles. A job or a table creation is
-  not repeated. Snowflake and Databricks send each statement once; their statement polling is not a
+  not repeated. MySQL repeats a statement that the server rolled back because of a deadlock
+  (`reason` `precondition`) or a lock wait that ran out (`reason` `timeout`) when no transaction is
+  open (`step` `statement`), up to 4 attempts with a wait of 50 ms that grows with each repeat; a
+  statement of the publication transaction is never repeated alone. Snowflake and Databricks send each statement once; their statement polling is not a
   retry. The Iceberg catalog request is repeated once after a new token (see
   [Object-store destination failures](#object-store-destination-failures)). The event has no
   `run_id`: the client that repeats the call does not know the run, so a reader joins by the trace

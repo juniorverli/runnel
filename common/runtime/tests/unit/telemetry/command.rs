@@ -53,10 +53,19 @@ fn command_count_and_trace_use_bounded_operation_labels() {
     let metrics = SdkMeterProvider::builder()
         .with_periodic_exporter(metric_exporter.clone())
         .build();
+    // The providers belong to this test's thread, not to the process: the tests of the binary run
+    // in parallel, and a test that counts a start failure (a refused resource option) or starts a
+    // command would otherwise write into this test's counters. That was the `resources` class the
+    // start failure counter once held here. The providers live for the rest of the process.
+    let own: &'static Providers = Box::leak(Box::new(Providers::new(
+        "runnel-mcp",
+        traces,
+        metrics.clone(),
+    )));
+    TEST_PROVIDERS.with(|slot| slot.set(Some(own)));
     assert!(
-        PROVIDERS
-            .set(Providers::new("runnel-mcp", traces, metrics.clone()))
-            .is_ok()
+        PROVIDERS.get().is_none(),
+        "no test installs the process-wide providers"
     );
 
     let operation = Operation::start(
@@ -165,30 +174,12 @@ fn command_count_and_trace_use_bounded_operation_labels() {
     // A start failure counts by its closed class and carries no other label.
     super::record_start_failure("validation");
     metrics.force_flush().unwrap();
-    let batches = metric_exporter.get_finished_metrics().unwrap();
-    let start_failures = batches
-        .iter()
-        .flat_map(|batch| batch.scope_metrics())
-        .flat_map(|scope| scope.metrics())
-        .find(|metric| metric.name() == "runnel-mcp.start_failures")
-        .expect("the start failure counter was exported");
-    let AggregatedMetrics::U64(MetricData::Sum(sum)) = start_failures.data() else {
-        panic!("start failure counter")
-    };
-    // One series with its one closed label; the labels and the series count are in the message when
-    // this fails, because the failure was seen once in a workspace run and not again.
-    let exported: Vec<_> = sum
-        .data_points()
-        .map(|point| {
-            (
-                point.value(),
-                point.attributes().cloned().collect::<Vec<_>>(),
-            )
-        })
-        .collect();
+    // The newest export holds the counter's running total: one series with its one closed label.
+    // The labels and the series count are in the message when this fails.
+    let exported = counter_points(&metric_exporter, "runnel-mcp.start_failures");
     assert_eq!(
         exported,
-        vec![(1, vec![KeyValue::new("class", "validation")])],
+        vec![(vec![KeyValue::new("class", "validation")], 1)],
         "the start failure counter"
     );
 
@@ -356,6 +347,9 @@ fn command_count_and_trace_use_bounded_operation_labels() {
         .find(|span| span.name == "runnel-ops.migrate")
         .expect("the command span");
     assert_eq!(nested.parent_span_id, outer.span_context.span_id());
+    // A harness that runs tests one after another on one thread must not hand the next test a
+    // provider that is shut down.
+    TEST_PROVIDERS.with(|slot| slot.set(None));
     metrics.shutdown().unwrap();
 }
 

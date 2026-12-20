@@ -84,6 +84,7 @@ adapter_unit_tests=(
   tests::the_control_table_meets_the_store_contract
   tests::racing_compare_and_swaps_have_exactly_one_winner
   tests::the_control_table_is_created_once_and_a_foreign_one_is_kept
+  tests::thirty_concurrent_opens_create_the_control_table_once
   source::tests::mysql_source_reads_real_mysql_full_refresh_and_incremental
   cdc::tests::live_mysql_dynamic_discover_and_binlog_cdc
 )

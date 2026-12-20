@@ -275,6 +275,39 @@ fn the_control_table_is_created_once_and_a_foreign_one_is_kept() {
     assert_eq!(columns, ["path", "generation", "bytes", "updated_at"]);
 }
 
+/// Thirty runs that meet an empty database together each open the control table: all of them open
+/// it, and it is made once. Before the creation was serialized, the server could fail one of the
+/// concurrent `CREATE TABLE IF NOT EXISTS` statements, and that run ended as `storage_failed`.
+#[test]
+#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+fn thirty_concurrent_opens_create_the_control_table_once() {
+    let scratch = Scratch::new("openrace").expect("disposable fixture");
+    let barrier = Arc::new(std::sync::Barrier::new(30));
+    let opened: Vec<bool> = (0..30)
+        .map(|_| {
+            let options = scratch.options.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                Control::open(options).is_ok()
+            })
+        })
+        .collect::<Vec<_>>()
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect();
+    assert!(opened.iter().all(|opened| *opened), "{opened:?}");
+    let mut observer = crate::control::Session::connect(scratch.options.clone()).unwrap();
+    let tables: Vec<u64> = observer
+        .query(
+            "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
+            (OBJECTS,),
+            IO,
+        )
+        .unwrap();
+    assert_eq!(tables, [1]);
+}
+
 fn instant(text: &str) -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::parse_from_rfc3339(text)
         .unwrap()

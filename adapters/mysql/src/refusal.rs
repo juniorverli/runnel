@@ -11,6 +11,7 @@
 //! `authorization`, `integrity`, ...; see `runnel_core::sources::failure_class`), or `unknown` when
 //! the server sent none. Where a statement fails, [`saw`] keeps the class until the failure is
 //! noted. No server text is kept.
+use runnel_core::destinations::signals::Reason;
 use runnel_core::sources::failure::{note_code, note_code_reason};
 use runnel_core::sources::failure_class::{
     database_class, remember_database_class, take_database_class,
@@ -80,6 +81,21 @@ fn class_of(error: &mysql_async::Error) -> &'static str {
         mysql_async::Error::Server(server) => database_class(&server.state),
         mysql_async::Error::Io(_) => "connection",
         _ => "other",
+    }
+}
+
+/// The answer of a server that asks the client to send the statement again: a deadlock (1213; the
+/// server rolled the statement back and says to try again), or a lock wait that ran out (1205).
+/// `None` for every other answer, a lost connection included: the outcome of a statement that
+/// lost its connection is not known, so it is never sent again here.
+pub(crate) fn contention(error: &mysql_async::Error) -> Option<Reason> {
+    match error {
+        mysql_async::Error::Server(server) => match server.code {
+            1213 => Some(Reason::Precondition),
+            1205 => Some(Reason::Timeout),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

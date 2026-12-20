@@ -152,8 +152,21 @@ InnoDB serializes with its row lock; at most one of any number of concurrent cla
 second run of the same pipeline fails with `pipeline_active` while the first holds the lease,
 and it fails before it changes any data. The publication transaction starts by locking the pointer
 row with `SELECT ... FOR UPDATE` at the generation the run was leased, so a holder whose lease was
-taken over fails with `lease_lost` and writes nothing. No named lock is held; two connections to one
-database do not block each other, and the ownership comment keeps them off each other's tables.
+taken over fails with `lease_lost` and writes nothing. The one named lock is held for the creation
+of the control table alone: runs that meet an empty database together make the table one after the
+other (`GET_LOCK`, released at once), so none of them fails on the server's own locks. Two
+connections to one database do not block each other otherwise, and the ownership comment keeps them
+off each other's tables.
+
+A statement outside a transaction that the server rolls back because of a deadlock (error 1213) or
+a lock wait that ran out (1205) is sent again, at most four attempts in all and within the
+statement's own time, with a wait of 50 ms that grows with each repeat. Each repeat is the event
+`runnel_destination_retry` (`component` `mysql`, `step` `statement`, `reason` `precondition` for a
+deadlock and `timeout` for a lock wait) and a count of `runnel.destination.retries`; see
+[Observability](../../operations/observability.md#warehouse-destinations). A statement inside
+the publication transaction is never sent again alone: the server rolled back the whole
+transaction, and the run ends as a failed commit that the next attempt settles by the run's
+receipt. A lost connection is not a repeat either; the outcome of the statement is not known.
 
 ## What a commit makes visible
 

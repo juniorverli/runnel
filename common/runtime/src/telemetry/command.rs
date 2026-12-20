@@ -63,6 +63,26 @@ impl Providers {
 #[cfg(feature = "otel-otlp")]
 static PROVIDERS: OnceLock<Providers> = OnceLock::new();
 
+#[cfg(all(test, feature = "otel-otlp"))]
+thread_local! {
+    /// The providers one test installed for its own thread. The global is process-wide, and the
+    /// tests of a binary run in parallel: a test that installed it there would also receive the
+    /// counts and spans of every other test that records a start failure or starts an operation.
+    static TEST_PROVIDERS: std::cell::Cell<Option<&'static Providers>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The providers the current command records to: the process-wide ones, and in a test the ones
+/// that test installed on its own thread.
+#[cfg(feature = "otel-otlp")]
+fn providers() -> Option<&'static Providers> {
+    #[cfg(test)]
+    if let Some(own) = TEST_PROVIDERS.with(std::cell::Cell::get) {
+        return Some(own);
+    }
+    PROVIDERS.get()
+}
+
 pub struct ProcessTelemetry {
     #[cfg(feature = "otel-otlp")]
     logs: Option<LogExport>,
@@ -145,7 +165,7 @@ pub fn shutdown() {
             super::shutdown_logs(EXPORT_TIMEOUT);
             drop(logs_done);
         });
-        if let Some(providers) = PROVIDERS.get() {
+        if let Some(providers) = providers() {
             let metrics_done = finished_send.clone();
             std::thread::spawn(move || {
                 let _ = providers.metrics.shutdown_with_timeout(EXPORT_TIMEOUT);
@@ -164,7 +184,7 @@ pub fn shutdown() {
 
 #[cfg(feature = "otel-otlp")]
 pub fn meter() -> Option<Meter> {
-    PROVIDERS.get().map(|providers| providers.meter.clone())
+    providers().map(|providers| providers.meter.clone())
 }
 
 thread_local! {
@@ -178,7 +198,7 @@ thread_local! {
 pub fn record_start_failure(class: &'static str) {
     START_FAILURE_COUNTED.with(|counted| counted.set(true));
     #[cfg(feature = "otel-otlp")]
-    if let Some(providers) = PROVIDERS.get() {
+    if let Some(providers) = providers() {
         providers
             .start_failures
             .add(1, &[KeyValue::new("class", class)]);
@@ -275,7 +295,7 @@ impl Operation {
         }
         #[cfg(feature = "otel-otlp")]
         {
-            let context = PROVIDERS.get().map(|providers| {
+            let context = providers().map(|providers| {
                 let context = Context::current();
                 let parent = if context.span().span_context().is_valid() {
                     context
@@ -356,7 +376,7 @@ impl Operation {
         let _ = (outcome, details);
         #[cfg(feature = "otel-otlp")]
         if let Some(context) = &self.context
-            && let Some(providers) = PROVIDERS.get()
+            && let Some(providers) = providers()
         {
             let mut labels = vec![
                 KeyValue::new("operation", self.name),
