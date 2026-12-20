@@ -44,10 +44,10 @@ use std::{
 use runnel_core::commit::{
     CasResult, CommitControlPort, CommitPointer, DataVersion, ObjectRef, POINTER_SCHEMA_VERSION,
     StateResetAudit, ViewCursor, archive_overflow, parse_pointer_object, pointer_path,
-    read_data_version, read_schema_document, read_view_increment,
+    read_data_version, read_schema_document, read_view_increment, record_version,
 };
 use runnel_core::execution::{Compression, DestinationFormat, ObjectPort};
-use runnel_core::output_contract::{PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
+use runnel_core::output_contract::{CONTRACT_VERSION, PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
 use runnel_local::LocalObjectStore;
 use serde_json::{Value, json};
 
@@ -1145,4 +1145,74 @@ fn a_transform_stage_over_a_migrated_origin_reads_only_new_records_and_its_outpu
         "current",
     );
     assert_eq!(stage_entry(&again, OUTPUT)["status"], "current", "{again}");
+}
+
+/// A destination a newer build wrote (a version record above this build's) is read by a mixed
+/// fleet: a run, a Runnel Transform stage over it and `runnel-ops migrate` refuse it, none of them
+/// writes anything, and none of them sends the operator to `runnel-ops migrate`, which would only
+/// make a newer destination look older. What the refusal says is the product's to word; what it
+/// does is asserted here.
+#[test]
+fn a_destination_of_a_newer_contract_version_is_refused_by_a_run_a_stage_and_the_migration_and_nothing_is_written()
+ {
+    let workspace = Workspace::new();
+    let api = Api::start(vec![item(1, "alpha"), item(2, "beta")]);
+    write_documents(&workspace, api.port);
+    write_derived(&workspace);
+    let transform = transform_binary();
+    succeeded(&runnel_run(&workspace, "raw-1"));
+    succeeded(&transform_run(&workspace, &transform, "derived-1"));
+
+    // The build after this one records its version beside the one this build recorded.
+    for (root, pipelines) in [
+        (workspace.store(), vec![PIPELINE]),
+        (workspace.derived(), vec![STAGE, OUTPUT]),
+    ] {
+        let mut store = LocalObjectStore::open_existing_writable(root)
+            .unwrap()
+            .expect("the destination holds a store");
+        for pipeline in pipelines {
+            record_version(&mut store, pipeline, CONTRACT_VERSION + 1, TIMEOUT).unwrap();
+            assert_eq!(
+                read_data_version(&mut store, pipeline, TIMEOUT).unwrap(),
+                DataVersion::Version(CONTRACT_VERSION + 1)
+            );
+        }
+    }
+    let raw_before = listing(&workspace.store());
+    let derived_before = listing(&workspace.derived());
+    let refused = |output: &Output| {
+        assert_ne!(output.status.code(), Some(0), "{}", rendered(output));
+        assert!(
+            !rendered(output).contains("RNL-CONTRACT-MIGRATION-REQUIRED"),
+            "a newer destination is not an older one that needs a migration: {}",
+            rendered(output)
+        );
+    };
+
+    // A run, and its replay, a stage, and the migration, which is run on both documents.
+    refused(&runnel_run(&workspace, "raw-2"));
+    refused(&transform_run(&workspace, &transform, "derived-2"));
+    let ops = ops_binary();
+    for extra in [&[][..], &["--dry-run"][..]] {
+        let output = migrate(&workspace, &ops, extra);
+        refused(&output);
+        assert_eq!(output.status.code(), Some(2), "{}", rendered(&output));
+        assert_eq!(json_of(&output)["code"], "control_state_invalid");
+    }
+    let derived_file = workspace.0.join("derived-pipeline.yaml");
+    let output = migrate_pipeline(&workspace, &ops, &derived_file, &[]);
+    refused(&output);
+    assert_eq!(
+        listing(&workspace.store()),
+        raw_before,
+        "something wrote to the destination of a newer version"
+    );
+    assert_eq!(
+        listing(&workspace.derived()),
+        derived_before,
+        "something wrote to the stage of a newer version"
+    );
+    // The rows are still the ones of before, for any reader that can read them.
+    assert_eq!(view_rows(&workspace.store()).len(), 2);
 }
