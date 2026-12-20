@@ -5,8 +5,10 @@ use mysql_async::{
 use runnel_core::commit::{
     CasResult, CommitControlPort, CommitError, ListedObject, VersionedObject,
 };
+use runnel_core::destinations::signals::{self, Reason};
+use runnel_core::sources::failure_class::take_database_class;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::sql::quote;
 
@@ -15,6 +17,19 @@ pub(crate) const IO: Duration = Duration::from_secs(10);
 /// `bytes`, `updated_at`); MySQL needs a bounded `path` to index it.
 pub(crate) const OBJECTS: &str = "runnel_control_objects";
 const OBJECTS_COMMENT: &str = "runnel-mysql-control-v1";
+/// The prefix of the server-side lock that serializes the creation of the control table; the
+/// database follows it as a digest, because a lock name is server-wide and at most 64 characters.
+const CREATE_LOCK: &str = "runnel-mysql-control-v1:";
+/// The longest a run waits for that lock, in seconds: below [`IO`], so the wait ends before the
+/// statement that asks for it.
+const CREATE_LOCK_WAIT_SECONDS: u64 = 8;
+/// The component and the step of the event that says a statement was sent again.
+const RETRY_COMPONENT: &str = "mysql";
+const RETRY_STEP: &str = "statement";
+/// The most times one statement is sent when the server asks the client to repeat it (the first
+/// time included), and the wait before the second, which grows with each repeat.
+pub(crate) const STATEMENT_ATTEMPTS: u32 = 4;
+const RETRY_WAIT: Duration = Duration::from_millis(50);
 pub(crate) const STORAGE: CommitError = CommitError::StoreFailure;
 
 pub(crate) type Shared = Arc<Mutex<Session>>;
@@ -23,6 +38,36 @@ pub(crate) type Result<T> = std::result::Result<T, CommitError>;
 pub(crate) struct Session {
     runtime: tokio::runtime::Runtime,
     conn: Option<Conn>,
+    /// Whether a transaction this session started is open: the server rolls back the whole of it
+    /// on a deadlock, so no single statement of it can be sent again.
+    in_transaction: bool,
+    /// Set by the statement that just failed when the server asked the client to repeat it.
+    contended: Option<Reason>,
+}
+
+/// The wait before statement attempt `attempt + 1`, or `None` when the statement must not be sent
+/// again: a transaction is open, the attempts are used, or the wait would pass `timeout` of the
+/// statement (`elapsed` is what the attempts so far took). `jitter` (milliseconds) keeps runs that
+/// failed together from coming back together.
+pub(crate) fn retry_wait(
+    attempt: u32,
+    in_transaction: bool,
+    elapsed: Duration,
+    timeout: Duration,
+    jitter: u32,
+) -> Option<Duration> {
+    if in_transaction || attempt >= STATEMENT_ATTEMPTS {
+        return None;
+    }
+    let wait = RETRY_WAIT * attempt + Duration::from_millis(u64::from(jitter % 50));
+    (elapsed + wait < timeout).then_some(wait)
+}
+
+/// Whether `sql` begins with `word`, ignoring case and leading blanks.
+pub(crate) fn begins(sql: &str, word: &str) -> bool {
+    sql.trim_start()
+        .get(..word.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(word))
 }
 
 impl Session {
@@ -44,29 +89,25 @@ impl Session {
         let mut session = Self {
             runtime,
             conn: Some(conn),
+            in_transaction: false,
+            contended: None,
         };
         session.text("SET NAMES utf8mb4 COLLATE utf8mb4_0900_bin", IO)?;
         session.text("SET SESSION sql_mode = 'STRICT_ALL_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE', time_zone = '+00:00'", IO)?;
         Ok(session)
     }
 
+    /// Send one statement that returns no rows. A statement outside a transaction that the server
+    /// rolled back because of a deadlock or a lock wait is sent again, a bounded number of times
+    /// (see [`Self::retrying`]).
     pub fn text(&mut self, sql: &str, timeout: Duration) -> Result<u64> {
-        let conn = self.conn.as_mut().ok_or(STORAGE)?;
-        match self
-            .runtime
-            .block_on(async { tokio::time::timeout(timeout, conn.query_drop(sql)).await })
-        {
-            Ok(Ok(())) => Ok(conn.affected_rows()),
-            Ok(Err(error)) => {
-                crate::refusal::saw(&error);
-                Err(STORAGE)
-            }
-            Err(_) => {
-                crate::refusal::saw_class("timeout");
-                self.conn.take();
-                Err(STORAGE)
-            }
+        let result = self.retrying(timeout, |session| session.text_once(sql, timeout));
+        if begins(sql, "START TRANSACTION") || begins(sql, "BEGIN") {
+            self.in_transaction = result.is_ok();
+        } else if begins(sql, "COMMIT") || begins(sql, "ROLLBACK") {
+            self.in_transaction = false;
         }
+        result
     }
 
     pub fn exec(
@@ -75,14 +116,80 @@ impl Session {
         params: impl Into<Params> + Send,
         timeout: Duration,
     ) -> Result<u64> {
+        let params: Params = params.into();
+        self.retrying(timeout, |session| {
+            session.exec_once(sql, params.clone(), timeout)
+        })
+    }
+
+    pub fn query<T: FromRow + Send + 'static>(
+        &mut self,
+        sql: &str,
+        params: impl Into<Params> + Send,
+        timeout: Duration,
+    ) -> Result<Vec<T>> {
+        let params: Params = params.into();
+        self.retrying(timeout, |session| {
+            session.query_once(sql, params.clone(), timeout)
+        })
+    }
+
+    /// Run `once`, and run it again when it failed because the server asked the client to repeat
+    /// the statement: a deadlock (the server rolled the statement back and says to try again) or a
+    /// lock wait that ran out. The statement had no effect, so sending it again is the same as
+    /// sending it the first time. Only outside a transaction: inside one the server rolled back
+    /// every statement of it, and the caller decides what to do. At most [`STATEMENT_ATTEMPTS`]
+    /// attempts, within the statement's `timeout`; each repeat is a `runnel_destination_retry`
+    /// event and a count of `runnel.destination.retries`. A statement that meets no contention
+    /// makes no extra call.
+    fn retrying<T>(
+        &mut self,
+        timeout: Duration,
+        mut once: impl FnMut(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let started = Instant::now();
+        let mut attempt = 1;
+        loop {
+            self.contended = None;
+            let result = once(self);
+            let Some(reason) = self.contended.take() else {
+                return result;
+            };
+            let jitter = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.subsec_millis());
+            let Some(wait) = retry_wait(
+                attempt,
+                self.in_transaction,
+                started.elapsed(),
+                timeout,
+                jitter,
+            ) else {
+                return result;
+            };
+            // The class kept for the failure belongs to an attempt that is tried again.
+            let _ = take_database_class();
+            signals::retry(
+                RETRY_COMPONENT,
+                RETRY_STEP,
+                reason,
+                (attempt, STATEMENT_ATTEMPTS),
+            );
+            std::thread::sleep(wait);
+            attempt += 1;
+        }
+    }
+
+    fn text_once(&mut self, sql: &str, timeout: Duration) -> Result<u64> {
         let conn = self.conn.as_mut().ok_or(STORAGE)?;
         match self
             .runtime
-            .block_on(async { tokio::time::timeout(timeout, conn.exec_drop(sql, params)).await })
+            .block_on(async { tokio::time::timeout(timeout, conn.query_drop(sql)).await })
         {
             Ok(Ok(())) => Ok(conn.affected_rows()),
             Ok(Err(error)) => {
                 crate::refusal::saw(&error);
+                self.contended = crate::refusal::contention(&error);
                 Err(STORAGE)
             }
             Err(_) => {
@@ -93,10 +200,30 @@ impl Session {
         }
     }
 
-    pub fn query<T: FromRow + Send + 'static>(
+    fn exec_once(&mut self, sql: &str, params: Params, timeout: Duration) -> Result<u64> {
+        let conn = self.conn.as_mut().ok_or(STORAGE)?;
+        match self
+            .runtime
+            .block_on(async { tokio::time::timeout(timeout, conn.exec_drop(sql, params)).await })
+        {
+            Ok(Ok(())) => Ok(conn.affected_rows()),
+            Ok(Err(error)) => {
+                crate::refusal::saw(&error);
+                self.contended = crate::refusal::contention(&error);
+                Err(STORAGE)
+            }
+            Err(_) => {
+                crate::refusal::saw_class("timeout");
+                self.conn.take();
+                Err(STORAGE)
+            }
+        }
+    }
+
+    fn query_once<T: FromRow + Send + 'static>(
         &mut self,
         sql: &str,
-        params: impl Into<Params> + Send,
+        params: Params,
         timeout: Duration,
     ) -> Result<Vec<T>> {
         let conn = self.conn.as_mut().ok_or(STORAGE)?;
@@ -107,6 +234,7 @@ impl Session {
             Ok(Ok(rows)) => Ok(rows),
             Ok(Err(error)) => {
                 crate::refusal::saw(&error);
+                self.contended = crate::refusal::contention(&error);
                 Err(STORAGE)
             }
             Err(_) => {
@@ -121,6 +249,7 @@ impl Session {
     /// failure. A lost connection or a timeout leaves the outcome unknown: the next attempt decides
     /// by the run's receipt.
     pub fn commit(&mut self) -> Result<()> {
+        self.in_transaction = false;
         let Some(conn) = self.conn.as_mut() else {
             return Err(CommitError::OutcomeUnknown);
         };
@@ -161,22 +290,62 @@ pub(crate) struct Control {
     pub db: Shared,
 }
 
-impl Control {
-    /// Connect and make sure the control table exists. Nothing is ever dropped, and a table of that
-    /// name which this destination did not make is refused. Creating the table is idempotent, so no
-    /// lock is needed: the lease on the pointer row, not a session lock, keeps one writer.
-    pub fn open(options: Opts) -> Result<Self> {
-        let mut db = Session::connect(options)?;
-        // Looked up first: `CREATE TABLE IF NOT EXISTS` demands the privilege to create even when
-        // the table exists, and an account that may only write to it must still work.
-        if db.table(OBJECTS)?.is_none() {
-            db.text(
+/// Create the control table while holding a server-side lock named by the database, so that runs
+/// which meet an empty database together make it one after the other. Concurrent `CREATE TABLE
+/// IF NOT EXISTS` of one name is idempotent in theory, but the server can fail one of the
+/// statements with a deadlock of its dictionary locks, which then ended a run that had only to wait.
+/// The table is looked up again under the lock: the run that waited finds it made. The lock is
+/// released at once; the server also releases it when the connection ends.
+fn create_objects_table(db: &mut Session) -> Result<()> {
+    let held: Vec<Option<i64>> = db.query(
+        "SELECT GET_LOCK(CONCAT(?, MD5(DATABASE())), ?)",
+        (CREATE_LOCK, CREATE_LOCK_WAIT_SECONDS),
+        IO,
+    )?;
+    if held.as_slice() != [Some(1)] {
+        crate::refusal::saw_class("timeout");
+        return Err(STORAGE);
+    }
+    let created = match db.table(OBJECTS) {
+        Ok(None) => db
+            .text(
                 &format!(
                     "CREATE TABLE IF NOT EXISTS {} (path VARCHAR(512) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL PRIMARY KEY, generation BIGINT UNSIGNED NOT NULL, bytes LONGBLOB NOT NULL, updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)) ENGINE=InnoDB COMMENT='{OBJECTS_COMMENT}'",
                     quote(OBJECTS)
                 ),
                 IO,
-            )?;
+            )
+            .map(|_| ()),
+        Ok(Some(_)) => Ok(()),
+        Err(error) => Err(error),
+    };
+    // A release that fails is no failure of the run, and it must not replace the class of the
+    // failure above.
+    let class = take_database_class();
+    let _ = db.query::<Option<i64>>(
+        "SELECT RELEASE_LOCK(CONCAT(?, MD5(DATABASE())))",
+        (CREATE_LOCK,),
+        IO,
+    );
+    let _ = take_database_class();
+    if let Some(class) = class {
+        crate::refusal::saw_class(class);
+    }
+    created
+}
+
+impl Control {
+    /// Connect and make sure the control table exists. Nothing is ever dropped, and a table of that
+    /// name which this destination did not make is refused. Only the creation of the table is
+    /// serialized, by a server-side lock held for that statement alone (see
+    /// [`create_objects_table`]): the lease on the pointer row, not a session lock, keeps one
+    /// writer.
+    pub fn open(options: Opts) -> Result<Self> {
+        let mut db = Session::connect(options)?;
+        // Looked up first: `CREATE TABLE IF NOT EXISTS` demands the privilege to create even when
+        // the table exists, and an account that may only write to it must still work.
+        if db.table(OBJECTS)?.is_none() {
+            create_objects_table(&mut db)?;
         }
         if db.table(OBJECTS)?.as_deref() != Some(OBJECTS_COMMENT) {
             crate::refusal::note("control_table_not_owned");
@@ -353,3 +522,7 @@ impl CommitControlPort for Control {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/control_tests.rs"]
+mod control_tests;

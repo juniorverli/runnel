@@ -1178,3 +1178,83 @@ fn ensure_table_patches_only_when_allowed() {
     assert_eq!(ensure(&mut client, false), Ok(after.clone()));
     assert_eq!(client.http.requests.len(), 1);
 }
+
+#[test]
+fn bigquery_schema_relation_accepts_a_payload_column_renamed_in_place() {
+    use runnel_core::output_contract::{PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
+    let id = column("id", "INT64", "REQUIRED");
+    let extracted = column("extracted", "TIMESTAMP", "NULLABLE");
+    let loaded = column("loaded", "TIMESTAMP", "NULLABLE");
+    let payload = column(PAYLOAD_COLUMN, "STRING", "NULLABLE");
+    // The payload column sorts last in the desired schema. A table the migration renamed keeps
+    // it where the old name sorted, which BigQuery cannot change.
+    let desired = columns(vec![
+        id.clone(),
+        extracted.clone(),
+        loaded.clone(),
+        payload.clone(),
+    ]);
+    let renamed = columns(vec![
+        id.clone(),
+        payload.clone(),
+        extracted.clone(),
+        loaded.clone(),
+    ]);
+    assert_eq!(relate(&renamed, &desired), SchemaRelation::Same);
+
+    // A column that sorts after the table's own columns is still an additive tail.
+    let note = column("note", "STRING", "NULLABLE");
+    assert_eq!(
+        relate(
+            &renamed,
+            &columns(vec![
+                id.clone(),
+                extracted.clone(),
+                loaded.clone(),
+                note.clone(),
+                payload.clone()
+            ])
+        ),
+        SchemaRelation::AdditiveTail(vec![note.clone()])
+    );
+
+    // The payload column keeps its type and mode.
+    assert_eq!(
+        relate(
+            &columns(vec![
+                id.clone(),
+                column(PAYLOAD_COLUMN, "JSON", "NULLABLE"),
+                extracted.clone(),
+                loaded.clone()
+            ]),
+            &desired
+        ),
+        SchemaRelation::Different
+    );
+    // A table that still has the old name has no payload column, whatever its position.
+    assert_eq!(
+        relate(
+            &columns(vec![
+                id.clone(),
+                column(RETIRED_PAYLOAD_COLUMN, "STRING", "NULLABLE"),
+                extracted.clone(),
+                loaded.clone()
+            ]),
+            &desired
+        ),
+        SchemaRelation::Different
+    );
+    // Any other column out of its place is still refused.
+    assert_eq!(
+        relate(
+            &columns(vec![
+                id.clone(),
+                payload.clone(),
+                loaded.clone(),
+                extracted.clone()
+            ]),
+            &desired
+        ),
+        SchemaRelation::Different
+    );
+}

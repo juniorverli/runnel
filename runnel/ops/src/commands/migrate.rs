@@ -315,6 +315,11 @@ fn run(
                 timeout,
                 "tables",
                 |control, step| {
+                    // A run that holds the pipeline is refused before any table is touched: the
+                    // identities below are moved only when no run holds it, and columns renamed
+                    // first would be left under a run that is still writing them.
+                    commit::require_no_active_run(control, &loaded.pipeline_id, timeout)
+                        .map_err(|error| failed(stage::EXTERNAL, &error))?;
                     let tables = external_tables(control, &loaded.pipeline_id, timeout)?;
                     let renamed = runtime
                         .rename_contract_columns(ContractRenameRequest {
@@ -327,7 +332,7 @@ fn run(
                         })
                         .map_err(rename_failure)?;
                     let mut report = table_step(step, &renamed, args.dry_run);
-                    adopt_identities(control, loaded, args, timeout, &mut report)?;
+                    adopt_identities(control, loaded, step, args, timeout, &mut report)?;
                     Ok(report)
                 },
             )
@@ -361,7 +366,7 @@ fn run(
                         lines: Vec::new(),
                         parts_settled: 0,
                     };
-                    adopt_identities(control, loaded, args, timeout, &mut report)?;
+                    adopt_identities(control, loaded, step, args, timeout, &mut report)?;
                     Ok(report)
                 },
             )
@@ -587,11 +592,14 @@ fn external_tables(
         .unwrap_or_default())
 }
 
-/// Moves the format identity of every table stream to the current version's: the columns keep
-/// their types, so only the format changes.
+/// Moves the identity of every table stream to the current version's: the columns keep their
+/// types, so the format changes, and the schema identity too where the destination hashes the
+/// columns of the contract (the document that identity names, with the step's renames applied,
+/// must hash to the current one).
 fn adopt_identities(
     control: &mut impl CommitControlPort,
     loaded: &runnel_core::ValidatedConfiguration,
+    step: &Step,
     args: &MigrateArgs,
     timeout: Duration,
     report: &mut StepReport,
@@ -599,7 +607,8 @@ fn adopt_identities(
     let adopted = commit::adopt_external_identities(
         control,
         &loaded.pipeline_id,
-        &loaded.output_identity.format,
+        &loaded.output_identity,
+        step.renames,
         args.dry_run,
         timeout,
     )
@@ -623,16 +632,8 @@ fn walk<C: CommitControlPort>(
     mode: &'static str,
     mut apply: impl FnMut(&mut C, &Step) -> Result<StepReport, Failure>,
 ) -> Result<Report, Failure> {
-    // A run that stopped with its lease unexpired is a run the next version check would refuse:
-    // recover it, so the data is not held by a run no process owns. A run still alive is refused
-    // by the step itself.
-    if !args.dry_run {
-        match commit::recover_expired_run(control, &loaded.pipeline_id, chrono::Utc::now(), timeout)
-        {
-            Ok(_) | Err(CommitError::LeaseAlreadyHeld) => {}
-            Err(error) => return Err(failed(stage::RECOVER, &error)),
-        }
-    }
+    // The version first, and before anything is written: a destination a newer build wrote is not
+    // touched by this one, not even to recover a run that stopped there.
     let found = commit::read_data_version(control, &loaded.pipeline_id, timeout)
         .map_err(|error| failed(stage::VERSION, &error))?;
     let from = match found {
@@ -653,6 +654,16 @@ fn walk<C: CommitControlPort>(
             "version": from,
             "supported_version": CONTRACT_VERSION,
         })));
+    }
+    // A run that stopped with its lease unexpired is a run the next version check would refuse:
+    // recover it, so the data is not held by a run no process owns. A run still alive is refused
+    // by the step itself. Recovery changes no version, so the one read above stands.
+    if !args.dry_run {
+        match commit::recover_expired_run(control, &loaded.pipeline_id, chrono::Utc::now(), timeout)
+        {
+            Ok(_) | Err(CommitError::LeaseAlreadyHeld) => {}
+            Err(error) => return Err(failed(stage::RECOVER, &error)),
+        }
     }
     let mut report = Report {
         mode,

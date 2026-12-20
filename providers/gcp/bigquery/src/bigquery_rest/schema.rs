@@ -2,6 +2,7 @@
 //! desired schema, which the core may extend by optional columns BigQuery can append.
 
 use super::BigQueryApiError;
+use runnel_core::output_contract::PAYLOAD_COLUMN;
 use serde_json::Value;
 
 /// What an existing table needs before Runnel reuses it.
@@ -82,6 +83,49 @@ pub(super) enum SchemaRelation {
 /// appends new columns, so a new column that sorts before an existing one is `Different`:
 /// the table could not keep the desired order.
 pub(super) fn relate(actual: &Value, desired: &Value) -> SchemaRelation {
+    match relate_in_order(actual, desired) {
+        SchemaRelation::Different => relate_with_payload_aside(actual, desired),
+        relation => relation,
+    }
+}
+
+/// [`relate`] for a table whose payload column is not where the desired schema puts it. A table
+/// that `runnel-ops migrate` renamed keeps the column where its old name sorted, BigQuery cannot
+/// move a column, and every statement Runnel writes names its columns, so the position carries
+/// no meaning. The payload column must still have the desired type and mode, and the other
+/// columns are related as they stand.
+fn relate_with_payload_aside(actual: &Value, desired: &Value) -> SchemaRelation {
+    let (Some(actual_fields), Some(desired_fields)) = (fields(actual), fields(desired)) else {
+        return SchemaRelation::Different;
+    };
+    let is_payload =
+        |field: &Value| field.get("name").and_then(Value::as_str) == Some(PAYLOAD_COLUMN);
+    let (Some(actual_payload), Some(desired_payload)) = (
+        actual_fields.iter().find(|field| is_payload(field)),
+        desired_fields.iter().find(|field| is_payload(field)),
+    ) else {
+        return SchemaRelation::Different;
+    };
+    if !same_field(actual_payload, desired_payload) {
+        return SchemaRelation::Different;
+    }
+    let without_payload = |fields: &[Value]| {
+        serde_json::json!({
+            "fields": fields
+                .iter()
+                .filter(|field| !is_payload(field))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    };
+    relate_in_order(
+        &without_payload(actual_fields),
+        &without_payload(desired_fields),
+    )
+}
+
+/// [`relate`] with every column in the position the desired schema gives it.
+fn relate_in_order(actual: &Value, desired: &Value) -> SchemaRelation {
     if same_schema(actual, desired) {
         return SchemaRelation::Same;
     }

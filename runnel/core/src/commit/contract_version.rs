@@ -807,16 +807,98 @@ fn read_unverified_schema_document(
 /// The result of [`adopt_external_identities`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExternalMigration {
-    /// The streams whose table reference held another format identity, and now hold `format`.
+    /// The streams whose table reference held another identity, and now hold the current one.
     pub streams: Vec<String>,
-    /// The streams already at `format`.
+    /// The streams already at the current identity.
     pub already_current: Vec<String>,
     pub pointer_generation: Option<u64>,
 }
 
-/// Move the identity of every external table stream to the format identity of the current
-/// contract version: the typed columns are the same, so only the format changes. One swap of the
-/// pointer, refused while a run holds the pipeline. With `dry_run` nothing is written.
+/// Refuse while a run holds the pipeline. `runnel-ops migrate` of a table destination calls it
+/// before it renames a column: the identities are moved only when no run holds the pipeline, and
+/// a rename made first would leave the tables under a run that is still writing.
+///
+/// # Errors
+/// `LeaseAlreadyHeld` while the pointer holds an active run, `InvalidPointer`, and the store's
+/// errors. A pipeline with no pointer holds no run.
+pub fn require_no_active_run(
+    store: &mut (impl CommitControlPort + ?Sized),
+    pipeline_id: &str,
+    timeout: Duration,
+) -> Result<(), CommitError> {
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
+    }
+    let Some(observed) = store.read(&super::pointer_path(pipeline_id), timeout)? else {
+        return Ok(());
+    };
+    if !pointer_bytes_ok(observed.generation, observed.bytes.len()) {
+        return Err(CommitError::InvalidPointer);
+    }
+    let pointer = super::object_revision::decode_pointer_for_write(&observed.bytes, store)?;
+    if pointer.active_run.is_some() {
+        return Err(CommitError::LeaseAlreadyHeld);
+    }
+    Ok(())
+}
+
+/// The document `from` names, with the names of `renames` replaced, when it hashes to `to`: the
+/// proof that the identity `to` differs from `from` by the rename of the step alone.
+fn renamed_document(
+    store: &mut (impl CommitControlPort + ?Sized),
+    pipeline_id: &str,
+    from: &str,
+    to: &str,
+    renames: &[(&str, &str)],
+    timeout: Duration,
+) -> Result<Option<Value>, CommitError> {
+    let Some(mut document) = super::read_schema_document(store, pipeline_id, from, timeout)? else {
+        return Ok(None);
+    };
+    rename_names(&mut document, renames);
+    Ok(
+        (crate::mapping::schema_document_identity(&document).as_deref() == Some(to))
+            .then_some(document),
+    )
+}
+
+/// Every key and every string value of `value` that is one of the old names of `renames`, renamed.
+fn rename_names(value: &mut Value, renames: &[(&str, &str)]) {
+    match value {
+        Value::String(text) => {
+            if let Some(pair) = renames.iter().find(|pair| pair.0 == text.as_str()) {
+                *text = pair.1.to_owned();
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                rename_names(item, renames);
+            }
+        }
+        Value::Object(map) => {
+            let entries = std::mem::take(map);
+            for (key, mut inner) in entries {
+                rename_names(&mut inner, renames);
+                let key = match renames.iter().find(|pair| pair.0 == key.as_str()) {
+                    Some(pair) => pair.1.to_owned(),
+                    None => key,
+                };
+                map.insert(key, inner);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Move the identity of every external table stream to the identity of the current contract
+/// version. The format always moves: the typed columns are the same, so only the format changes.
+/// The schema identity moves only for a destination whose identity hashes the control columns too
+/// (a table destination whose identity is the hash of the output schema, which holds the payload
+/// column), and only when the recorded schema document of the stream's identity, with the names of
+/// `renames` replaced, hashes to the current schema identity. Any other difference leaves the
+/// schema identity as it was, and the commit protocol's own evolution check decides. The renamed
+/// document is recorded under the current identity. One swap of the pointer, refused while a run
+/// holds the pipeline. With `dry_run` nothing is written.
 ///
 /// # Errors
 /// `LeaseAlreadyHeld`, `InvalidPointer`, `PointerTooLarge`, `ConcurrentModification` after five
@@ -824,7 +906,8 @@ pub struct ExternalMigration {
 pub fn adopt_external_identities(
     store: &mut (impl CommitControlPort + ?Sized),
     pipeline_id: &str,
-    format: &str,
+    identity: &OutputIdentity,
+    renames: &[(&str, &str)],
     dry_run: bool,
     timeout: Duration,
 ) -> Result<ExternalMigration, CommitError> {
@@ -844,13 +927,30 @@ pub fn adopt_external_identities(
             return Err(CommitError::LeaseAlreadyHeld);
         }
         let mut report = ExternalMigration::default();
+        let mut documents: Vec<Value> = Vec::new();
         for (stream, view) in &mut pointer.external_streams {
-            if view.identity.format == format {
-                report.already_current.push(stream.clone());
+            let document = if view.identity.schema == identity.schema {
+                None
             } else {
-                view.identity.format = format.to_owned();
-                report.streams.push(stream.clone());
+                renamed_document(
+                    store,
+                    pipeline_id,
+                    &view.identity.schema,
+                    &identity.schema,
+                    renames,
+                    timeout,
+                )?
+            };
+            if view.identity.format == identity.format && document.is_none() {
+                report.already_current.push(stream.clone());
+                continue;
             }
+            view.identity.format.clone_from(&identity.format);
+            if let Some(document) = document {
+                view.identity.schema.clone_from(&identity.schema);
+                documents.push(document);
+            }
+            report.streams.push(stream.clone());
         }
         if report.streams.is_empty() || dry_run {
             return Ok(report);
@@ -858,6 +958,10 @@ pub fn adopt_external_identities(
         let bytes = serde_json::to_vec(&pointer).map_err(|_| CommitError::InvalidPointer)?;
         if bytes.len() > MAX_POINTER_BYTES {
             return Err(CommitError::PointerTooLarge);
+        }
+        // The documents first: the pointer then names an identity whose document is stored.
+        for document in &documents {
+            super::record_output_schema(store, pipeline_id, identity, document, timeout)?;
         }
         match store.compare_and_swap(&pointer_path, Some(observed.generation), bytes, timeout)? {
             CasResult::Written { generation } => {

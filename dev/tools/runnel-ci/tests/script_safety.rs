@@ -21,10 +21,10 @@ const POSTGRES_SOURCE_RUNS: usize = 6;
 /// Enrich stage writing a table), each one exact ignored test. The logical-replication check runs
 /// only when `RUNNEL_TEST_PG_CDC_PORT` names a second server, which these tests do not set.
 const POSTGRES_CARGO_RUNS: usize = POSTGRES_SOURCE_RUNS + 36 + 2 + 2;
-/// The cargo runs of the MySQL script: 5 adapter checks (the two source tests included), 38
+/// The cargo runs of the MySQL script: 6 adapter checks (the two source tests included), 38
 /// destination checks, the 2 end-to-end checks of the binary and the 3 operator checks (`serve`,
 /// `status`, `history`), each one exact ignored test.
-const MYSQL_CARGO_RUNS: usize = 5 + 38 + 2 + 3;
+const MYSQL_CARGO_RUNS: usize = 6 + 38 + 2 + 3;
 struct Fixture {
     temp: Temp,
     kind: String,
