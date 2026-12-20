@@ -3,9 +3,12 @@
 //!
 //! One destination is written by real `runnel run`s of this build (two runs, so the view holds two
 //! committed parts and the history two entries) and then made into what the release before the
-//! version record left: every part written again under the retired payload column
-//! (`_runnel_data_json`), the schema document and identity of the retired mapping policy, and no
-//! version record. The same fake is used by `contract_migration_local.rs` on a local directory.
+//! version record left: every part written again, at the path the run gave it, under the retired
+//! payload column (`_runnel_data_json`), the schema document and identity of the retired mapping
+//! policy, the commit records, the pointer and the run manifests naming those parts as they were
+//! written, and no version record. The migration deletes those parts, so every later read of a
+//! record of the earlier runs goes through the record the migration keeps of where each part went.
+//! The same fake is used by `contract_migration_local.rs` on a local directory.
 //!
 //! Two destinations per store and format:
 //!
@@ -38,9 +41,9 @@
 //! proofs in this file are.
 use super::*;
 use runnel_core::commit::{
-    DataVersion, ObjectMigration, STEPS, Step, ViewCursor, migrate_object_streams,
+    DataVersion, ObjectMigration, RunManifest, STEPS, Step, ViewCursor, migrate_object_streams,
     output_contract_version_path, parse_pointer_object, read_data_version, read_schema_document,
-    read_view_increment, record_output_schema, record_version, step_from,
+    read_view_increment, record_output_schema, record_version, run_manifest_path, step_from,
 };
 use runnel_core::execution::{Compression, DestinationFormat};
 use runnel_core::mapping::{OutputIdentity, schema_document_identity};
@@ -173,15 +176,58 @@ fn retire(value: &mut Value) {
     }
 }
 
+/// In `value`, every reference that names `old` (by path and generation, or by the uri a manifest
+/// gives it and its generation) names `new` instead.
+fn rename_references(value: &mut Value, old: &ObjectRef, new: &ObjectRef) {
+    match value {
+        Value::Object(map) => {
+            let generation = map.get("generation").and_then(Value::as_u64);
+            let named = map.get("path").and_then(Value::as_str) == Some(old.path.as_str())
+                || map
+                    .get("uri")
+                    .and_then(Value::as_str)
+                    .is_some_and(|uri| uri.ends_with(&old.path));
+            if named && generation == Some(old.generation) {
+                map.insert("generation".into(), json!(new.generation));
+                map.insert("sha256".into(), json!(new.sha256));
+                map.insert("bytes".into(), json!(new.bytes));
+            } else {
+                map.values_mut()
+                    .for_each(|inner| rename_references(inner, old, new));
+            }
+        }
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| rename_references(item, old, new)),
+        _ => {}
+    }
+}
+
+/// In `value`, every output identity `old` is `new`.
+fn rename_identity(value: &mut Value, old: &Value, new: &Value) {
+    if value == old {
+        *value = new.clone();
+        return;
+    }
+    match value {
+        Value::Object(map) => map
+            .values_mut()
+            .for_each(|inner| rename_identity(inner, old, new)),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| rename_identity(item, old, new)),
+        _ => {}
+    }
+}
+
 /// What the destination held when it was made version 2.
 struct Seeded {
     /// The rows of the view, in the order of their ids, as the current build reads them.
     rows: Vec<Value>,
     records: u64,
-    /// The parts the view named as version 2.
+    /// The parts the view named as version 2, which the commit records and the manifests of the
+    /// runs name too, and which the migration deletes.
     old_parts: Vec<ObjectRef>,
-    /// The parts the two runs wrote, which the commit records and the run manifests still name.
-    run_parts: Vec<ObjectRef>,
     /// The generation of the commit pointer as version 2.
     generation: u64,
     /// The bucket as version 2: every object with its generation.
@@ -403,7 +449,7 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         let records: u64 = current_parts.iter().map(|part| part.records).sum();
         assert_eq!(records, 5);
 
-        let (old_parts, run_parts) = self.make_version_2();
+        let old_parts = self.make_version_2();
         assert!(
             old_parts.iter().all(|part| {
                 part.path
@@ -426,31 +472,33 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
             rows,
             records,
             old_parts,
-            run_parts,
             generation,
             objects,
         }
     }
 
     /// Makes the destination what the release before the version record left: parts under the
-    /// retired column, the retired identity and schema document, no version record. Returns the
-    /// parts the view names now and the parts the runs wrote.
+    /// retired column at the paths the runs wrote them to, the retired identity and schema
+    /// document, the commit records, the pointer and the run manifests naming those parts as they
+    /// were written, no version record. Returns the parts the view names now.
     ///
-    /// The parts the runs wrote stay in the bucket: their commit records and the manifests of the
-    /// runs still name them, and a recovery that rebuilds a manifest reads them. A destination of
-    /// the earlier release holds records that name its own parts, which the migration deletes;
-    /// [`Proof::delete_the_parts_of_the_runs`] makes the same of these once the migration is done.
-    fn make_version_2(&mut self) -> (Vec<ObjectRef>, Vec<ObjectRef>) {
+    /// The release recorded each part it wrote, with its generation, digest and size, in the
+    /// commit record, the pointer and the manifest alike. The migration deletes those parts and
+    /// leaves the records: a destination of the earlier release holds records that name parts that
+    /// no longer exist, and so does this one once it is migrated.
+    fn make_version_2(&mut self) -> Vec<ObjectRef> {
         let id = self.pipeline_id.clone();
         let mut store = self.control();
         let current = store
             .read(&pointer_path(&id), TIMEOUT)
             .expect("read the commit pointer")
             .expect("the runs wrote a pointer");
-        let mut pointer = parse_pointer_object(&current).expect("decode the commit pointer");
-        let mut replaced: Vec<(String, ObjectRef)> = Vec::new();
-        let mut originals: Vec<ObjectRef> = Vec::new();
-        for view in pointer.streams.values_mut() {
+        let pointer = parse_pointer_object(&current).expect("decode the commit pointer");
+        let mut pointer_document: Value =
+            serde_json::from_slice(&current.bytes).expect("the pointer is JSON");
+        let mut replaced: Vec<(ObjectRef, ObjectRef)> = Vec::new();
+        let mut identities: Vec<(Value, Value)> = Vec::new();
+        for view in pointer.streams.values() {
             let mut document =
                 read_schema_document(&mut store, &id, &view.identity.schema, TIMEOUT)
                     .expect("read the schema document")
@@ -462,8 +510,11 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
             };
             record_output_schema(&mut store, &id, &identity, &document, TIMEOUT)
                 .expect("record the retired schema document");
-            view.identity = identity;
-            for object in &mut view.objects {
+            identities.push((
+                serde_json::to_value(&view.identity).expect("encode the identity"),
+                serde_json::to_value(&identity).expect("encode the identity"),
+            ));
+            for object in &view.objects {
                 let bytes = store
                     .read_output(object, 64 << 20, TIMEOUT)
                     .expect("read a part");
@@ -476,38 +527,107 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
                     Compression::Default,
                 )
                 .expect("write the part under the retired column");
-                // The same format, so the part keeps its extension.
-                let path = match object.path.rsplit_once('.') {
-                    Some((stem, extension)) => format!("{stem}-v2.{extension}"),
-                    None => format!("{}-v2", object.path),
-                };
+                // The release wrote the part once, under the name the run gave it.
+                assert!(
+                    store
+                        .delete_object_generation(&object.path, object.generation, TIMEOUT)
+                        .expect("delete the part of the run"),
+                    "the part {} is gone already",
+                    object.path
+                );
                 let generation = store
-                    .put(&path, rewritten.clone(), TIMEOUT)
+                    .put(&object.path, rewritten.clone(), TIMEOUT)
                     .expect("store the version 2 part");
-                let moved = ObjectRef {
-                    path,
-                    generation,
-                    sha256: runnel_core::digest::sha256_hex(&rewritten),
-                    bytes: rewritten.len() as u64,
-                    records,
-                };
-                replaced.push((object.path.clone(), moved.clone()));
-                originals.push(object.clone());
-                *object = moved;
+                replaced.push((
+                    object.clone(),
+                    ObjectRef {
+                        path: object.path.clone(),
+                        generation,
+                        sha256: runnel_core::digest::sha256_hex(&rewritten),
+                        bytes: rewritten.len() as u64,
+                        records,
+                    },
+                ));
             }
         }
-        for run in &mut pointer.history {
-            for object in &mut run.objects {
-                if let Some((_, moved)) = replaced.iter().find(|(from, _)| *from == object.path) {
-                    *object = moved.clone();
+        assert!(!replaced.is_empty(), "the runs wrote no part");
+        let rewrite = |value: &mut Value| {
+            for (old, new) in &replaced {
+                rename_references(value, old, new);
+            }
+            for (old, new) in &identities {
+                rename_identity(value, old, new);
+            }
+        };
+        // The commit record of each run names its parts and the identity of the view, and the
+        // pointer holds the digest of the record: the record is written again and the pointer
+        // names the new one. The manifest of the run is a projection of the record.
+        for reference in &pointer.terminal_outcomes {
+            let object = store
+                .read(&reference.path, TIMEOUT)
+                .expect("read a commit record")
+                .expect("the pointer's record is stored");
+            let mut record: Value =
+                serde_json::from_slice(&object.bytes).expect("the record is JSON");
+            rewrite(&mut record);
+            let bytes = serde_json::to_vec(&record).expect("encode the record");
+            assert!(
+                store
+                    .delete_object_generation(&reference.path, object.generation, TIMEOUT)
+                    .expect("delete a commit record"),
+                "the record {} is gone already",
+                reference.path
+            );
+            let generation = store
+                .create_immutable(&reference.path, bytes.clone(), TIMEOUT)
+                .expect("write the commit record again");
+            let written = ObjectRef {
+                path: reference.path.clone(),
+                generation,
+                sha256: runnel_core::digest::sha256_hex(&bytes),
+                bytes: bytes.len() as u64,
+                records: reference.records,
+            };
+            rename_references(&mut pointer_document, reference, &written);
+            let run = reference.path.split('/').nth(2).expect("a record path");
+            let path = run_manifest_path(&id, run);
+            if let Some(stored) = store.read(&path, TIMEOUT).expect("read a run manifest") {
+                let mut manifest: RunManifest =
+                    serde_json::from_slice(&stored.bytes).expect("the manifest is JSON");
+                for output in manifest
+                    .outputs
+                    .iter_mut()
+                    .chain(manifest.checkpoint_outputs.iter_mut())
+                {
+                    if let Some((_, new)) = replaced.iter().find(|(old, _)| {
+                        output.generation == old.generation
+                            && output.sha256 == old.sha256
+                            && output.uri.ends_with(&old.path)
+                    }) {
+                        output.generation = new.generation;
+                        output.sha256 = new.sha256.clone();
+                        output.bytes = new.bytes;
+                    }
                 }
+                let swapped = store
+                    .compare_and_swap(
+                        &path,
+                        Some(stored.generation),
+                        serde_json::to_vec(&manifest).expect("encode the manifest"),
+                        TIMEOUT,
+                    )
+                    .expect("write the manifest again");
+                assert!(matches!(swapped, CasResult::Written { .. }), "{swapped:?}");
             }
         }
+        rewrite(&mut pointer_document);
+        // The pointer is rewritten last: until then it names records that no longer hold their
+        // digest.
         let written = store
             .compare_and_swap(
                 &pointer_path(&id),
                 Some(current.generation),
-                serde_json::to_vec(&pointer).expect("encode the commit pointer"),
+                serde_json::to_vec(&pointer_document).expect("encode the commit pointer"),
                 TIMEOUT,
             )
             .expect("swap the commit pointer");
@@ -524,26 +644,7 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
                 .expect("delete the version record"),
             "the version record is gone already"
         );
-        (
-            replaced.into_iter().map(|(_, moved)| moved).collect(),
-            originals,
-        )
-    }
-
-    /// Deletes the parts the runs wrote, as the migration of a destination of the earlier release
-    /// deletes the parts its commit records name. A run that follows recovers the last run of the
-    /// pointer before it starts, and must not need them.
-    fn delete_the_parts_of_the_runs(&mut self, seeded: &Seeded) {
-        let mut store = self.control();
-        for part in &seeded.run_parts {
-            assert!(
-                store
-                    .delete_object_generation(&part.path, part.generation, TIMEOUT)
-                    .expect("delete a part of the runs"),
-                "the part {} is gone already",
-                part.path
-            );
-        }
+        replaced.into_iter().map(|(_, written)| written).collect()
     }
 
     /// The destination as the migration leaves it: the pointer on a new generation naming the
@@ -643,6 +744,29 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         );
     }
 
+    /// Runs whose id succeeded are run again: each is replayed and the rows stay. The records of
+    /// the runs of before the migration name parts the migration deleted, and are read through the
+    /// record it keeps of where each part went.
+    fn assert_replays(&mut self, keys: &[&str]) {
+        let rows = self.rows();
+        for key in keys {
+            let (out, res) = self.run_with(key);
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{}: replay of {key}: {res} {}",
+                self.name,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+        assert_eq!(
+            self.rows(),
+            rows,
+            "{}: a replay changed the rows",
+            self.name
+        );
+    }
+
     /// The migration through the shipped binaries.
     fn through_the_binary(&mut self) {
         let name = self.name.clone();
@@ -683,7 +807,6 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         );
         assert_eq!(stream["parts_deleted"], seeded.old_parts.len(), "{report}");
         assert_eq!(stream["parts_kept"], 0, "{report}");
-        self.delete_the_parts_of_the_runs(&seeded);
         let generation = self.assert_migrated(&seeded);
 
         // The emulator refuses the generation the pointer had before the migration: a write that
@@ -716,7 +839,9 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         assert_eq!(self.objects(), settled, "{name}: a second migration wrote");
         assert_eq!(self.pointer().1, generation);
 
+        self.assert_replays(&["first", "second"]);
         self.assert_appends(&seeded, generation);
+        self.assert_replays(&["first", "second", "after"]);
     }
 
     /// One attempt of the migration in this process, with the first `fail` swaps of the pointer
@@ -841,7 +966,6 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         assert_eq!(stream.parts_deleted, seeded.old_parts.len() as u64);
         assert_eq!(stream.parts_kept, 0);
         record_version(&mut self.control(), &id, STEPS[0].to, TIMEOUT).expect("record the version");
-        self.delete_the_parts_of_the_runs(&seeded);
         let generation = self.assert_migrated(&seeded);
 
         // The binary finds the destination current and writes nothing.
@@ -849,6 +973,7 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         let again = self.migrate(&[]);
         assert_eq!(again["status"], "current", "{again}");
         assert_eq!(self.objects(), settled, "{name}: a second migration wrote");
+        self.assert_replays(&["first", "second"]);
         self.assert_appends(&seeded, generation);
     }
 }
