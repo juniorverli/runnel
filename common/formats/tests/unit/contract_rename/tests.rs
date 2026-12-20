@@ -295,6 +295,99 @@ fn orc_renames_the_column_and_keeps_rows() {
     assert_batch(&batches[0]);
 }
 
+/// A part rewritten twice is the same bytes: a migration that stopped after it stored the part
+/// writes it again, and the store accepts a part that holds exactly those bytes.
+#[test]
+fn a_part_rewritten_twice_is_the_same_bytes_in_every_format() {
+    let sources = [
+        (
+            "p/part-1.parquet",
+            parquet_file(RETIRED_PAYLOAD_COLUMN, None),
+        ),
+        ("a/part-1.avro", avro_file(RETIRED_PAYLOAD_COLUMN)),
+        ("c/part-1.csv", csv_file(RETIRED_PAYLOAD_COLUMN)),
+        ("o/part-1.orc", orc_file(RETIRED_PAYLOAD_COLUMN)),
+    ];
+    for (path, source) in &sources {
+        let first = rename_columns(
+            path,
+            source,
+            RENAMES,
+            CONTRACT_VERSION,
+            Compression::Default,
+        )
+        .unwrap();
+        // The header of an Avro file has several entries, and the library orders them by a hash map
+        // seeded at random for each map: repeat, so one lucky order cannot pass.
+        for _ in 0..8 {
+            let again = rename_columns(
+                path,
+                source,
+                RENAMES,
+                CONTRACT_VERSION,
+                Compression::Default,
+            )
+            .unwrap();
+            assert_eq!(first, again, "{path} rewritten twice differs");
+        }
+    }
+}
+
+#[test]
+fn avro_of_every_codec_is_rewritten_to_the_same_bytes_and_reads_back() {
+    let source = avro_file(RETIRED_PAYLOAD_COLUMN);
+    for compression in [
+        Compression::Default,
+        Compression::None,
+        Compression::Deflate(6),
+        Compression::Zstd(3),
+    ] {
+        let rewrite = || {
+            rename_columns(
+                "a/part-1.avro",
+                &source,
+                RENAMES,
+                CONTRACT_VERSION,
+                compression,
+            )
+            .unwrap()
+        };
+        let (file, rows) = rewrite();
+        assert_eq!(rewrite().0, file, "{compression:?}");
+        assert_eq!(rows, 2);
+        let reader = apache_avro::Reader::new(file.as_slice()).unwrap();
+        assert_eq!(reader.user_metadata()["runnel.run_id"], b"run-1");
+        assert_eq!(reader.map(Result::unwrap).count(), 2);
+    }
+}
+
+#[test]
+fn an_avro_part_with_no_rows_is_rewritten_to_a_readable_file() {
+    let schema = Schema::parse_str(&format!(
+        r#"{{"type":"record","name":"row","fields":[
+            {{"name":"id","type":"long"}},
+            {{"name":"{RETIRED_PAYLOAD_COLUMN}","type":["null","string"],"default":null}}]}}"#
+    ))
+    .unwrap();
+    let source = Writer::with_codec(&schema, Vec::new(), apache_avro::Codec::Snappy)
+        .unwrap()
+        .into_inner()
+        .unwrap();
+    let (file, rows) = rename_columns(
+        "a/part-1.avro",
+        &source,
+        RENAMES,
+        CONTRACT_VERSION,
+        Compression::Default,
+    )
+    .unwrap();
+    assert_eq!(rows, 0);
+    assert_eq!(
+        apache_avro::Reader::new(file.as_slice()).unwrap().count(),
+        0
+    );
+}
+
 #[test]
 fn a_file_without_the_contract_column_is_refused() {
     let unrelated = csv_file("other");

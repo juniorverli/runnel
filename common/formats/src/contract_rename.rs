@@ -5,6 +5,13 @@
 //! or Avro file records becomes the version the step ends at. An ORC file records no version, and a
 //! CSV file has only its header row to change. The result is a new file: the caller publishes it
 //! under a new path and never edits the old object.
+//!
+//! The result is a function of the part and the arguments alone: the same part rewritten twice is
+//! the same bytes, in every format. A migration that stops after it stored a rewritten part and is
+//! run again writes the part a second time, and the store accepts it because it holds exactly those
+//! bytes (`commit::migrate_object_streams` verifies a part that exists by its digest). The Avro file
+//! takes its sync marker from the digest of the source part and has its header written here, since
+//! the library draws a marker at random and writes its header's entries in hash map order.
 use super::csv_format::{RECORD_END, push_text_field};
 use super::csv_read::{Field as CsvField, Reader as CsvReader};
 use super::format_sink::{PARQUET_NO_DICTIONARY_COLUMNS, avro_codec};
@@ -24,6 +31,7 @@ use parquet::schema::types::ColumnPath;
 use runnel_core::execution::{Compression, ExecutionError};
 use runnel_core::output_contract::VERSION_METADATA_KEY;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Rows per row group of a rewritten Parquet file, as the run's writer uses.
@@ -228,24 +236,25 @@ fn rename_avro(
         field["name"] = Value::String(name);
     }
     let schema = Schema::parse(document).map_err(|_| ExecutionError::Sink)?;
-    let mut writer = Writer::with_codec(&schema, Vec::new(), avro_codec(compression)?)
-        .map_err(|_| ExecutionError::Sink)?;
     let mut metadata = reader
         .user_metadata()
         .iter()
         .filter(|(key, _)| key.as_str() != VERSION_METADATA_KEY)
         .map(|(key, value)| (key.clone(), value.clone()))
-        .collect::<Vec<_>>();
-    metadata.sort();
-    metadata.push((
+        .collect::<BTreeMap<_, _>>();
+    metadata.insert(
         VERSION_METADATA_KEY.to_owned(),
         to_version.to_string().into_bytes(),
-    ));
-    for (key, value) in metadata {
-        writer
-            .add_user_metadata(key, value)
-            .map_err(|_| ExecutionError::Sink)?;
-    }
+    );
+    let codec = avro_codec(compression)?;
+    // The header and the sync marker are written here and not by the library, which writes its
+    // header's entries in the order of a hash map and draws its marker at random: a rewrite of the
+    // same part would then differ from byte to byte, and a migration resumed after a stop could
+    // not tell the part it wrote before from a part of someone else.
+    let marker = sync_marker(bytes);
+    let header = avro_header(&schema, codec, metadata, marker)?;
+    let mut writer = Writer::append_to_with_codec(&schema, header, codec, marker)
+        .map_err(|_| ExecutionError::Sink)?;
     let mut rows = 0_u64;
     for value in reader {
         let value = value.map_err(|_| ExecutionError::Sink)?;
@@ -256,6 +265,65 @@ fn rename_avro(
     }
     writer.flush().map_err(|_| ExecutionError::Sink)?;
     Ok((writer.into_inner().map_err(|_| ExecutionError::Sink)?, rows))
+}
+
+/// The sync marker of the part rewritten from `source`: the first 16 bytes of the digest of the
+/// source part, so the same part always gets the same marker.
+fn sync_marker(source: &[u8]) -> [u8; 16] {
+    let digest = runnel_core::digest::sha256_hex(source);
+    let mut marker = [0_u8; 16];
+    for (at, byte) in marker.iter_mut().enumerate() {
+        *byte = digest
+            .get(at * 2..at * 2 + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .unwrap_or_default();
+    }
+    marker
+}
+
+/// The container header of an Avro file: the magic bytes, the metadata map with its entries in
+/// the order of their keys, and the sync marker. The entries are what the library writes for the
+/// schema and the codec, and the file's own metadata.
+fn avro_header(
+    schema: &Schema,
+    codec: apache_avro::Codec,
+    mut metadata: BTreeMap<String, Vec<u8>>,
+    marker: [u8; 16],
+) -> Result<Vec<u8>, ExecutionError> {
+    metadata.insert(
+        "avro.schema".to_owned(),
+        serde_json::to_string(schema)
+            .map_err(|_| ExecutionError::Sink)?
+            .into_bytes(),
+    );
+    if codec != apache_avro::Codec::Null {
+        metadata.insert(
+            "avro.codec".to_owned(),
+            <&str>::from(codec).as_bytes().to_vec(),
+        );
+    }
+    let mut header = b"Obj\x01".to_vec();
+    // One block of the map, then the zero that ends the map.
+    avro_long(&mut header, metadata.len() as i64);
+    for (key, value) in &metadata {
+        avro_long(&mut header, key.len() as i64);
+        header.extend_from_slice(key.as_bytes());
+        avro_long(&mut header, value.len() as i64);
+        header.extend_from_slice(value);
+    }
+    avro_long(&mut header, 0);
+    header.extend_from_slice(&marker);
+    Ok(header)
+}
+
+/// An Avro `long`: zig-zag, then seven bits at a time, low bits first.
+fn avro_long(out: &mut Vec<u8>, value: i64) {
+    let mut bits = u64::from_ne_bytes(((value << 1) ^ (value >> 63)).to_ne_bytes());
+    while bits >= 0x80 {
+        out.push((bits & 0x7f) as u8 | 0x80);
+        bits >>= 7;
+    }
+    out.push(bits as u8);
 }
 
 fn rename_avro_value(
