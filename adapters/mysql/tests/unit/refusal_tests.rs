@@ -79,3 +79,38 @@ fn only_the_fallback_code_carries_a_class() {
     assert_eq!(noted.reason, None);
     assert_eq!(take_database_class(), None);
 }
+
+fn server_error_code(code: u16, state: &str) -> mysql_async::Error {
+    mysql_async::Error::Server(mysql_async::ServerError {
+        code,
+        message: "Deadlock found when trying to get lock on 'canary_table'".to_owned(),
+        state: state.to_owned(),
+    })
+}
+
+/// Only the two answers that ask the client to try again are contention. A duplicate key, a
+/// missing table and a lost connection are not: the first two are the answer, and the outcome of
+/// a statement that lost its connection is not known.
+#[test]
+fn a_deadlock_and_a_lock_wait_are_contention_and_nothing_else_is() {
+    use runnel_core::destinations::signals::Reason;
+    assert_eq!(
+        contention(&server_error_code(1213, "40001")),
+        Some(Reason::Precondition)
+    );
+    assert_eq!(
+        contention(&server_error_code(1205, "HY000")),
+        Some(Reason::Timeout)
+    );
+    for code in [1062, 1146, 1050, 1040, 1045, 1064, 1214] {
+        assert_eq!(
+            contention(&server_error_code(code, "HY000")),
+            None,
+            "{code}"
+        );
+    }
+    let lost = mysql_async::Error::Io(mysql_async::IoError::Io(std::io::Error::from(
+        std::io::ErrorKind::ConnectionReset,
+    )));
+    assert_eq!(contention(&lost), None);
+}
