@@ -238,7 +238,9 @@ jobs:
     # that an independent implementation of the contract lets exactly one racer win. It does not
     # show anything about Google's service.
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 45 minutes: the migration proof builds the `runnel-ops` binary the way a user would, in a
+    # target directory of its own (runnel/cli/tests/support/companion_binary.rs).
+    timeout-minutes: 45
     continue-on-error: true
     env:
       RUNNEL_TEST_FLOCI_GCP: '1'
@@ -280,6 +282,7 @@ jobs:
             cargo test --locked -p runnel-gcs --test emulator_conformance -- --ignored --nocapture
             cargo test --locked -p runnel-runtime --features gcs --test emulator_flat_parts_run -- --ignored --nocapture
             cargo test --locked -p runnel --test audit_regression -- --ignored emulator:: --nocapture
+            cargo test --locked -p runnel --test object_store_emulators -- --ignored migration::gcs --nocapture
           } 2>&1 | tee target/ci/gcs-emulator/tests.log
           # A test that finds no emulator returns early and counts as passed, so a skip fails the job.
           if grep -q ': skipped, ' target/ci/gcs-emulator/tests.log; then
@@ -327,6 +330,12 @@ jobs:
         run: |
           cargo test --locked -p runnel --no-default-features --features http,mssql,otel-otlp --test table_repair -- --ignored mssql_ --nocapture --test-threads=4 2>&1 | tee target/ci/mssql/repair-tests.log
           dev/scripts/count-executed-tests.sh 'SQL Server repair proof' target/ci/mssql/repair-tests.log
+      - name: Contract migration proof on SQL Server (the payload column rename, ignored without a server)
+        env:
+          RUNNEL_TEST_MSSQL_PORT: ${{ job.services.mssql.ports['1433'] }}
+        run: |
+          cargo test --locked -p runnel-mssql --test destination -- --ignored the_migration_renames_the_payload_column_and_is_idempotent --nocapture 2>&1 | tee target/ci/mssql/migration-tests.log
+          dev/scripts/count-executed-tests.sh 'SQL Server contract migration proof' target/ci/mssql/migration-tests.log
       - name: Retain SQL Server evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

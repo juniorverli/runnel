@@ -251,13 +251,134 @@ pub(crate) fn is_key_path(columns: &[Column], path: &[String]) -> bool {
         .any(|column| &column.name == name && column.kind.is_key())
 }
 
+/// The condition of the check every JSON column carries, over the quoted column name. Wrapped in an
+/// array so that a JSON scalar passes as well; the two-argument ISJSON that accepts scalars exists
+/// from SQL Server 2022 only.
+pub(crate) fn json_check(column: &str) -> String {
+    format!("ISJSON(N'[' + {column} + N']') = 1")
+}
+
+/// The text of an N'...' literal: the quotes doubled.
+pub(crate) fn literal(text: &str) -> String {
+    text.replace('\'', "''")
+}
+
+/// A check constraint of a table, as `sys.check_constraints` holds it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub(crate) struct CheckConstraint {
+    pub(crate) name: String,
+    pub(crate) definition: String,
+    /// Declared `NOCHECK CONSTRAINT`: not enforced.
+    pub(crate) disabled: bool,
+    /// Enforced for new rows but not proven for the rows already there.
+    pub(crate) untrusted: bool,
+}
+
+/// A definition as comparable text: the catalog stores `(isjson(N'['+[c]+N']')=(1))` for what was
+/// written `ISJSON(N'[' + [c] + N']') = 1`, so case, blanks and parentheses are set aside.
+fn comparable(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && *c != '(' && *c != ')')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether `definition` is the JSON check of the column `column`, the one [`Column::definition`]
+/// writes and nothing else.
+pub(crate) fn is_json_check(definition: &str, column: &str) -> Result<bool, CommitError> {
+    let expected = json_check(&quote(column)?);
+    Ok(comparable(definition) == comparable(&expected))
+}
+
+/// The check constraints of the table `@P1` that name the column `@P2`, as one JSON text: the ones
+/// whose parent is the column, and any other check of the table whose definition holds the name in
+/// brackets, which is how the catalog spells a name (a check added to the table, not to a column,
+/// may have no parent column).
+pub(crate) const CHECKS_OF_COLUMN: &str = concat!(
+    "SELECT (SELECT cc.name AS name, cc.definition AS definition, cc.is_disabled AS disabled, ",
+    "cc.is_not_trusted AS untrusted FROM sys.check_constraints AS cc ",
+    "WHERE cc.parent_object_id = OBJECT_ID(@P1, 'U') AND (",
+    "cc.parent_column_id = (SELECT c.column_id FROM sys.columns AS c ",
+    "WHERE c.object_id = OBJECT_ID(@P1, 'U') AND c.name = @P2) ",
+    "OR CHARINDEX(",
+    "N'[' + REPLACE(@P2, N']', N']]') + N']'",
+    ", cc.definition) > 0) ORDER BY cc.name FOR JSON PATH) AS j"
+);
+
+/// How many things other than a check constraint of the table depend on the column `@P2` of the
+/// table `@P1`: computed columns and filtered indexes of the table that name it, and every other
+/// object (a view, function, procedure or trigger) the dependency catalog records as reading it.
+/// A check or a default constraint is not counted: the first is what [`rename_column`] makes
+/// again, the second is attached to the column by its id and follows the rename.
+pub(crate) const OTHER_DEPENDENTS_OF_COLUMN: &str = concat!(
+    "SELECT ",
+    "(SELECT COUNT(*) FROM sys.computed_columns AS k ",
+    "WHERE k.object_id = OBJECT_ID(@P1, 'U') AND CHARINDEX(",
+    "N'[' + REPLACE(@P2, N']', N']]') + N']'",
+    ", k.definition) > 0) ",
+    "+ (SELECT COUNT(*) FROM sys.indexes AS i ",
+    "WHERE i.object_id = OBJECT_ID(@P1, 'U') AND i.has_filter = 1 AND CHARINDEX(",
+    "N'[' + REPLACE(@P2, N']', N']]') + N']'",
+    ", i.filter_definition) > 0) ",
+    "+ (SELECT COUNT(*) FROM sys.sql_expression_dependencies AS d ",
+    "JOIN sys.objects AS o ON o.object_id = d.referencing_id ",
+    "WHERE d.referenced_id = OBJECT_ID(@P1, 'U') AND d.referenced_class = 1 AND d.referencing_class = 1 ",
+    "AND d.referenced_minor_id = (SELECT c.column_id FROM sys.columns AS c ",
+    "WHERE c.object_id = OBJECT_ID(@P1, 'U') AND c.name = @P2) ",
+    "AND d.referencing_id <> OBJECT_ID(@P1, 'U') AND o.type NOT IN ('C', 'D'))"
+);
+
+/// The statements, in one transaction of the caller, that rename the column `from` of `table` to
+/// `to` while it carries the check constraints `checks`: SQL Server refuses to rename a column
+/// that an enforced check names (error 15336), so each check is dropped, the column renamed and
+/// each check made again under its own name over the new column, with the state it had (a check
+/// that was not disabled or untrusted is validated against the rows, as one made with the table).
+/// The checks are added through `EXEC`, which binds the new column name when it runs, not when
+/// the batch is compiled.
+pub(crate) fn rename_column(
+    table: &str,
+    from: &str,
+    to: &str,
+    checks: &[CheckConstraint],
+) -> Result<String, CommitError> {
+    let new = quote(to)?;
+    let mut sql = String::new();
+    for check in checks {
+        sql.push_str(&format!(
+            " ALTER TABLE {table} DROP CONSTRAINT {};",
+            quote(&check.name)?
+        ));
+    }
+    let old = format!("{table}.{}", quote(from)?);
+    sql.push_str(&format!(
+        " EXEC sp_rename N'{}', N'{}', N'COLUMN';",
+        literal(&old),
+        literal(to)
+    ));
+    for check in checks {
+        let name = quote(&check.name)?;
+        let enforcement = if check.disabled || check.untrusted {
+            "WITH NOCHECK"
+        } else {
+            "WITH CHECK"
+        };
+        let mut ddl = format!(
+            "ALTER TABLE {table} {enforcement} ADD CONSTRAINT {name} CHECK ({});",
+            json_check(&new)
+        );
+        if check.disabled {
+            ddl.push_str(&format!(" ALTER TABLE {table} NOCHECK CONSTRAINT {name};"));
+        }
+        sql.push_str(&format!(" EXEC(N'{}');", literal(&ddl)));
+    }
+    Ok(sql)
+}
+
 impl Column {
     pub(crate) fn definition(&self) -> Result<String, CommitError> {
         let name = quote(&self.name)?;
         let check = if self.kind == SqlType::Json {
-            // Wrapped in an array so that a JSON scalar passes as well; the two-argument ISJSON that
-            // accepts scalars exists from SQL Server 2022 only.
-            format!(" CHECK (ISJSON(N'[' + {name} + N']') = 1)")
+            format!(" CHECK ({})", json_check(&name))
         } else {
             String::new()
         };
@@ -644,5 +765,115 @@ mod tests {
 
     fn repair_ranked_without_keys(columns: &[Column]) -> bool {
         repair_insert_absent("[dbo].[t]", "[#stage]", columns, &[]).is_err()
+    }
+
+    fn check(name: &str, disabled: bool, untrusted: bool) -> CheckConstraint {
+        CheckConstraint {
+            name: name.to_owned(),
+            definition: String::new(),
+            disabled,
+            untrusted,
+        }
+    }
+
+    #[test]
+    fn the_payload_check_is_recognized_as_the_catalog_spells_it() {
+        // What `sys.check_constraints` holds for the check a column definition writes.
+        assert!(
+            is_json_check(
+                "(isjson(N'['+[_runnel_data_json]+N']')=(1))",
+                "_runnel_data_json"
+            )
+            .unwrap()
+        );
+        // The text the adapter writes is the same check.
+        let written = json_check("[_runnel_data_json]");
+        assert!(is_json_check(&written, "_runnel_data_json").unwrap());
+        // Another column, another condition and a hostile name are not it.
+        assert!(!is_json_check(&written, "_runnel_record_json").unwrap());
+        assert!(!is_json_check("(len([_runnel_data_json])>(0))", "_runnel_data_json").unwrap());
+        assert!(
+            !is_json_check(
+                "(isjson(N'['+[_runnel_data_json]+N']')=(1) AND [id]>(0))",
+                "_runnel_data_json"
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn a_column_definition_and_a_recreated_check_say_the_same() {
+        let column = Column {
+            name: "_runnel_record_json".to_owned(),
+            kind: SqlType::Json,
+        };
+        assert_eq!(
+            column.definition().unwrap(),
+            "[_runnel_record_json] nvarchar(max) NULL CHECK (ISJSON(N'[' + [_runnel_record_json] + N']') = 1)"
+        );
+    }
+
+    #[test]
+    fn the_rename_drops_the_check_renames_and_adds_it_back_enforced() {
+        let sql = rename_column(
+            "[dbo].[runnel_items]",
+            "_runnel_data_json",
+            "_runnel_record_json",
+            &[check("CK__runnel_it__1A2B", false, false)],
+        )
+        .unwrap();
+        let drop = sql
+            .find("ALTER TABLE [dbo].[runnel_items] DROP CONSTRAINT [CK__runnel_it__1A2B];")
+            .unwrap();
+        let rename = sql
+            .find("EXEC sp_rename N'[dbo].[runnel_items].[_runnel_data_json]', N'_runnel_record_json', N'COLUMN';")
+            .unwrap();
+        let add = sql
+            .find("EXEC(N'ALTER TABLE [dbo].[runnel_items] WITH CHECK ADD CONSTRAINT [CK__runnel_it__1A2B] CHECK (ISJSON(N''['' + [_runnel_record_json] + N'']'') = 1);');")
+            .unwrap();
+        assert!(drop < rename && rename < add, "{sql}");
+        assert!(!sql.contains("NOCHECK"), "{sql}");
+    }
+
+    #[test]
+    fn a_check_keeps_the_state_it_had() {
+        let untrusted = rename_column("[t]", "a", "b", &[check("c", false, true)]).unwrap();
+        assert!(
+            untrusted.contains("WITH NOCHECK ADD CONSTRAINT [c]"),
+            "{untrusted}"
+        );
+        assert!(!untrusted.contains("NOCHECK CONSTRAINT"), "{untrusted}");
+        let disabled = rename_column("[t]", "a", "b", &[check("c", true, true)]).unwrap();
+        assert!(
+            disabled.contains("WITH NOCHECK ADD CONSTRAINT [c]"),
+            "{disabled}"
+        );
+        assert!(
+            disabled.contains("ALTER TABLE [t] NOCHECK CONSTRAINT [c];"),
+            "{disabled}"
+        );
+    }
+
+    #[test]
+    fn a_column_without_a_check_is_only_renamed() {
+        let sql = rename_column("[t]", "a", "b", &[]).unwrap();
+        assert_eq!(sql, " EXEC sp_rename N'[t].[a]', N'b', N'COLUMN';");
+    }
+
+    #[test]
+    fn hostile_names_stay_quoted_and_the_literals_double_their_quotes() {
+        let sql = rename_column(
+            "[s']]x].[t']]y]",
+            "a'b",
+            "c",
+            &[check("k']]z", false, false)],
+        )
+        .unwrap();
+        assert!(sql.contains("DROP CONSTRAINT [k']]]]z];"), "{sql}");
+        assert!(
+            sql.contains("EXEC sp_rename N'[s'']]x].[t'']]y].[a''b]', N'c', N'COLUMN';"),
+            "{sql}"
+        );
+        assert!(sql.contains("ADD CONSTRAINT [k'']]]]z] CHECK"), "{sql}");
     }
 }

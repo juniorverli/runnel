@@ -1,6 +1,9 @@
 //! Bounded source-view traversal and producer proof.
 use super::*;
 use crate::commit;
+use crate::commit::MovedPart;
+use crate::mapping::OutputIdentity;
+use std::collections::BTreeMap;
 
 /// Recheck only the lease owner and the exact immutable snapshot/control state.
 #[allow(clippy::too_many_arguments)]
@@ -80,6 +83,7 @@ struct MaintenanceProducer {
 fn maintenance_identity_matches(
     record: &RepartitionRecord,
     plan: &RepartitionPlan,
+    source_identity: &OutputIdentity,
     run: &str,
     attempt: &str,
 ) -> bool {
@@ -90,7 +94,7 @@ fn maintenance_identity_matches(
             .any(|scope| scope.run_id == run && scope.attempt_id == attempt)
         && record.stream == plan.stream
         && record.pipeline_id == plan.pipeline_id
-        && record.target_identity == plan.source_identity
+        && record.target_identity == *source_identity
         && record.expected_mode == plan.expected_mode
         && record.manifest_inputs.destination_type == plan.target_destination_type
         && record.manifest_inputs.destination_bucket == plan.target_bucket
@@ -98,11 +102,64 @@ fn maintenance_identity_matches(
         && record.pipeline_semantic_sha256 == plan.pipeline_semantic_sha256
 }
 
+/// The parts of `objects` that a migration wrote, named as the records of their producers name
+/// them, with the record of each move keyed by the path the part had before it.
+fn named_by_producers(
+    store: &mut impl CommitControlPort,
+    plan: &RepartitionPlan,
+    objects: &[ObjectRef],
+    timeout: Duration,
+    history: &mut HistoryReadContext<'_>,
+) -> Result<(Vec<ObjectRef>, BTreeMap<String, MovedPart>), CommitError> {
+    let mut named = Vec::with_capacity(objects.len());
+    let mut moves = BTreeMap::new();
+    for object in objects {
+        history.check()?;
+        match history.complete(commit::moved_to(
+            store,
+            &plan.pipeline_id,
+            object,
+            history.timeout(timeout)?,
+        ))? {
+            Some(moved) => {
+                named.push(moved.old.clone());
+                moves.insert(moved.old.path.clone(), moved);
+            }
+            None => named.push(object.clone()),
+        }
+    }
+    Ok((named, moves))
+}
+
+/// The identity the view had when the producer of `object` wrote it: the identity of the plan,
+/// unless a migration moved the part and the view had another then.
+fn producer_identity<'a>(
+    moves: &'a BTreeMap<String, MovedPart>,
+    plan: &'a RepartitionPlan,
+    object: &ObjectRef,
+) -> &'a OutputIdentity {
+    moves
+        .get(&object.path)
+        .filter(|moved| moved.old == *object)
+        .map_or(&plan.source_identity, |moved| &moved.old_identity)
+}
+
+/// The part that is stored for `object`, a part as its producer names it: the part a migration
+/// wrote in its place, else `object`.
+fn stored_part<'a>(moves: &'a BTreeMap<String, MovedPart>, object: &'a ObjectRef) -> &'a ObjectRef {
+    moves
+        .get(&object.path)
+        .filter(|moved| moved.old == *object)
+        .map_or(object, |moved| &moved.new)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn prove_maintenance_batch(
     store: &mut impl CommitControlPort,
     cache: &mut MaintenanceProducer,
     plan: &RepartitionPlan,
     objects: &[ObjectRef],
+    moves: &BTreeMap<String, MovedPart>,
     scope: &str,
     timeout: Duration,
     history: &mut HistoryReadContext<'_>,
@@ -157,7 +214,9 @@ fn prove_maintenance_batch(
             candidate.bytes,
             candidate.records,
         )) {
-            history.complete(store.verify_output(candidate, history.timeout(timeout)?))?;
+            history.complete(
+                store.verify_output(stored_part(moves, candidate), history.timeout(timeout)?),
+            )?;
         }
         history.check()?;
     }
@@ -437,8 +496,14 @@ pub(super) fn verify_producer_batch(
     session: &mut ProducerProofSession,
 ) -> Result<(), CommitError> {
     let mut proven = std::collections::BTreeSet::new();
+    // A part a migration wrote is proven by the part it replaced, which is what the commit record
+    // or the repartition record of its producer names, and which was stored with the identity the
+    // view had then.
+    let (named, moves) = named_by_producers(store, plan, objects, timeout, history)?;
+    let objects = named.as_slice();
     for object in objects {
         history.check()?;
+        let identity = producer_identity(&moves, plan, object);
         let staging_prefix = paths::staging_prefix(&plan.target_prefix, &plan.pipeline_id);
         let suffix = object
             .path
@@ -459,7 +524,7 @@ pub(super) fn verify_producer_batch(
                 .as_mut()
                 .filter(|cache| cache.run == run)
             {
-                if !maintenance_identity_matches(&cache.record, plan, run, attempt) {
+                if !maintenance_identity_matches(&cache.record, plan, identity, run, attempt) {
                     return Err(CommitError::InvalidPreparedOutput);
                 }
                 let scope = paths::attempt_staging_prefix(
@@ -468,7 +533,9 @@ pub(super) fn verify_producer_batch(
                     run,
                     attempt,
                 );
-                prove_maintenance_batch(store, cache, plan, objects, &scope, timeout, history)?;
+                prove_maintenance_batch(
+                    store, cache, plan, objects, &moves, &scope, timeout, history,
+                )?;
                 proven.insert((run.to_owned(), attempt.to_owned()));
                 continue;
             }
@@ -496,7 +563,7 @@ pub(super) fn verify_producer_batch(
                         .any(|scope| scope.run_id == run && scope.attempt_id == attempt)
                     || record.stream != plan.stream
                     || record.pipeline_id != plan.pipeline_id
-                    || record.target_identity != plan.source_identity
+                    || record.target_identity != *identity
                     || record.expected_mode != plan.expected_mode
                     || record.manifest_inputs.destination_type != plan.target_destination_type
                     || record.manifest_inputs.destination_bucket != plan.target_bucket
@@ -529,6 +596,7 @@ pub(super) fn verify_producer_batch(
                         .ok_or(CommitError::InvalidPointer)?,
                     plan,
                     objects,
+                    &moves,
                     &scope,
                     timeout,
                     history,
@@ -564,7 +632,7 @@ pub(super) fn verify_producer_batch(
                     || entry.dedup_delta
                     || !entry.kept_objects.is_empty()
                     || !record.carried.is_empty()
-                    || entry.identity != plan.source_identity
+                    || entry.identity != *identity
                     || history
                         .complete(commit::read_schema_document(
                             store,
@@ -583,10 +651,14 @@ pub(super) fn verify_producer_batch(
             let scope =
                 paths::attempt_staging_prefix(&plan.target_prefix, &plan.pipeline_id, run, attempt);
             for candidate in objects.iter().filter(|item| item.path.starts_with(&scope)) {
-                if !producer_objects.contains(candidate) {
+                if !producer_objects.contains(candidate)
+                    || producer_identity(&moves, plan, candidate) != identity
+                {
                     return Err(CommitError::InvalidPreparedOutput);
                 }
-                history.complete(store.verify_output(candidate, history.timeout(timeout)?))?;
+                history.complete(
+                    store.verify_output(stored_part(&moves, candidate), history.timeout(timeout)?),
+                )?;
             }
             proven.insert((run.to_owned(), attempt.to_owned()));
         }

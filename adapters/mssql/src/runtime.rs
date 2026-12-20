@@ -8,6 +8,52 @@ use runnel_core::destinations::{
 use runnel_core::execution::resolve_destination_secret;
 use serde_json::{Value, json};
 
+/// The longest the migration of the tables may take: it validates each check it makes again
+/// against every row of its table.
+const MIGRATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// The check constraints of the quoted `table` that the column `column` carries, when nothing else
+/// depends on the column: the checks `crate::sql::rename_column` drops and makes again. A
+/// dependency Runnel does not know how to make again (a check that is not the JSON check of the
+/// column, a computed column, a filtered index or a view or function that names the column) is
+/// refused with `migrate_column_dependency` before anything changes, because dropping it would lose
+/// it and renaming under it would break it.
+fn column_checks(
+    session: &mut crate::control::Session,
+    table: &str,
+    column: &str,
+) -> Result<Vec<crate::sql::CheckConstraint>, &'static str> {
+    use crate::control::TIMEOUT;
+    let listed = session
+        .query(crate::sql::CHECKS_OF_COLUMN, &[&table, &column], TIMEOUT)
+        .map_err(|_| "storage_failed")?
+        .and_then(|row| row.try_get::<&str, _>(0).ok().flatten().map(str::to_owned));
+    let checks: Vec<crate::sql::CheckConstraint> = match listed {
+        Some(text) => serde_json::from_str(&text).map_err(|_| "storage_failed")?,
+        None => Vec::new(),
+    };
+    for check in &checks {
+        let known = crate::sql::is_json_check(&check.definition, column)
+            .map_err(|_| "destination_invalid")?;
+        if !known {
+            return Err("migrate_column_dependency");
+        }
+    }
+    let others = session
+        .query(
+            crate::sql::OTHER_DEPENDENTS_OF_COLUMN,
+            &[&table, &column],
+            TIMEOUT,
+        )
+        .map_err(|_| "storage_failed")?
+        .and_then(|row| row.try_get::<i32, _>(0).ok().flatten())
+        .ok_or("storage_failed")?;
+    if others != 0 {
+        return Err("migrate_column_dependency");
+    }
+    Ok(checks)
+}
+
 /// The SQL Server destination runtime.
 pub struct MssqlRuntime;
 
@@ -168,14 +214,23 @@ impl DestinationRuntime for MssqlRuntime {
         runnel_core::destinations::ContractMigration::Tables
     }
 
-    /// `sp_rename` of every column of every table in one batch under `XACT_ABORT`, so a failure
-    /// rolls the whole batch back. The tables are checked first: a table with both the old and
-    /// the new name is refused before anything changes.
+    /// Rename the columns of every table in one batch under `XACT_ABORT`, in one transaction, so a
+    /// failure or a lost connection rolls the whole batch back and a second run finds either
+    /// everything renamed or nothing. The tables are checked first: a table with both the old and
+    /// the new name is refused before anything changes, and so is a column that something other
+    /// than its own check constraint depends on.
+    ///
+    /// A table of an earlier version holds `CHECK (ISJSON(...))` on the payload column, and SQL
+    /// Server will not rename a column an enforced check names (error 15336). The batch drops the
+    /// checks it finds in the catalog, renames the column and adds each check back over the new
+    /// name (`crate::sql::rename_column`). The registration of the table in the owners table names
+    /// the column too, and a run refuses a table whose registered columns differ from its own, so
+    /// the batch renames the column in the registration as well.
     fn rename_contract_columns(
         &self,
         request: runnel_core::destinations::ContractRenameRequest<'_>,
     ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
-        use crate::control::{Connector, Control, Session, TIMEOUT};
+        use crate::control::{Connector, Control, OWNERS_TABLE, Session, TIMEOUT};
         let settings = crate::destination_config(request.loaded).ok_or("destination_invalid")?;
         let credential = resolve_destination_secret(
             &mut DynSecrets(&mut *request.secrets),
@@ -192,8 +247,16 @@ impl DestinationRuntime for MssqlRuntime {
             return Ok(Vec::new());
         };
         let schema = crate::quote(&settings.target_schema).map_err(|_| "destination_invalid")?;
+        let owners = format!("{schema}.[{OWNERS_TABLE}]");
+        let owners_exist = control
+            .session
+            .query("SELECT OBJECT_ID(@P1, 'U')", &[&owners], TIMEOUT)
+            .map_err(|_| "storage_failed")?
+            .and_then(|row| row.try_get::<i32, _>(0).ok().flatten())
+            .is_some();
         let mut report = Vec::with_capacity(request.tables.len());
         let mut batch = String::from("SET XACT_ABORT ON; BEGIN TRANSACTION;");
+        let mut work = false;
         for (stream, _) in request.tables {
             let name = settings.table_name(stream);
             let table = format!(
@@ -234,22 +297,43 @@ impl DestinationRuntime for MssqlRuntime {
             };
             let mut renamed = Vec::new();
             for (from, to) in request.renames {
+                let (from, to) = (*from, *to);
                 let has_old = columns.iter().any(|column| column == from);
                 let has_new = columns.iter().any(|column| column == to);
                 if has_old && has_new {
                     return Err("migrate_columns_conflict");
                 }
                 if has_old {
-                    let old = format!(
-                        "{table}.{}",
-                        crate::quote(from).map_err(|_| "destination_invalid")?
+                    let checks = column_checks(&mut control.session, &table, from)?;
+                    batch.push_str(
+                        &crate::sql::rename_column(&table, from, to, &checks)
+                            .map_err(|_| "destination_invalid")?,
                     );
+                    work = true;
+                    renamed.push((from.to_owned(), to.to_owned()));
+                }
+            }
+            if owners_exist {
+                let registered = control
+                    .session
+                    .query(
+                        &format!(
+                            "SELECT [layout] FROM {owners} WHERE [object_id] = OBJECT_ID(@P1, 'U')"
+                        ),
+                        &[&table],
+                        TIMEOUT,
+                    )
+                    .map_err(|_| "storage_failed")?
+                    .and_then(|row| row.try_get::<&str, _>(0).ok().flatten().map(str::to_owned));
+                if let Some(layout) = registered
+                    .and_then(|text| crate::staging::Layout::renamed(&text, request.renames))
+                {
                     batch.push_str(&format!(
-                        " EXEC sp_rename N'{}', N'{}', N'COLUMN';",
-                        old.replace('\'', "''"),
-                        to.replace('\'', "''")
+                        " UPDATE {owners} SET [layout] = N'{}' WHERE [object_id] = OBJECT_ID(N'{}', 'U');",
+                        crate::sql::literal(&layout),
+                        crate::sql::literal(&table)
                     ));
-                    renamed.push(((*from).to_owned(), (*to).to_owned()));
+                    work = true;
                 }
             }
             report.push(runnel_core::destinations::TableRename {
@@ -260,10 +344,12 @@ impl DestinationRuntime for MssqlRuntime {
             });
         }
         batch.push_str(" COMMIT TRANSACTION;");
-        if !request.dry_run && report.iter().any(|table| !table.renamed.is_empty()) {
+        if !request.dry_run && work {
+            // A check made again is validated against the rows, which reads every row of the table
+            // once: the batch may take longer than a statement of a run.
             control
                 .session
-                .batch(&batch, TIMEOUT)
+                .batch(&batch, MIGRATION_TIMEOUT)
                 .map_err(|_| "storage_failed")?;
         }
         Ok(report)

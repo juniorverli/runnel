@@ -2212,23 +2212,89 @@ fn a_run_recovered_after_a_lost_commit_answer_has_the_raw_ids_of_a_clean_run() {
 
 // ---- the migration to the current output contract version -------------------------------------
 
-#[test]
-#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
-fn the_migration_renames_the_payload_column_in_one_transaction_and_is_idempotent() {
+/// The migration of a table a run of the destination made in `mode`, faked back to the table
+/// version 2 left (the payload column under its old name; nothing else of the table differs). A
+/// deduplicating mode brings the unique key index and the ownership marker the table carries, which
+/// a table made by hand does not have. Afterwards a second migration changes nothing, and a run in
+/// the same mode takes the table.
+fn migrate_a_table_made_by_a_run(label: &str, mode: &str, deduplicating: bool) {
     use runnel_core::output_contract::{PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
     let renames: &[(&str, &str)] = &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)];
-    let world = World::new("migrate");
-    let config = world.destination_config("append", &json!({"type": "object"}));
+    let world = World::new(label);
+    let properties = if deduplicating {
+        cursor_properties()
+    } else {
+        plain_properties()
+    };
+    let required: Vec<&str> = if deduplicating {
+        vec!["id", "name", "updated_at"]
+    } else {
+        vec!["id", "name"]
+    };
+    let loaded = world.load(mode, &properties, &required, deduplicating);
+    let row = |id: i64, name: &str, day: &str| {
+        if deduplicating {
+            dated(id, name, day)
+        } else {
+            record(id, name)
+        }
+    };
+    run(
+        &loaded,
+        "run-1",
+        &records(vec![
+            row(1, "one", "2024-01-01"),
+            row(2, "two", "2024-01-01"),
+        ]),
+    )
+    .unwrap();
+    let table = world.table("runnel_items");
+    // The table a run of the earlier contract version left.
+    world_admin_batch(&format!(
+        "ALTER TABLE {table} RENAME COLUMN \"{PAYLOAD_COLUMN}\" TO \"{RETIRED_PAYLOAD_COLUMN}\""
+    ));
+    let indexes = || {
+        world.rows(&format!(
+            "SELECT COUNT(*)::text FROM pg_indexes WHERE schemaname = '{}' AND tablename = 'runnel_items' AND indexdef LIKE 'CREATE UNIQUE INDEX runnel_key_%'",
+            world.schema
+        ))[0][0]
+            .clone()
+    };
+    let marker = || {
+        world.rows(&format!(
+            "SELECT obj_description(to_regclass('{}'), 'pg_class')",
+            table.replace('\'', "''")
+        ))[0][0]
+            .clone()
+    };
+    let marker_before = marker();
+    assert!(
+        marker_before.is_some(),
+        "a table a run made carries its owner marker"
+    );
+    let indexes_before = indexes();
+    if deduplicating {
+        assert_eq!(
+            indexes_before.as_deref(),
+            Some("1"),
+            "the key index of the mode"
+        );
+    }
+
+    let config = world.destination_config(mode, &json!({"type": "object"}));
     let store = PgControlStore::connect(&config, &password()).unwrap();
-    let mut admin = admin();
-    admin
-        .batch_execute(&format!(
-            "CREATE TABLE {} (id bigint, \"{RETIRED_PAYLOAD_COLUMN}\" jsonb); INSERT INTO {} VALUES (1, '{{\"a\":1}}');",
-            world.table("runnel_items"),
-            world.table("runnel_items"),
-        ))
-        .unwrap();
     let streams = vec!["items".to_owned(), "absent".to_owned()];
+    let columns = || {
+        world
+            .rows(&format!(
+                "SELECT column_name::text FROM information_schema.columns WHERE table_schema = '{}' AND table_name = 'runnel_items' ORDER BY ordinal_position",
+                world.schema
+            ))
+            .into_iter()
+            .map(|row| row[0].clone().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let before = columns();
 
     // A dry run says what would change and changes nothing.
     let planned = store
@@ -2236,27 +2302,73 @@ fn the_migration_renames_the_payload_column_in_one_transaction_and_is_idempotent
         .unwrap();
     assert_eq!(planned[0].renamed.len(), 1);
     assert!(planned[1].missing);
-    let before = world.rows(&format!(
-        "SELECT column_name::text FROM information_schema.columns WHERE table_schema = '{}' AND table_name = 'runnel_items' ORDER BY ordinal_position",
-        world.schema
-    ));
-    assert_eq!(before[1][0].as_deref(), Some(RETIRED_PAYLOAD_COLUMN));
+    assert_eq!(columns(), before);
 
     let applied = store
         .rename_contract_columns(&config, &streams, renames, false)
         .unwrap();
     assert_eq!(applied[0].renamed.len(), 1);
-    let after = world.rows(&format!(
-        "SELECT \"{PAYLOAD_COLUMN}\"::text FROM {}",
-        world.table("runnel_items")
+    // The column is in the same place under its new name, and the rows, the key index and the
+    // marker are as they were.
+    let after = columns();
+    let place = before
+        .iter()
+        .position(|name| name == RETIRED_PAYLOAD_COLUMN)
+        .unwrap();
+    assert_eq!(after[place], PAYLOAD_COLUMN);
+    assert_eq!(after.len(), before.len());
+    assert_eq!(indexes(), indexes_before);
+    assert_eq!(marker(), marker_before);
+    let kept = world.rows(&format!(
+        "SELECT COUNT(*)::text, COUNT(\"{PAYLOAD_COLUMN}\")::text FROM {table}"
     ));
-    assert_eq!(after[0][0].as_deref(), Some("{\"a\": 1}"));
+    assert_eq!(kept[0][0].as_deref(), Some("2"));
+    assert_eq!(kept[0][1].as_deref(), Some("2"));
 
     // The same call again finds the new names and changes nothing.
     let again = store
         .rename_contract_columns(&config, &streams, renames, false)
         .unwrap();
     assert!(again[0].renamed.is_empty());
+    assert_eq!(columns(), after);
+
+    // The next run in the same mode takes the migrated table.
+    run(
+        &loaded,
+        "run-2",
+        &records(vec![
+            row(1, "one-newer", "2024-01-02"),
+            row(3, "three", "2024-01-02"),
+        ]),
+    )
+    .unwrap();
+    let expected = if deduplicating {
+        pairs(&[(1, "one-newer"), (2, "two"), (3, "three")])
+    } else {
+        pairs(&[(1, "one"), (1, "one-newer"), (2, "two"), (3, "three")])
+    };
+    let mut found = id_name(&world, "id, name");
+    found.sort();
+    let mut expected = expected;
+    expected.sort();
+    assert_eq!(found, expected);
+    let payloads = world.rows(&format!(
+        "SELECT COUNT(*)::text FROM {table} WHERE \"{PAYLOAD_COLUMN}\" IS NULL"
+    ));
+    assert_eq!(payloads[0][0].as_deref(), Some("0"));
+}
+
+fn world_admin_batch(sql: &str) {
+    admin()
+        .batch_execute(sql)
+        .unwrap_or_else(|error| panic!("{sql}: {error}"));
+}
+
+#[test]
+#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+fn the_migration_renames_the_payload_column_in_one_transaction_and_is_idempotent() {
+    migrate_a_table_made_by_a_run("migrate_append", "append", false);
+    migrate_a_table_made_by_a_run("migrate_dedup", "append_deduped", true);
 }
 
 #[test]

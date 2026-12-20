@@ -5,7 +5,7 @@ use crate::commit::{
     record_output_schema,
 };
 use crate::digest::sha256_hex;
-use crate::execution::ObjectPort;
+use crate::execution::{ExecutionError, ObjectPort};
 use crate::mapping::schema_document_identity;
 use serde_json::json;
 
@@ -422,15 +422,16 @@ fn a_migration_stopped_after_the_swap_finishes_the_deletion_when_it_runs_again()
         )
         .unwrap();
 
+    // The migration that runs again is all current, and it deletes what the stopped one left.
     let again = migrate(&mut store, false).unwrap();
     assert!(again.streams[0].already_current);
-    let gone = settle_superseded_parts(&mut store, PIPELINE, 3, T).unwrap();
-    assert!(gone.contains(&old.path));
-    // The part the pointer holds is never deleted, even when the record names it.
-    assert!(!gone.contains(&held.path));
-    store.verify_output(&held, T).unwrap();
+    assert_eq!(again.parts_settled, 1, "{again:?}");
     assert!(store.read_output(&old, 1 << 20, T).is_err());
+    // The part the pointer holds is never deleted, even when the record names it.
+    store.verify_output(&held, T).unwrap();
     // The record is settled: a third call deletes nothing.
+    let third = migrate(&mut store, false).unwrap();
+    assert_eq!(third.parts_settled, 0);
     assert!(
         settle_superseded_parts(&mut store, PIPELINE, 3, T)
             .unwrap()
@@ -661,4 +662,44 @@ fn the_history_of_a_migrated_view_names_the_parts_that_took_the_place_of_the_old
     // The part the history names is there to be read.
     let part = &after.history[0].objects[0];
     assert_eq!(store.read_output(part, 1 << 20, T).unwrap(), b"v3:one");
+}
+
+/// A store with a fault its upload does not notice: it reports success and keeps other bytes.
+struct SilentlyAltering(MemoryObjectStore);
+
+impl ObjectPort for SilentlyAltering {
+    fn put(
+        &mut self,
+        path: &str,
+        mut data: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<u64, ExecutionError> {
+        data.push(b'!');
+        self.0.put(path, data, timeout)
+    }
+}
+
+#[test]
+fn a_part_the_store_altered_silently_stops_the_migration_before_anything_is_deleted() {
+    let mut store = v2_destination(&[("part-1.parquet", b"one"), ("part-2.parquet", b"two")]);
+    let before = snapshot(&mut store);
+    let pointer = read_pointer(&mut store);
+    let mut objects = SilentlyAltering(store.clone());
+    let outcome = migrate_object_streams(
+        &mut store,
+        &mut objects,
+        PIPELINE,
+        step(),
+        &mut prefix_rewrite,
+        false,
+        T,
+    );
+    assert_eq!(outcome.unwrap_err(), CommitError::InvalidPreparedOutput);
+    assert_eq!(read_pointer(&mut store), pointer);
+    for old in &pointer.streams["items"].objects {
+        store.verify_output(old, T).unwrap();
+    }
+    // Only what the failed attempt wrote is new; every old part is as it was.
+    let after = snapshot(&mut store);
+    assert!(before.iter().all(|entry| after.contains(entry)));
 }

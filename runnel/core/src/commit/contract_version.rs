@@ -14,6 +14,7 @@
 //! ([`STEPS`]). Nothing written under an older version is lost: object parts are rewritten under a
 //! new commit and the superseded parts are deleted only after the new pointer is published, and a
 //! table is changed with the destination's own `ALTER TABLE ... RENAME COLUMN`.
+use super::moved_parts::{MovedPart, write_moved_part};
 use super::{
     CasResult, CommitControlPort, CommitError, CommitPointer, MAX_POINTER_BYTES, ObjectRef,
     RunFailure, archive, pointer_bytes_ok, valid_segment,
@@ -218,6 +219,72 @@ pub fn record_version(
     }
 }
 
+/// The file name without the `contract-<number>-` prefix of a rewritten part, `None` for a name
+/// without it.
+fn migrated_base(name: &str) -> Option<&str> {
+    name.strip_prefix("contract-")
+        .and_then(|rest| rest.split_once('-'))
+        .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+        .map(|(_, rest)| rest)
+}
+
+/// Whether `path` names a part a migration wrote (see [`migrated_part_path`]). Such a part holds
+/// the rows of the part it replaced under other column names, so its generation, digest and size
+/// are not those the run that wrote the original recorded.
+pub(crate) fn is_migrated_part(path: &str) -> bool {
+    migrated_version(path).is_some()
+}
+
+/// Whether `uri`, the location a run's manifest names for an output, is where the part that a
+/// migration replaced with `migrated_path` was: the uri ends with that part's path as it was
+/// before any migration renamed it.
+pub(crate) fn names_the_part_replaced_by(uri: &str, migrated_path: &str) -> bool {
+    let (directory, name) = match migrated_path.rsplit_once('/') {
+        Some((directory, name)) => (Some(directory), name),
+        None => (None, migrated_path),
+    };
+    let Some(base) = migrated_base(name) else {
+        return false;
+    };
+    match directory {
+        Some(directory) => uri.ends_with(&format!("{directory}/{base}")),
+        None => uri.ends_with(base),
+    }
+}
+
+/// The paths the part at `path`, which a migration to `version` wrote, can have had before it, the
+/// newest first: the name without the prefix, then the name an earlier migration gave it.
+pub(crate) fn paths_before(path: &str, version: u32) -> Vec<String> {
+    let (directory, name) = match path.rsplit_once('/') {
+        Some((directory, name)) => (Some(directory), name),
+        None => (None, path),
+    };
+    let base = migrated_base(name).unwrap_or(name);
+    let place = |file: &str| match directory {
+        Some(directory) => format!("{directory}/{file}"),
+        None => file.to_owned(),
+    };
+    let mut paths: Vec<String> = STEPS
+        .iter()
+        .filter(|step| step.to < version)
+        .rev()
+        .map(|step| place(&format!("contract-{}-{base}", step.to)))
+        .collect();
+    paths.push(place(base));
+    paths
+}
+
+/// The contract version a migration gave the part at `path` (`contract-<version>-...`), `None` for
+/// a part no migration wrote.
+pub(crate) fn migrated_version(path: &str) -> Option<u32> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let (number, _) = name.strip_prefix("contract-")?.split_once('-')?;
+    if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    number.parse().ok()
+}
+
 /// The name a rewritten part takes under `version`: the file name of `path` with the prefix
 /// `contract-<version>-`, replacing the prefix of an earlier migration. The directory stays, so the
 /// part keeps its place in the staging layout and its partition date.
@@ -226,11 +293,7 @@ pub fn migrated_part_path(path: &str, version: u32) -> String {
         Some((directory, name)) => (Some(directory), name),
         None => (None, path),
     };
-    let base = name
-        .strip_prefix("contract-")
-        .and_then(|rest| rest.split_once('-'))
-        .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-        .map_or(name, |(_, rest)| rest);
+    let base = migrated_base(name).unwrap_or(name);
     match directory {
         Some(directory) => format!("{directory}/contract-{version}-{base}"),
         None => format!("contract-{version}-{base}"),
@@ -304,6 +367,10 @@ pub struct ObjectMigration {
     pub streams: Vec<StreamMigration>,
     /// The generation of the pointer after the swap; `None` when nothing was swapped.
     pub pointer_generation: Option<u64>,
+    /// The superseded parts of an earlier attempt that this call deleted: an attempt that
+    /// published the pointer and stopped before the deletion leaves them, and the streams of this
+    /// call are all current by then, so no stream reports them.
+    pub parts_settled: u64,
 }
 
 /// The rewrite of one part: the bytes of the part under the step and the rows they hold, or an
@@ -412,14 +479,29 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
                     return Err(CommitError::InvalidPreparedOutput);
                 }
                 let new_path = migrated_part_path(&old.path, step.to);
-                new_objects.push(write_part(
+                let new_part = write_part(
                     store,
                     objects_port,
                     new_path,
                     rewritten,
                     old.records,
                     timeout,
-                )?);
+                )?;
+                // Written for good before the pointer is published: the records written before
+                // the migration name the old part, which is deleted, and find the new one here.
+                write_moved_part(
+                    store,
+                    &MovedPart::new_record(
+                        pipeline_id,
+                        step.to,
+                        &stream,
+                        old,
+                        &new_part,
+                        (&view.identity, &new_identity),
+                    ),
+                    timeout,
+                )?;
+                new_objects.push(new_part);
                 entry.parts_rewritten += 1;
             }
             super::record_output_schema(store, pipeline_id, &new_identity, &new_document, timeout)?;
@@ -438,7 +520,14 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
             replaced.push((stream, old_objects));
             report.streams.push(entry);
         }
-        if dry_run || replaced.is_empty() {
+        if dry_run {
+            return Ok(report);
+        }
+        if replaced.is_empty() {
+            // Every view is current: an earlier attempt published the pointer, and may have
+            // stopped before it deleted the parts it superseded, which its record still names.
+            report.parts_settled =
+                settle_superseded_parts(store, pipeline_id, step.to, timeout)?.len() as u64;
             return Ok(report);
         }
         // The superseded parts are written down before the swap and deleted after it, so a process
@@ -476,6 +565,9 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
                 .count() as u64;
             entry.parts_kept = old.len() as u64 - entry.parts_deleted;
         }
+        // Parts an earlier attempt left, which no stream of this call replaced.
+        let counted: u64 = report.streams.iter().map(|entry| entry.parts_deleted).sum();
+        report.parts_settled = (gone.len() as u64).saturating_sub(counted);
         return Ok(report);
     }
     Err(CommitError::ConcurrentModification)
@@ -621,11 +713,9 @@ pub fn settle_superseded_parts(
     let held = match super::read_pointer_snapshot(store, pipeline_id, timeout)? {
         Some(pointer) => {
             let mut held = std::collections::HashSet::new();
-            // The archived history names the parts of its runs and cannot be rewritten in place,
-            // so a pointer that has an archive keeps every superseded part.
-            if pointer.archive_head.is_some() {
-                held.extend(record.objects.iter().map(|object| object.path.clone()));
-            }
+            // The archived history names the parts of its runs and cannot be rewritten in place.
+            // It does not hold the superseded parts: a reader that finds one gone follows the
+            // record of the move (`moved_parts`) to the part that took its place.
             for (stream, view) in &pointer.streams {
                 for object in super::view_objects(store, pipeline_id, stream, view, timeout)? {
                     held.insert(object.path);
@@ -664,7 +754,8 @@ pub fn settle_superseded_parts(
 }
 
 /// Write `data` at `path` and return its reference. A part already there (an earlier attempt that
-/// stopped before the swap) is verified against the bytes and reused.
+/// stopped before the swap) is reused. The part is read back and verified against the bytes either
+/// way, before anything is deleted.
 fn write_part<S: CommitControlPort, O: crate::execution::ObjectPort>(
     store: &mut S,
     objects_port: &mut O,
@@ -675,32 +766,30 @@ fn write_part<S: CommitControlPort, O: crate::execution::ObjectPort>(
 ) -> Result<ObjectRef, CommitError> {
     let bytes = data.len() as u64;
     let sha256 = crate::digest::sha256_hex(&data);
-    match objects_port.put(&path, data, timeout) {
-        Ok(generation) if generation > 0 => Ok(ObjectRef {
-            path,
-            generation,
-            sha256,
-            bytes,
-            records,
-        }),
-        Ok(_) => Err(CommitError::StoreFailure),
+    let generation = match objects_port.put(&path, data, timeout) {
+        Ok(generation) if generation > 0 => generation,
+        Ok(_) => return Err(CommitError::StoreFailure),
         Err(_) => {
-            let listed = store.list_objects(&path, 8, timeout)?;
-            let existing = listed
+            store
+                .list_objects(&path, 8, timeout)?
                 .into_iter()
                 .find(|object| object.path == path && object.generation > 0)
-                .ok_or(CommitError::StoreFailure)?;
-            let reference = ObjectRef {
-                path,
-                generation: existing.generation,
-                sha256,
-                bytes,
-                records,
-            };
-            store.verify_output(&reference, timeout)?;
-            Ok(reference)
+                .ok_or(CommitError::StoreFailure)?
+                .generation
         }
-    }
+    };
+    let reference = ObjectRef {
+        path,
+        generation,
+        sha256,
+        bytes,
+        records,
+    };
+    // The old part is deleted once the pointer names this one, and no store's `put` hands back what
+    // it stored: the part is read back and hashed, so that bytes a store altered, or lost, silently
+    // are found while the old part is still there.
+    store.verify_output(&reference, timeout)?;
+    Ok(reference)
 }
 
 /// The recorded output schema document of `schema_identity`, read without checking that it hashes

@@ -1621,3 +1621,59 @@ fn a_resumable_repartition_whose_clock_stepped_back_stays_readable() {
             .unwrap()
     );
 }
+
+#[test]
+fn a_repartition_record_whose_output_a_migration_moved_stays_readable() {
+    let (mut store, plan, _) = fixture(1);
+    let binding = "c".repeat(64);
+    run_repartition_resumable(
+        &mut store,
+        &plan,
+        "maintenance",
+        "first",
+        "owner",
+        &now,
+        &NeverCancelled,
+        lease_policy(),
+        TIMEOUT,
+        test_manifest_inputs(vec!["items".into()]),
+        &binding,
+        rewrite_one,
+    )
+    .unwrap();
+    let before = read_run_manifest(&mut store, "conn", "maintenance", TIMEOUT).unwrap();
+    // A migration replaced the output: the record still names it, and it is gone.
+    let old = output("first", 0);
+    let new = ObjectRef {
+        path: old.path.replace("part-", "contract-3-part-"),
+        generation: old.generation + 50,
+        sha256: "d".repeat(64),
+        bytes: old.bytes + 3,
+        records: old.records,
+    };
+    store.missing_outputs.insert(old.path.clone());
+    assert!(
+        read_run_manifest(&mut store, "conn", "maintenance", TIMEOUT).is_err(),
+        "without a record of the move the output is lost"
+    );
+    let identity = identity("source", "avro");
+    crate::commit::moved_parts::write_moved_part(
+        &mut store,
+        &crate::commit::MovedPart::new_record(
+            "conn",
+            3,
+            "items",
+            &old,
+            &new,
+            (&identity, &identity),
+        ),
+        TIMEOUT,
+    )
+    .unwrap();
+    let after = read_run_manifest(&mut store, "conn", "maintenance", TIMEOUT).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&after).unwrap(),
+        serde_json::to_vec(&before).unwrap(),
+        "the manifest names the output as the run wrote it"
+    );
+}

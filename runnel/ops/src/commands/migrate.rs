@@ -66,6 +66,8 @@ struct StepReport {
     to: u32,
     streams: Vec<Value>,
     lines: Vec<String>,
+    /// Superseded parts of an earlier attempt that this one deleted.
+    parts_settled: u64,
 }
 
 /// What the command did, for both output modes.
@@ -353,6 +355,7 @@ fn run(
                         to: step.to,
                         streams: Vec::new(),
                         lines: Vec::new(),
+                        parts_settled: 0,
                     };
                     adopt_identities(control, loaded, args, timeout, &mut report)?;
                     Ok(report)
@@ -380,13 +383,16 @@ fn rename_failure(code: &'static str) -> Failure {
         "stage": stage::TABLES,
         "cause": code,
     });
-    // Two causes have a precise instruction that no registry hint can hold.
+    // Three causes have a precise instruction that no registry hint can hold.
     let message = match code {
         "databricks_column_mapping_required" => Some(
             "A table has no column mapping, so Delta cannot rename its column, and Runnel does not change the table protocol itself. After you check that every reader of the table supports reader version 2, run ALTER TABLE <catalog>.<schema>.<table> SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', 'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5') on each table of the pipeline, then run this command again.",
         ),
         "migrate_columns_conflict" => Some(
             "A table holds both the old and the new column, so renaming would lose one of them. Merge the two columns or drop the one you do not need, then run this command again.",
+        ),
+        "migrate_column_dependency" => Some(
+            "Something that Runnel does not make again depends on a column the migration renames: in SQL Server a view, function or procedure that reads it, a computed column or filtered index over it, or a check other than its own JSON check; in DuckDB an index that names it. Nothing was changed. Drop that object, run this command again, then create it again over the new column name.",
         ),
         _ => None,
     };
@@ -411,6 +417,7 @@ fn table_step(
         to: step.to,
         streams: Vec::new(),
         lines: Vec::new(),
+        parts_settled: 0,
     };
     for table in renamed {
         report.streams.push(json!({
@@ -834,6 +841,7 @@ fn objects(
                 to: step.to,
                 streams: Vec::new(),
                 lines: Vec::new(),
+                parts_settled: migrated.parts_settled,
             };
             for stream in &migrated.streams {
                 count(
@@ -853,6 +861,12 @@ fn objects(
                     "parts_kept": stream.parts_kept,
                 }));
                 report.lines.push(object_line(stream, args.dry_run));
+            }
+            if migrated.parts_settled > 0 {
+                report.lines.push(format!(
+                    "Deleted {} superseded parts that an earlier attempt left.",
+                    migrated.parts_settled
+                ));
             }
             Ok(report)
         },
@@ -878,11 +892,24 @@ fn object_line(stream: &commit::StreamMigration, dry_run: bool) -> String {
     );
     if stream.parts_kept > 0 {
         line.push_str(&format!(
-            " {} superseded parts stay: the view is larger than one deletion record holds.",
+            " {} superseded parts stay: more than the deletion record holds, or the store cannot delete objects. Each is recorded, with the part that took its place.",
             stream.parts_kept
         ));
     }
     line
+}
+
+/// One step as a JSON object; `parts_settled` appears only when an earlier attempt left parts.
+fn step_value(step: &StepReport) -> Value {
+    let mut value = json!({
+        "from": step.from,
+        "to": step.to,
+        "streams": step.streams,
+    });
+    if step.parts_settled > 0 {
+        value["parts_settled"] = json!(step.parts_settled);
+    }
+    value
 }
 
 /// The report of one pipeline as a JSON object.
@@ -892,11 +919,7 @@ fn report_value(report: &Report, dry_run: bool) -> Value {
         "from_version": report.from,
         "to_version": CONTRACT_VERSION,
         "mode": report.mode,
-        "steps": report.steps.iter().map(|step| json!({
-            "from": step.from,
-            "to": step.to,
-            "streams": step.streams,
-        })).collect::<Vec<_>>(),
+        "steps": report.steps.iter().map(step_value).collect::<Vec<_>>(),
         "steps_remaining": report.steps_remaining,
     })
 }

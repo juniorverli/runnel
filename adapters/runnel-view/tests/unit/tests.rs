@@ -389,6 +389,7 @@ fn the_committed_cursor_is_a_valid_sync_token_that_round_trips() {
         pointer_generation: 3,
         consumed_objects: 2,
         consumed_sha256: "e".repeat(64),
+        migrated: false,
     };
     let state = cursor_state(&cursor);
     assert!(runnel_core::commit::sync_token_state_is_valid(&state));
@@ -802,6 +803,7 @@ fn a_committed_cursor_that_cannot_be_read_is_refused_with_its_own_code() {
         pointer_generation: 3,
         consumed_objects: 2,
         consumed_sha256: "e".repeat(64),
+        migrated: false,
     };
     for state in [
         json!({"state_type": "sync_token", "token": "{"}),

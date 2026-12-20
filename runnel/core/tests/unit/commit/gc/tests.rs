@@ -104,6 +104,47 @@ fn only_old_unreferenced_staging_outside_the_active_attempt_is_garbage() {
 }
 
 #[test]
+fn a_part_a_migration_wrote_is_garbage_only_when_the_migration_is_complete_and_nothing_names_it() {
+    let mut store = MemoryStore::default();
+    let moved = |run: &str, index: usize| {
+        format!("staging/conn/{run}/attempt/stream-00000/contract-3-part-{index:05}.avro")
+    };
+    // r1 was written before the migration and is named under its old name by the history; its
+    // migrated part has the name that follows. r2's history names the migrated part itself.
+    commit_for_test(
+        &mut store,
+        prepared("r1", "items", WriteMode::Append, &part("r1", 0)),
+        T,
+    )
+    .unwrap();
+    commit_for_test(
+        &mut store,
+        prepared("r2", "items", WriteMode::Append, &moved("r2", 0)),
+        T,
+    )
+    .unwrap();
+    let listed = [
+        listing(&moved("r1", 0), 48),
+        listing(&moved("r2", 0), 48),
+        // Named by no record: left by a run that failed, or by a migration that stopped.
+        listing(&moved("r3", 0), 48),
+        // Not a part of a migration: the number is missing.
+        listing(
+            "staging/conn/r3/attempt/stream-00000/contract-3-part-.avro",
+            48,
+        ),
+        listing(
+            "staging/conn/r3/attempt/stream-00000/contract-x-part-00001.avro",
+            48,
+        ),
+    ];
+    // The version is not recorded: a part may be one the migration will publish.
+    assert!(garbage(&mut store, &listed).is_empty());
+    record_version(&mut store, "conn", 3, T).unwrap();
+    assert_eq!(garbage(&mut store, &listed), [moved("r3", 0)]);
+}
+
+#[test]
 fn an_old_unreferenced_csv_part_is_garbage_but_a_lookalike_is_not() {
     let mut store = MemoryStore::default();
     let csv = |run: &str, index: usize| {

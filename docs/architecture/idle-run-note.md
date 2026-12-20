@@ -184,7 +184,9 @@ and the record holds none either. Adding one would be a persisted-format change,
 Instead the reused manifest is cross-checked, with no extra read, against what the pointer already
 holds of its record: for a commit record, the succeeded status, the reference's record count, and
 each output's stream, generation, SHA-256, size and record count against the history entries that
-reference the record (when they are still inline); for a failure or cancellation, no output. Any
+reference the record (when they are still inline; for a part that `runnel-ops migrate` rewrote, which
+replaced the one the run wrote and deleted it, the stream and record count only); for a failure or
+cancellation, no output. Any
 other record (maintenance, external) is always rebuilt. A mismatch falls back to rebuilding, which
 fails with `ManifestIntegrity` when the stored bytes differ, as before. Fields the pointer does not
 hold (timestamps, configuration digests, cursor boundaries, schema observations, checkpoint outputs)
