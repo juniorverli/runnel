@@ -48,8 +48,8 @@ pub fn record_output_contract_version(
 
 /// Record the document `identity.schema` hashes (create-if-absent; an existing document must
 /// be the same bytes). A document that does not hash to the identity is refused.
-pub fn record_output_schema(
-    store: &mut impl CommitControlPort,
+pub fn record_output_schema<S: CommitControlPort + ?Sized>(
+    store: &mut S,
     pipeline_id: &str,
     identity: &OutputIdentity,
     document: &Value,

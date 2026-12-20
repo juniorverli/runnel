@@ -552,3 +552,78 @@ fn a_table_migrated_in_place_is_admitted_by_the_next_run_without_a_patch() {
     assert_eq!(client.http.requests.len(), requests_before + 1);
     assert_eq!(writes(&client), 1, "the one write is the rename job");
 }
+
+/// The identity of a BigQuery stream is the hash of the output schema, which holds the payload
+/// column, so it changes with the rename. The identity the previous contract version stored is
+/// adopted when its recorded document, with the rename applied, is the current one: the next run
+/// then continues the stream instead of refusing it.
+#[test]
+fn the_identity_a_previous_version_stored_is_adopted_by_the_migration_and_the_next_run_accepts_it()
+{
+    use runnel_core::commit::store_contract::MemoryObjectStore;
+    use runnel_core::commit::{
+        CommitControlPort, CommitPointer, ExternalStreamView, ExternalTableRef,
+        POINTER_SCHEMA_VERSION, adopt_external_identities, pointer_path, record_output_schema,
+    };
+    use runnel_core::mapping::OutputIdentity;
+    let config = crate::bigquery_planner::DestinationConfig::parse(&json!({
+        "type": "bigquery",
+        "project_id": PROJECT,
+        "dataset_id": DATASET,
+        "location": LOCATION,
+        "table_prefix": "api",
+        "write_mode": "append",
+        "schema": {"type": "object", "required": ["id"], "properties": {
+            "id": {"type": "integer"}, "name": {"type": "string"}
+        }}
+    }))
+    .unwrap();
+    let (schema, format) = config.output_identity().unwrap();
+    let current = OutputIdentity { schema, format };
+    // What the previous version recorded: the same document with the payload column under its old
+    // name, and the hash of that document as the stream's identity.
+    let new_document = config.output_schema().unwrap();
+    let mut old_document = new_document.clone();
+    let properties = old_document["properties"].as_object_mut().unwrap();
+    let payload = properties.remove(PAYLOAD_COLUMN).unwrap();
+    properties.insert(RETIRED_PAYLOAD_COLUMN.to_owned(), payload);
+    let previous = OutputIdentity {
+        schema: runnel_core::mapping::schema_document_identity(&old_document).unwrap(),
+        format: current.format.clone(),
+    };
+    assert_ne!(previous.schema, current.schema);
+
+    let timeout = std::time::Duration::from_secs(5);
+    let mut store = MemoryObjectStore::default();
+    record_output_schema(&mut store, "p", &previous, &old_document, timeout).unwrap();
+    let mut pointer = CommitPointer {
+        schema_version: POINTER_SCHEMA_VERSION,
+        ..CommitPointer::default()
+    };
+    pointer.external_streams.insert(
+        "items".into(),
+        ExternalStreamView {
+            identity: previous.clone(),
+            target: ExternalTableRef {
+                project: PROJECT.into(),
+                dataset: DATASET.into(),
+                table: "api_items".into(),
+            },
+        },
+    );
+    store
+        .compare_and_swap(
+            &pointer_path("p"),
+            None,
+            serde_json::to_vec(&pointer).unwrap(),
+            timeout,
+        )
+        .unwrap();
+
+    let report =
+        adopt_external_identities(&mut store, "p", &current, RENAMES, false, timeout).unwrap();
+    assert_eq!(report.streams, ["items"]);
+    let stored = store.read(&pointer_path("p"), timeout).unwrap().unwrap();
+    let after: CommitPointer = serde_json::from_slice(&stored.bytes).unwrap();
+    assert_eq!(after.external_streams["items"].identity, current);
+}

@@ -332,7 +332,7 @@ fn run(
                         })
                         .map_err(rename_failure)?;
                     let mut report = table_step(step, &renamed, args.dry_run);
-                    adopt_identities(control, loaded, args, timeout, &mut report)?;
+                    adopt_identities(control, loaded, step, args, timeout, &mut report)?;
                     Ok(report)
                 },
             )
@@ -366,7 +366,7 @@ fn run(
                         lines: Vec::new(),
                         parts_settled: 0,
                     };
-                    adopt_identities(control, loaded, args, timeout, &mut report)?;
+                    adopt_identities(control, loaded, step, args, timeout, &mut report)?;
                     Ok(report)
                 },
             )
@@ -592,11 +592,14 @@ fn external_tables(
         .unwrap_or_default())
 }
 
-/// Moves the format identity of every table stream to the current version's: the columns keep
-/// their types, so only the format changes.
+/// Moves the identity of every table stream to the current version's: the columns keep their
+/// types, so the format changes, and the schema identity too where the destination hashes the
+/// columns of the contract (the document that identity names, with the step's renames applied,
+/// must hash to the current one).
 fn adopt_identities(
     control: &mut impl CommitControlPort,
     loaded: &runnel_core::ValidatedConfiguration,
+    step: &Step,
     args: &MigrateArgs,
     timeout: Duration,
     report: &mut StepReport,
@@ -604,7 +607,8 @@ fn adopt_identities(
     let adopted = commit::adopt_external_identities(
         control,
         &loaded.pipeline_id,
-        &loaded.output_identity.format,
+        &loaded.output_identity,
+        step.renames,
         args.dry_run,
         timeout,
     )
