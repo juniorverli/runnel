@@ -12,6 +12,11 @@ mod fake_gcs;
 #[cfg(any(feature = "s3", feature = "azure"))]
 #[path = "support/object_doubles.rs"]
 mod object_doubles;
+// What the conformance test at the end of this file reads back from the local destination.
+#[cfg(feature = "localfs")]
+#[allow(dead_code)]
+#[path = "support/output_contract_check.rs"]
+mod output_contract_check;
 
 use std::{
     io::Read,
@@ -1368,4 +1373,70 @@ fn a_grpc_stream_commits_to_azure_blob_and_resumes() {
         "{:?}",
         server.resumed_from()
     );
+}
+
+/// The gRPC form through `runnel run` into a local destination that writes Avro, judged against
+/// the output contract (`output_contract_check`, the same code that judges the other streaming
+/// forms): the six `_runnel_*` columns in the names and types of the contract and the recorded
+/// contract version.
+#[cfg(feature = "localfs")]
+mod output_contract_conformance {
+    use super::{Bundle, NEXT, Server, Variant, output_contract_check as check, rendered, result};
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn grpc_rows_carry_the_output_contract() {
+        let server = Server::start();
+        for seq in 1..=3 {
+            server.push(seq, "g", seq as i64);
+        }
+        server.script.lock().unwrap().end_after_seq = Some(3);
+        let store = std::env::temp_dir().join(format!(
+            "runnel-grpc-contract-store-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&store);
+        let bundle = Bundle::new(
+            server.port,
+            &format!(
+                "  manifest: local\n  config:\n    path: {}\n    format: avro",
+                serde_json::to_string(store.to_str().unwrap()).unwrap()
+            ),
+            "  write_mode: append\n  schema: {type: object, properties: {sensor: {type: string}, value: {type: integer}}}",
+            store,
+            Variant {
+                replace: &[
+                    ("window_seconds: 5", "window_seconds: 1"),
+                    ("max_duration_seconds: 3600", "max_duration_seconds: 10"),
+                    ("initial_delay_ms: 1000", "initial_delay_ms: 50"),
+                ],
+                ..Variant::default()
+            },
+            Vec::new(),
+        );
+        let output = bundle.run("grpc-contract-1");
+        assert_eq!(
+            result(&output)["status"],
+            "succeeded",
+            "{}",
+            rendered(&output)
+        );
+        let stream = check::stream_key("readings");
+        let rows = check::assert_output_contract(&bundle.store, "grpc-feed", &stream);
+        let mut values: Vec<i64> = rows
+            .iter()
+            .map(|row| {
+                let record = check::payload(row);
+                assert_eq!(record["sensor"], "g");
+                record["value"].as_i64().expect("a value")
+            })
+            .collect();
+        values.sort_unstable();
+        assert_eq!(values, [1, 2, 3]);
+        assert_eq!(
+            check::committed_token(&bundle.store, "grpc-feed", &stream).as_deref(),
+            Some("3")
+        );
+    }
 }

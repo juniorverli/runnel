@@ -21,12 +21,13 @@ fn semver(text: &str) -> Option<(u64, u64, u64)> {
     Some((numbers[0], numbers[1], numbers[2]))
 }
 
-/// The manifest of a folder of `sources/`: its own `manifest.yaml`, or, for a versioned source, the
-/// one of its newest `x.y.z` folder.
-fn manifest_file(directory: &Path) -> std::path::PathBuf {
+/// The manifests of a folder of `sources/`, oldest first: its own `manifest.yaml`, or, for a
+/// versioned source, the one of each `x.y.z` folder in version order (numbers, so `0.10.0` follows
+/// `0.9.0`).
+fn manifest_files(directory: &Path) -> Vec<std::path::PathBuf> {
     let flat = directory.join("manifest.yaml");
     if flat.is_file() {
-        return flat;
+        return vec![flat];
     }
     let mut versions: Vec<_> = fs::read_dir(directory)
         .unwrap()
@@ -38,10 +39,30 @@ fn manifest_file(directory: &Path) -> std::path::PathBuf {
         })
         .collect();
     versions.sort();
-    versions
-        .pop()
+    let files: Vec<_> = versions
+        .into_iter()
         .map(|(_, folder)| folder.join("manifest.yaml"))
-        .unwrap_or(flat)
+        .collect();
+    if files.is_empty() { vec![flat] } else { files }
+}
+
+/// The manifest of a folder of `sources/`: its own `manifest.yaml`, or, for a versioned source, the
+/// one of its newest `x.y.z` folder.
+fn manifest_file(directory: &Path) -> std::path::PathBuf {
+    manifest_files(directory)
+        .pop()
+        .expect("manifest_files returns at least one path")
+}
+
+fn read_yaml(manifest: &Path) -> serde_json::Value {
+    let yaml = fs::read_to_string(manifest)
+        .unwrap_or_else(|error| panic!("could not read {}: {error}", manifest.display()));
+    serde_saphyr::from_str(&yaml)
+        .unwrap_or_else(|error| panic!("invalid YAML in {}: {error}", manifest.display()))
+}
+
+fn is_native(doc: &serde_json::Value) -> bool {
+    doc["api_version"] == "runnel/v1" && doc["kind"] == "manifest"
 }
 
 /// Reads every reference under `sources/`. Returns the names of the native manifests (`kind: manifest`,
@@ -63,16 +84,29 @@ fn read_references() -> (Vec<String>, Vec<String>) {
             continue;
         }
         let name = directory.file_name().unwrap().to_str().unwrap().to_owned();
-        let manifest = manifest_file(&directory);
-        let yaml = fs::read_to_string(&manifest)
-            .unwrap_or_else(|error| panic!("could not read {}: {error}", manifest.display()));
-        let doc: serde_json::Value = serde_saphyr::from_str(&yaml)
-            .unwrap_or_else(|error| panic!("invalid YAML in {}: {error}", manifest.display()));
-        if doc["api_version"] == "runnel/v1" && doc["kind"] == "manifest" {
-            runnel_core::native_manifest::lower(&doc)
-                .unwrap_or_else(|error| panic!("could not lower {}: {error}", manifest.display()));
+        // Every published version is read, not only the newest: a user may pin an older one with
+        // `id@version`, so a change that refuses it is a break of the manifest contract.
+        let files = manifest_files(&directory);
+        let newest = read_yaml(files.last().expect("at least one manifest"));
+        if is_native(&newest) {
+            for manifest in &files {
+                let doc = read_yaml(manifest);
+                assert!(
+                    is_native(&doc),
+                    "{} is not a native manifest, but a newer version of {name} is",
+                    manifest.display()
+                );
+                runnel_core::native_manifest::lower(&doc).unwrap_or_else(|error| {
+                    panic!(
+                        "could not lower {}: {error}. A published version must keep loading: \
+                         this is a break of the manifest contract, not a manifest to edit.",
+                        manifest.display()
+                    )
+                });
+            }
             native.push(name);
         } else {
+            let doc = newest;
             assert!(
                 is_family_document(&name, &doc),
                 "sources/{name} has no adapter that reads it"
@@ -449,5 +483,83 @@ fn a_version_is_three_plain_numbers() {
         "v1.2.3",
     ] {
         assert_eq!(semver(refused), None, "{refused:?}");
+    }
+}
+
+/// Every version the index lists lowers, whatever the folders hold: the index is what a user can
+/// pin with `id@version`, and a change to the schema or the lowering that refuses an older
+/// published manifest breaks that user's pipelines. The failure names the version and its
+/// `min_runnel`.
+#[test]
+fn every_published_version_of_the_index_lowers() {
+    let sources = sources_dir();
+    let index = read_index(&fs::read(sources.join("index.json")).unwrap());
+    let entries = entries_of(&index);
+    assert!(!entries.is_empty(), "the index lists no version");
+    for (id, entry) in &entries {
+        let version = entry["version"].as_str().expect("a version");
+        let doc = read_yaml(&sources.join(format!("{id}/{version}/manifest.yaml")));
+        assert!(is_native(&doc), "{id} {version} is not a native manifest");
+        runnel_core::native_manifest::lower(&doc).unwrap_or_else(|error| {
+            panic!(
+                "{id} {version} (min_runnel {}) no longer lowers: {error}. A published version must keep loading: this is a break of the manifest contract.",
+                entry["min_runnel"]
+            )
+        });
+    }
+}
+
+/// Versions are read in version order, numbers and not text, and every folder is read: the check
+/// above the index does not depend on how the folders sort.
+#[test]
+fn every_version_folder_of_a_versioned_source_is_read_in_version_order() {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-sources-versions");
+    let _ = fs::remove_dir_all(&directory);
+    for version in ["0.10.0", "0.9.0", "1.0.0", "0.2.1"] {
+        fs::create_dir_all(directory.join(version)).unwrap();
+        fs::write(directory.join(version).join("manifest.yaml"), version).unwrap();
+    }
+    // Not a version: ignored.
+    fs::create_dir_all(directory.join("extras")).unwrap();
+    fs::write(directory.join("README.md"), "x").unwrap();
+    let order: Vec<String> = manifest_files(&directory)
+        .iter()
+        .map(|path| fs::read_to_string(path).unwrap())
+        .collect();
+    assert_eq!(order, ["0.2.1", "0.9.0", "0.10.0", "1.0.0"]);
+    assert_eq!(
+        fs::read_to_string(manifest_file(&directory)).unwrap(),
+        "1.0.0"
+    );
+    // A folder with its own manifest.yaml is not versioned.
+    fs::write(directory.join("manifest.yaml"), "flat").unwrap();
+    assert_eq!(
+        manifest_files(&directory),
+        [directory.join("manifest.yaml")]
+    );
+}
+
+/// The copies of the PokeAPI manifest that tests and the fuzzer read are the shipped file of the
+/// version they declare, byte for byte. A fixture that drifts from what ships stops testing what
+/// users run; one that must change is changed together with a new published version, never alone.
+#[test]
+fn the_copies_of_the_pokeapi_manifest_equal_the_shipped_file() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for copy in [
+        "runnel/core/tests/fixtures/pokeapi/manifests/pokeapi/manifest.yaml",
+        "runnel/cli/tests/fixtures/pipeline-create-pokeapi/manifests/pokeapi/manifest.yaml",
+        "dev/fuzz/corpus/document/pokeapi-manifest.yaml",
+    ] {
+        let bytes = fs::read(root.join(copy)).unwrap_or_else(|error| panic!("{copy}: {error}"));
+        let doc = read_yaml(&root.join(copy));
+        assert_eq!(doc["id"], "pokeapi", "{copy}");
+        let version = doc["version"].as_str().expect("a version");
+        let shipped = sources_dir().join(format!("pokeapi/{version}/manifest.yaml"));
+        let shipped_bytes = fs::read(&shipped)
+            .unwrap_or_else(|_| panic!("{copy} declares pokeapi {version}, which does not ship"));
+        assert!(
+            bytes == shipped_bytes,
+            "{copy} differs from sources/pokeapi/{version}/manifest.yaml"
+        );
     }
 }

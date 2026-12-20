@@ -1,0 +1,1193 @@
+{
+  "nodes": {
+    "#": {
+      "additionalProperties": "false",
+      "properties": [
+        "api_version",
+        "async_download_origins",
+        "commit_granularity",
+        "destination",
+        "enrich",
+        "id",
+        "interval_seconds",
+        "kind",
+        "limits",
+        "maintenance",
+        "output",
+        "resources",
+        "schedule",
+        "source",
+        "source_identity",
+        "streams",
+        "transform"
+      ],
+      "required": [
+        "api_version",
+        "id",
+        "kind",
+        "source",
+        "streams"
+      ],
+      "role": "root",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/api_version": {
+      "const": "runnel/v1",
+      "role": "property"
+    },
+    "#/properties/async_download_origins": {
+      "maxItems": 16,
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/properties/async_download_origins/items": {
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/commit_granularity": {
+      "enum": [
+        "run",
+        "window"
+      ],
+      "role": "property"
+    },
+    "#/properties/destination": {
+      "additionalProperties": "false",
+      "properties": [
+        "config",
+        "manifest",
+        "secrets"
+      ],
+      "required": [
+        "manifest"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/destination/properties/config": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/destination/properties/config/propertyNames": {
+      "role": "property_names"
+    },
+    "#/properties/destination/properties/config/propertyNames/not": {
+      "enum": [
+        "date_partitioning",
+        "events",
+        "prefix",
+        "raw_path",
+        "schema",
+        "schema_drift",
+        "stream_overrides",
+        "stream_schema_drift",
+        "stream_schemas",
+        "table_prefix",
+        "write_mode"
+      ],
+      "role": "not"
+    },
+    "#/properties/destination/properties/manifest": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/destination/properties/secrets": {
+      "additionalProperties": "schema",
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/destination/properties/secrets/additionalProperties": {
+      "minLength": 1,
+      "role": "additional",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/destination/properties/secrets/propertyNames": {
+      "role": "property_names"
+    },
+    "#/properties/destination/properties/secrets/propertyNames/not": {
+      "enum": [
+        "date_partitioning",
+        "events",
+        "prefix",
+        "raw_path",
+        "schema",
+        "schema_drift",
+        "stream_overrides",
+        "stream_schema_drift",
+        "stream_schemas",
+        "table_prefix",
+        "write_mode"
+      ],
+      "role": "not"
+    },
+    "#/properties/enrich": {
+      "$ref": "enrich.schema.json",
+      "role": "property"
+    },
+    "#/properties/id": {
+      "pattern": "^[A-Za-z0-9_-]{1,128}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/interval_seconds": {
+      "maximum": 86400,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/kind": {
+      "const": "pipeline",
+      "role": "property"
+    },
+    "#/properties/limits": {
+      "additionalProperties": "false",
+      "properties": [
+        "deadline_seconds",
+        "max_pages",
+        "max_partitions",
+        "max_records",
+        "max_requests",
+        "max_response_bytes",
+        "max_retries",
+        "max_retry_delay_seconds",
+        "max_total_bytes",
+        "soft_stop"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/limits/properties/deadline_seconds": {
+      "maximum": 86400,
+      "minimum": 20,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/max_pages": {
+      "maximum": 10000,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/max_partitions": {
+      "maximum": 10000,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/max_records": {
+      "maximum": 1000000,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/max_requests": {
+      "maximum": 10000,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/max_response_bytes": {
+      "maximum": 33554432,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/max_retries": {
+      "maximum": 1000,
+      "minimum": 0,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/max_retry_delay_seconds": {
+      "maximum": 3600,
+      "minimum": 0,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/max_total_bytes": {
+      "maximum": 17179869184,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/soft_stop": {
+      "default": 0.8,
+      "maximum": 1,
+      "minimum": 0.1,
+      "role": "property",
+      "type": [
+        "number"
+      ]
+    },
+    "#/properties/maintenance": {
+      "additionalProperties": "false",
+      "properties": [
+        "enabled",
+        "interval_seconds",
+        "min_age_seconds",
+        "time_budget_seconds"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/maintenance/properties/enabled": {
+      "role": "property",
+      "type": [
+        "boolean"
+      ]
+    },
+    "#/properties/maintenance/properties/interval_seconds": {
+      "maximum": 86400,
+      "minimum": 300,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/maintenance/properties/min_age_seconds": {
+      "maximum": 2678400,
+      "minimum": 1800,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/maintenance/properties/time_budget_seconds": {
+      "maximum": 3600,
+      "minimum": 10,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/output": {
+      "additionalProperties": "false",
+      "properties": [
+        "date_partitioning",
+        "events",
+        "prefix",
+        "raw_path",
+        "schema",
+        "schema_drift",
+        "table_prefix",
+        "write_mode"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/output/properties/date_partitioning": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/output/properties/events": {
+      "additionalProperties": "false",
+      "properties": [
+        "attributes",
+        "condition",
+        "key",
+        "ordering",
+        "source",
+        "topic"
+      ],
+      "required": [
+        "key",
+        "source",
+        "topic"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/output/properties/events/properties/attributes": {
+      "additionalProperties": "schema",
+      "maxProperties": 93,
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/output/properties/events/properties/attributes/additionalProperties": {
+      "minLength": 1,
+      "role": "additional",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/output/properties/events/properties/attributes/propertyNames": {
+      "maxLength": 256,
+      "minLength": 1,
+      "role": "property_names"
+    },
+    "#/properties/output/properties/events/properties/attributes/propertyNames/not": {
+      "pattern": "^([Cc][Ee]-|[Cc][Oo][Nn][Tt][Ee][Nn][Tt]-[Tt][Yy][Pp][Ee]$|[Tt][Rr][Aa][Cc][Ee][Pp][Aa][Rr][Ee][Nn][Tt]$|[Tt][Rr][Aa][Cc][Ee][Ss][Tt][Aa][Tt][Ee]$)",
+      "role": "not"
+    },
+    "#/properties/output/properties/events/properties/condition": {
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/output/properties/events/properties/key": {
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/output/properties/events/properties/ordering": {
+      "const": false,
+      "role": "property",
+      "type": [
+        "boolean"
+      ]
+    },
+    "#/properties/output/properties/events/properties/source": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/output/properties/events/properties/topic": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/output/properties/prefix": {
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/output/properties/raw_path": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/output/properties/schema": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/output/properties/schema_drift": {
+      "additionalProperties": "false",
+      "properties": [
+        "additive",
+        "removal",
+        "undeclared",
+        "widening"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/output/properties/schema_drift/properties/additive": {
+      "enum": [
+        "apply",
+        "refuse"
+      ],
+      "role": "property"
+    },
+    "#/properties/output/properties/schema_drift/properties/removal": {
+      "enum": [
+        "keep",
+        "refuse"
+      ],
+      "role": "property"
+    },
+    "#/properties/output/properties/schema_drift/properties/undeclared": {
+      "enum": [
+        "ignore",
+        "refuse",
+        "warn"
+      ],
+      "role": "property"
+    },
+    "#/properties/output/properties/schema_drift/properties/widening": {
+      "enum": [
+        "apply",
+        "refuse"
+      ],
+      "role": "property"
+    },
+    "#/properties/output/properties/table_prefix": {
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/output/properties/write_mode": {
+      "enum": [
+        "append",
+        "append_deduped",
+        "overwrite",
+        "overwrite_deduped"
+      ],
+      "role": "property"
+    },
+    "#/properties/resources": {
+      "additionalProperties": "false",
+      "properties": [
+        "batch_bytes",
+        "batch_records",
+        "parent_cache_bytes",
+        "record_bytes"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/resources/properties/batch_bytes": {
+      "maximum": 68719476736,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/resources/properties/batch_records": {
+      "maximum": 100000,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/resources/properties/parent_cache_bytes": {
+      "maximum": 68719476736,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/resources/properties/record_bytes": {
+      "maximum": 68719476736,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/schedule": {
+      "pattern": "^[\\t\\n\\f\\r ]*(?:\\*|0*[0-5]?[0-9](?:-0*[0-5]?[0-9])?)(?:/0*(?:[1-9]|[1-5][0-9]))?(?:,(?:\\*|0*[0-5]?[0-9](?:-0*[0-5]?[0-9])?)(?:/0*(?:[1-9]|[1-5][0-9]))?)*[\\t\\n\\f\\r ]+(?:\\*|0*(?:2[0-3]|1[0-9]|[0-9])(?:-0*(?:2[0-3]|1[0-9]|[0-9]))?)(?:/0*(?:[1-9]|1[0-9]|2[0-3]))?(?:,(?:\\*|0*(?:2[0-3]|1[0-9]|[0-9])(?:-0*(?:2[0-3]|1[0-9]|[0-9]))?)(?:/0*(?:[1-9]|1[0-9]|2[0-3]))?)*[\\t\\n\\f\\r ]+(?:\\*|0*(?:3[01]|[12][0-9]|[1-9])(?:-0*(?:3[01]|[12][0-9]|[1-9]))?)(?:/0*(?:[1-9]|[12][0-9]|3[01]))?(?:,(?:\\*|0*(?:3[01]|[12][0-9]|[1-9])(?:-0*(?:3[01]|[12][0-9]|[1-9]))?)(?:/0*(?:[1-9]|[12][0-9]|3[01]))?)*[\\t\\n\\f\\r ]+(?:\\*|0*(?:1[0-2]|[1-9])(?:-0*(?:1[0-2]|[1-9]))?)(?:/0*(?:[1-9]|1[0-2]))?(?:,(?:\\*|0*(?:1[0-2]|[1-9])(?:-0*(?:1[0-2]|[1-9]))?)(?:/0*(?:[1-9]|1[0-2]))?)*[\\t\\n\\f\\r ]+(?:\\*|0*[0-7](?:-0*[0-7])?)(?:/0*[1-7])?(?:,(?:\\*|0*[0-7](?:-0*[0-7])?)(?:/0*[1-7])?)*[\\t\\n\\f\\r ]*$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/source": {
+      "additionalProperties": "false",
+      "properties": [
+        "budget_group",
+        "config",
+        "manifest",
+        "network",
+        "secrets"
+      ],
+      "required": [
+        "manifest"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/source/properties/budget_group": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/source/properties/config": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/source/properties/manifest": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/source/properties/network": {
+      "additionalProperties": "false",
+      "properties": [
+        "allow_hosts",
+        "client_certificate",
+        "extra_ca_file",
+        "insecure_http_hosts"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/source/properties/network/properties/allow_hosts": {
+      "maxItems": 16,
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/properties/source/properties/network/properties/allow_hosts/items": {
+      "pattern": "^[A-Za-z0-9.:-]{1,253}$",
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/source/properties/network/properties/client_certificate": {
+      "maxLength": 128,
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/source/properties/network/properties/extra_ca_file": {
+      "maxLength": 1024,
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/source/properties/network/properties/insecure_http_hosts": {
+      "maxItems": 16,
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/properties/source/properties/network/properties/insecure_http_hosts/items": {
+      "pattern": "^(\\[[0-9A-Fa-f:.]{2,45}\\](:[0-9]{1,5})?|[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?|[0-9A-Fa-f:]{2,45})$",
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/source/properties/secrets": {
+      "additionalProperties": "schema",
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/source/properties/secrets/additionalProperties": {
+      "role": "additional",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/source_identity": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*/$)(?!.*//)(?!.*(^|/)\\.\\.?(/|$))[A-Za-z0-9._/-]{1,128}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams": {
+      "maxItems": 256,
+      "minItems": 1,
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/properties/streams/items": {
+      "additionalProperties": "false",
+      "properties": [
+        "columns",
+        "configured_schema_properties",
+        "date_partitioning",
+        "files",
+        "name",
+        "namespace",
+        "partition_retry",
+        "quality",
+        "raw_name",
+        "schema",
+        "schema_drift",
+        "sync_mode",
+        "write_mode"
+      ],
+      "required": [
+        "name",
+        "sync_mode"
+      ],
+      "role": "items",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/columns": {
+      "maxItems": 1000,
+      "minItems": 1,
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/streams/items/properties/columns/items": {
+      "maxLength": 128,
+      "minLength": 1,
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/configured_schema_properties": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/date_partitioning": {
+      "role": "property",
+      "type": [
+        "null",
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/files": {
+      "additionalProperties": "false",
+      "properties": [
+        "allowed_origins",
+        "concurrency",
+        "content_types",
+        "max_file_bytes",
+        "max_files_per_run",
+        "max_run_bytes",
+        "reuse_existing",
+        "timeouts",
+        "upload_chunk_bytes"
+      ],
+      "required": [
+        "allowed_origins",
+        "content_types",
+        "max_file_bytes",
+        "max_files_per_run",
+        "max_run_bytes"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/allowed_origins": {
+      "maxItems": 16,
+      "minItems": 1,
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/streams/items/properties/files/properties/allowed_origins/items": {
+      "pattern": "^https://[^/?#@\\s]+/?$",
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/concurrency": {
+      "default": 2,
+      "maximum": 16,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/content_types": {
+      "maxItems": 32,
+      "minItems": 1,
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/streams/items/properties/files/properties/content_types/items": {
+      "maxLength": 127,
+      "pattern": "^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$",
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/max_file_bytes": {
+      "maximum": 17179869184,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/max_files_per_run": {
+      "maximum": 1000000,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/max_run_bytes": {
+      "maximum": 1099511627776,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/reuse_existing": {
+      "default": "size_match",
+      "enum": [
+        "any",
+        "size_match"
+      ],
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/timeouts": {
+      "additionalProperties": "false",
+      "properties": [
+        "file_seconds",
+        "first_byte_seconds",
+        "idle_seconds"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/timeouts/properties/file_seconds": {
+      "default": 300,
+      "maximum": 3600,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/timeouts/properties/first_byte_seconds": {
+      "default": 30,
+      "maximum": 3600,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/timeouts/properties/idle_seconds": {
+      "default": 30,
+      "maximum": 3600,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/files/properties/upload_chunk_bytes": {
+      "default": 4194304,
+      "maximum": 67108864,
+      "minimum": 262144,
+      "multipleOf": 262144,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/name": {
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/namespace": {
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/partition_retry": {
+      "additionalProperties": "false",
+      "properties": [
+        "accepted_reprobe",
+        "fast_attempts",
+        "initial_backoff",
+        "max_attempts",
+        "max_backoff",
+        "max_entries",
+        "max_retries_per_run",
+        "retention"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/partition_retry/properties/accepted_reprobe": {
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/partition_retry/properties/fast_attempts": {
+      "maximum": 100,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/partition_retry/properties/initial_backoff": {
+      "default": "PT1M",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/partition_retry/properties/max_attempts": {
+      "maximum": 1000,
+      "minimum": 2,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/partition_retry/properties/max_backoff": {
+      "default": "PT1H",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/partition_retry/properties/max_entries": {
+      "default": 200,
+      "maximum": 1000,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/partition_retry/properties/max_retries_per_run": {
+      "default": 50,
+      "maximum": 10000,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/partition_retry/properties/retention": {
+      "default": "PT24H",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/quality": {
+      "additionalProperties": "false",
+      "minProperties": 1,
+      "properties": [
+        "freshness",
+        "min_records",
+        "not_null",
+        "valid_records"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/freshness": {
+      "additionalProperties": "false",
+      "properties": [
+        "field",
+        "max_age",
+        "on_fail"
+      ],
+      "required": [
+        "field",
+        "max_age"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/freshness/properties/field": {
+      "maxLength": 256,
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/freshness/properties/max_age": {
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/freshness/properties/on_fail": {
+      "default": "fail",
+      "enum": [
+        "fail",
+        "warn"
+      ],
+      "role": "property"
+    },
+    "#/properties/streams/items/properties/quality/properties/min_records": {
+      "additionalProperties": "false",
+      "properties": [
+        "count",
+        "on_fail"
+      ],
+      "required": [
+        "count"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/min_records/properties/count": {
+      "maximum": 1000000000000,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/min_records/properties/on_fail": {
+      "default": "fail",
+      "enum": [
+        "fail",
+        "warn"
+      ],
+      "role": "property"
+    },
+    "#/properties/streams/items/properties/quality/properties/not_null": {
+      "additionalProperties": "false",
+      "properties": [
+        "fields",
+        "on_fail"
+      ],
+      "required": [
+        "fields"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/not_null/properties/fields": {
+      "maxItems": 32,
+      "minItems": 1,
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/streams/items/properties/quality/properties/not_null/properties/fields/items": {
+      "maxLength": 256,
+      "minLength": 1,
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/not_null/properties/on_fail": {
+      "default": "fail",
+      "enum": [
+        "fail",
+        "warn"
+      ],
+      "role": "property"
+    },
+    "#/properties/streams/items/properties/quality/properties/valid_records": {
+      "additionalProperties": "false",
+      "properties": [
+        "max_invalid_ratio",
+        "on_fail"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/valid_records/properties/max_invalid_ratio": {
+      "default": 0,
+      "maximum": 1,
+      "minimum": 0,
+      "role": "property",
+      "type": [
+        "number"
+      ]
+    },
+    "#/properties/streams/items/properties/quality/properties/valid_records/properties/on_fail": {
+      "default": "fail",
+      "enum": [
+        "fail",
+        "warn"
+      ],
+      "role": "property"
+    },
+    "#/properties/streams/items/properties/raw_name": {
+      "maxLength": 128,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/streams/items/properties/schema": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/schema_drift": {
+      "additionalProperties": "false",
+      "properties": [
+        "additive",
+        "removal",
+        "undeclared",
+        "widening"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/streams/items/properties/schema_drift/properties/additive": {
+      "enum": [
+        "apply",
+        "refuse"
+      ],
+      "role": "property"
+    },
+    "#/properties/streams/items/properties/schema_drift/properties/removal": {
+      "enum": [
+        "keep",
+        "refuse"
+      ],
+      "role": "property"
+    },
+    "#/properties/streams/items/properties/schema_drift/properties/undeclared": {
+      "enum": [
+        "ignore",
+        "refuse",
+        "warn"
+      ],
+      "role": "property"
+    },
+    "#/properties/streams/items/properties/schema_drift/properties/widening": {
+      "enum": [
+        "apply",
+        "refuse"
+      ],
+      "role": "property"
+    },
+    "#/properties/streams/items/properties/sync_mode": {
+      "enum": [
+        "full_refresh",
+        "incremental"
+      ],
+      "role": "property"
+    },
+    "#/properties/streams/items/properties/write_mode": {
+      "enum": [
+        "append",
+        "append_deduped",
+        "overwrite",
+        "overwrite_deduped"
+      ],
+      "role": "property"
+    },
+    "#/properties/transform": {
+      "$ref": "transform-stage.schema.json",
+      "role": "property"
+    }
+  },
+  "release": "0.1.7",
+  "schema": "runnel-pipeline.schema.json",
+  "sha256": "5cb413f4bc690021216e39bf577622c019b4fa4512561727c16b0573a811fd16"
+}
