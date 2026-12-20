@@ -1,0 +1,72 @@
+{
+  "exit_code": 0,
+  "output": {
+    "requests": 1,
+    "pages": 1,
+    "records": 10,
+    "response_bytes": 812,
+    "destination_buffer_peak_bytes": 0,
+    "partitions": 0,
+    "retries": 0,
+    "credentials_rested": 1,
+    "credentials_removed": [
+      "token_2"
+    ],
+    "partition_states_evicted": 0,
+    "partition_states_evicted_by_stream": {},
+    "ignored_responses": 0,
+    "incomplete_sampling": false,
+    "windows_remaining": false,
+    "checked_streams": 1,
+    "schemas_validated": 10,
+    "source_schema_observations": {
+      "0": {
+        "examined": 10,
+        "matching": 10,
+        "mismatching": 0
+      }
+    },
+    "nulled_values": {
+      "0": {
+        "records": 2,
+        "values": 2
+      }
+    },
+    "coerced_values": {
+      "0": 3
+    },
+    "async_jobs_deleted": 0,
+    "async_job_delete_failures": 0,
+    "state_delegations": {
+      "0": "incremental"
+    },
+    "files": {
+      "0": {
+        "counts": {
+          "stored": 2
+        },
+        "stored_bytes": 2048
+      }
+    },
+    "partition_retries": {
+      "0": {
+        "retried": 1
+      }
+    },
+    "not_modified": [
+      "items"
+    ],
+    "memory_estimate": {
+      "limit_bytes": 268435456,
+      "peak_bytes": 65536,
+      "waits": 0,
+      "wait_micros": 0,
+      "forced_admissions": 0,
+      "rejections": 0,
+      "streamed_pages": 1,
+      "skipped_read_ahead": 0,
+      "selected_pages": 1,
+      "buffered_pages": 0
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "sources": [
+      {
+        "id": "pokeapi",
+        "version": "0.1.0",
+        "kind": "manifest",
+        "origin": "local",
+        "path": "manifests/pokeapi/manifest.yaml",
+        "shadows_shipped": true,
+        "versions": [
+          {
+            "version": "0.1.0",
+            "min_runnel": "0.1.7",
+            "date": "2026-12-18",
+            "supported": true
+          }
+        ]
+      },
+      {
+        "id": "tickets",
+        "version": "0.2.0",
+        "kind": "manifest",
+        "origin": "local",
+        "path": "manifests/tickets/manifest.yaml",
+        "shadows_shipped": false,
+        "versions": []
+      }
+    ]
+  }
+}

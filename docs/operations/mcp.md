@@ -125,7 +125,7 @@ The table lists the leaf commands from the published help trees: every visible l
 | `runnel-enrich validate` | `enrich_validate` |
 | `runnel-enrich describe` | `enrich_describe` |
 | `runnel-enrich cache prune` | `enrich_cache_prune` |
-| `runnel-enrich ledger release` | None. The installation-wide ledger can release reservations still held by live runs. The operator verifies the invocation has stopped before releasing its reservations from a shell. |
+| `runnel-enrich ledger release` | None. The installation-wide ledger can release reservations still held by live runs. The operator verifies the run has stopped before releasing its reservations from a shell. |
 | `runnel-enrich taxonomy propose` | `enrich_taxonomy_propose` |
 | `runnel-enrich taxonomy approve` | `enrich_taxonomy_approve` |
 | `runnel-enrich taxonomy drift` | `enrich_taxonomy_drift` |
@@ -199,7 +199,11 @@ The file is opened for append at start-up, so a start that cannot write it fails
 
 A tool result carries the same JSON object twice: as `structuredContent`, and as text in `content` for a client that reads only text.
 
-**Output schema.** A session that negotiated revision `2025-06-18` or later (the first that defines `outputSchema`) gets an `outputSchema` on every tool in `tools/list`; a session on `2025-03-26` or `2024-11-05` gets the list it always got. The schema is the object below, and it requires no key: a call the guard refuses carries `diagnostics` alone, and a command that was stopped has no `exit_code`. It keeps `additionalProperties` open for the keys a tool adds (`manifest`, `records`, `state`). Two tools describe their `output` further, because the command prints one JSON document: `enrich_plan` (the estimate, with each operation's `model` and `cost`) and `enrich_status` (the limits, the batch jobs and the ledger reservations). Every other tool's `output` is described only as what the command printed. The schemas are written by hand in `runnel/mcp/src/tools/output.rs`; a unit test covers their shape, and none checks a real result against them.
+**Output schema.** A session that negotiated revision `2025-06-18` or later (the first that defines `outputSchema`) gets an `outputSchema` on every tool in `tools/list`; a session on `2025-03-26` or `2024-11-05` gets the list it always got. The schema is the object below, and it requires no key: a call the guard refuses carries `diagnostics` alone, and a command that was stopped has no `exit_code`. It keeps `additionalProperties` open for the keys a tool adds (`manifest`, `report`, `records`, `state`).
+
+Every tool also says what its result holds when the command succeeded. That shape is in the `then` of the schema, and it holds when `exit_code` is `0` and the result was neither cut (`truncated`) nor stopped (`timed_out`). A command that fails prints an error object of its own, and a refused call has `diagnostics` alone, so neither is held to the shape of a success. `explain`, which the server answers itself and which has no `exit_code`, has its shape in `properties`. Each shape is written from the serializer of the command (the `--json` document it prints) and requires only the keys that command always prints, so a key a later release adds does not break a client that validates. A format is a plain string in them, never a list copied from the command. The schemas are written by hand in `runnel/mcp/src/tools/output.rs` and the files under `runnel/mcp/src/tools/output/`, one for each group of tools.
+
+Two tests hold them to the commands. `a_recorded_success_of_every_tool_matches_its_schema` (`runnel/mcp/src/tools/output.rs`) validates one recorded success of every tool, `runnel/mcp/tests/fixtures/results/<tool>.json`, against the schema of the tool, and checks that the schema is not empty: a key it requires cannot be left out, and what it says of that key is more than a JSON value. The recorded results of the tools that need a service (a store in the cloud, a model, the public repository, a build feature) are written from the serializer and the command tests, since no service is run for them. The stdio tests of `runnel/mcp/tests/result_shapes/` call the tools of the table below marked with a real result through a session, with the real `runnel` and the companions beside the server, and validate what the server returned against the `outputSchema` it listed.
 
 | Field | Content |
 |---|---|
@@ -210,6 +214,66 @@ A tool result carries the same JSON object twice: as `structuredContent`, and as
 | `messages` | Other lines of standard error, such as the plain HTTP warning. |
 | `timed_out` | Present and true when the tool hit the 15-minute process deadline. |
 | `truncated` | Present and true when the output passed 1 MiB (standard output) or 256 KiB (standard error) and was cut. |
+
+#### Result shapes
+
+What `output` (or the key named in the table) holds when the command succeeded, and how the shape is checked: "real result" is a test that calls the tool and validates its result, "recorded result" one that validates a recorded success (every tool has one).
+
+| Tool | `output` of a success | Checked against a |
+|---|---|---|
+| `validate` | The report of the Pipeline: the digests of its documents, `selected_streams`, `ignored_streams`, and the notices that apply. With `serve_project`: the report of the project. A Pipeline with stages adds one text line per stage, and `output` is then that text. | real result and a recorded one |
+| `explain` | `code`, `summary`, `action` of the registered diagnostic. No `exit_code`: the server answers itself. | real result and a recorded one |
+| `discover` | `streams`: each stream with `name`, `namespace`, `json_schema`, `supported_sync_modes`, `source_mode`, `primary_key`, `cursor_field`. | real result and a recorded one |
+| `dry_run` | The execution report: `requests`, `pages`, `records`, `response_bytes`, `partitions`, `retries`, `schemas_validated`, the schema observations and the memory estimate. | real result and a recorded one |
+| `check` | The same execution report as `dry_run`, with `checked_streams`. | real result and a recorded one |
+| `read` | No `output`: `records_read`, `records` (each `stream`, `namespace`, `data`) and `state`. | real result and a recorded one |
+| `status` | With `run_id`: the status of that run. Without it: `pointer_generation`, `active_run`, `runs` (each `run_id`, `state`, `started_at`, `finished_at`, `rows`, `error_code`, `exit_code`), `more`. | recorded result |
+| `state_show` | `pointer_generation`, `active_run` and `streams`: for each stream its output identity, its cursor (kind, sync mode, manifest version, `redacted` true, no value) and its last commit. | recorded result |
+| `state_reset` | `output` is the text the command printed: the pointer generation of the reset and what it cleared. | real result and a recorded one |
+| `run` | The run result: `run_id`, `status`, `reused`, `run_record`, `outputs` (each `stream`, `uri`, `generation`, `sha256`, `bytes`, `records`), `error_code`, and the notes the run adds. With `max_runs` above 1: `runs` and `run_ids`. | real result and a recorded one |
+| `repair_plan` | The plan: `range`, `step`, `dedup`, `count`, `days` (rows by day), `totals`, `gaps`, `overlapping_repairs`, `warnings`, and the `run_arguments` that run it. | recorded result |
+| `repair_run` | `repair_id`, `repair_status`, `ran`, `run_id`, `done_through`, `windows`, `rows`, and the `run_arguments` that continue it. | recorded result |
+| `repair_list` | `pipeline_id`, `active_repair_id` and `repairs`, each with its range, status and counts. | recorded result |
+| `repair_abandon` | `repair_id`, `previous_status`, the counts the repair held and what the cleanup deleted. | recorded result |
+| `manifest_import` | No `output`: `manifest` (YAML text) and `report` (`status`, `id`, `gaps`). | real result and a recorded one |
+| `manifest_create` | No `output`: `manifest` (YAML text) and `report` (`status`, `id`, `streams`, `auth`, `secrets`). | real result and a recorded one |
+| `source_describe` | `id`, `version`, `kind`, `origin`, `streams` and `values` (each with the `pipeline create` flag that gives it). | real result and a recorded one |
+| `manifest_infer_schema` | No `output`: `manifest`, the YAML text. | recorded result |
+| `manifest_detect_pagination` | No `output`: `manifest`, the YAML text. | recorded result |
+| `source_list` | `sources`: each with `id`, `version`, `kind`, `origin`, `path`, `shadows_shipped`, `versions`. | real result and a recorded one |
+| `source_pull` | `id`, `version`, `files` (each `path`, `sha256`), `replaced`, `previous_version`, `unchanged`. | recorded result |
+| `destination_list` | `destinations`: each with `id`, `destination_type`, `available`, `stability`. | real result and a recorded one |
+| `destination_describe` | `write_modes`, `formats`, `dual_source`, `cdc_supported`, `schema_drift` and `values`. | real result and a recorded one |
+| `destination_check` | `status`, always `SUCCEEDED`. | recorded result |
+| `pipeline_list` | `pipelines`: each with `id`, `source`, `destination`, `streams`, `path`, `problem`. | real result and a recorded one |
+| `pipeline_create` | `pipeline` (the path), `files` and `equivalent_command`. | real result and a recorded one |
+| `pipeline_add` | `pipeline`, `stage`, `files` and `warning`. | real result and a recorded one |
+| `inspect` | For a Pipeline: `kind`, `selected_streams`, and the config, secrets and quality checks it holds. For any other document, the document itself. | real result and a recorded one |
+| `help`, `transform_help`, `enrich_help`, `ops_help` | The command tree of the binary: `binary`, `version`, `global_arguments` and `commands` (each with `path`, `about`, `effect`, `arguments`). `help` also lists the companions found. | real result and a recorded one |
+| `iceberg_maintain` | `output` is text, one line for each table, and is absent when there is none. The command is given no `--json`. | recorded result |
+| `transform_run` | The run result of the stage: `run_id`, `status`, `reused`, `run_record`, `outputs`, `error_code`. | real result and a recorded one |
+| `transform_validate` | The validation report of the documents, and `transform.outputs` with the SQL check of each table. | real result and a recorded one |
+| `transform_describe` | `stages`: each with its `inputs` and `outputs`. | real result and a recorded one |
+| `transform_develop` | `output` is the result table as text, and is absent when the result was written to `output`. The command is given no `--json`. | recorded result |
+| `enrich_run` | The run result: `run_id`, `status` (`succeeded`, `waiting_for_taxonomy`, `waiting_for_batch` or `limit_reached`), `outputs`, the calls, cache hits, tokens and cost, and, for a limit stop, `limit`. | recorded result |
+| `enrich_validate` | The validation report of the documents, and `enrich` with the digest of each output and operation. | real result and a recorded one |
+| `enrich_describe` | `stages`: each with its input, mode, model, token `limits` and `outputs` with their operations and cost. | real result and a recorded one |
+| `enrich_plan` | The estimate: `items`, `skipped`, `calls`, `cache_hits`, `estimated_tokens`, `estimated_usd`, and `tables` with each operation's cost. | recorded result |
+| `enrich_status` | `mode`, `observed_at`, `limits`, `batch`, `jobs` and `reservations`. | real result and a recorded one |
+| `enrich_cache_prune` | The cache count: `entries`, `unreferenced`, `deletable`, `deleted`, `deleting`. | recorded result |
+| `enrich_taxonomy_propose` | `name`, `version`, `store_object`, `status` and, for a new draft, `calls`, `labels`, `sample` and `cost_usd`. | recorded result |
+| `enrich_taxonomy_approve` | `status`, `name`, `version`, `approved_by`, `approved_at`, `file` and `backfill`. | recorded result |
+| `enrich_taxonomy_drift` | `status`, `event`, `window`, `threshold`, `classified`, `other` and `other_rate`. | recorded result |
+| `ops_attachments_inventory` | `pointer_generation`, `rows`, `inventory_complete` and `parents` with their items. | recorded result |
+| `ops_attachments_sync` | `attempt`, `copied`, `reused`, `pending_items`, `parent_gaps` and `backup_complete`. | recorded result |
+| `ops_export` | `output` is the records as JSON Lines text (one record: its object; none: no `output`). | real result and a recorded one |
+| `ops_flat_parts` | `streams`: each with its `outcome`, `pruned` and `compacted`. | recorded result |
+| `ops_gc` | For a Cloud Storage destination `bucket` and the objects `found`, `deleted`, `skipped`, `failed`; for a local one `path` and `staging`; `files` when `files` is set. | real result and a recorded one |
+| `ops_history_audit` | `pointer_generation`, `head_sequence`, `segments_verified`, `history_entries`, `terminal_outcomes`, `state_reset_audits`. | real result and a recorded one |
+| `ops_history_index` | `pointer_generation`, `status`, `head_sequence`; with `collect` the counts of the reachable and eligible objects. | real result and a recorded one |
+| `ops_migrate` | `status`, `from_version`, `to_version`, `mode`, `steps` (each stream's parts and records, and `parts_settled` after an earlier attempt), `steps_remaining` and `stages`. | real result and a recorded one |
+| `ops_repartition_plan` | `status`, `input_objects`, `input_bytes`, `records`. | recorded result |
+| `ops_repartition_apply` | `status` and, for a new publication, `input_objects`, `output_objects`, `records`. | recorded result |
 
 A call the server refuses by itself has only `diagnostics`, with one of these codes. The `path` names the argument at fault (`/arguments/pipeline`); it is empty when no argument is at fault.
 

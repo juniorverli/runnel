@@ -1,0 +1,13 @@
+{
+  "exit_code": 0,
+  "output": {
+    "pointer_generation": 12,
+    "pointer_schema_version": 9,
+    "head_sequence": 3,
+    "segments_verified": 3,
+    "history_entries": 40,
+    "terminal_outcomes": 38,
+    "state_reset_audits": 1,
+    "elapsed_ms": 14
+  }
+}

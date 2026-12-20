@@ -1,0 +1,47 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "stages": [
+      {
+        "id": "pokemon-transform",
+        "inputs": [
+          {
+            "origin_pipeline": "pokemon",
+            "relation": "pokemon",
+            "stream": "pokemon"
+          }
+        ],
+        "outputs": [
+          {
+            "order_by": null,
+            "pipeline_id": "pokemon-transform--pokemon",
+            "primary_key": [
+              "name",
+              "url"
+            ],
+            "schema": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "url": {
+                  "format": "uri",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "url"
+              ],
+              "type": "object"
+            },
+            "sql": "sql/pokemon.sql",
+            "table": "pokemon"
+          }
+        ]
+      }
+    ],
+    "tool": "runnel-transform"
+  }
+}

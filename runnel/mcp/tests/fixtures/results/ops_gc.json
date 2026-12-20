@@ -1,0 +1,22 @@
+{
+  "exit_code": 0,
+  "output": {
+    "path": "/work/pipelines/data",
+    "staging": {
+      "listed": 4,
+      "found": [
+        {
+          "path": "runs/old/part-0001.parquet",
+          "generation": 1,
+          "updated_at": "2026-01-01T00:00:00+00:00"
+        }
+      ],
+      "deleted": [],
+      "skipped": [],
+      "failed": [],
+      "not_attempted": [],
+      "stopped": null
+    },
+    "files": null
+  }
+}

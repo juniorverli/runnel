@@ -1,0 +1,7 @@
+{
+  "output": {
+    "code": "RNL-SYNC-MODE-INVALID",
+    "summary": "A stream selects a sync mode its source does not support.",
+    "action": "Choose a sync mode the stream lists in `supported_sync_modes`."
+  }
+}

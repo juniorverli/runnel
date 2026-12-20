@@ -1,0 +1,38 @@
+{
+  "exit_code": 0,
+  "output": {
+    "manifest_policy": "strict",
+    "applied_overlay": null,
+    "source_type": "view",
+    "source_sha256": "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d",
+    "source_semantic_sha256": "76d35980f176a00abacfeff004663c68c34048da2ae0b44ebb58db8051d026aa",
+    "pipeline_sha256": "23bf0d244a4cb62c85fc3aa0e8ebf8eb7eb970522a51326adf1ac015fc738c7c",
+    "pipeline_semantic_sha256": "a66164a4c6d0a2d7233eeb18366bf268d045b9b8e297e84f10fb2a0b0ac6483a",
+    "destination_sha256": "b5c755aaab1038b3d5627bbde7f47ca80c5f5c0481c6d33f04139d07aa1530e7",
+    "destination_semantic_sha256": "84a4e12098831a82e0bb167b518b22b831b2bc9237d6d32476fec0c011d3122a",
+    "cursor_definition_sha256": "46a4eebd20d881ecfc0ecb54f6d8346524fadb143726d256b1a045303fc67717",
+    "selected_streams": 1,
+    "ignored_streams": {
+      "count": 0,
+      "streams": []
+    },
+    "transform": {
+      "outputs": [
+        {
+          "table": "item_count",
+          "sql_check": "syntax"
+        }
+      ]
+    },
+    "warnings": [
+      {
+        "code": "RNL-TRANSFORM-INPUT-SCHEMA-UNDECLARED",
+        "document": "pipeline",
+        "path": "/transform/outputs/item_count/sql",
+        "message": "The input columns are not declared offline, so the SQL was checked for syntax and input names only: an unknown column or a type error is found at run time.",
+        "hint": "Declare columns on the files stream, or the input complete (properties, additionalProperties: false) in the destination; a runnel-view input cannot be planned.",
+        "detail": "output `item_count`: the input stream `items` is a view of another pipeline, whose columns are known only to a run"
+      }
+    ]
+  }
+}

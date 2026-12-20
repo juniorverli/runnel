@@ -1,0 +1,7 @@
+{
+  "exit_code": 0,
+  "manifest": "api_version: runnel/v1\nkind: manifest\nid: orders-api\nversion: 0.1.0\ndescription: 'Documentation: https://docs.example.test/orders-api'\nconfig_schema:\n  type: object\n  additionalProperties: false\n  required:\n  - api_token\n  properties:\n    api_token:\n      type: string\n      secret: true\n      description: The bearer token.\nbase_url: https://api.example.test/v1/\nauth:\n  type: bearer\n  token: '{{ config.api_token }}'\ncheck:\n  stream_names:\n  - orders\nstreams:\n- name: orders\n  path: orders\n  method: GET\n  records_path:\n  - data\n  - items\n  primary_key:\n  - order_id\n  schema:\n    type: object\n    properties:\n      order_id:\n        type: integer\n",
+  "messages": [
+    "inferred schema for stream 'orders' from 25 records (1 top-level properties)"
+  ]
+}

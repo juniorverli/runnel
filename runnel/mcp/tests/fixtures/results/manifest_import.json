@@ -1,0 +1,12 @@
+{
+  "exit_code": 0,
+  "manifest": "api_version: runnel/v1\nkind: manifest\nid: orders-api\nversion: 0.1.0\nbase_url: https://api.example.test/v1\nauth:\n  type: none\nstreams:\n- name: orders\n  path: orders\n  method: GET\n  schema:\n    type: object\n",
+  "report": {
+    "status": "ok",
+    "id": "orders-api",
+    "gaps": 1
+  },
+  "messages": [
+    "openapi gap: security scheme `oauth2` is not carried over."
+  ]
+}

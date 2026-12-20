@@ -1,0 +1,24 @@
+{
+  "exit_code": 0,
+  "output": {
+    "status": "approved",
+    "name": "growth-topic",
+    "version": 2,
+    "approved_by": "operator",
+    "approved_at": "2026-12-20T09:30:00Z",
+    "file": "/work/taxonomies/growth-topic.yaml",
+    "backfill": {
+      "pipeline_id": "growth-topic-v2-backfill",
+      "files": [
+        {
+          "path": "/work/pipelines/growth-topic-v2-backfill.yaml",
+          "written": true
+        },
+        {
+          "path": "/work/manifests/growth-topic-v2-backfill/manifest.yaml",
+          "written": true
+        }
+      ]
+    }
+  }
+}

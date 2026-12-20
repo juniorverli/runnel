@@ -1,0 +1,72 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "tool": "runnel-enrich",
+    "stage": "herbarium-memos-enriched",
+    "mode": "batch",
+    "observed_at": "2026-12-20T09:30:00Z",
+    "limits": {
+      "call": {
+        "max_input_tokens_per_item": null,
+        "max_output_tokens_per_item": 8192
+      },
+      "pipeline": {
+        "key": "enrich.herbarium-memos-enriched.budget.max_tokens",
+        "max_tokens": 50000000,
+        "period": "day",
+        "used": 120000,
+        "remaining": 49880000,
+        "used_usd": 0.31
+      },
+      "global": {
+        "key": "RUNNEL_TOKEN_LIMIT",
+        "limit": 1000000,
+        "period": "month",
+        "ledger": "gs://example-ledger/ledger",
+        "used": 120000,
+        "remaining": 880000
+      }
+    },
+    "batch": {
+      "open_jobs": 1,
+      "max_open_jobs": 2,
+      "last_poll_at": "2026-12-20T09:25:00Z",
+      "next_poll_after": "2026-12-20T09:25:30Z",
+      "last_submit_at": "2026-12-20T09:00:00Z",
+      "next_submit_after": "2026-12-20T09:15:00Z",
+      "waiting_since": null,
+      "failed_calls": 0
+    },
+    "jobs": [
+      {
+        "id": "job-0001",
+        "table": "memo_enrichment",
+        "model": "gemini-2.5-flash",
+        "phase": "open",
+        "attempt": 1,
+        "calls": 40,
+        "created_at": "2026-12-20T09:00:00Z",
+        "finished_at": null,
+        "error": null,
+        "estimated_tokens": 330000,
+        "reserved_in": "2026-12",
+        "accounted": false
+      }
+    ],
+    "reservations": [
+      {
+        "entry": "job-job-0001",
+        "kind": "batch_job",
+        "reserved": 330000,
+        "used": 0
+      },
+      {
+        "entry": "5d0c0a1e-7c52-4f0e-a3b8-61d2f0a49e77",
+        "kind": "run",
+        "reserved": 8192,
+        "used": 0
+      }
+    ]
+  }
+}

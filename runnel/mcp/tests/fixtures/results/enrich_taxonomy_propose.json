@@ -1,0 +1,27 @@
+{
+  "exit_code": 0,
+  "output": {
+    "pipeline": "herbarium-memos-enriched",
+    "operation": "growth_topic",
+    "name": "growth-topic",
+    "version": 2,
+    "store_object": "enrich/herbarium-memos-enriched/taxonomy/growth-topic/v2.draft.yaml",
+    "status": "proposed",
+    "parent_version": 1,
+    "labels": [
+      "watering",
+      "light",
+      "pests"
+    ],
+    "sample": {
+      "seed": 7,
+      "size": 300,
+      "texts_found": 1200,
+      "digest": "af2bdbe1aa9b6ec1e2ade1d694f41fc71a831d0268e9891562113d8a62add1bf"
+    },
+    "chunks": 2,
+    "calls": 3,
+    "count_token_calls": 0,
+    "cost_usd": 0.0412
+  }
+}

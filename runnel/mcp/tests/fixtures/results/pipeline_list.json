@@ -1,0 +1,26 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "pipelines": [
+      {
+        "id": "broken",
+        "source": null,
+        "destination": null,
+        "streams": [],
+        "path": "pipelines/broken/pipeline.yaml",
+        "problem": "RNL-SYNC-MODE-INVALID: the document is not valid."
+      },
+      {
+        "id": "pokemon",
+        "source": "pokeapi",
+        "destination": "local",
+        "streams": [
+          "pokemon"
+        ],
+        "path": "pipelines/pokemon/pipeline.yaml",
+        "problem": null
+      }
+    ]
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "pipeline": "/work/pipelines/pokemon/pipeline.yaml",
+    "stage": "pokemon-transform",
+    "files": [
+      "transform/pokemon.sql"
+    ],
+    "warning": "runnel-enrich is not installed: the output schema of the stage is the placeholder."
+  }
+}
