@@ -444,29 +444,76 @@ fn a_published_entry_that_changed_or_disappeared_is_found() {
     );
 }
 
-/// Published versions never change. The index of the base branch (`RUNNEL_SOURCES_INDEX_BASE`,
-/// default `origin/main`) is read with git: every entry of it must still be in the index, byte for
-/// byte. Without git, without that branch or without an index on it, there is nothing published to
-/// compare with and the test says so.
-#[test]
-fn the_published_entries_of_the_base_index_are_unchanged() {
-    let base = std::env::var("RUNNEL_SOURCES_INDEX_BASE").unwrap_or_else(|_| "origin/main".into());
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+/// Whether the environment says this is a CI run: GitHub sets `CI=true`, and a value of `false` or
+/// `0` or an empty one says it is not.
+fn running_in_ci() -> bool {
+    std::env::var("CI").is_ok_and(|value| !matches!(value.as_str(), "" | "0" | "false"))
+}
+
+/// The index of the base branch, read with git: `git show BASE:sources/index.json`. The error says
+/// why it could not be read: git is missing, the branch is missing or it has no index.
+fn base_index(root: &Path, base: &str) -> Result<Vec<u8>, String> {
     let shown = std::process::Command::new("git")
         .arg("-C")
-        .arg(&root)
+        .arg(root)
         .args(["show", &format!("{base}:sources/index.json")])
-        .output();
-    let Some(shown) = shown.ok().filter(|output| output.status.success()) else {
-        eprintln!("no sources/index.json at {base}: nothing published to compare with");
-        return;
+        .output()
+        .map_err(|error| format!("git did not run: {error}"))?;
+    if shown.status.success() {
+        Ok(shown.stdout)
+    } else {
+        Err(String::from_utf8_lossy(&shown.stderr).trim().to_owned())
+    }
+}
+
+/// Published versions never change. The index of the base branch (`RUNNEL_SOURCES_INDEX_BASE`,
+/// default `origin/main`) is read with git: every entry of it must still be in the index, byte for
+/// byte.
+///
+/// A check that passes because it found nothing to compare with proves nothing, so when the base
+/// cannot be read the test fails in two cases: the base was named with `RUNNEL_SOURCES_INDEX_BASE`
+/// (somebody asked for that comparison), and `CI` is set (a hosted checkout holds only the commit
+/// under test, so the jobs fetch the base first, with `dev/scripts/fetch-sources-index-base.sh`).
+/// Only a local run without either says that there is nothing published to compare with and passes.
+#[test]
+fn the_published_entries_of_the_base_index_are_unchanged() {
+    let named = std::env::var("RUNNEL_SOURCES_INDEX_BASE")
+        .ok()
+        .filter(|base| !base.is_empty());
+    let required = named.is_some() || running_in_ci();
+    let base = named.unwrap_or_else(|| "origin/main".into());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let shown = match base_index(&root, &base) {
+        Ok(shown) => shown,
+        Err(reason) => {
+            assert!(
+                !required,
+                "the published index of {base} cannot be read ({reason}), so no published entry was compared. \
+                 In CI, fetch the base first: dev/scripts/fetch-sources-index-base.sh; elsewhere, name a base that has \
+                 sources/index.json in RUNNEL_SOURCES_INDEX_BASE."
+            );
+            eprintln!(
+                "no sources/index.json at {base} ({reason}): nothing published to compare with"
+            );
+            return;
+        }
     };
     let current = read_index(&fs::read(sources_dir().join("index.json")).unwrap());
-    let changed = changed_published_entries(&read_index(&shown.stdout), &current);
+    let changed = changed_published_entries(&read_index(&shown), &current);
     assert!(
         changed.is_empty(),
         "published versions changed or disappeared since {base}: {changed:?}. A published version is immutable: publish a new version instead."
     );
+}
+
+/// A base that does not exist is an error with git's reason, which the test above turns into a
+/// failure whenever the comparison was asked for.
+#[test]
+fn a_base_that_does_not_exist_cannot_be_read() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let reason = base_index(&root, "runnel-no-such-branch-for-the-index-check")
+        .expect_err("a branch that does not exist has no index");
+    assert!(!reason.is_empty(), "the failure carries git's reason");
 }
 
 #[test]

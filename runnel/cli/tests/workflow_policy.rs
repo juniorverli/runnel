@@ -1174,3 +1174,50 @@ fn the_release_gate_check_names_jobs_of_the_gate_workflow() {
         );
     }
 }
+
+/// The test that guards the published index (`the_published_entries_of_the_base_index_are_unchanged`
+/// in `runnel/core/tests/shipped_sources.rs`) fails in CI when it cannot read `origin/main`, and a
+/// hosted checkout holds only the commit under test. So a job that runs the tests of `runnel-core`
+/// (the workspace tests of the Gate, a feature group, a package of the sweep) fetches the branch in
+/// a step that comes before them.
+#[test]
+fn every_job_that_runs_the_core_tests_fetches_the_published_index_base() {
+    const RUNS_THE_CORE_TESTS: [&str; 3] = [
+        "dev/scripts/gate.sh test",
+        "dev/scripts/check-features.sh",
+        "dev/scripts/sweep-package-tests.sh",
+    ];
+    let mut checked = 0;
+    for (file, document) in workflow_documents() {
+        let Some(jobs) = document["jobs"].as_object() else {
+            continue;
+        };
+        for (id, job) in jobs {
+            let Some(steps) = job["steps"].as_array() else {
+                continue;
+            };
+            let scripts: Vec<&str> = steps
+                .iter()
+                .filter_map(|step| step["run"].as_str())
+                .collect();
+            let position = |needle: &str| scripts.iter().position(|run| run.contains(needle));
+            let Some(first) = RUNS_THE_CORE_TESTS
+                .iter()
+                .filter_map(|needle| position(needle))
+                .min()
+            else {
+                continue;
+            };
+            assert!(
+                position("dev/scripts/fetch-sources-index-base.sh")
+                    .is_some_and(|fetch| fetch < first),
+                "{file} job {id} runs the workspace tests without first running dev/scripts/fetch-sources-index-base.sh"
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 3,
+        "expected the gate, the feature groups and the sweep shards, found {checked} jobs"
+    );
+}

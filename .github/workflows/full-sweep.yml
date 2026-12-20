@@ -1,10 +1,12 @@
 name: Full sweep
 # What a local release sweep runs, on hosted runners, started by hand only (workflow_dispatch): the
-# tests of every workspace package with all of its features, the database suites (PostgreSQL and
-# MySQL, as service containers), the emulator suites (Cloud Storage, S3, Azure Blob), and the Linux
-# memory gate, which is the reusable workflow memory-gate.yml. The release workflow does not call
-# this workflow yet. Every job keeps its logs as a workflow artifact, and `sweep` is the one result:
-# it fails when any job failed. See docs/operations/release-sweep.md.
+# tests of every workspace package with all of its features, the database suites (PostgreSQL, MySQL,
+# SQL Server and ClickHouse, as service containers, and a Kafka-compatible broker started with
+# Docker), the emulator suites (Cloud Storage, S3, Azure Blob), the `full_` tests that wait for the
+# lease of a killed run (job `full-profile`: they take minutes and do not run in every Gate), and the
+# Linux memory gate, which is the reusable workflow memory-gate.yml. The release workflow does not
+# call this workflow yet. Every job keeps its logs as a workflow artifact, and `sweep` is the one
+# result: it fails when any job failed. See docs/operations/release-sweep.md.
 #
 # An emulator pass shows that Runnel's commit protocol works against a third-party implementation of
 # a storage service; it says nothing about the real service. The emulator scripts start their
@@ -53,6 +55,8 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
       - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: Fetch the published index of main (runnel-core's tests read it)
+        run: dev/scripts/fetch-sources-index-base.sh
       - name: Test each package with all features
         run: dev/scripts/sweep-package-tests.sh "$SHARD" 4
       - name: Retain the package test logs
@@ -83,13 +87,40 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
       - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: Start a second PostgreSQL with logical replication (the CDC source test needs wal_level=logical)
+        # A service container takes no server arguments, so this one is started here. The test
+        # connects as `postgres` to the database `postgres`.
+        run: |
+          docker run --detach --rm --name runnel-postgres-cdc --env POSTGRES_PASSWORD=runnel-cdc-test \
+            --publish 127.0.0.1:55432:5432 postgres:17-alpine -c wal_level=logical -c max_replication_slots=4 -c max_wal_senders=4 >/dev/null
+          for _ in $(seq 1 60); do
+            # Over TCP: the temporary server of the first start listens on its socket only.
+            if docker exec runnel-postgres-cdc pg_isready --host=127.0.0.1 --username=postgres >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          docker logs runnel-postgres-cdc >&2
+          echo 'the logical-replication PostgreSQL did not become ready' >&2
+          exit 1
       - name: PostgreSQL source and destination suites against the service container
         env:
           RUNNEL_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
-        run: dev/scripts/test-postgres-local.sh --external 2>&1 | tee target/ci/sweep/postgres.log
+          RUNNEL_TEST_PG_CDC_PORT: '55432'
+          RUNNEL_TEST_PG_CDC_PASSWORD: runnel-cdc-test
+        run: |
+          mkdir -p target/ci/sweep
+          dev/scripts/test-postgres-local.sh --external 2>&1 | tee target/ci/sweep/postgres.log
+      - name: Require the CDC source test to have run (the script runs it only when the server is named)
+        run: grep -q '^test cdc::tests::live_postgres_dynamic_discover_and_logical_replication_cdc ' target/ci/sweep/postgres.log
+      - name: Stop the logical-replication PostgreSQL
+        if: always()
+        run: docker rm --force runnel-postgres-cdc >/dev/null 2>&1 || true
       - name: Retain the PostgreSQL logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -108,6 +139,8 @@ jobs:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: runnel-test
+          # The empty database the operator tests (serve, status, history) name.
+          MYSQL_DATABASE: runnel_test
         ports:
           - 3306/tcp
         options: >-
@@ -115,6 +148,10 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
       - name: MySQL destination suite against the service container
@@ -126,6 +163,155 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sweep-mysql
+          path: target/ci/sweep
+          if-no-files-found: warn
+  mssql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      RUNNEL_TEST_MSSQL_DISPOSABLE: '1'
+      RUNNEL_TEST_MSSQL_PASSWORD: Runnel-Test-1
+    services:
+      mssql:
+        # The same image as the `mssql` job of gate.yml.
+        image: mcr.microsoft.com/mssql/server@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
+        env:
+          ACCEPT_EULA: 'Y'
+          MSSQL_SA_PASSWORD: Runnel-Test-1
+        ports:
+          - 1433/tcp
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P Runnel-Test-1 -Q 'SELECT 1' -b"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: SQL Server destination suite against the service container
+        env:
+          RUNNEL_TEST_MSSQL_PORT: ${{ job.services.mssql.ports['1433'] }}
+        run: |
+          mkdir -p target/ci/sweep
+          dev/scripts/test-mssql-local.sh --external 2>&1 | tee target/ci/sweep/mssql.log
+      - name: Retain the SQL Server logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sweep-mssql
+          path: target/ci/sweep
+          if-no-files-found: warn
+  clickhouse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      clickhouse:
+        # The tag dev/scripts/benchmarks/run-db-container-conformance.sh uses. The `default` user has
+        # no password and may be reached from outside the container, which the test expects.
+        image: clickhouse/clickhouse-server:25.8
+        env:
+          CLICKHOUSE_SKIP_USER_SETUP: '1'
+        ports:
+          - 8123/tcp
+        options: >-
+          --health-cmd "wget --no-verbose --tries=1 --spider http://127.0.0.1:8123/ping"
+          --health-interval 5s --health-timeout 5s --health-retries 24
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: ClickHouse write modes and recovery against the service container
+        env:
+          RUNNEL_TEST_CLICKHOUSE_URL: http://127.0.0.1:${{ job.services.clickhouse.ports['8123'] }}
+        run: |
+          mkdir -p target/ci/sweep
+          cargo test --locked -p runnel-clickhouse --test clickhouse_tests -- --ignored --exact integration_write_modes_and_recovery_against_clickhouse --nocapture 2>&1 | tee target/ci/sweep/clickhouse.log
+          dev/scripts/count-executed-tests.sh 'ClickHouse integration' target/ci/sweep/clickhouse.log 1
+      - name: Retain the ClickHouse logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sweep-clickhouse
+          path: target/ci/sweep
+          if-no-files-found: warn
+  kafka:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      RUNNEL_TEST_KAFKA_DISPOSABLE: '1'
+      RUNNEL_TEST_KAFKA_PORT: '19092'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: Start a disposable Redpanda broker
+        # The same image and arguments as `--local-podman` of dev/scripts/test-kafka-local.sh: the
+        # broker advertises the loopback address and port it listens on, and creates no topic on first use.
+        run: |
+          docker run --detach --rm --name runnel-kafka-test --memory 768m \
+            --publish 127.0.0.1:19092:19092 docker.io/redpandadata/redpanda:v24.3.7 \
+            redpanda start --mode dev-container --smp 1 --memory 512M --reserve-memory 0M \
+            --kafka-addr 0.0.0.0:19092 --advertise-kafka-addr 127.0.0.1:19092 \
+            --set redpanda.auto_create_topics_enabled=false >/dev/null
+          for _ in $(seq 1 90); do
+            if docker exec runnel-kafka-test rpk cluster info --brokers 127.0.0.1:19092 >/dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          docker logs runnel-kafka-test >&2
+          echo 'the broker did not become ready' >&2
+          exit 1
+      - name: Kafka destination suite against the broker
+        run: |
+          mkdir -p target/ci/sweep
+          dev/scripts/test-kafka-local.sh --external 2>&1 | tee target/ci/sweep/kafka.log
+      - name: Stop the broker
+        if: always()
+        run: docker rm --force runnel-kafka-test >/dev/null 2>&1 || true
+      - name: Retain the Kafka logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sweep-kafka
+          path: target/ci/sweep
+          if-no-files-found: warn
+  full-profile:
+    # The ignored `full_` tests, which wait for the 90 second lease of a killed run or run a long
+    # scenario: the five of the audit regression battery (`dev/scripts/gate.sh battery`, about four
+    # minutes) and the two that kill a streaming `runnel run` between staging and commit (about 100
+    # seconds each, run side by side). They do not run in every Gate; a release runs them here.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
+      LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
+      - run: rustup show active-toolchain || rustup toolchain install
+      - run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
+      - run: dev/scripts/record-ci-environment.sh target/ci/sweep/environment
+      - name: Audit regression battery, full profile
+        run: |
+          mkdir -p target/ci/sweep
+          dev/scripts/gate.sh battery 2>&1 | tee target/ci/sweep/battery.log
+          # 5 = the `full_` tests of runnel/cli/tests/audit_regression/{failures,overwrite_and_checkpoint,paths}.rs.
+          dev/scripts/count-executed-tests.sh 'Audit regression battery (full profile)' target/ci/sweep/battery.log 5
+      - name: Streaming run killed between staging and commit
+        run: |
+          cargo test --locked -p runnel --test streaming_source_run -- --ignored full_a_kill --nocapture --test-threads=2 2>&1 | tee target/ci/sweep/streaming-kill.log
+          # 2 = full_a_kill_between_staging_and_commit_{leaves_no_committed_row_missing,converges_under_deduplication}.
+          dev/scripts/count-executed-tests.sh 'Streaming kill between staging and commit' target/ci/sweep/streaming-kill.log 2
+      - name: Retain the full profile logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sweep-full-profile
           path: target/ci/sweep
           if-no-files-found: warn
   emulators:
@@ -171,7 +357,7 @@ jobs:
       contents: read
   sweep:
     # The one result of the sweep: it fails when any job above failed, was cancelled or did not run.
-    needs: [package-tests, postgres, mysql, emulators, memory-gate]
+    needs: [package-tests, postgres, mysql, mssql, clickhouse, kafka, full-profile, emulators, memory-gate]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

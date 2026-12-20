@@ -71,6 +71,7 @@ executed=0
 tests=(
   tests::local_postgres_snapshot_and_incremental_resume
   tests::json_contract::local_postgres_json_values_and_rejections
+  tests::json_contract::local_postgres_datetime_cursor_resumes_with_typed_bounds
   tests::json_contract::local_postgres_integer_cursor_boundaries
   tests::json_contract::local_postgres_json_row_batch_and_run_budgets
   tests::publication::local_postgres_json_committed_reads_and_retry
@@ -119,6 +120,10 @@ destination_tests=(
   a_second_run_whose_writer_is_killed_leaves_the_first_run_whole_and_its_retry_adds_it_once
   a_second_run_whose_commit_answer_is_lost_is_settled_by_its_key_without_duplicates
   a_second_run_with_a_changed_schema_is_judged_against_the_first_before_anything_is_written
+  a_backfill_with_more_windows_than_the_partition_limit_finishes_over_chained_runs
+  a_failure_in_a_later_chained_run_keeps_the_windows_of_the_runs_before_it
+  the_migration_renames_the_payload_column_in_one_transaction_and_is_idempotent
+  a_table_with_both_column_names_is_refused_and_no_table_changes
 )
 for test in "${destination_tests[@]}"; do
   RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres --features destination --test destination_db "$test" -- --ignored --exact --nocapture | tee "$test_log"
@@ -136,6 +141,32 @@ for test in the_binary_writes_a_loopback_source_into_postgres_twice the_binary_n
   fi
   executed=$((executed + 1))
 done
+# A Runnel Transform stage and a Runnel Enrich stage write a table of their own on PostgreSQL. Both
+# tests read the password of the hosted fixture through RUNNEL_TEST_PG_PASSWORD.
+export RUNNEL_TEST_PG_PASSWORD=${RUNNEL_TEST_POSTGRES_PASSWORD:-runnel-test}
+for stage in \
+  'runnel-transform-cli table_destinations::a_stage_writes_its_own_postgres_table_and_a_replay_adds_no_row' \
+  'runnel-enrich-cli table_destinations::a_stage_enriches_into_its_own_postgres_table'; do
+  read -r package test <<<"$stage"
+  RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p "$package" --features postgres-destination --test integration "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  if ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable PostgreSQL gate must execute exactly one passing stage test: $test." >&2
+    exit 1
+  fi
+  executed=$((executed + 1))
+done
+# The logical-replication source test needs a second server, started with `wal_level=logical`, that
+# the caller names; it runs only then. The full sweep starts one and requires this test in its log.
+if [[ -n ${RUNNEL_TEST_PG_CDC_PORT:-} ]]; then
+  [[ -n ${RUNNEL_TEST_PG_CDC_PASSWORD:-} ]] || { echo 'RUNNEL_TEST_PG_CDC_PORT also needs RUNNEL_TEST_PG_CDC_PASSWORD' >&2; exit 64; }
+  test=cdc::tests::live_postgres_dynamic_discover_and_logical_replication_cdc
+  cargo test --locked -p runnel-postgres --lib "$test" -- --ignored --exact --nocapture | tee "$test_log"
+  if ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable PostgreSQL gate must execute exactly one passing replication test: $test." >&2
+    exit 1
+  fi
+  executed=$((executed + 1))
+fi
 # Each loop above passed only after the harness check saw exactly one passing test, so this counts
 # tests that ran. It fails when none did, as an empty list or a mode that selects nothing would.
 echo "PostgreSQL gate: $executed tests ran, each checked to be exactly one passing test; none skipped."

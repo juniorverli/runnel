@@ -66,10 +66,19 @@ broker_tests=(
   a_missing_topic_ends_the_run_as_a_failed_write
   an_unreachable_broker_ends_the_run_as_a_failed_write
 )
+executed=0
 for test in "${broker_tests[@]}"; do
   cargo test --locked -p runnel-kafka --test broker "$test" -- --ignored --exact --nocapture | tee "$test_log"
   if ! "$ci_bin" verify-harness "$test_log"; then
     echo "Disposable Kafka gate must execute exactly one passing broker test: $test." >&2
     exit 1
   fi
+  executed=$((executed + 1))
 done
+# Each loop passed only after the harness check saw exactly one passing test, so this counts tests
+# that ran. It fails when none did, as an empty list would.
+echo "Kafka gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
+if ((executed == 0)); then
+  echo 'Kafka gate: no test ran, so the run proves nothing.' >&2
+  exit 1
+fi
