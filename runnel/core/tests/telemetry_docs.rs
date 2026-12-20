@@ -1367,10 +1367,9 @@ fn the_lists_of_this_test_match_the_code() {
             ));
         }
     }
+    let event_key = Regex::new(r##""event"\s*:\s*[^"\s\\]"##).expect("event key pattern");
     for &(path, _) in EVENT_KEYS_WITHOUT_LITERAL {
-        if !text_of(path).is_some_and(|text| {
-            Regex::new(r##""event"\s*:\s*[^"\s\\]"##).is_ok_and(|re| re.is_match(text))
-        }) {
+        if !text_of(path).is_some_and(|text| event_key.is_match(text)) {
             stale.push(format!(
                 "EVENT_KEYS_WITHOUT_LITERAL: `{path}` has no such key any more"
             ));

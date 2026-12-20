@@ -5000,7 +5000,7 @@ FROM pokemon"#;
                     );
                 }
                 for name in declared {
-                    type_of(*name);
+                    type_of(name);
                 }
                 // The writer adds these six under the prefix and no other.
                 let mut prefixed: Vec<&str> = columns

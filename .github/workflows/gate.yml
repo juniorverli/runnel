@@ -358,6 +358,8 @@ jobs:
           RUNNEL_TEST_MSSQL_PORT: ${{ job.services.mssql.ports['1433'] }}
         run: dev/scripts/test-mssql-local.sh --external 2>&1 | tee target/ci/mssql/tests.log
       - name: Repair proof on SQL Server (the table_repair cells, ignored without a server)
+        # Runs after a failing destination suite too, so one run shows both.
+        if: ${{ !cancelled() }}
         env:
           RUNNEL_TEST_MSSQL_PORT: ${{ job.services.mssql.ports['1433'] }}
         run: |

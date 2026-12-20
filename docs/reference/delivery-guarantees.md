@@ -378,7 +378,7 @@ named is read from the code.
   reads again from it. Tests: `a_dropped_connection_resumes_from_the_committed_position_without_losing_the_tail`,
   `a_signal_ends_the_run_and_discards_the_open_batch` and, for a destination that refuses the commit,
   `event_stream_commits_to_gcs_and_destination_failure_does_not_advance_the_cursor`.
-- **Delivery is at-least-once, never exactly-once.** An event read after the last committed position
+- **Delivery is at-least-once.** An event read after the last committed position
   is sent again after a drop, a crash or a restart, and a batch that a destination stored without
   confirming it arrives again. A stream with no `primary_key`, or one in `write_mode: append`, keeps
   the repeats. With a `primary_key` and `write_mode: append_deduped` a stream keeps one row for each

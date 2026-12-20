@@ -9,8 +9,9 @@
 #   RUNNEL_TEST_MSSQL_PORT          its loopback port, 1..65535 (required)
 #   RUNNEL_TEST_MSSQL_PASSWORD      the password of `sa`, letters, digits and . _ ~ - only (required)
 #
-# Each check is one ignored test run alone, so the harness check counts exactly one passing test, and
-# the script ends by saying how many ran and failing when none did. The set of checks is the list of
+# Each check is one ignored test run alone, so the harness check counts exactly one passing test. Every
+# check runs even when an earlier one failed; the script ends by listing the failures, and by saying how
+# many ran and failing when none did. The set of checks is the list of
 # the `#[ignore]`d tests of the files named below: the test every_ignored_server_test_has_a_script
 # (runnel/cli/tests/emulator_scripts_count.rs) fails when a test is added to one of those files and
 # not to the list here.
@@ -41,17 +42,24 @@ export RUNNEL_TEST_MSSQL_DISPOSABLE=1 RUNNEL_TEST_MSSQL_PORT="$port"
 # The adapter's own ignored tests read one URL instead: the same server, `sa`, plain loopback.
 export RUNNEL_TEST_MSSQL_URL="mssql://sa:${RUNNEL_TEST_MSSQL_PASSWORD}@127.0.0.1:${port}/master?ssl_mode=disable"
 executed=0
+failed=()
 # check KIND TEST CARGO_ARGS...: run one ignored test by its exact name and require that exactly one
-# test ran and passed.
+# test ran and passed. A test that fails, or that does not run as exactly one passing test, is
+# recorded and the run goes on, so one run shows every failure; the script fails at the end with the
+# list.
 check() {
-  local kind=$1 test=$2
+  local kind=$1 test=$2 status=0
   shift 2
-  cargo test --locked "$@" "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
+  cargo test --locked "$@" "$test" -- --ignored --exact --nocapture | tee "$test_log" || status=$?
+  if ((status != 0)); then
+    echo "SQL Server gate: the $kind test $test failed (cargo exit status $status)." >&2
+    failed+=("$kind: $test")
+  elif ! "$ci_bin" verify-harness "$test_log"; then
     echo "Disposable SQL Server gate must execute exactly one passing $kind test: $test." >&2
-    exit 1
+    failed+=("$kind: $test (did not run as exactly one passing test)")
+  else
+    executed=$((executed + 1))
   fi
-  executed=$((executed + 1))
 }
 # adapters/mssql/src/staging_tests.rs: the publication path with a killed connection and two racers.
 adapter_unit_tests=(
@@ -108,6 +116,11 @@ check status status_and_state_work_on_mssql_and_obey_lease -p runnel --no-defaul
 check history history_every_destination::history_audit_and_index_work_on_mssql -p runnel-ops --features mssql --test integration
 # Each loop above passed only after the harness check saw exactly one passing test, so this counts
 # tests that ran. It fails when none did, as an empty list or a mode that selects nothing would.
+if ((${#failed[@]} > 0)); then
+  echo "SQL Server gate: ${#failed[@]} of $((executed + ${#failed[@]})) tests failed:" >&2
+  printf '  %s\n' "${failed[@]}" >&2
+  exit 1
+fi
 echo "SQL Server gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
 if ((executed == 0)); then
   echo 'SQL Server gate: no test ran, so the run proves nothing.' >&2

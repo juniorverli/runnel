@@ -662,7 +662,7 @@ fn the_copies_of_the_pokeapi_manifest_equal_the_shipped_file() {
         assert_eq!(doc["id"], "pokeapi", "{copy}");
         let version = doc["version"].as_str().expect("a version");
         let shipped = sources_dir().join(format!("pokeapi/{version}/manifest.yaml"));
-        let shipped_bytes = fs::read(&shipped)
+        let shipped_bytes = fs::read(shipped)
             .unwrap_or_else(|_| panic!("{copy} declares pokeapi {version}, which does not ship"));
         assert!(
             bytes == shipped_bytes,

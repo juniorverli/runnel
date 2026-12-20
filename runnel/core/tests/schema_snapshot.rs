@@ -610,8 +610,11 @@ fn release_number(text: &str) -> Option<(u64, u64, u64)> {
     Some((numbers[0], numbers[1], numbers[2]))
 }
 
-/// The snapshotted releases, oldest first: `(number, name, folder)`.
-fn releases() -> Vec<((u64, u64, u64), String, PathBuf)> {
+/// One snapshotted release: `(number, name, folder)`.
+type Release = ((u64, u64, u64), String, PathBuf);
+
+/// The snapshotted releases, oldest first.
+fn releases() -> Vec<Release> {
     let mut found: Vec<_> = std::fs::read_dir(snapshot_root())
         .expect("runnel/core/tests/golden/schema-snapshot exists")
         .map(|entry| entry.unwrap().path())
@@ -711,7 +714,7 @@ fn changes_since_last_release(schema: &str) -> Vec<Change> {
 #[test]
 fn every_schema_has_a_snapshot_in_the_newest_release_and_every_snapshot_has_a_schema() {
     let (_, name, folder) = newest_release();
-    let snapshots: BTreeSet<String> = std::fs::read_dir(&folder)
+    let snapshots: BTreeSet<String> = std::fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|file| file.ends_with(".snapshot.json"))

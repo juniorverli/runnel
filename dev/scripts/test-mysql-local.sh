@@ -59,6 +59,24 @@ if [[ $ready != true ]]; then
 fi
 export RUNNEL_TEST_MYSQL_DISPOSABLE=1 RUNNEL_TEST_MYSQL_PORT="$port"
 executed=0
+failed=()
+# check KIND TEST COMMAND...: run one ignored test and require that exactly one test ran and passed.
+# A test that fails, or that does not run as exactly one passing test, is recorded and the run goes
+# on, so one run shows every failure; the script fails at the end with the list.
+check() {
+  local kind=$1 test=$2 status=0
+  shift 2
+  "$@" | tee "$test_log" || status=$?
+  if ((status != 0)); then
+    echo "MySQL gate: the $kind test $test failed (cargo exit status $status)." >&2
+    failed+=("$kind: $test")
+  elif ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable MySQL gate must execute exactly one passing $kind test: $test." >&2
+    failed+=("$kind: $test (did not run as exactly one passing test)")
+  else
+    executed=$((executed + 1))
+  fi
+}
 # Each check is one ignored test run alone, so the harness check counts exactly one passing test.
 adapter_unit_tests=(
   tests::the_control_table_meets_the_store_contract
@@ -68,12 +86,7 @@ adapter_unit_tests=(
   cdc::tests::live_mysql_dynamic_discover_and_binlog_cdc
 )
 for test in "${adapter_unit_tests[@]}"; do
-  cargo test --locked -p runnel-mysql --lib "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable MySQL gate must execute exactly one passing adapter test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check adapter "$test" cargo test --locked -p runnel-mysql --lib "$test" -- --ignored --exact --nocapture
 done
 destination_tests=(
   thirty_concurrent_runs_produce_a_single_commit
@@ -116,20 +129,10 @@ destination_tests=(
   the_migration_renames_the_payload_column_and_is_idempotent
 )
 for test in "${destination_tests[@]}"; do
-  cargo test --locked -p runnel-mysql --test destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable MySQL gate must execute exactly one passing destination test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check destination "$test" cargo test --locked -p runnel-mysql --test destination "$test" -- --ignored --exact --nocapture
 done
 for test in the_binary_writes_a_loopback_source_into_mysql_twice the_binary_names_the_refusal_of_a_table_it_does_not_own; do
-  cargo test --locked -p runnel --no-default-features --features http,mysql --test mysql_destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable MySQL gate must execute exactly one passing end-to-end test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check end-to-end "$test" cargo test --locked -p runnel --no-default-features --features http,mysql --test mysql_destination "$test" -- --ignored --exact --nocapture
 done
 # The operator commands on a MySQL destination, through the destination contract. They name the
 # database `runnel_test` (RUNNEL_TEST_MYSQL_DATABASE overrides it) and need it to exist: the service
@@ -142,15 +145,15 @@ mysql_operator_tests=(
 for operator in "${mysql_operator_tests[@]}"; do
   read -r package test arguments <<<"$operator"
   # shellcheck disable=SC2086 # the cargo arguments are words by construction
-  cargo test --locked -p "$package" $arguments "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable MySQL gate must execute exactly one passing operator test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check operator "$test" cargo test --locked -p "$package" $arguments "$test" -- --ignored --exact --nocapture
 done
 # Each loop above passed only after the harness check saw exactly one passing test, so this counts
 # tests that ran. It fails when none did, as an empty list or a mode that selects nothing would.
+if ((${#failed[@]} > 0)); then
+  echo "MySQL gate: ${#failed[@]} of $((executed + ${#failed[@]})) tests failed:" >&2
+  printf '  %s\n' "${failed[@]}" >&2
+  exit 1
+fi
 echo "MySQL gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
 if ((executed == 0)); then
   echo 'MySQL gate: no test ran, so the run proves nothing.' >&2

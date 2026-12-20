@@ -12,7 +12,7 @@ use serde_json::Value;
 
 fn golden() -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/stage_column_names.json");
-    serde_json::from_str(&std::fs::read_to_string(&path).expect("the golden file"))
+    serde_json::from_str(&std::fs::read_to_string(path).expect("the golden file"))
         .expect("the golden file is JSON")
 }
 

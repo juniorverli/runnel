@@ -139,10 +139,7 @@ fn ignored_tests(path: &str) -> Vec<String> {
 fn script_words(script: &str) -> Vec<String> {
     read(script)
         .split_whitespace()
-        .map(|word| {
-            word.trim_matches(|c: char| matches!(c, '\'' | '"' | '\\' | ';'))
-                .to_owned()
-        })
+        .map(|word| word.trim_matches(['\'', '"', '\\', ';']).to_owned())
         .collect()
 }
 
@@ -216,7 +213,7 @@ fn the_workflows_run_the_sql_server_script_and_pin_every_count() {
                 continue;
             }
             calls += 1;
-            let last = line.split_whitespace().last().unwrap();
+            let last = line.split_whitespace().next_back().unwrap();
             assert!(
                 last.trim_end_matches('+')
                     .parse::<u32>()
