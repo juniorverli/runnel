@@ -327,6 +327,12 @@ jobs:
         run: |
           cargo test --locked -p runnel --no-default-features --features http,mssql,otel-otlp --test table_repair -- --ignored mssql_ --nocapture --test-threads=4 2>&1 | tee target/ci/mssql/repair-tests.log
           dev/scripts/count-executed-tests.sh 'SQL Server repair proof' target/ci/mssql/repair-tests.log
+      - name: Contract migration proof on SQL Server (the payload column rename, ignored without a server)
+        env:
+          RUNNEL_TEST_MSSQL_PORT: ${{ job.services.mssql.ports['1433'] }}
+        run: |
+          cargo test --locked -p runnel-mssql --test destination -- --ignored the_migration_renames_the_payload_column_and_is_idempotent --nocapture 2>&1 | tee target/ci/mssql/migration-tests.log
+          dev/scripts/count-executed-tests.sh 'SQL Server contract migration proof' target/ci/mssql/migration-tests.log
       - name: Retain SQL Server evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

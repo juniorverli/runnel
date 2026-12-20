@@ -354,6 +354,20 @@ do and writes nothing, and `--json` prints the same report as one JSON object.
     checked that every reader of the table supports reader version 2:
     `ALTER TABLE <catalog>.<schema>.<table> SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name',
     'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5')`.
+  * *SQL Server* tables made by Runnel carry `CHECK (ISJSON(...))` on the column, and SQL Server
+    refuses to rename a column that an enforced check names. The migration drops the check it finds
+    in the catalog, renames the column and makes the check again over the new name, in the same
+    transaction, so a table ends as one made by this version: the check is validated against the
+    rows, which reads the table once, and the table is locked meanwhile. The registration of the
+    table in the destination's owners table is renamed in the same transaction. A column that
+    something else depends on (a view, function or procedure that reads it, a computed column or
+    filtered index over it, a check that is not the JSON check) stops the migration before any table
+    changes (`migrate_column_dependency`); drop that object, migrate, and create it again over
+    `_runnel_record_json`.
+  * *DuckDB* refuses to alter a table that an index depends on, and the deduplicating modes keep a
+    unique index on the key columns. The migration drops each index of a table it renames, renames
+    the column and makes the index again from its own statement, in the same transaction. An index
+    that names the renamed column stops the migration the same way (`migrate_column_dependency`).
 * **Google Sheets.** The header cell of each tab is renamed through the Sheets API (one update of the
   first row), and the version is recorded when the destination has a `control` location. A tab that
   holds both names is refused.

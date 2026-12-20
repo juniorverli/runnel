@@ -1828,6 +1828,83 @@ mod contract_migration_tests {
         assert_eq!(payload, "{\"a\":1}");
     }
 
+    fn index_count(connection: &Connection, name: &str) -> i64 {
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM duckdb_indexes() WHERE index_name = ? AND is_unique",
+                duckdb::params![name],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_table_with_the_key_index_of_a_deduplicating_mode_is_renamed_and_keeps_the_index() {
+        // DuckDB refuses to alter a table an index depends on, and a deduplicating mode keeps a
+        // unique index over the key columns: the migration drops it, renames and makes it again.
+        let config = config();
+        let table = config.table_name("items");
+        let index = format!("{table}__runnel_key");
+        let connection = open_in_memory().unwrap();
+        table_with(&connection, &table, RETIRED_PAYLOAD_COLUMN);
+        connection
+            .execute_batch(&format!(
+                "CREATE UNIQUE INDEX \"{index}\" ON \"{table}\" (id);"
+            ))
+            .unwrap();
+        let report =
+            rename_contract_columns(&connection, &config, &["items".into()], RENAMES, false)
+                .unwrap();
+        assert_eq!(report[0].renamed.len(), 1);
+        assert_eq!(columns(&connection, &table), ["id", PAYLOAD_COLUMN]);
+        assert_eq!(index_count(&connection, &index), 1);
+        // The index still keeps the key unique, and the row is still there.
+        assert!(
+            connection
+                .execute_batch(&format!("INSERT INTO \"{table}\" VALUES (1, 'again');"))
+                .is_err()
+        );
+        let rows: i64 = connection
+            .query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 1);
+        let again =
+            rename_contract_columns(&connection, &config, &["items".into()], RENAMES, false)
+                .unwrap();
+        assert!(again[0].renamed.is_empty());
+        assert_eq!(index_count(&connection, &index), 1);
+    }
+
+    #[test]
+    fn an_index_over_the_renamed_column_stops_the_migration_before_any_change() {
+        let config = config();
+        let first = config.table_name("first");
+        let second = config.table_name("second");
+        let connection = open_in_memory().unwrap();
+        table_with(&connection, &first, RETIRED_PAYLOAD_COLUMN);
+        table_with(&connection, &second, RETIRED_PAYLOAD_COLUMN);
+        connection
+            .execute_batch(&format!(
+                "CREATE INDEX \"{second}__other\" ON \"{second}\" (\"{RETIRED_PAYLOAD_COLUMN}\");"
+            ))
+            .unwrap();
+        let refused = rename_contract_columns(
+            &connection,
+            &config,
+            &["first".into(), "second".into()],
+            RENAMES,
+            false,
+        );
+        assert_eq!(refused.unwrap_err(), "migrate_column_dependency");
+        assert_eq!(columns(&connection, &first), ["id", RETIRED_PAYLOAD_COLUMN]);
+        assert_eq!(
+            columns(&connection, &second),
+            ["id", RETIRED_PAYLOAD_COLUMN]
+        );
+    }
+
     #[test]
     fn running_the_migration_again_renames_nothing() {
         let config = config();

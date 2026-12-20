@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-895 codes in 107 families.
+896 codes in 107 families.
 
 ## adapter
 
@@ -821,6 +821,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `databricks_column_mapping_required` | A Databricks table has no column mapping, so Delta cannot rename its column and the migration stops before it changes any table. | Enable column mapping on each table as the output says, after checking its readers, then run runnel-ops migrate again. |
+| `migrate_column_dependency` | Something the migration cannot make again depends on a column it renames (a view, computed column, index or check), so it stops before any table changes. | Drop what depends on the column, run runnel-ops migrate again, then make it again over the new column name. |
 | `migrate_columns_conflict` | A table or sheet holds both the old and the new name of a renamed column, so renaming would lose one of them and the migration stops. | Merge the two columns or drop the one you do not need, then run runnel-ops migrate again. |
 | `migrate_failed` | The migration stopped part-way: a part could not be rewritten, a table could not be renamed, or the version could not be recorded. | Read the cause in the output, fix it, and run runnel-ops migrate again; it resumes and repeats nothing. |
 | `migrate_scope_invalid` | The pipeline ID or the --timeout-seconds value of the migration is invalid. | Pass a valid pipeline file and a --timeout-seconds value from 1 to 604800. |

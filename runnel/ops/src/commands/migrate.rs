@@ -380,13 +380,16 @@ fn rename_failure(code: &'static str) -> Failure {
         "stage": stage::TABLES,
         "cause": code,
     });
-    // Two causes have a precise instruction that no registry hint can hold.
+    // Three causes have a precise instruction that no registry hint can hold.
     let message = match code {
         "databricks_column_mapping_required" => Some(
             "A table has no column mapping, so Delta cannot rename its column, and Runnel does not change the table protocol itself. After you check that every reader of the table supports reader version 2, run ALTER TABLE <catalog>.<schema>.<table> SET TBLPROPERTIES ('delta.columnMapping.mode' = 'name', 'delta.minReaderVersion' = '2', 'delta.minWriterVersion' = '5') on each table of the pipeline, then run this command again.",
         ),
         "migrate_columns_conflict" => Some(
             "A table holds both the old and the new column, so renaming would lose one of them. Merge the two columns or drop the one you do not need, then run this command again.",
+        ),
+        "migrate_column_dependency" => Some(
+            "Something that Runnel does not make again depends on a column the migration renames: in SQL Server a view, function or procedure that reads it, a computed column or filtered index over it, or a check other than its own JSON check; in DuckDB an index that names it. Nothing was changed. Drop that object, run this command again, then create it again over the new column name.",
         ),
         _ => None,
     };

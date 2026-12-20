@@ -19,12 +19,99 @@ use crate::sql::{Column, columns, move_rows, quote};
 #[path = "staging_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+    use crate::sql::SqlType;
+
+    fn layout(payload: &str) -> String {
+        serde_json::to_string(&Layout {
+            stream: "items".into(),
+            columns: vec![
+                Column {
+                    name: "id".into(),
+                    kind: SqlType::Integer,
+                },
+                Column {
+                    name: payload.into(),
+                    kind: SqlType::Json,
+                },
+            ],
+            primary_key: vec![vec!["id".into()]],
+            cursor: None,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_registered_layout_follows_the_renamed_column() {
+        let renames = [("_runnel_data_json", "_runnel_record_json")];
+        let migrated = Layout::renamed(&layout("_runnel_data_json"), &renames).unwrap();
+        // The registration of a table a run of the current version made.
+        assert_eq!(migrated, layout("_runnel_record_json"));
+        // A second pass changes nothing, and neither does a text that is no layout.
+        assert_eq!(Layout::renamed(&migrated, &renames), None);
+        assert_eq!(Layout::renamed("not a layout", &renames), None);
+    }
+
+    #[test]
+    fn a_layout_with_both_names_is_left_as_it_is() {
+        let both = serde_json::to_string(&Layout {
+            stream: "items".into(),
+            columns: vec![
+                Column {
+                    name: "_runnel_data_json".into(),
+                    kind: SqlType::Json,
+                },
+                Column {
+                    name: "_runnel_record_json".into(),
+                    kind: SqlType::Json,
+                },
+            ],
+            primary_key: Vec::new(),
+            cursor: None,
+        })
+        .unwrap();
+        assert_eq!(
+            Layout::renamed(&both, &[("_runnel_data_json", "_runnel_record_json")]),
+            None
+        );
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Layout {
     pub(crate) stream: String,
     pub(crate) columns: Vec<Column>,
     primary_key: Vec<Vec<String>>,
     cursor: Option<String>,
+}
+
+impl Layout {
+    /// The text of the layout a table was registered with, with each column of `renames` under its
+    /// new name; `None` when the text names no column to rename, holds the new name as well, or is
+    /// not a layout. A run compares the registered layout with its own and refuses a table whose
+    /// registered columns are not all in it, so the registration follows the column.
+    pub(crate) fn renamed(text: &str, renames: &[(&str, &str)]) -> Option<String> {
+        let mut layout = serde_json::from_str::<Self>(text).ok()?;
+        let mut changed = false;
+        for (from, to) in renames {
+            if layout.columns.iter().any(|column| column.name == *to) {
+                continue;
+            }
+            for column in layout
+                .columns
+                .iter_mut()
+                .filter(|column| column.name == *from)
+            {
+                column.name = (*to).to_owned();
+                changed = true;
+            }
+        }
+        changed
+            .then(|| serde_json::to_string(&layout).ok())
+            .flatten()
+    }
 }
 
 pub(crate) struct Stage {
