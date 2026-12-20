@@ -1,0 +1,24 @@
+{
+  "enrich": {
+    "prefix": "_runnel_enrich_",
+    "row_columns": [
+      "_runnel_enrich_status",
+      "_runnel_enrich_errors_json",
+      "_runnel_enrich_model",
+      "_runnel_enrich_model_version",
+      "_runnel_enrich_digest",
+      "_runnel_enrich_mode",
+      "_runnel_enrich_input_tokens",
+      "_runnel_enrich_output_tokens",
+      "_runnel_enrich_cost_usd",
+      "_runnel_enrich_enriched_at"
+    ]
+  },
+  "transform": {
+    "partition_column": "_runnel_partition_date",
+    "scope_window_labels": [
+      "_runnel_scope_interval_start",
+      "_runnel_scope_interval_end"
+    ]
+  }
+}
