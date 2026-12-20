@@ -674,3 +674,6 @@ fn cursor_pagination_keeps_referenced_parameters_and_audits_page_expressions() {
         );
     }
 }
+
+#[path = "corpus.rs"]
+mod corpus;
