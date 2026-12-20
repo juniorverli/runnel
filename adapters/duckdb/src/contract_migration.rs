@@ -1,12 +1,14 @@
 //! The in-place migration of the tables to a newer output contract version: the columns a step
-//! renames are renamed with `ALTER TABLE ... RENAME COLUMN`, in one transaction.
+//! renames are renamed with `ALTER TABLE ... RENAME COLUMN`.
 //!
 //! DuckDB refuses to alter a table that an index depends on ("Cannot alter entry ... because there
 //! are entries that depend on it"), and the deduplicating modes keep a unique index on the key
-//! columns of the table. Each index of a table that is renamed is dropped, the column renamed and
-//! the index made again from the statement the catalog holds for it, in the same transaction. An
-//! index that names a renamed column cannot be made again by that statement, so it stops the
-//! migration (`migrate_column_dependency`) before anything changes.
+//! columns of the table. The indexes of the tables that are renamed are dropped in one
+//! transaction; then, in a second one, the columns are renamed and each index is made again from
+//! the statement the catalog holds for it. A failure of the second transaction leaves the names as
+//! they were and the indexes are made again. An index that names a renamed column cannot be made
+//! again by that statement, so it stops the migration (`migrate_column_dependency`) before
+//! anything changes.
 use super::config::DestinationConfig;
 use super::quote_identifier;
 use duckdb::Connection;
@@ -135,41 +137,74 @@ pub(crate) fn rename_contract_columns(
     if dry_run || planned.iter().all(|table| table.renamed.is_empty()) {
         return Ok(planned);
     }
-    connection
-        .execute_batch("BEGIN TRANSACTION")
-        .map_err(|_| "database_write_failed")?;
-    let applied = planned.iter().zip(&indexes).try_for_each(|(table, held)| {
-        for index in held {
-            connection
-                .execute_batch(&format!("DROP INDEX {}", quote_identifier(&index.name)))
-                .map_err(|_| "database_write_failed")?;
-        }
-        table.renamed.iter().try_for_each(|(from, to)| {
-            connection
-                .execute_batch(&format!(
-                    "ALTER TABLE {} RENAME COLUMN {} TO {}",
-                    quote_identifier(&table.table),
-                    quote_identifier(from),
-                    quote_identifier(to)
-                ))
-                .map_err(|_| "database_write_failed")
+    // Every index of a renamed table goes first, in a transaction of its own that is committed.
+    // The indexes are only forgotten by the table's storage when that transaction commits, and a
+    // unique index cannot be made again under the name of one the storage still holds ("An index
+    // with the name ... already exists!"), so the same transaction cannot drop and make it again.
+    let dropped: Vec<&TableIndex> = indexes.iter().flatten().collect();
+    if !dropped.is_empty() {
+        in_transaction(connection, || {
+            dropped.iter().try_for_each(|index| {
+                run(
+                    connection,
+                    &format!("DROP INDEX {}", quote_identifier(&index.name)),
+                )
+            })
         })?;
-        for index in held {
-            let statement = index.statement.as_deref().ok_or("database_write_failed")?;
-            connection
-                .execute_batch(statement)
-                .map_err(|_| "database_write_failed")?;
+    }
+    // The columns are renamed and the indexes made again in one transaction: a failure leaves the
+    // names as they were.
+    let applied = in_transaction(connection, || {
+        for (table, held) in planned.iter().zip(&indexes) {
+            for (from, to) in &table.renamed {
+                run(
+                    connection,
+                    &format!(
+                        "ALTER TABLE {} RENAME COLUMN {} TO {}",
+                        quote_identifier(&table.table),
+                        quote_identifier(from),
+                        quote_identifier(to)
+                    ),
+                )?;
+            }
+            for index in held {
+                let statement = index.statement.as_deref().ok_or(WRITE_FAILED)?;
+                run(connection, statement)?;
+            }
         }
-        Ok::<(), &'static str>(())
+        Ok(())
     });
-    match applied {
-        Ok(()) => connection
-            .execute_batch("COMMIT")
-            .map_err(|_| "database_write_failed")?,
-        Err(code) => {
-            let _ = connection.execute_batch("ROLLBACK");
-            return Err(code);
+    if let Err(code) = applied {
+        // The names are back; the indexes dropped above are made again, from the statements the
+        // catalog held for them. One that cannot be is made by the next deduplicating run.
+        for statement in dropped
+            .iter()
+            .filter_map(|index| index.statement.as_deref())
+        {
+            let _ = connection.execute_batch(statement);
         }
+        return Err(code);
     }
     Ok(planned)
+}
+
+const WRITE_FAILED: &str = "database_write_failed";
+
+fn run(connection: &Connection, statement: &str) -> Result<(), &'static str> {
+    connection
+        .execute_batch(statement)
+        .map_err(|_| WRITE_FAILED)
+}
+
+/// Runs `body` in a transaction: committed when it succeeds, rolled back when it fails.
+fn in_transaction(
+    connection: &Connection,
+    body: impl FnOnce() -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    run(connection, "BEGIN TRANSACTION")?;
+    let outcome = body().and_then(|()| run(connection, "COMMIT"));
+    if outcome.is_err() {
+        let _ = connection.execute_batch("ROLLBACK");
+    }
+    outcome
 }

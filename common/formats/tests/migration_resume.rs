@@ -26,8 +26,11 @@ use serde_json::{Value, json};
 const T: Duration = Duration::from_secs(5);
 const PIPELINE: &str = "p";
 
+/// The parts a sink stored, with their paths.
+type StoredParts = Vec<(String, Vec<u8>)>;
+
 #[derive(Clone, Default)]
-struct Collected(Arc<Mutex<Vec<(String, Vec<u8>)>>>);
+struct Collected(Arc<Mutex<StoredParts>>);
 
 impl ObjectPort for Collected {
     fn put(&mut self, path: &str, data: Vec<u8>, _: Duration) -> Result<u64, ExecutionError> {
@@ -46,7 +49,7 @@ fn schema() -> Value {
 }
 
 /// The Avro parts a run of this build writes: two streams, so more than one part.
-fn current_parts() -> Vec<(String, Vec<u8>)> {
+fn current_parts() -> StoredParts {
     let collected = Collected::default();
     let inspect = collected.clone();
     let mut sink = AvroRecordSink::new(
@@ -91,9 +94,12 @@ fn rewrite_part(path: &str, bytes: &[u8], step: &Step) -> Result<(Vec<u8>, u64),
         .map_err(|_| CommitError::InvalidPreparedOutput)
 }
 
+/// The store of a version 2 destination and the parts it holds, with their bytes.
+type V2Destination = (MemoryObjectStore, Vec<(ObjectRef, Vec<u8>)>);
+
 /// What the release before the version record left: the parts of `parts` under the retired column
 /// name, in a store whose pointer names them, with the schema document of their identity.
-fn v2_destination(parts: &[(String, Vec<u8>)]) -> (MemoryObjectStore, Vec<(ObjectRef, Vec<u8>)>) {
+fn v2_destination(parts: &[(String, Vec<u8>)]) -> V2Destination {
     let mut store = MemoryObjectStore::default();
     let (old, new) = STEPS[0].renames[0];
     let document = json!({

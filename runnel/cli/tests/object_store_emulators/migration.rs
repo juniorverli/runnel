@@ -52,6 +52,12 @@ fn item(id: i64) -> Value {
     json!({"id": id, "name": format!("a{id}"), "updated_at": format!("2026-01-{:02}", id + 1)})
 }
 
+/// A conditional write the store saw: the path and the generation the caller expected.
+type Swap = (String, Option<u64>);
+
+/// What one attempt of the migration came to, and the conditional writes it made.
+type Attempt = (Result<ObjectMigration, CommitError>, Vec<Swap>);
+
 /// A store that forwards to the emulator and writes down every conditional write. The first `fail`
 /// swaps of the commit pointer are not made and end in a store failure: the process stopped right
 /// before them.
@@ -59,7 +65,7 @@ struct SwapLog<S> {
     inner: S,
     pointer: String,
     fail: usize,
-    swaps: Vec<(String, Option<u64>)>,
+    swaps: Vec<Swap>,
 }
 
 impl<S: CommitControlPort> CommitControlPort for SwapLog<S> {
@@ -697,13 +703,7 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
 
     /// One attempt of the migration in this process, with the first `fail` swaps of the pointer
     /// stopped. The conditional writes it made, in order.
-    fn migrate_in_process(
-        &mut self,
-        fail: usize,
-    ) -> (
-        Result<ObjectMigration, CommitError>,
-        Vec<(String, Option<u64>)>,
-    ) {
+    fn migrate_in_process(&mut self, fail: usize) -> Attempt {
         let id = self.pipeline_id.clone();
         let mut control = SwapLog {
             inner: self.control(),
@@ -730,7 +730,7 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
     }
 
     /// The swaps of the commit pointer among `swaps`.
-    fn pointer_swaps(&self, swaps: &[(String, Option<u64>)]) -> Vec<Option<u64>> {
+    fn pointer_swaps(&self, swaps: &[Swap]) -> Vec<Option<u64>> {
         let pointer = pointer_path(&self.pipeline_id);
         swaps
             .iter()

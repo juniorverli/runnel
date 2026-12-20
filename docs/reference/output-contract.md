@@ -365,9 +365,12 @@ do and writes nothing, and `--json` prints the same report as one JSON object.
     changes (`migrate_column_dependency`); drop that object, migrate, and create it again over
     `_runnel_record_json`.
   * *DuckDB* refuses to alter a table that an index depends on, and the deduplicating modes keep a
-    unique index on the key columns. The migration drops each index of a table it renames, renames
-    the column and makes the index again from its own statement, in the same transaction. An index
-    that names the renamed column stops the migration the same way (`migrate_column_dependency`).
+    unique index on the key columns. The migration drops each index of the tables it renames in one
+    committed transaction (DuckDB forgets a dropped unique index only when that transaction
+    commits), then renames the columns and makes each index again from its own statement in a
+    second transaction; a failure of the second leaves the names as they were and makes the indexes
+    again. An index that names the renamed column stops the migration the same way
+    (`migrate_column_dependency`).
 * **Google Sheets.** The header cell of each tab is renamed through the Sheets API (one update of the
   first row), and the version is recorded when the destination has a `control` location. A tab that
   holds both names is refused.
