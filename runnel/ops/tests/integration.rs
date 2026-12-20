@@ -7,6 +7,10 @@
 //! `Cargo.toml` with a `# standalone:` comment that says why. A test is named
 //! `<module>::<test name>` in the `integration` target, the module being the file stem.
 
+// Each test file keeps its own include of the shared pipeline fixture, so one source file is loaded
+// as a module once per test file: `clippy::duplicate_mod` reports exactly that.
+#![allow(clippy::duplicate_mod)]
+
 #[path = "attachments_exit_codes.rs"]
 mod attachments_exit_codes;
 #[path = "export_local.rs"]
