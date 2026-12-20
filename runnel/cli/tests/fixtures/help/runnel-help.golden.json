@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "binary": "runnel",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "global_arguments": [
     {
       "long": "--log-level",
