@@ -2,10 +2,15 @@
 //! to what Runnel committed to GCS; `runnel-transform develop` runs one SQL file over a local Parquet file;
 //! `runnel-transform validate` checks a pipeline and its SQL offline.
 
+#[cfg(test)]
+#[path = "../tests/unit/command_telemetry.rs"]
+mod command_telemetry_tests;
+
 use runnel_runtime::exit::EXIT_NOT_STARTED;
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
+use runnel_runtime::telemetry::{CommandTelemetry, observed};
 use runnel_runtime::{log, panic_hook};
 use runnel_transform_cli::command::{self, RunArgs};
 use runnel_transform_cli::describe::{DescribeArgs, describe};
@@ -129,6 +134,26 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
     ]
 };
 
+/// The telemetry of every visible leaf command of `runnel-transform`, by its path, beside
+/// [`COMMAND_ANNOTATIONS`]. An observed command is the span `transform.` and its path with dots and
+/// `_` for `-`; `run` and `serve` keep the spans of their own, and `completions` and `help` only
+/// print. The table test checks that every visible leaf has exactly one entry.
+const COMMAND_TELEMETRY: &runnel_runtime::telemetry::CommandTable = &[
+    (&["run"], CommandTelemetry::Own),
+    (&["serve"], CommandTelemetry::Own),
+    (&["develop"], observed("transform.develop")),
+    (
+        &["validate"],
+        CommandTelemetry::Observed {
+            operation: "transform.validate",
+            start_failure_class: "validation",
+        },
+    ),
+    (&["describe"], observed("transform.describe")),
+    (&["completions"], CommandTelemetry::Skipped),
+    (&["help"], CommandTelemetry::Skipped),
+];
+
 fn main() -> ExitCode {
     // Before any other effect, so a panic anywhere writes its `runnel_panic` line.
     panic_hook::install();
@@ -171,6 +196,27 @@ fn main() -> ExitCode {
         env!("CARGO_BIN_NAME"),
         env!("CARGO_PKG_VERSION"),
     );
+    // One span, count and finish event for each command that has none of its own.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let telemetry = runnel_runtime::telemetry::telemetry_of(
+        COMMAND_TELEMETRY,
+        &runnel_runtime::telemetry::invoked_path(Cli::command(), &args),
+    );
+    if let Some(&CommandTelemetry::Observed {
+        operation,
+        start_failure_class,
+    }) = telemetry
+    {
+        return runnel_runtime::telemetry::observed_command(operation, start_failure_class, || {
+            dispatch(cli)
+        });
+    }
+    dispatch(cli)
+}
+
+/// The command, inside the span of the wrapper in [`main`] when `COMMAND_TELEMETRY` observes it.
+/// `run` and `serve` open their own spans here.
+fn dispatch(cli: Cli) -> ExitCode {
     match cli.command {
         Command::Run(args) => {
             runnel_runtime::telemetry::command("transform.run", || command::run(&args))

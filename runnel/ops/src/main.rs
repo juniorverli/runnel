@@ -1,6 +1,9 @@
 //! The `runnel-ops` binary: operator commands that ship apart from the `runnel` runtime, so the
 //! runtime binary carries no staged-object collection and no archive audit.
 mod cancellation;
+#[cfg(test)]
+#[path = "../tests/unit/command_telemetry.rs"]
+mod command_telemetry_tests;
 mod commands;
 mod register;
 #[cfg(test)]
@@ -18,6 +21,7 @@ use commands::history::HistoryArgs;
 use commands::migrate::MigrateArgs;
 use commands::repartition::RepartitionArgs;
 use runnel_runtime::exit::EXIT_NOT_STARTED;
+use runnel_runtime::telemetry::{CommandTelemetry, observed};
 use runnel_runtime::{log, panic_hook};
 
 #[derive(Parser)]
@@ -185,6 +189,33 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
     ]
 };
 
+/// The telemetry of every visible leaf command of `runnel-ops`, by its path, beside
+/// [`COMMAND_ANNOTATIONS`]. An observed command is the span `runnel-ops.` and its path with dots and
+/// `_` for `-`. The commands that already had a span keep it, at the granularity they had: one span
+/// for `history audit` and `history index`, one for `repartition plan` and `repartition apply`.
+/// `completions` and `help` only print. The table test checks that every visible leaf has exactly
+/// one entry.
+const COMMAND_TELEMETRY: &runnel_runtime::telemetry::CommandTable = &[
+    (
+        &["attachments", "inventory"],
+        observed("runnel-ops.attachments.inventory"),
+    ),
+    (
+        &["attachments", "sync"],
+        observed("runnel-ops.attachments.sync"),
+    ),
+    (&["export"], CommandTelemetry::Own),
+    (&["flat-parts"], observed("runnel-ops.flat_parts")),
+    (&["gc"], CommandTelemetry::Own),
+    (&["history", "audit"], CommandTelemetry::Own),
+    (&["history", "index"], CommandTelemetry::Own),
+    (&["migrate"], CommandTelemetry::Own),
+    (&["repartition", "plan"], CommandTelemetry::Own),
+    (&["repartition", "apply"], CommandTelemetry::Own),
+    (&["completions"], CommandTelemetry::Skipped),
+    (&["help"], CommandTelemetry::Skipped),
+];
+
 /// Extract up to two leading subcommand names from `args`, skipping global flags before them.
 fn command_path_from_args(args: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut path = Vec::new();
@@ -313,6 +344,27 @@ fn main() -> ExitCode {
         env!("CARGO_BIN_NAME"),
         env!("CARGO_PKG_VERSION"),
     );
+    // One span, count and finish event for each command that has none of its own.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let telemetry = runnel_runtime::telemetry::telemetry_of(
+        COMMAND_TELEMETRY,
+        &runnel_runtime::telemetry::invoked_path(Cli::command(), &args),
+    );
+    if let Some(&CommandTelemetry::Observed {
+        operation,
+        start_failure_class,
+    }) = telemetry
+    {
+        return runnel_runtime::telemetry::observed_command(operation, start_failure_class, || {
+            dispatch(cli)
+        });
+    }
+    dispatch(cli)
+}
+
+/// The command, inside the span of the wrapper in [`main`] when `COMMAND_TELEMETRY` observes it.
+/// `export`, `gc`, `history`, `migrate` and `repartition` open their own spans here.
+fn dispatch(cli: Cli) -> ExitCode {
     match cli.command {
         Command::Attachments(args) => commands::attachments::attachments(args, cli.json),
         Command::Export(args) => runnel_runtime::telemetry::command("runnel-ops.export", || {

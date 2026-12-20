@@ -326,6 +326,28 @@ impl Operation {
         self.finish_with(outcome, &[]);
     }
 
+    /// End the span of an operation nested in a command that is counted and reported once
+    /// elsewhere (`runnel-ops migrate` inside `runnel-ops.migrate`): the `outcome` and each closed
+    /// detail are attributes of the span, and an outcome other than `succeeded` is its Error status,
+    /// but nothing is counted and no finish event is written, or the one command would be counted
+    /// twice.
+    pub fn finish_span(self, outcome: &'static str, details: &[(&'static str, &'static str)]) {
+        #[cfg(not(feature = "otel-otlp"))]
+        let _ = (outcome, details);
+        #[cfg(feature = "otel-otlp")]
+        if let Some(context) = &self.context {
+            let span = context.span();
+            span.set_attribute(KeyValue::new("outcome", outcome));
+            for &(key, value) in details {
+                span.set_attribute(KeyValue::new(key, value));
+            }
+            if outcome != "succeeded" {
+                span.set_status(Status::error(outcome));
+            }
+            span.end();
+        }
+    }
+
     /// Finish with closed `details` beside the outcome: each pair is a span attribute, a label of
     /// the command counter and a top-level key of the completion event. Keys and values come from
     /// compiled catalogs, never from a request, a path or an error text.

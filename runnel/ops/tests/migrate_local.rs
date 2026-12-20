@@ -9,6 +9,12 @@
 
 #[path = "../../../dev/test-fixtures/src/pipeline.rs"]
 mod fixture_pipeline;
+// The loopback receiver of the one test that reads the exported telemetry; the rest of its
+// methods belong to the other files that include it.
+#[cfg(feature = "otel-otlp")]
+#[allow(dead_code)]
+#[path = "../../../dev/test-fixtures/src/otlp.rs"]
+mod otlp;
 
 use std::{
     path::{Path, PathBuf},
@@ -146,21 +152,27 @@ impl Workspace {
     }
 
     fn migrate(&self, args: &[&str]) -> Output {
+        self.migrate_configured(args, |_| {})
+    }
+
+    /// `migrate` with `configure` applied to the command before it runs (an environment, say).
+    fn migrate_configured(&self, args: &[&str], configure: impl FnOnce(&mut Command)) -> Output {
         let documents = fixture_pipeline::PipelineFixture::new(
             &self.dir.join("source.yaml"),
             &self.dir.join("pipeline.yaml"),
             &self.dir.join("destination.yaml"),
         )
         .unwrap_or_else(|failure| panic!("the documents must convert: {failure:?}"));
-        Command::new(env!("CARGO_BIN_EXE_runnel-ops"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_runnel-ops"));
+        command
             .arg("migrate")
             .arg("--pipeline")
             .arg(&documents.pipeline)
             .args(args)
             .arg("--json")
-            .current_dir(&self.dir)
-            .output()
-            .expect("run runnel-ops migrate")
+            .current_dir(&self.dir);
+        configure(&mut command);
+        command.output().expect("run runnel-ops migrate")
     }
 }
 
@@ -238,6 +250,49 @@ fn a_destination_at_the_current_version_is_reported_as_current_and_left_alone() 
         assert_eq!(report["steps"], serde_json::json!([]));
         assert_eq!(workspace.listing(), before);
     }
+}
+
+/// One migration is one command: the `runnel-ops.migrate` span is counted once, and the child span
+/// `runnel.migrate` that carries the mode is a span only, not a second count of the same command.
+#[cfg(feature = "otel-otlp")]
+#[test]
+fn a_migration_is_counted_once_and_keeps_its_child_span() {
+    let workspace = Workspace::new();
+    workspace.commit_unversioned();
+    workspace.record_current();
+    let receiver = otlp::Receiver::start();
+    let output = workspace.migrate_configured(&[], |command| {
+        otlp::clean_environment(command);
+        command.env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint());
+    });
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+
+    let counted = |label: Option<(&str, &str)>| {
+        receiver.metric_total("runnel-ops", "runnel-ops.commands", label)
+    };
+    assert_eq!(counted(Some(("operation", "runnel-ops.migrate"))), 1);
+    assert_eq!(counted(Some(("outcome", "succeeded"))), 1);
+    assert_eq!(
+        counted(Some(("operation", "runnel.migrate"))),
+        0,
+        "the child span counted the command a second time"
+    );
+    assert_eq!(counted(None), 1, "one command, one count");
+    let spans = receiver.span_names("runnel-ops");
+    assert!(
+        spans.contains(&"runnel-ops.migrate".to_owned()),
+        "{spans:?}"
+    );
+    assert!(spans.contains(&"runnel.migrate".to_owned()), "{spans:?}");
+    let finished: Vec<_> = receiver
+        .log_events()
+        .into_iter()
+        .filter(|event| {
+            event["operation"] == "runnel-ops.migrate" || event["operation"] == "runnel.migrate"
+        })
+        .collect();
+    assert_eq!(finished.len(), 1, "{finished:?}");
+    assert_eq!(finished[0]["operation"], "runnel-ops.migrate");
 }
 
 #[test]

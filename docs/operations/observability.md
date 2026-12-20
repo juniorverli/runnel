@@ -349,8 +349,8 @@ runtime_unavailable`; the panic itself is the `runnel_panic` event.
 
 A command that cannot start ends with exit code `2` before any run exists, so no lifecycle or
 terminal event describes it. It now writes one ERROR event, `runnel_run_start_failed`, and counts one
-`runnel.start_failures` (`runnel-transform` and `runnel-enrich` count `transform.start_failures` and
-`enrich.start_failures`) by a closed class:
+`runnel.start_failures` (`runnel-transform` and `runnel-enrich` count `runnel-transform.start_failures` and
+`runnel-enrich.start_failures`) by a closed class:
 
 | Event field | Value |
 | --- | --- |
@@ -1373,7 +1373,7 @@ The commands that reach a network or a destination run inside the span, so the s
 | `runnel.iceberg.maintain` | `runnel iceberg maintain` |
 | `runnel.serve_token_digest` | `runnel serve-token-digest` |
 
-Not in the wrapper, so never counted twice: `runnel run` (its own run telemetry, above), `runnel serve` (its own telemetry with a maintenance block), `runnel source pull` (its own span, count and `runnel_source_pull_failed` event, below), and `help`, `completions` and `explain`, which only print. The hidden stubs of commands that moved (`history`, `gc`, `repartition`, `attachments`, `transform`, `enrich`) only refuse and are not spans. The `runnel.http.*` request metrics of the commands that call a source are not exported by this wrapper; only `run` records them.
+Not in the wrapper, so never counted twice: `runnel run` (its own run telemetry, above), `runnel serve` (its own telemetry with a maintenance block), `runnel source pull` (its own span, count and `runnel_source_pull_failed` event, below), and `help`, `completions` and `explain`, which only print. The hidden stubs of commands that moved (`history`, `gc`, `repartition`, `attachments`, `transform`, `enrich`) only refuse and are not spans. `read`, `dry-run`, `check` and `discover` also export the request series of the [metrics table](#metrics) (`runnel.http.requests`, `runnel.http.request.duration`, `runnel.http.retries`, `runnel.http.backoff.seconds`, `runnel.pages` and the budget-group series, with `pipeline_id` and `stream`) for the source requests they send, on the meter of the wrapper's providers; no new name. As for a run, the requests a pipeline's resolvers send while it loads are not counted. `run` records its own.
 
 ### Source pull events
 
@@ -1385,27 +1385,27 @@ The command starts the OpenTelemetry providers like `run`, `check`, `read` and `
 
 | Binary | Span | Attributes |
 | --- | --- | --- |
-| `runnel-transform` | `transform.run`, `transform.serve` | `outcome` |
-| `runnel-enrich` | `enrich.run`, `enrich.plan` | `outcome` |
-| `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history`, `runnel-ops.migrate` | `outcome` |
+| `runnel-transform` | `transform.run`, `transform.serve`, `transform.develop`, `transform.validate`, `transform.describe` | `outcome`, and `code` for a failure of `develop`, `validate` or `describe` |
+| `runnel-enrich` | `enrich.run`, `enrich.plan`, `enrich.eval`, `enrich.status`, `enrich.validate`, `enrich.describe`, `enrich.cache.prune`, `enrich.ledger.release`, `enrich.taxonomy.propose`, `enrich.taxonomy.approve`, `enrich.taxonomy.drift` | `outcome`, and `code` for a failure of every command but `run`, `plan` and `eval` |
+| `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history`, `runnel-ops.migrate`, `runnel-ops.attachments.inventory`, `runnel-ops.attachments.sync`, `runnel-ops.flat_parts` | `outcome`, and `code` for a failure of `attachments` and `flat-parts`; `runnel.migrate` is a child span of `runnel-ops.migrate` (see below) |
 | `runnel-mcp` | `runnel-mcp.tool.call` | `tool.name` (registered name or `unknown`), `tool.effect` (registered effect or `unknown`), `outcome`, `refusal.code` (see below) |
 
 | Meter | Name | Type | Unit | Attributes |
 | --- | --- | --- | --- | --- |
-| `runnel-transform` | `transform.commands` | counter | `{command}` | `operation`, `outcome` |
-| `runnel-transform` | `transform.start_failures` | counter | `{failure}` | `class` (the same closed set as `runnel.start_failures`) |
+| `runnel-transform` | `runnel-transform.commands` | counter | `{command}` | `operation`, `outcome`, and `code` for a failed command that the [command table](#companion-commands) lists as observed |
+| `runnel-transform` | `runnel-transform.start_failures` | counter | `{failure}` | `class` (the same closed set as `runnel.start_failures`) |
 | `runnel-transform` | `transform.run.records` | counter | `{record}` | `pipeline_id`, `outcome` |
 | `runnel-transform` | `transform.run.duration` | histogram | `s` | `pipeline_id`, `outcome` |
 | `runnel-transform` | `transform.serve.rejections` | counter | `{request}` | `reason` |
 | `runnel-transform` | `transform.serve.receive_failures` | counter | `{failure}` | none |
-| `runnel-enrich` | `enrich.commands` | counter | `{command}` | `operation`, `outcome` |
-| `runnel-enrich` | `enrich.start_failures` | counter | `{failure}` | `class` (the same closed set as `runnel.start_failures`) |
+| `runnel-enrich` | `runnel-enrich.commands` | counter | `{command}` | `operation`, `outcome`, and `code` for a failed command that the [command table](#companion-commands) lists as observed |
+| `runnel-enrich` | `runnel-enrich.start_failures` | counter | `{failure}` | `class` (the same closed set as `runnel.start_failures`) |
 | `runnel-enrich` | `enrich.model.calls` | counter | `{call}` | `mode` (`plan`, `run`), `pipeline_id`, `outcome` |
 | `runnel-enrich` | `enrich.model.tokens` | counter | `{token}` | `mode`, `pipeline_id`, `outcome`, `direction` (`input`, `output`) |
 | `runnel-enrich` | `enrich.model.cost` | counter | `{USD}` | `mode`, `pipeline_id`, `outcome` |
 | `runnel-enrich` | `enrich.model.retries` | counter | `{retry}` | `mode`, `pipeline_id`, `reason` |
 | `runnel-enrich` | `enrich.run.stops` | counter | `{stop}` | `mode`, `pipeline_id`, `stop_reason` |
-| `runnel-ops` | `runnel-ops.commands` | counter | `{command}` | `operation`, `outcome` |
+| `runnel-ops` | `runnel-ops.commands` | counter | `{command}` | `operation`, `outcome`, and `code` for a failed command that the [command table](#companion-commands) lists as observed |
 | `runnel-ops` | `runnel.migrate.parts_rewritten` | counter | `{part}` | `mode` (`objects`) |
 | `runnel-ops` | `runnel.migrate.tables_renamed` | counter | `{table}` | `mode` (`tables`) |
 | `runnel-ops` | `runnel.migrate.failures` | counter | `{failure}` | `stage` (`open`, `recover`, `version`, `identity`, `rewrite`, `objects`, `tables`, `external`, `record`) |
@@ -1418,7 +1418,7 @@ reported usage. Prompt, model output and row content stay out of telemetry. MCP 
 the compiled tool catalog and carry neither tool arguments nor tool results.
 
 **Migration.** `runnel-ops migrate` records the span `runnel-ops.migrate` with a child span `runnel.migrate`
-that ends with `outcome` and `mode` (`objects`, `tables`, `version_only` or `none`). Each refusal or failure is an
+that ends with `outcome` and `mode` (`objects`, `tables`, `version_only` or `none`). The child span is not a second command: only `runnel-ops.migrate` is counted in `runnel-ops.commands` and written as a `runnel_command_finished` event, once for each migration. Each refusal or failure is an
 event `runnel_migrate_failed` at ERROR level with `stage` and `code`, and a count of `runnel.migrate.failures`
 with the same `stage`. A dry run counts nothing but its failures.
 
@@ -1444,6 +1444,22 @@ of the `runnel_command_finished` event that goes to OTLP (INFO level):
   message of a refusal are never exported.
 
 The label sets are bounded by the tool catalog and this list. A refused call has outcome `failed`.
+
+### Companion commands
+
+Each companion binary starts the shared OpenTelemetry providers once (`ProcessTelemetry`; with no OTLP endpoint nothing starts) and keeps one table beside its help annotations (`COMMAND_TELEMETRY` in `transform/cli/src/main.rs`, `enrich/cli/src/main.rs` and `runnel/ops/src/main.rs`). A test of each binary checks that every visible command has exactly one entry, so a command added without telemetry fails it. A command is one of three kinds:
+
+- **Observed**: the dispatch wraps the command in one span, one `{binary}.commands` count with `operation`, `outcome` and, for a failure, `code` (the exit code by name, as for [`runnel` commands](#runnel-commands)), the `runnel_command_finished` event, and, for exit code 2, one `{binary}.start_failures` count by class (`validation` for `validate`, `other` for the rest; a command that already counted its refusal is not counted again). The span is `<binary prefix>.<command path>` with `.` between the words and `_` for `-`.
+- **Own**: the command keeps the span and count it had before, under the same name; the dispatch leaves it out, so it is counted once.
+- **Skipped**: `completions` and `help` only print.
+
+| Binary | Observed span | Command | Own span (unchanged) | Skipped |
+|---|---|---|---|---|
+| `runnel-transform` (prefix `transform`) | `transform.develop`, `transform.validate`, `transform.describe` | `develop`, `validate`, `describe` | `transform.run` (`run`), `transform.serve` (`serve`) | `completions`, `help` |
+| `runnel-enrich` (prefix `enrich`) | `enrich.status`, `enrich.validate`, `enrich.describe`, `enrich.cache.prune`, `enrich.ledger.release`, `enrich.taxonomy.propose`, `enrich.taxonomy.approve`, `enrich.taxonomy.drift` | `status`, `validate`, `describe`, `cache prune`, `ledger release`, `taxonomy propose`, `taxonomy approve`, `taxonomy drift` | `enrich.run` (`run`), `enrich.plan` (`plan`), `enrich.eval` (`eval`) | `completions`, `help` |
+| `runnel-ops` (prefix `runnel-ops`) | `runnel-ops.attachments.inventory`, `runnel-ops.attachments.sync`, `runnel-ops.flat_parts` | `attachments inventory`, `attachments sync`, `flat-parts` | `runnel-ops.export` (`export`), `runnel-ops.gc` (`gc`), `runnel-ops.history` (`history audit` and `history index`), `runnel-ops.migrate` (`migrate`), `runnel-ops.repartition` (`repartition plan` and `repartition apply`) | `completions`, `help` |
+
+`runnel-enrich eval` (`enrich.eval`) is a command with its own span and count, like `run` and `plan`. The span of a command that reaches a store or a model is the parent of the structured events it writes, so they carry its `trace_id` and `span_id`.
 
 ### Runnel Enrich log events
 
@@ -1531,7 +1547,7 @@ row value, a file path, a token or error text.
 | `pipeline_id` | the pipeline the run executes; one series for each pipeline of the process |
 
 A run that stops before it has a pipeline (an invalid configuration, a missing secret backend: exit
-code 2) is counted by `transform.commands` with the outcome `failed`, and has no `transform.run.*`
+code 2) is counted by `runnel-transform.commands` with the outcome `failed`, and has no `transform.run.*`
 point. `serve` counts every refusal; it logs at most 5 events of each kind a second (the `401`s and
 the `400`s are limited apart), and the next event of a kind carries `suppressed`, the number held
 back.

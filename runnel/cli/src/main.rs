@@ -447,30 +447,10 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
     ]
 };
 
-/// How a command of `runnel` is covered by telemetry. Kept right beside [`COMMAND_ANNOTATIONS`];
-/// the drift test checks that every visible leaf has exactly one entry here.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum CommandTelemetry {
-    /// The wrapper in `main` starts the process telemetry once and observes the command: the span
-    /// `operation`, one `runnel.commands` count, the finish event and, on exit code `2`, one start
-    /// failure of `start_failure_class` unless the command counted it itself.
-    Observed {
-        operation: &'static str,
-        start_failure_class: &'static str,
-    },
-    /// The command keeps its own span and counters (`run`, `serve`, `source pull`); the wrapper
-    /// leaves it out so it is not counted twice.
-    Own,
-    /// No span, no counter: `help`, `completions` and `explain` only print.
-    Skipped,
-}
-
-const fn observed(operation: &'static str) -> CommandTelemetry {
-    CommandTelemetry::Observed {
-        operation,
-        start_failure_class: "other",
-    }
-}
+// How a command of `runnel` is covered by telemetry (`CommandTelemetry`) is shared with the
+// companion binaries: `runnel_runtime::telemetry`. The table below sits right beside
+// [`COMMAND_ANNOTATIONS`]; the drift test checks that every visible leaf has exactly one entry here.
+use runnel_runtime::telemetry::{CommandTelemetry, observed};
 
 /// The telemetry of every visible leaf command, by its path. An operation is `runnel.` and the
 /// path with dots, and `_` for `-`, so the span of `dry-run` is `runnel.dry_run`.
@@ -540,26 +520,12 @@ pub(crate) const COMMAND_TELEMETRY: &[(&[&str], CommandTelemetry)] = &[
 /// The subcommand names the arguments select, outermost first, as Clap resolved them (an alias or
 /// a flag before the command does not change it). Empty when the arguments do not parse.
 fn invoked_path(args: &[std::ffi::OsString]) -> Vec<String> {
-    let Ok(matches) = Cli::command().try_get_matches_from(args) else {
-        return Vec::new();
-    };
-    let mut path = Vec::new();
-    let mut current = &matches;
-    while let Some((name, inner)) = current.subcommand() {
-        path.push(name.to_owned());
-        current = inner;
-    }
-    path
+    runnel_runtime::telemetry::invoked_path(Cli::command(), args)
 }
 
 /// The telemetry of the leaf command `path` names; `None` for a hidden stub (a command that moved).
 fn telemetry_of(path: &[String]) -> Option<&'static CommandTelemetry> {
-    COMMAND_TELEMETRY
-        .iter()
-        .find(|(leaf, _)| {
-            leaf.len() == path.len() && leaf.iter().zip(path).all(|(a, b)| *a == b.as_str())
-        })
-        .map(|(_, telemetry)| telemetry)
+    runnel_runtime::telemetry::telemetry_of(COMMAND_TELEMETRY, path)
 }
 
 /// Register every destination adapter this binary compiles in with the core,
