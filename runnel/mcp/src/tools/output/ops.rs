@@ -62,12 +62,15 @@ fn inventory() -> Value {
             ("identity", text()),
             ("expected_bytes", nullable_counter()),
             ("observed_version_hash", nullable_text()),
-            ("version_binding", text()),
             ("provenance", provenance()),
             ("item_index", counter()),
             ("pending", strings()),
         ]),
         &["identity", "provenance", "item_index", "pending"],
+    );
+    let item = note(
+        item,
+        "An item also carries a key that says whether the version of its object was checked.",
     );
     let parent = object(
         props([

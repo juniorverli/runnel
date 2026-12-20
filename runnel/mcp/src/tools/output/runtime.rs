@@ -702,7 +702,8 @@ fn run() -> Value {
 /// document the document itself.
 fn inspect() -> Value {
     json!({
-        "description": "For a Pipeline (`kind` is `pipeline`), a summary: the streams selected, the normalized config, the names of its secrets and its quality checks. For a manifest or a run record, the document itself.",
+        "type": "object",
+        "description": "For a Pipeline (`kind` is `pipeline`), a summary: the streams selected, the normalized config, the names of its secrets and its quality checks. For a manifest or a run record, the document itself, which is a JSON object whose keys the command does not fix.",
         "if": {
             "type": "object",
             "properties": {"kind": {"const": "pipeline"}},

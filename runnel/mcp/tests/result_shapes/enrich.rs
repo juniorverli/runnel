@@ -56,7 +56,32 @@ fn the_results_of_the_enrich_tools_that_read_match_their_output_schemas() {
         "  manifest: local\n  config:\n    path: {}\n    format: parquet\n",
         work.join("derived").display()
     );
-    std::fs::write(&file, text.replace(object_store, &local)).expect("write the pipeline");
+    // The server judges each file a companion pipeline names from the pipeline's directory and
+    // from the working directory, so a name that climbs out of `pipelines/` (`../prompts/...`)
+    // leaves the working directory when it is read from its root. The copy names them below
+    // `pipelines/` and holds them there, which both readings stay inside.
+    let moved = [
+        ("../prompts/memo_summary.j2", "prompts/memo_summary.j2"),
+        (
+            "../taxonomies/growth-topic.yaml",
+            "taxonomies/growth-topic.yaml",
+        ),
+    ];
+    let mut text = text.replace(object_store, &local);
+    for (climbing, below) in moved {
+        assert!(
+            text.contains(climbing),
+            "the example no longer names {climbing}"
+        );
+        text = text.replace(climbing, below);
+    }
+    for directory in ["prompts", "taxonomies"] {
+        copy_tree(
+            &work.join(directory),
+            &work.join("pipelines").join(directory),
+        );
+    }
+    std::fs::write(&file, text).expect("write the pipeline");
 
     let enrich = companion_binary("runnel-enrich");
     let mut session = Session::start(
