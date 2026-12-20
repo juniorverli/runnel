@@ -19,9 +19,9 @@ use super::{
     CommitControlPort, CommitError, HistoryReadContext, ObjectRef, StreamView,
     check_pointer_object, decode_pointer, pointer_path, valid_identity, valid_segment,
 };
+use crate::digest::BodyDigest;
 use crate::mapping::OutputIdentity;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 pub const VIEW_CURSOR_SCHEMA_VERSION: u32 = 1;
@@ -253,9 +253,9 @@ struct Scanner<'a> {
     expected: Option<&'a str>,
     /// The digest the cursor is compared with: of every object seen so far, in view order, and for
     /// a cursor taken before a migration, of the old identity of each part the migration wrote.
-    digest: Sha256,
+    digest: BodyDigest,
     /// The digest of every object seen so far as it is named now: the one the next cursor holds.
-    direct: Sha256,
+    direct: BodyDigest,
     /// Whether the cursor was taken before a migration of a view it has since met parts of.
     translate: bool,
     /// Whether the view holds a part a migration wrote.
@@ -274,14 +274,14 @@ impl<'a> Scanner<'a> {
         // A cursor that consumed nothing matches only the digest of nothing.
         let matched = match cursor {
             None => true,
-            Some(_) => consumed == 0 && expected == Some(digest_hex(&Sha256::new()).as_str()),
+            Some(_) => consumed == 0 && expected == Some(digest_hex(&BodyDigest::new()).as_str()),
         };
         Self {
             pipeline_id,
             consumed,
             expected,
-            digest: Sha256::new(),
-            direct: Sha256::new(),
+            digest: BodyDigest::new(),
+            direct: BodyDigest::new(),
             translate: cursor.is_some_and(|cursor| !cursor.migrated),
             saw_migrated: false,
             timeout,
@@ -337,16 +337,16 @@ impl Scanner<'_> {
 
 /// Feed one object's identity into a digest. The path is closed by a NUL byte, which no path may
 /// hold, and the generation has a fixed width, so no two lists share a digest input.
-fn absorb_object(digest: &mut Sha256, object: &ObjectRef) {
+fn absorb_object(digest: &mut BodyDigest, object: &ObjectRef) {
     digest.update(object.path.as_bytes());
-    digest.update([0]);
-    digest.update(object.generation.to_be_bytes());
+    digest.update(&[0]);
+    digest.update(&object.generation.to_be_bytes());
     digest.update(object.sha256.as_bytes());
-    digest.update([0]);
+    digest.update(&[0]);
 }
 
-fn digest_hex(digest: &Sha256) -> String {
-    hex::encode(digest.clone().finalize())
+fn digest_hex(digest: &BodyDigest) -> String {
+    digest.clone().finalize_hex()
 }
 
 #[cfg(test)]

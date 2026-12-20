@@ -203,8 +203,10 @@ pub fn verify_recorded_output(
     }
 }
 
-/// [`verify_recorded_output`] for a batch: verified together as one batch, and one by one only
-/// when the batch fails because a part is gone.
+/// [`verify_recorded_output`] for a batch. When the batch fails because a part is gone, the parts
+/// are looked up in the records of the moves: if none was moved, the batch's own verdict stands and
+/// nothing is verified again (a verification that failed is not asked a second time); if some were,
+/// the batch of the parts that hold the rows today is verified.
 ///
 /// # Errors
 /// As [`verify_recorded_output`].
@@ -216,10 +218,17 @@ pub fn verify_recorded_outputs(
 ) -> Result<(), CommitError> {
     match store.verify_outputs(objects, timeout) {
         Err(CommitError::InvalidPreparedOutput) => {
+            let mut current = Vec::with_capacity(objects.len());
+            let mut moved = false;
             for object in objects {
-                verify_recorded_output(store, pipeline_id, object, timeout)?;
+                let part = current_part(store, pipeline_id, object, timeout)?;
+                moved |= part != *object;
+                current.push(part);
             }
-            Ok(())
+            if !moved {
+                return Err(CommitError::InvalidPreparedOutput);
+            }
+            store.verify_outputs(&current, timeout)
         }
         other => other,
     }

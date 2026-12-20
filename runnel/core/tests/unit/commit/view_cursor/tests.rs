@@ -9,6 +9,7 @@ use crate::commit::{
     decode_pointer, migrated_part_path, pointer_path, view_segment_path,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 const TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -395,7 +396,7 @@ fn a_cursor_with_an_unknown_field_is_refused_when_decoded() {
         "schema_version": 1,
         "pointer_generation": 3,
         "consumed_objects": 0,
-        "consumed_sha256": digest_hex(&Sha256::new()),
+        "consumed_sha256": digest_hex(&BodyDigest::new()),
         "extra": true,
     });
     assert!(serde_json::from_value::<ViewCursor>(cursor).is_err());
@@ -495,7 +496,7 @@ fn a_cursor_without_the_migrated_mark_decodes_and_does_not_write_it_unless_set()
         "schema_version": 1,
         "pointer_generation": 3,
         "consumed_objects": 0,
-        "consumed_sha256": digest_hex(&Sha256::new()),
+        "consumed_sha256": digest_hex(&BodyDigest::new()),
     }))
     .unwrap();
     assert!(!cursor.migrated);

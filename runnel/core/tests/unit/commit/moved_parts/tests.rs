@@ -165,3 +165,62 @@ fn a_moved_part_survives_a_new_part_that_is_gone_too() {
         Err(CommitError::InvalidPreparedOutput)
     );
 }
+
+/// A store whose first verification of an output fails, once, as a store with a transient fault.
+struct FailsOnce {
+    inner: MemoryObjectStore,
+    armed: bool,
+}
+
+impl CommitControlPort for FailsOnce {
+    fn read(
+        &mut self,
+        path: &str,
+        timeout: Duration,
+    ) -> Result<Option<crate::commit::VersionedObject>, CommitError> {
+        self.inner.read(path, timeout)
+    }
+
+    fn create_immutable(
+        &mut self,
+        path: &str,
+        bytes: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<u64, CommitError> {
+        self.inner.create_immutable(path, bytes, timeout)
+    }
+
+    fn compare_and_swap(
+        &mut self,
+        path: &str,
+        expected: Option<u64>,
+        bytes: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<crate::commit::CasResult, CommitError> {
+        self.inner.compare_and_swap(path, expected, bytes, timeout)
+    }
+
+    fn verify_output(&mut self, object: &ObjectRef, timeout: Duration) -> Result<(), CommitError> {
+        if std::mem::take(&mut self.armed) {
+            return Err(CommitError::InvalidPreparedOutput);
+        }
+        self.inner.verify_output(object, timeout)
+    }
+}
+
+#[test]
+fn a_verification_that_failed_once_on_a_part_nothing_moved_is_not_asked_again() {
+    for batch in [false, true] {
+        let mut inner = MemoryObjectStore::default();
+        let part = stored(&mut inner, "out/items/part-5.parquet", b"five");
+        let mut store = FailsOnce { inner, armed: true };
+        let verdict = if batch {
+            verify_recorded_outputs(&mut store, PIPELINE, std::slice::from_ref(&part), T)
+        } else {
+            verify_recorded_output(&mut store, PIPELINE, &part, T)
+        };
+        assert_eq!(verdict, Err(CommitError::InvalidPreparedOutput));
+        // The part is stored: the next verification passes, but this one's verdict was the fault's.
+        assert_eq!(store.verify_output(&part, T), Ok(()));
+    }
+}

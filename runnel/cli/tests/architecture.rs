@@ -1046,14 +1046,6 @@ const KNOWN_EXCEPTIONS: &[(&str, &str, &str, usize, &str, &str)] = &[
     ),
     (
         STREAMING_DIGEST_RULE,
-        "runnel/core/src/commit/view_cursor.rs",
-        "Sha256::new()",
-        2,
-        STREAMING_DIGEST_REASON,
-        STREAMING_DIGEST_STEP,
-    ),
-    (
-        STREAMING_DIGEST_RULE,
         "adapters/duckdb/src/staging.rs",
         "Sha256::new()",
         1,
