@@ -122,6 +122,11 @@ When building on a laptop or constrained host:
   package and `runnel-ops` never depend on `runnel-transform`, `runnel-transform-cli` or DataFusion, under any feature set.
   Dev-dependencies count too: `architecture.rs` reads them for these rules, and
   `dev/scripts/check-transform-tree.sh` proves them on the resolved dependency trees.
+- A name that carries the product's name (an executable, an environment variable, the diagnostic prefix,
+  a header, a document identifier, the MCP server name) is defined once, in `runnel/core/src/product.rs` or
+  `runnel/core/src/product/env.rs`, and used by path. `product_names_are_defined_once` in
+  `architecture.rs` counts the literals that still spell one, and its ceilings only go down. See
+  [Where the names are defined](docs/architecture/repository-layout.md#where-the-names-are-defined).
 - An API is a manifest under `sources/<name>/manifest.yaml`, with `api_version: runnel/v1` and
   `kind: manifest`. Add an API as YAML, not as Rust. `runnel/core/tests/shipped_sources.rs` fails when
   a directory of `sources/` holds anything else.
