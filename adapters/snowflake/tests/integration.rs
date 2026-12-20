@@ -2762,7 +2762,7 @@ fn the_destination_says_which_repairs_it_takes() {
         "a stream that is replaced as a whole has no window to repair"
     );
 
-    let key = vec![vec!["id".to_owned()]];
+    let key = [vec!["id".to_owned()]];
     assert_eq!(
         runtime.repair_dedup_support(&append, RepairDedup::Replace, "updated_at", &[]),
         Ok(())

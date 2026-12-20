@@ -334,6 +334,11 @@ mod tests {
         found
     }
 
+    /// The tools whose only key of a success is absent when the command printed nothing: the
+    /// shape requires no key of them (an export with no record, a maintenance of no table, a
+    /// result written to a file).
+    const OPTIONAL_OUTPUT: &[&str] = &["ops_export", "iceberg_maintain", "transform_develop"];
+
     /// Every tool, the ones that real runs cannot reach (a service, a model, a build feature) among
     /// them, has a recorded success that its schema accepts, and the schema is not empty: a key it
     /// requires cannot be left out, and what it requires of a key is more than a JSON value.
@@ -362,6 +367,29 @@ mod tests {
                 .as_array()
                 .map(|keys| keys.iter().filter_map(Value::as_str).collect())
                 .unwrap_or_default();
+            if OPTIONAL_OUTPUT.contains(&name.as_str()) {
+                // The one key of these results is absent when the command printed nothing, so a
+                // success requires no key. The shape of that key is still checked: it takes the
+                // value the command prints and no other kind of value.
+                assert!(
+                    required.is_empty(),
+                    "{name} is listed as printing nothing at times, and requires {required:?}"
+                );
+                assert!(validator.is_valid(body), "{name}");
+                let mut changed = body.clone();
+                changed["output"] = json!(7);
+                assert!(
+                    !validator.is_valid(&changed),
+                    "{name}: the schema of `output` accepts any JSON value"
+                );
+                let mut without = body.clone();
+                without.as_object_mut().expect("an object").remove("output");
+                assert!(
+                    validator.is_valid(&without),
+                    "{name}: a result with no `output` is a success"
+                );
+                continue;
+            }
             assert!(
                 name == "explain" || !required.is_empty(),
                 "{name} requires nothing of a success"
