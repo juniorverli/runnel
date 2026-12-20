@@ -222,7 +222,7 @@ budget of a 256 MiB instance; see [Resource controls](#resource-controls)). They
 capacity plus the Parquet writer's in-progress memory estimate. Before admitting
 more JSON, and after each encoding slice, pressure stages the largest open part.
 
-CSV and ORC parts go through the same sink. This document has no CSV or ORC measurements.
+CSV, ORC and JSON Lines parts go through the same sink. This document has no CSV, ORC or JSON Lines measurements.
 A completed page leaves the retained estimate at or below the aggregate limit.
 Individual part record/JSON limits continue to apply.
 

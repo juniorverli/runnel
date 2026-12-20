@@ -7,13 +7,14 @@ use runnel_core::serve_auth::{
     RotatableBearerAuth, TokenSlot, resolve_slots, token_header_name, validate_serve_bind_security,
 };
 
-const SERVE_AUTH_TOKEN_ENV: &str = "RUNNEL_SERVE_AUTH_TOKEN";
-const SERVE_AUTH_TOKEN_DIGEST_ENV: &str = "RUNNEL_SERVE_AUTH_TOKEN_SHA256";
-const SERVE_AUTH_PREVIOUS_TOKEN_ENV: &str = "RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN";
-const SERVE_AUTH_PREVIOUS_TOKEN_DIGEST_ENV: &str = "RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN_SHA256";
-const SERVE_AUTH_HEADER_ENV: &str = "RUNNEL_SERVE_AUTH_HEADER";
+const SERVE_AUTH_TOKEN_ENV: &str = runnel_core::product::env::SERVE_AUTH_TOKEN;
+const SERVE_AUTH_TOKEN_DIGEST_ENV: &str = runnel_core::product::env::SERVE_AUTH_TOKEN_SHA256;
+const SERVE_AUTH_PREVIOUS_TOKEN_ENV: &str = runnel_core::product::env::SERVE_AUTH_PREVIOUS_TOKEN;
+const SERVE_AUTH_PREVIOUS_TOKEN_DIGEST_ENV: &str =
+    runnel_core::product::env::SERVE_AUTH_PREVIOUS_TOKEN_SHA256;
+const SERVE_AUTH_HEADER_ENV: &str = runnel_core::product::env::SERVE_AUTH_HEADER;
 /// The header that carries the raw token unless `RUNNEL_SERVE_AUTH_HEADER` renames it.
-pub(super) const DEFAULT_TOKEN_HEADER: &str = "X-Runnel-Token";
+pub(super) const DEFAULT_TOKEN_HEADER: &str = runnel_core::product::header::SERVE_TOKEN;
 const CLOUD_RUN_SERVICE_ENV: &str = "K_SERVICE";
 
 /// Default bind address: `0.0.0.0` in Cloud Run (`K_SERVICE` set), `127.0.0.1` elsewhere.
@@ -140,7 +141,9 @@ impl ServeAuth {
     {
         Ok(Self {
             bearer: RotatableBearerAuth::from_digests(digests)?,
-            token_header: header::HeaderName::from_static("x-runnel-token"),
+            token_header: header::HeaderName::from_static(
+                runnel_core::product::header::SERVE_TOKEN_LOWER,
+            ),
         })
     }
 
@@ -153,7 +156,9 @@ impl ServeAuth {
         let bearer = RotatableBearerAuth::new(tokens)?;
         Ok(Self {
             bearer,
-            token_header: header::HeaderName::from_static("x-runnel-token"),
+            token_header: header::HeaderName::from_static(
+                runnel_core::product::header::SERVE_TOKEN_LOWER,
+            ),
         })
     }
 

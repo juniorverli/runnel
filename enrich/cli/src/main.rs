@@ -5,7 +5,6 @@
 #[path = "../tests/unit/command_telemetry.rs"]
 mod command_telemetry_tests;
 
-use runnel_runtime::exit::EXIT_NOT_STARTED;
 use std::process::ExitCode;
 
 use clap::{CommandFactory, Parser, Subcommand};
@@ -18,12 +17,13 @@ use runnel_enrich_cli::run::{RunArgs, run};
 use runnel_enrich_cli::status::{StatusArgs, status};
 use runnel_enrich_cli::taxonomy::{TaxonomyCommand, taxonomy};
 use runnel_enrich_cli::validate::{ValidateArgs, validate};
+use runnel_runtime::cli as bootstrap;
+use runnel_runtime::panic_hook;
 use runnel_runtime::telemetry::{CommandTelemetry, observed};
-use runnel_runtime::{log, panic_hook};
 
 #[derive(Parser)]
 #[command(
-    name = "runnel-enrich",
+    name = runnel_core::product::binary::ENRICH,
     version,
     disable_help_subcommand = true,
     arg_required_else_help = true,
@@ -249,61 +249,25 @@ const COMMAND_TELEMETRY: &runnel_runtime::telemetry::CommandTable = &[
 fn main() -> ExitCode {
     // Before any other effect, so a panic anywhere writes its `runnel_panic` line.
     panic_hook::install();
-    if std::env::args_os().skip(1).eq(["--version", "--json"]) {
-        println!(
-            "{}",
-            serde_json::json!({
-                "product": env!("CARGO_BIN_NAME"),
-                "version": env!("CARGO_PKG_VERSION"),
-            })
-        );
-        return ExitCode::SUCCESS;
+    if let Some(code) =
+        bootstrap::answer_version_json(env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"))
+    {
+        return code;
     }
-    let cli = match runnel_runtime::exit::parse_cli_with_help::<Cli>() {
+    let cli = match bootstrap::parse_cli::<Cli>(&[]) {
         Ok(cli) => cli,
         Err(code) => return code,
     };
     // Before any other effect: an invalid level refuses the command with exit code 2.
-    let level = match log::resolve_level(
-        cli.log_level.as_deref(),
-        std::env::var("RUNNEL_ENRICH_LOG_LEVEL").ok().as_deref(),
-    ) {
-        Ok(level) => level,
-        Err(()) => {
-            eprintln!("{}", log::INVALID_LEVEL_CODE);
-            return ExitCode::from(EXIT_NOT_STARTED);
-        }
-    };
-    log::set_level(
-        if (cli.quiet || std::env::var("RUNNEL_ENRICH_QUIET").ok().as_deref() == Some("1"))
-            && cli.log_level.is_none()
-        {
-            log::resolve_level(Some("error"), None).unwrap()
-        } else {
-            level
-        },
-    );
-    runnel_core::commit::set_run_index_warning_sink(log::emit);
-    let _telemetry = runnel_runtime::telemetry::ProcessTelemetry::from_environment(
-        env!("CARGO_BIN_NAME"),
-        env!("CARGO_PKG_VERSION"),
-    );
-    // One span, count and finish event for each command that has none of its own.
-    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    let telemetry = runnel_runtime::telemetry::telemetry_of(
-        COMMAND_TELEMETRY,
-        &runnel_runtime::telemetry::invoked_path(Cli::command(), &args),
-    );
-    if let Some(&CommandTelemetry::Observed {
-        operation,
-        start_failure_class,
-    }) = telemetry
+    if let Err(code) =
+        bootstrap::start_logging(&bootstrap::ENRICH_LOG, cli.log_level.as_deref(), cli.quiet)
     {
-        return runnel_runtime::telemetry::observed_command(operation, start_failure_class, || {
-            dispatch(cli)
-        });
+        return code;
     }
-    dispatch(cli)
+    let _telemetry = bootstrap::start_telemetry(env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+    // One span, count and finish event for each command that has none of its own.
+    let telemetry = bootstrap::command_telemetry(Cli::command(), COMMAND_TELEMETRY);
+    bootstrap::run_observed(telemetry, || dispatch(cli))
 }
 
 /// The command, inside the span of the wrapper in [`main`] when `COMMAND_TELEMETRY` observes it.
@@ -322,7 +286,11 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::Completions { shell } => {
             let subcommands = runnel_runtime::help::top_level_subcommands(&Cli::command());
             let names: Vec<&str> = subcommands.iter().map(String::as_str).collect();
-            runnel_runtime::exit::print_shell_completions("runnel-enrich", &shell, &names)
+            runnel_runtime::exit::print_shell_completions(
+                runnel_core::product::binary::ENRICH,
+                &shell,
+                &names,
+            )
         }
         Command::Help { path } => runnel_runtime::help::run_help_command(
             &Cli::command(),

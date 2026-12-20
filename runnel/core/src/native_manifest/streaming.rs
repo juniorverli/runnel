@@ -80,7 +80,7 @@ pub(super) fn lower_cursor(streaming: &Value, path: &str) -> Result<Value, Diagn
         return Ok(json!({
             "type": "TokenCursor",
             "token_path": [POSITION_FIELD],
-            "token_option": request_option(&json!("X-Runnel-Webhook-Position"), "header"),
+            "token_option": request_option(&json!(crate::product::header::WEBHOOK_POSITION), "header"),
         }));
     }
     let position = &streaming["position"];

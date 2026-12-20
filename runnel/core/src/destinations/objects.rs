@@ -261,13 +261,13 @@ impl DestinationContract for ObjectDestinationContract {
         if destination
             .get("format")
             .and_then(Value::as_str)
-            .is_none_or(|format| !matches!(format, "avro" | "parquet" | "csv" | "orc"))
+            .is_none_or(|format| !matches!(format, "avro" | "parquet" | "csv" | "orc" | "jsonl"))
         {
             errors.push(diagnostic(
                 "RNL-DESTINATION-FORMAT-INVALID",
                 "destination",
                 "/format",
-                "Destination format must be avro, parquet, csv, or orc.",
+                "Destination format must be avro, parquet, csv, orc, or jsonl.",
             ));
         }
         validate_table(destination, streams.len(), &mut errors);
@@ -463,6 +463,7 @@ impl DestinationContract for ObjectDestinationContract {
                 Some("parquet") => execution::DestinationFormat::Parquet,
                 Some("csv") => execution::DestinationFormat::Csv,
                 Some("orc") => execution::DestinationFormat::Orc,
+                Some("jsonl") => execution::DestinationFormat::Jsonl,
                 _ => return Err(invalid_configuration()),
             },
             write_mode: destination
@@ -590,6 +591,7 @@ const AVRO_COMPRESSION_MESSAGE: &str = "Avro compression must be snappy, deflate
 const PARQUET_COMPRESSION_MESSAGE: &str =
     "Parquet compression must be snappy, zstd, gzip, lz4, or none.";
 const CSV_COMPRESSION_MESSAGE: &str = "CSV compression must be none.";
+const JSONL_COMPRESSION_MESSAGE: &str = "JSON Lines compression must be none.";
 const ORC_COMPRESSION_MESSAGE: &str = "ORC compression must be snappy, zstd, lz4, or none.";
 const ORC_LEVEL_MESSAGE: &str =
     "ORC takes no compression_level: the writer library chooses the zstd level.";
@@ -598,10 +600,10 @@ const LEVEL_WITHOUT_LEVEL_CODEC_MESSAGE: &str =
 
 /// The codec an object destination writes, from its `format`, `compression` and
 /// `compression_level`. Absent options are the format's default. A `format` other than avro,
-/// parquet, csv or orc is refused by its own rule, so no codec is named for it here.
+/// parquet, csv, orc or jsonl is refused by its own rule, so no codec is named for it here.
 pub fn object_compression(destination: &Value) -> Result<execution::Compression, Diagnostic> {
     let format = match destination.get("format").and_then(Value::as_str) {
-        Some(format @ ("avro" | "parquet" | "csv" | "orc")) => format,
+        Some(format @ ("avro" | "parquet" | "csv" | "orc" | "jsonl")) => format,
         _ => return Ok(execution::Compression::Default),
     };
     let refuse = |path: &'static str, message: &'static str| {
@@ -611,6 +613,7 @@ pub fn object_compression(destination: &Value) -> Result<execution::Compression,
         "avro" => AVRO_COMPRESSION_MESSAGE,
         "parquet" => PARQUET_COMPRESSION_MESSAGE,
         "orc" => ORC_COMPRESSION_MESSAGE,
+        "jsonl" => JSONL_COMPRESSION_MESSAGE,
         _ => CSV_COMPRESSION_MESSAGE,
     };
     let codec = match destination.get("compression") {
@@ -683,11 +686,11 @@ pub fn object_compression(destination: &Value) -> Result<execution::Compression,
     })
 }
 
-/// Whether the format (`avro`, `parquet`, `csv` or `orc`) writes the named codec.
+/// Whether the format (`avro`, `parquet`, `csv`, `orc` or `jsonl`) writes the named codec.
 fn compression_supported(format: &str, name: &str) -> bool {
     match name {
         "none" => true,
-        "snappy" | "zstd" => format != "csv",
+        "snappy" | "zstd" => !matches!(format, "csv" | "jsonl"),
         "deflate" => format == "avro",
         "gzip" => format == "parquet",
         "lz4" => matches!(format, "parquet" | "orc"),
@@ -748,7 +751,7 @@ pub fn object_specification(destination_type: &str) -> Value {
                 "type": {"type":"string", "const":destination_type},
                 "bucket": {"type":"string", "minLength":1, "maxLength":2048, "description":"Data storage namespace validated by the destination adapter."},
                 "prefix": {"type":"string", "default":"", "description":"Relative object prefix; absolute paths, dot segments, and backslashes are rejected."},
-                "format": {"type":"string", "enum":["avro", "parquet", "csv", "orc"], "description":"avro, parquet and orc write typed objects; csv writes RFC 4180 text with a header row, in the same columns; orc writes Apache ORC files, with decimals and times as text."},
+                "format": {"type":"string", "enum":["avro", "parquet", "csv", "orc", "jsonl"], "description":"avro, parquet and orc write typed objects; csv writes RFC 4180 text with a header row, in the same columns; orc writes Apache ORC files, with decimals and times as text; jsonl writes one JSON object per record per line, in the same columns."},
                 "table": {"type":"string", "enum":["files", "iceberg"], "default":"files", "description":"files writes objects only; iceberg commits Parquet data files as an Iceberg table through a REST catalog."},
                 "iceberg": {"type":"object", "additionalProperties":false, "required":["catalog", "namespace", "table"],
                     "description":"Required when table is iceberg. biglake takes a warehouse and Google application default credentials; rest is a generic Iceberg REST catalog whose auth is none, bearer or oauth2.",
@@ -786,7 +789,7 @@ pub fn object_specification(destination_type: &str) -> Value {
                 "compact_every_runs": {"type":"integer", "minimum":1, "maximum":1000, "default":1, "description":"append_deduped: merge the view every this many runs; the runs between append their own deduplicated rows, so a key may appear once per such run until the next merge. Not accepted for sources compiled by a registered source family."},
                 "incremental_merge": {"type":"boolean", "default":false, "description":"append_deduped: merge by key while keeping committed objects whose keys did not change by reference instead of rewriting the whole view. Applies to unpartitioned incremental streams with compact_every_runs 1."},
                 "reject_empty_overwrite": {"type":"boolean", "default":true, "description":"Refuse overwrite or overwrite_deduped when any selected stream has zero output records; append modes are unchanged."},
-                "compression": {"type":"string", "default":"snappy", "enum":["snappy", "deflate", "zstd", "none", "gzip", "lz4"], "description":"Codec of the written objects; the enum depends on format. Avro: snappy, deflate, zstd, none. Parquet: snappy, zstd, gzip, lz4, none. CSV: none. ORC: snappy, zstd, lz4, none. The codec is not part of the output identity."},
+                "compression": {"type":"string", "default":"snappy", "enum":["snappy", "deflate", "zstd", "none", "gzip", "lz4"], "description":"Codec of the written objects; the enum depends on format. Avro: snappy, deflate, zstd, none. Parquet: snappy, zstd, gzip, lz4, none. CSV: none. ORC: snappy, zstd, lz4, none. JSON Lines: none. The codec is not part of the output identity."},
                 "compression_level": {"type":"integer", "minimum":0, "maximum":22, "description":"Level for the codec only: deflate (Avro; 0, 1, 6 or 9; default 6), gzip (Parquet; 1 to 9; default 6) or zstd (Avro and Parquet; 1 to 22; default 3). Refused with snappy, none or lz4, and with ORC, whose writer takes no level."},
                 "resume_full_refresh": {"type":"boolean", "default":false, "description":"Keep each complete page of a full-refresh stream so an interrupted run (a crash, an expired lease, a transient source failure) continues after its last page instead of starting over; the pages of every attempt publish in one commit. One selected unpartitioned stream paginated by a cursor token, with write_mode append or overwrite."},
                 "resume_max_age_seconds": {"type":"integer", "minimum":60, "maximum":604800, "default":3600, "description":"With resume_full_refresh: a saved position older than this restarts the stream from its first page."},
@@ -820,6 +823,8 @@ pub fn object_specification(destination_type: &str) -> Value {
         {"if": {"required": ["format"], "properties": {"format": {"const": "parquet"}}},
             "then": {"properties": {"compression": {"enum": ["snappy", "zstd", "gzip", "lz4", "none"]}}}},
         {"if": {"required": ["format"], "properties": {"format": {"const": "csv"}}},
+            "then": {"properties": {"compression": {"enum": ["none"]}}}},
+        {"if": {"required": ["format"], "properties": {"format": {"const": "jsonl"}}},
             "then": {"properties": {"compression": {"enum": ["none"]}}}},
         {"if": {"required": ["format"], "properties": {"format": {"const": "orc"}}},
             "then": {"properties": {"compression": {"enum": ["snappy", "zstd", "lz4", "none"]}}}}

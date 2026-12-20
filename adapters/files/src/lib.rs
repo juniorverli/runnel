@@ -73,7 +73,7 @@ pub const SOURCE_TYPE: &str = "files";
 /// The `kind` a files document declares.
 const DOCUMENT_KIND: &str = "files";
 /// The only `api_version` a files document may declare.
-const API_VERSION: &str = "runnel/v1";
+const API_VERSION: &str = runnel_core::product::document::API_VERSION;
 /// The only object format the family reads.
 pub const FORMAT: &str = "parquet";
 /// The cursor field each stream declares. The cursor is the family's own token; no row holds it.

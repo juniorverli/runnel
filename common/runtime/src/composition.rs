@@ -88,7 +88,7 @@ impl Secrets {
 pub fn secrets() -> Result<Secrets, ExecutionError> {
     #[cfg(not(feature = "secrets"))]
     runnel_core::secrets::register_syntax(Arc::new(LOCAL_FILE_SYNTAX));
-    if let Some(path) = std::env::var_os("RUNNEL_LOCAL_SECRETS_FILE") {
+    if let Some(path) = std::env::var_os(runnel_core::product::env::LOCAL_SECRETS_FILE) {
         return LocalSecrets::read(Path::new(&path))
             .map(|entries| Secrets::new(Backend::Local(entries)));
     }

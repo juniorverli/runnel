@@ -305,6 +305,7 @@ fn format_name(format: DestinationFormat) -> &'static str {
     match format {
         DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
         DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+        DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
         DestinationFormat::Avro => "avro",
         DestinationFormat::Parquet => "parquet",
     }
@@ -416,6 +417,7 @@ fn decode_all(format: DestinationFormat, stored: &StoredObjects) -> Vec<Value> {
         .flat_map(|(_, bytes)| match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+            DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), 1000).unwrap(),
             DestinationFormat::Parquet => decode_parquet_records(bytes, bytes.len(), 1000).unwrap(),
         })
@@ -607,6 +609,7 @@ fn mixed_codec_views_repartition_and_compact() {
             match format {
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Avro => {
                     assert_eq!(
                         avro_header(bytes)[b"avro.codec".as_slice()],

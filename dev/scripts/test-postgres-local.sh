@@ -139,6 +139,7 @@ destination_tests=(
   a_failure_in_a_later_chained_run_keeps_the_windows_of_the_runs_before_it
   the_migration_renames_the_payload_column_in_one_transaction_and_is_idempotent
   a_table_with_both_column_names_is_refused_and_no_table_changes
+  the_winner_of_each_key_follows_the_shared_parity_fixture
 )
 for test in "${destination_tests[@]}"; do
   check destination "$test" env RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres --features destination --test destination_db "$test" -- --ignored --exact --nocapture

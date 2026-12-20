@@ -401,3 +401,69 @@ fn a_column_of_a_type_the_library_cannot_write_is_refused() {
         ExecutionError::Configuration
     );
 }
+
+#[test]
+fn a_file_written_before_an_optional_column_was_added_reads_with_null_there() {
+    let old = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}});
+    let grown = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "region": {"type": "string"}}});
+    let rows = vec![
+        json!({"id": 1, "name": "a", "_runnel_record_json": "{}"}),
+        json!({"id": 2, "name": null, "_runnel_record_json": "{}"}),
+    ];
+    let objects = orc_objects(&old, std::slice::from_ref(&rows), 10);
+    assert_eq!(objects.len(), 1);
+    assert_eq!(
+        decode_orc_records(&objects[0], &grown, 1 << 30, 100).unwrap(),
+        vec![
+            json!({"id": 1, "name": "a", "region": null, "_runnel_record_json": "{}"}),
+            json!({"id": 2, "name": null, "region": null, "_runnel_record_json": "{}"}),
+        ]
+    );
+    // The file under the schema it was written with reads as it did.
+    assert_eq!(
+        decode_orc_records(&objects[0], &old, 1 << 30, 100).unwrap(),
+        rows
+    );
+    // A file written after the column was added holds it and reads as before.
+    let wide = vec![json!({"id": 3, "name": "c", "region": "north", "_runnel_record_json": "{}"})];
+    assert_eq!(orc_round_trip(&grown, &wide), wide);
+}
+
+#[test]
+fn a_difference_other_than_an_added_optional_column_is_still_refused_by_the_orc_reader() {
+    let plain = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}});
+    let wide = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}, "name": {"type": "string"}, "region": {"type": "string"}}});
+    let required_name = json!({"type": "object", "required": ["id", "name"], "properties": {"id": {"type": "integer"}, "name": {"type": "string"}}});
+    let retyped = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}, "name": {"type": "integer"}}});
+    let renamed = json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}, "label": {"type": "string"}}});
+    let written = |schema: &Value, row: Value| orc_objects(schema, &[vec![row]], 10).remove(0);
+    let old = written(
+        &plain,
+        json!({"id": 1, "name": "a", "_runnel_record_json": "{}"}),
+    );
+    let with_region = written(
+        &wide,
+        json!({"id": 1, "name": "a", "region": "x", "_runnel_record_json": "{}"}),
+    );
+    let without_name = written(
+        &json!({"type": "object", "required": ["id"], "properties": {"id": {"type": "integer"}}}),
+        json!({"id": 1, "_runnel_record_json": "{}"}),
+    );
+    let cases = [
+        // A column the view no longer has.
+        (&with_region, &plain),
+        // A column the view requires, and the file does not hold.
+        (&without_name, &required_name),
+        // A column whose type changed.
+        (&old, &retyped),
+        // A column under another name.
+        (&old, &renamed),
+    ];
+    for (bytes, schema) in cases {
+        assert_eq!(
+            decode_orc_records(bytes, schema, 1 << 30, 100).unwrap_err(),
+            ExecutionError::Unsupported,
+            "{schema}"
+        );
+    }
+}

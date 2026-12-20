@@ -120,7 +120,7 @@ fn a_stage_that_is_not_in_the_pipeline_is_refused() {
     assert_eq!(stdout, "");
     assert_eq!(
         stderr,
-        "RNL-STAGE-NOT-FOUND [pipeline] --stage names a stage the pipeline does not hold. at /transform\n  stage `nope`; the pipeline's stage is `pokemon-transform`\n"
+        "RNL-STAGE-NOT-FOUND [pipeline] --stage names a stage the pipeline does not hold. at /transform\n  stage `nope`; the pipeline's stage is `pokemon-transform`\n  Action: Name a stage the pipeline holds, or leave --stage out when it holds one; describe prints the stage ids.\nRun `runnel explain RNL-STAGE-NOT-FOUND` for what this code means.\n"
     );
 }
 

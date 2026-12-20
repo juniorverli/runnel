@@ -52,6 +52,25 @@ The transform crates hold the conversion from raw batches to derived batches. To
 
 Runnel Enrich follows the same pattern. `runnel-enrich-engine` (`enrich/engine`, the library `runnel-enrich`) is classified with the transform crates for every edge rule: it depends on third-party crates only, core, adapters and the shared runtime never depend on it, and only `runnel-enrich-cli` does. `runnel-enrich-cli` is a composition root. It never depends on the `runnel` package, `runnel-ops`, `runnel-transform`, `runnel-transform-cli` or DataFusion, and none of those depends on a Runnel Enrich crate. Its workspace dependencies are a recorded list in `runnel/cli/tests/architecture.rs`; the edge to `runnel-core` is a recorded exception that the core split removes. The Pipeline document gains an `enrich` key, a map of stages whose own keys the core keeps opaque, and gates like `transform` (a `files` or `runnel-view` source, and not together with `transform`); `runnel` and `runnel-transform` refuse it with `RNL-ENRICH-NOT-IN-RUNNEL`, and `runnel-enrich validate` checks it offline. The `ENR-*` diagnostic codes are registered in `enrich/engine/registry/diagnostics.tsv`.
 
+## Where the names are defined
+
+Every name that carries the product's name is defined once, and the code reads it by path. Two files of `runnel-core` hold them: `runnel/core/src/product.rs` and `runnel/core/src/product/env.rs`. `runnel-core` is the lowest crate that every product crate reaches, so a name defined there needs no copy.
+
+| Name | Defined in |
+|---|---|
+| The product name, its display name, the directory names of the user configuration and of a project | `product::NAME`, `product::DISPLAY_NAME`, `product::CONFIG_DIRECTORY_NAME`, `product::PROJECT_DIRECTORY` |
+| The executables (`runnel`, `runnel-ops`, `runnel-mcp`, `runnel-transform`, `runnel-enrich`) | `product::binary` |
+| The environment variable prefix and each variable the product code reads | `product::env` (`PREFIX`, one constant per variable, and `ALL`) |
+| The prefix of the diagnostic codes | `product::diagnostic` (a code itself stays a literal: the registry files name it) |
+| The telemetry namespace and the service names | `product::telemetry`, `product::binary` (an instrument, span or attribute stays a literal: the guard `runnel/core/tests/telemetry_docs.rs` reads it) |
+| The document identifiers `api_version` and the view kind | `product::document` |
+| The names of the HTTP headers the product sets and reads | `product::header` |
+| The name, title and resource URI scheme of the MCP server | `product::mcp` and the macro `resource_uri!` |
+
+Stored names stay out of these files. A `_runnel_*` column, the `_runnel` hidden area, a `runnel_*` control table, an ownership marker or a hashed identity string sits in users' data and keeps its own definition beside the code that reads it. A crate without a dependency on `runnel-core` (`runnel-gcp-auth`, `runnel-transform`, `runnel-enrich` and the tools of `dev/`) keeps the few names it needs as its own constants.
+
+To add a name, add it to one of the two files and use it by path. `product_names_are_defined_once` in `runnel/cli/tests/architecture.rs` counts the literals that still spell these names in product source, in nine categories, and fails when a count rises above its ceiling or falls below it. A ceiling only goes down: replace a literal by its constant, then lower the ceiling to the number the test prints.
+
 ## Unit tests
 
 A unit test of a private item stays compiled inside its crate as a `#[cfg(test)]` module, but its file lives under the crate's `tests/unit/` directory, at the path of the source file it tests. A test for `src/a/b.rs` is `tests/unit/a/b/tests.rs`. The source file declares it with `#[path]`, relative to its own directory:

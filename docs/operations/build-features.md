@@ -59,7 +59,7 @@ host (Linux/macOS/Windows, amd64/arm64), verifies GitHub's SHA-256, extracts
 it under `target/libduckdb` and prints the `LIBRARY_PATH` and
 `LD_LIBRARY_PATH` exports to use for the build and test run.
 
-The default is `default = ["http", "gcs", "localfs", "secrets"]`: the HTTP source, two destinations and the cloud secret backend, which a bucket pipeline commonly needs for `sm:` references. For a build without Secret Manager, use `--no-default-features` and omit `secrets` and features that enable it, including `gcp`, `bigquery` and `sheets`. Runnel ships no manifest overlays, and neither `runnel` nor `runnel-ops` registers any. Add `bigquery`, `postgres` or `iceberg`
+The default is `default = ["http", "gcs", "localfs", "secrets", "otel-otlp"]` (`runnel/cli/Cargo.toml`): the HTTP source, two destinations, the cloud secret backend, which a bucket pipeline commonly needs for `sm:` references, and the OTLP exporter. For a build without Secret Manager, use `--no-default-features` and omit `secrets` and features that enable it, including `gcp`, `bigquery` and `sheets`. Runnel ships no manifest overlays, and neither `runnel` nor `runnel-ops` registers any. Add `bigquery`, `postgres` or `iceberg`
 to a build that needs them, for example `--features http,gcs,bigquery,postgres,iceberg`.
 
 The dedup spill of `append_deduped` and `overwrite_deduped` is not a Cargo feature: every
@@ -290,7 +290,7 @@ that was declared not compiled is rejected. The code and message are built in
 
 ## runnel-ops features
 
-`runnel-ops` is the operator binary for `gc`, `history audit`, `history index`, `attachments` and `repartition`. It is a separate package and image target, so `runnel` compiles none of those commands. Its own features select the pieces it needs:
+`runnel-ops` is the operator binary for `attachments`, `export`, `flat-parts`, `gc`, `history`, `migrate` and `repartition`. It is a separate package and image target, so `runnel` compiles none of those commands. Its own features select the pieces it needs:
 
 - `gcs` (default): the GCS staging collector, the GCS control store, the attachment inventory and the repartition writers. Commands that require this feature report `RNL-COMMAND-NOT-COMPILED` when it is unavailable.
 - `local` (default): local directory cleanup through `gc --files`.
@@ -302,7 +302,7 @@ that was declared not compiled is rejected. The code and message are built in
 cargo build --locked --release -p runnel-ops
 cargo build --locked --release -p runnel-ops --no-default-features --features gcs,local,http,duckdb
 docker build -f deploy/Dockerfile --target ops --build-arg RUNNEL_OPS_FEATURES=gcs,local,http,duckdb -t runnel-ops:all .
-docker build -f deploy/Dockerfile --target ops -t runnel-ops .   # default: gcs,local
+docker build -f deploy/Dockerfile --target ops -t runnel-ops .   # default: gcs,local,otel-otlp
 ```
 
 `RUNNEL_OPS_FEATURES` selects the features of the `ops` image target. When it is empty, the target builds the Cargo defaults (`gcs,local,otel-otlp`). Build the `ops` target by name: a build without `--target` produces the `runtime` image, whose entrypoint is `runnel`.
@@ -311,7 +311,7 @@ docker build -f deploy/Dockerfile --target ops -t runnel-ops .   # default: gcs,
 
 ### Hosted release binaries
 
-The figures below come from the release job of `v0.1.0-rc.1` ([run 49304940475](https://github.com/juniorverli/runnel/actions/runs/49304940475)) and from nothing else: a number measured on another build, machine or commit does not belong here. They are the sizes of the files the release workflow publishes, built with the default features of each binary (`http`, `gcs`, `localfs`, `secrets`, `otel-otlp` for `runnel`; see [Features](#features)). The next release refreshes them from its own job ([Release procedure](release.md)).
+The figures below come from the release job of `v0.1.0-rc.1` ([run 49304940475](https://github.com/juniorverli/runnel/actions/runs/49304940475)) and from nothing else: a number measured on another build, machine or commit does not belong here. They are the sizes of the files the release workflow publishes, built with the default features of each binary (`http`, `gcs`, `localfs`, `secrets`, `otel-otlp` for `runnel`; see [Features](#features)). They are not refreshed on this page: each release publishes its own numbers as the assets `release-numbers-<tag>.md`, `binary-size-amd64.txt` and `binary-size-arm64.txt` ([Release procedure](release.md)).
 
 Published archives (`.tar.gz`, compressed), as listed on the [release page](https://github.com/juniorverli/runnel/releases/tag/v0.1.0-rc.1):
 

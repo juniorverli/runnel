@@ -283,7 +283,9 @@ fn refuse(console: &mut dyn Console, json: bool, diagnostic: &Diagnostic) -> u8 
     if json {
         console.err(&serde_json::to_string(&[diagnostic]).expect("diagnostics serialize"));
     } else {
-        console.err_raw(&format!("{diagnostic}\n"));
+        console.err_raw(&crate::validate::diagnostics_stderr_text(
+            std::slice::from_ref(diagnostic),
+        ));
     }
     EXIT_NOT_STARTED
 }
@@ -478,7 +480,7 @@ pub fn execute(args: &EvalArgs, console: &mut dyn Console) -> u8 {
             if json {
                 console.err(&serde_json::to_string(&failure.0).expect("diagnostics serialize"));
             } else {
-                console.err_raw(&failure.to_string());
+                console.err_raw(&failure.stderr_text());
             }
             return EXIT_NOT_STARTED;
         }
@@ -644,7 +646,9 @@ pub fn execute(args: &EvalArgs, console: &mut dyn Console) -> u8 {
             if json {
                 console.err(&serde_json::to_string(&[diagnostic]).expect("diagnostics serialize"));
             } else {
-                console.err_raw(&format!("{diagnostic}\n"));
+                console.err_raw(&crate::validate::diagnostics_stderr_text(
+                    std::slice::from_ref(&diagnostic),
+                ));
             }
             return EXIT_RUN_FAILED;
         }
@@ -661,7 +665,7 @@ pub fn execute(args: &EvalArgs, console: &mut dyn Console) -> u8 {
         console.out(
             &json!({
                 "schema_version": SCHEMA_VERSION,
-                "tool": "runnel-enrich",
+                "tool": runnel_core::product::binary::ENRICH,
                 "pipeline": loaded.pipeline_id,
                 "table": table,
                 "operation": args.operation,

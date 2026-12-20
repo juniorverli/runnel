@@ -11,18 +11,39 @@ Citations of the form `gcp/<file>:<line>` point into the reference Terraform mod
 Build the runtime image with the `runtime` target:
 
 ```sh
-docker build --file deploy/Dockerfile --target runtime --build-arg RUNNEL_FEATURES=http,gcs .
+docker build --file deploy/Dockerfile --target runtime .
 ```
 
 Docker builds the final `runtime` stage by default. The image runs as `runnel` (UID and GID 65532). Its entrypoint starts `tini` as PID 1 to forward signals and reap children.
 
-`RUNNEL_FEATURES` replaces the CLI's default features when set. See [build features](build-features.md).
+`RUNNEL_FEATURES` replaces the CLI's default features when set; without it the image has the default build (`http`, `gcs`, `localfs`, `secrets`, `otel-otlp`), which is what the release image is. A list leaves out whatever it does not name: `--build-arg RUNNEL_FEATURES=http,gcs` builds an image with no local directory destination, no Secret Manager references and no OTLP export. `RUNNEL_OPS_FEATURES` does the same for `runnel-ops` in the `ops` target; the three companions are built with their own defaults. See [build features](build-features.md).
 
-The image does not carry pipeline configuration. A deployment supplies the Pipeline document at runtime, as a `gs://` bundle under `_runnel/config/` or from a mounted configuration root (`RUNNEL_CONFIG_DIR`, defaulting to `~/.config/runnel`), whose `config/` bundle mirrors `_runnel/config/`. See [external configuration](runnel-config-outside-image.md). The image digest pins the binaries and the official manifests, not the pipeline.
+The image does not carry pipeline configuration. A deployment supplies the Pipeline document at runtime, as a `gs://` bundle under `_runnel/config/` or from a mounted configuration root (`RUNNEL_CONFIG_DIR`, defaulting to `~/.config/runnel`), whose `config/` bundle mirrors `_runnel/config/`. See [external configuration](runnel-config-outside-image.md). The image digest pins the binaries and the official manifests, not the pipeline. `--pipeline` does not take an `s3://` or `az://` URI: those schemes name a place a `files` source reads, not where the Pipeline document is read from.
 
-Reference the image by digest, never by a mutable tag: `<registry path>@sha256:<64 lowercase hex digits>`. Terraform rejects any other form (`gcp/variables.tf:46-53`), and every deployment must follow the same rule.
+Reference the image by digest, never by a mutable tag: `<registry path>@sha256:<64 lowercase hex digits>`. Every deployment follows this rule. The reference Terraform module of the deployment repository rejects any other form (`gcp/variables.tf:46-53`; that repository is not this one, so this repository cannot check the line). [`deploy/resolve-image.sh`](../../deploy/resolve-image.sh) turns a release tag into such a reference, verifies its signature with the identity the release workflow signs with, and can copy the image to a registry of your own ([resolve a release image](#resolve-a-release-image)).
 
-The runtime image contains all four release binaries. See [release image contents](release-image.md).
+The runtime image contains all five release binaries: `runnel`, `runnel-ops`, `runnel-transform`, `runnel-enrich` and `runnel-mcp`, in `/usr/local/bin/`. So does the `ops` image. The entrypoint of each starts `runnel` or `runnel-ops`; a job that runs another binary replaces the entrypoint and keeps `tini` (see [scheduled stages](#scheduled-transform-and-enrich-jobs)). See [release image contents](release-image.md).
+
+### Resolve a release image
+
+```sh
+deploy/resolve-image.sh 0.1.10                                 # prints ghcr.io/<owner>/runnel@sha256:<digest>, after cosign verify
+deploy/resolve-image.sh --ops 0.1.10                           # the operations image
+deploy/resolve-image.sh --mirror <registry>/<path> 0.1.10      # copies the verified digest, prints the mirrored reference
+```
+
+The script is an example that was not run (see its header). It needs `docker` (for `buildx imagetools`), `cosign` v2 and, for `--mirror`, `docker` with a login to the target registry. It prints one line to standard output and every message to standard error, so `IMAGE=$(deploy/resolve-image.sh 0.1.10)` is the reference to put in a manifest. The digest it prints is the one that `cosign verify` accepted; it never prints a reference it did not verify. For a fork or another repository, set the variable `RUNNEL_IMAGE_REPOSITORY=<owner>/<name>` for the script (it is read by the script, not by `runnel`, so it is not in the table below); the image path and the signature identity follow from it.
+
+### Scheduled transform and enrich jobs
+
+`runnel-transform run` and `runnel-enrich run` take the same document as `runnel run` (`--pipeline`, `--idempotency-key`, `--json`, and `--stage` when the Pipeline holds more than one stage of the tool), exit with the same codes, and are scheduled the same way: one Job or CronJob execution is one run. The container runs the companion in place of `runnel`:
+
+- the entrypoint is replaced with `/usr/bin/tini -- /usr/local/bin/runnel-transform` (or `runnel-enrich`) and the arguments follow: in Kubernetes the entrypoint is `command` and the arguments are `args`; in Cloud Run, `command` and `args`; with `docker run`, `--entrypoint` takes the executable only and the rest are arguments, so `--entrypoint /usr/bin/tini` followed by `-- /usr/local/bin/runnel-transform run ...`;
+- `--pipeline` of the two companions is declared as a file path (`transform/cli/src/command.rs:88`), not a `gs://` address: the `gs://` and `RUNNEL_PIPELINE_CONFIG_SHA256` forms of the Cloud Run Job example for `runnel run` are not shown for them, and the document is a file in the image or in a mounted volume (read from the argument types, not run);
+- the stage reads what the extractor committed, so run it after the extractor. Chain the two in your orchestrator (see [Orchestrators](orchestrators.md)) or on separate schedules, each with its own idempotency key;
+- `runnel-enrich` calls the model with the job's Application Default Credentials (see [Runnel Enrich](enrich.md#the-model)), so the job's service account needs access to the model, and it needs `RUNNEL_TOKEN_LEDGER` when `RUNNEL_TOKEN_LIMIT` is set.
+
+Examples, both **not run**: [`deploy/gcp/cloud-run-job-stages.yaml`](../../deploy/gcp/cloud-run-job-stages.yaml) (two Cloud Run Jobs) and [`deploy/gcp/gke-cronjob-stages.yaml`](../../deploy/gcp/gke-cronjob-stages.yaml) (two Kubernetes CronJobs).
 
 ## Invocation
 
@@ -117,7 +138,7 @@ The product reads the runtime variables. The hook variables exist for tests and 
 | `RUNNEL_TRANSFORM_SERVE_TOKEN_SHA256` | `transform/cli/src/serve.rs` | No. | The SHA-256 digest of the serve token, `sha256:` and 64 lowercase hex digits, from `runnel serve-token-digest`, in place of `RUNNEL_TRANSFORM_SERVE_TOKEN`. Setting both is refused (`RNL-SERVE-AUTH-TOKEN-AND-DIGEST`), and a malformed digest is refused (`RNL-SERVE-AUTH-DIGEST-MALFORMED`), both with exit code 2. It satisfies the token requirement of a non-loopback address. |
 | `RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN_SHA256` | `transform/cli/src/serve.rs` | No. | The digest of the previous token, accepted during rotation, in place of `RUNNEL_TRANSFORM_SERVE_PREVIOUS_TOKEN`; the same rules. |
 | `RUNNEL_TRANSFORM_SERVE_TOKEN_HEADER` | `transform/cli/src/serve.rs` | No. Default `X-Runnel-Transform-Token`. | The header that carries the raw token. `Authorization` is refused as a name. |
-| `RUNNEL_TRANSFORM_BIN`, `RUNNEL_ENRICH_BIN`, `RUNNEL_BIN`, `RUNNEL_OPS_BIN` | `common/runtime/src/companion.rs` | No. Unset means the executable beside the calling executable; `PATH` is never searched. | Absolute path of the `runnel-transform`, `runnel-enrich`, `runnel`, or `runnel-ops` executable used by `runnel serve`, `runnel validate --serve-project`, `runnel init`, and `runnel help`. |
+| `RUNNEL_TRANSFORM_BIN`, `RUNNEL_ENRICH_BIN`, `RUNNEL_BIN`, `RUNNEL_OPS_BIN` | `common/runtime/src/companion.rs` | No. Unset means the executable beside the calling executable; `PATH` is never searched. | Absolute path of the `runnel-transform`, `runnel-enrich`, `runnel`, or `runnel-ops` executable used by `runnel serve`, `runnel validate --serve-project`, `runnel pipeline add` and `runnel help`. |
 | `RUNNEL_SERVE_FAILURE_BACKOFF_MAX_SECONDS` | `runnel/cli/src/commands/serve/interval.rs` (`failure_backoff_from_env`) | No. Unset means a 300-second cap; `0` turns the backoff off. | The longest wait, in seconds from 1 to 3600, that a timer waits after a failed run, capping `interval_seconds * 2^(failure_streak - 1)` (the pipeline's cadence under `--serve-project`). A value that is not a whole number keeps the 300-second cap, and a larger value is capped at 3600. It applies to each timed loop of `runnel serve`: a Pipeline with `interval_seconds`, and each timer of `--serve-project`. |
 | `RUNNEL_SERVE_AUTH_TOKEN` | `runnel/cli/src/commands/serve/auth.rs` | Required for non-loopback binds unless the previous token is set. | The serve token of `runnel serve`, at least 32 bytes (`RNL-SERVE-AUTH-TOKEN-TOO-SHORT` otherwise, exit code 2). It is required on `/run`, `/status`, `/pubsub` and the hosted routes, as `X-Runnel-Token: <token>` or `Authorization: Bearer <token>`. `/healthz` and `/readyz` stay unauthenticated for probes. A document cannot read it through `env:` (`RNL-SECRET-ENV-RESERVED`). |
 | `RUNNEL_SERVE_AUTH_PREVIOUS_TOKEN` | `runnel/cli/src/commands/serve/auth.rs` | No. | A second token accepted during rotation, with the same length rule. Remove it after callers switch to the primary token. Either token enables authentication. |

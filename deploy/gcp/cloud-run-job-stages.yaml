@@ -1,0 +1,73 @@
+# Example Cloud Run Jobs for `runnel-transform run` and `runnel-enrich run`, in the style of
+# cloud-run-job.yaml. Example only, not run: not deployed, and the two binaries were not started from
+# these definitions.
+#
+# The release image holds all five release binaries. Its entrypoint is `tini -- runnel`, and `command`
+# replaces the entrypoint, so each container names tini and the binary; `args` carries the subcommand.
+# Cloud Run reads Artifact Registry and not ghcr.io: copy the release image there first. The script
+# `deploy/resolve-image.sh --mirror <registry/path> <version>` verifies the signature and prints the
+# pinned reference to put in `image`.
+#
+# No `--idempotency-key` here, as in cloud-run-job.yaml. Without a key the run generates one and prints it,
+# so a run started again is a new run. `maxRetries: 0` keeps Cloud Run from retrying a failed task. To name a
+# run, pass the key in `args` when you start the execution (the override is not shown here and not run).
+#
+# `runnel-transform` and `runnel-enrich` take `--pipeline` as a file path, not a `gs://` address (the
+# `gs://` form of cloud-run-job.yaml belongs to `runnel run`; checked in the argument types, not run).
+# The Pipeline documents here are therefore files inside the image: build a derived image that copies the
+# bundle to /etc/runnel/config (see "What the released image does not give an AWS deployment" in
+# docs/operations/aws-scheduling.md for the same step), and replace the paths below with its paths.
+# Enrich calls Vertex AI with Application Default Credentials: the service account below needs the
+# Vertex AI access of the model call.
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: runnel-transform
+spec:
+  template:
+    spec:
+      taskCount: 1
+      parallelism: 1
+      template:
+        spec:
+          serviceAccountName: "runnel-runtime@<project-id>.iam.gserviceaccount.com"
+          maxRetries: 0
+          timeoutSeconds: "3600"
+          containers:
+            - name: runnel-transform
+              image: "<artifact-registry-image>@sha256:<image-digest>"
+              command: ["/usr/bin/tini", "--", "/usr/local/bin/runnel-transform"]
+              args: ["run", "--pipeline", "/etc/runnel/config/pipelines/example-derived/pipeline.yaml", "--json"]
+              # `env` is empty here. RUNNEL_CONTROL_BUCKET is required only by a BigQuery destination
+              # (see cloud-run-job.yaml).
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+---
+apiVersion: run.googleapis.com/v1
+kind: Job
+metadata:
+  name: runnel-enrich
+spec:
+  template:
+    spec:
+      taskCount: 1
+      parallelism: 1
+      template:
+        spec:
+          serviceAccountName: "runnel-runtime@<project-id>.iam.gserviceaccount.com"
+          maxRetries: 0
+          timeoutSeconds: "3600"
+          containers:
+            - name: runnel-enrich
+              image: "<artifact-registry-image>@sha256:<image-digest>"
+              command: ["/usr/bin/tini", "--", "/usr/local/bin/runnel-enrich"]
+              args: ["run", "--pipeline", "/etc/runnel/config/pipelines/example-enriched/pipeline.yaml", "--json"]
+              # `env` is empty here. RUNNEL_CONTROL_BUCKET is required only by a BigQuery destination
+              # (see cloud-run-job.yaml).
+              # Set RUNNEL_TOKEN_LEDGER in `env` when RUNNEL_TOKEN_LIMIT is set (docs/operations/enrich.md).
+              resources:
+                limits:
+                  cpu: "1"
+                  memory: 1Gi

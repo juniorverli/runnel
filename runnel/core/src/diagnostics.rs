@@ -73,6 +73,82 @@ pub fn text_line(code: &str, document: &str, message: &str, path: &str) -> Strin
     }
 }
 
+/// The command that prints what a registered code means: the hint of a text error spells it.
+pub const EXPLAIN_COMMAND: &str = "runnel explain";
+
+/// The line that tells a reader of a text error how to read what a code means, for the end of the
+/// error: `None` when none of `codes` is registered, because `explain` knows only registered codes.
+/// One registered code is named in the line; several are named by the placeholder.
+pub fn explain_line(codes: &[&str]) -> Option<String> {
+    let mut registered: Vec<&str> = Vec::new();
+    for code in codes.iter().copied() {
+        if crate::diagnostic_registry::lookup(code).is_some() && !registered.contains(&code) {
+            registered.push(code);
+        }
+    }
+    match registered.as_slice() {
+        [] => None,
+        [code] => Some(format!(
+            "Run `{EXPLAIN_COMMAND} {code}` for what this code means."
+        )),
+        _ => Some(format!(
+            "Run `{EXPLAIN_COMMAND} <code>` for what a code above means."
+        )),
+    }
+}
+
+/// The lines a one-line text failure adds under the code it printed: the registry action of the
+/// code when it has one, then [`explain_line`]. Nothing for a code that is not registered.
+pub fn hint_lines(code: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(action) = crate::diagnostic_registry::hint(code) {
+        lines.push(format!("Action: {action}"));
+    }
+    lines.extend(explain_line(&[code]));
+    lines
+}
+
+/// The text of diagnostics for standard error. Each item is a code and the text of its diagnostic as
+/// it is printed (one or more lines). The text of an item is kept as it is, and the registry action
+/// of its code follows it, indented, the first time the code appears. The last line is
+/// [`explain_line`] over the codes. Standard output and every JSON form are not written from here.
+pub fn stderr_text<'a>(rendered: impl IntoIterator<Item = (&'a str, String)>) -> String {
+    let mut text = String::new();
+    let mut codes: Vec<&str> = Vec::new();
+    for (code, block) in rendered {
+        text.push_str(&block);
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        if !codes.contains(&code) {
+            codes.push(code);
+            if let Some(action) = crate::diagnostic_registry::hint(code) {
+                text.push_str("  Action: ");
+                text.push_str(action);
+                text.push('\n');
+            }
+        }
+    }
+    if let Some(line) = explain_line(&codes) {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    text
+}
+
+/// [`stderr_text`] over a text of lines that are already rendered, as when only the text of a
+/// failure reaches the printer. The first word of each line, without a trailing colon, is the code
+/// of that line; a line that starts with anything else adds no action.
+pub fn stderr_text_of_lines(text: &str) -> String {
+    stderr_text(text.lines().map(|line| {
+        let code = line
+            .split_whitespace()
+            .next()
+            .map_or("", |word| word.trim_end_matches(':'));
+        (code, format!("{line}\n"))
+    }))
+}
+
 #[derive(Debug)]
 pub struct ValidationFailure(pub Vec<Diagnostic>);
 
@@ -81,6 +157,20 @@ impl ValidationFailure {
         self.0
             .iter()
             .find_map(|diagnostic| diagnostic.http_error.as_ref())
+    }
+
+    /// The failure as a text error on standard error: the text of [`std::fmt::Display`] with the
+    /// registry action of each code under its first line, and the line that names `explain` at the
+    /// end. The `Display` text itself, which JSON forms and messages also carry, does not change.
+    pub fn stderr_text(&self) -> String {
+        stderr_text(self.0.iter().map(|diagnostic| {
+            let mut block = format!("{}\n", diagnostic.line());
+            if let Some(http_error) = &diagnostic.http_error {
+                block.push_str(&http_error.to_string());
+                block.push('\n');
+            }
+            (diagnostic.code, block)
+        }))
     }
 }
 

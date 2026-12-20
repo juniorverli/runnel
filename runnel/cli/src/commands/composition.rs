@@ -13,7 +13,7 @@ pub(super) fn control_database<'a>(
     destination_type: &str,
     configured: Option<&'a Path>,
 ) -> Result<Option<&'a Path>, &'static str> {
-    let bucket = std::env::var("RUNNEL_CONTROL_BUCKET").ok();
+    let bucket = std::env::var(runnel_core::product::env::CONTROL_BUCKET).ok();
     control_database_with_bucket(destination_type, configured, bucket)
 }
 

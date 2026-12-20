@@ -16,6 +16,9 @@ mod source;
 #[allow(dead_code)]
 #[path = "../../cli/tests/support/vocabulary.rs"]
 mod vocabulary;
+// A real result of each tool against its output schema, one file for each group of tools.
+#[path = "result_shapes/mod.rs"]
+mod result_shapes;
 
 use serde_json::{Value, json};
 use source::{BEARER_TOKEN, Fault, MockSource, URL_KEY};
@@ -153,6 +156,109 @@ fn otlp_sigterm_after_a_tool_call_flushes_its_span() {
 #[test]
 fn otlp_without_an_endpoint_starts_no_export() {
     tool_with_receiver(None);
+}
+
+/// A `tools/call` with no tool name is answered as invalid params, and it is still one span and
+/// one count of `runnel-mcp.commands`, with the tool name `unknown` and the code of an invalid
+/// argument.
+#[cfg(feature = "otel-otlp")]
+#[test]
+fn otlp_a_tool_call_without_a_name_has_a_span_and_a_count() {
+    let receiver = otlp::Receiver::start();
+    let dir = scenario_dir("otlp-no-name");
+    std::fs::create_dir_all(dir.join("work")).unwrap();
+    let mut command = Command::new(mcp_test_binary());
+    otlp::clean_environment(&mut command);
+    command
+        .env("RUNNEL_BIN", runnel_binary())
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint())
+        .arg("--workdir")
+        .arg(dir.join("work"));
+    let input = [
+        json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":"2025-11-25"}}),
+        json!({"jsonrpc":"2.0", "method":"notifications/initialized"}),
+        json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{}}),
+        json!({"jsonrpc":"2.0", "id":3, "method":"tools/call", "params":{"name":"explain", "arguments":[]}}),
+    ];
+    let input: String = input.iter().map(|message| format!("{message}\n")).collect();
+    let output = otlp::run(&mut command, input.as_bytes());
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let responses: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|response| serde_json::from_str(response).unwrap())
+        .collect();
+    assert_eq!(
+        responses[1]["error"]["code"],
+        json!(-32602),
+        "{responses:?}"
+    );
+    assert_eq!(
+        responses[1]["error"]["message"],
+        json!("`name` is required.")
+    );
+    assert_eq!(
+        responses[2]["error"]["code"],
+        json!(-32602),
+        "{responses:?}"
+    );
+    assert_eq!(
+        responses[2]["error"]["message"],
+        json!("`arguments` is an object.")
+    );
+    receiver.assert_span("runnel-mcp", "runnel-mcp.tool.call");
+    assert_eq!(
+        receiver.metric_total(
+            "runnel-mcp",
+            "runnel-mcp.commands",
+            Some(("refusal.code", "RNL-MCP-ARGUMENT-INVALID"))
+        ),
+        2
+    );
+    assert_eq!(
+        receiver.metric_total(
+            "runnel-mcp",
+            "runnel-mcp.commands",
+            Some(("tool.name", "unknown"))
+        ),
+        2
+    );
+}
+
+/// A server that refuses to start counts one `runnel-mcp.start_failures` by the class of its
+/// refusal, and still exits with code 2.
+#[cfg(feature = "otel-otlp")]
+#[test]
+fn otlp_a_refusal_to_start_is_counted_by_its_class() {
+    let receiver = otlp::Receiver::start();
+    let dir = scenario_dir("otlp-start-failure");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut command = Command::new(mcp_test_binary());
+    otlp::clean_environment(&mut command);
+    command
+        .env("RUNNEL_BIN", runnel_binary())
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint())
+        .arg("--workdir")
+        .arg(dir.join("no-such-directory"));
+    let output = otlp::run(&mut command, b"");
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("RNL-MCP-WORKDIR-INVALID"),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        receiver.metric_total(
+            "runnel-mcp",
+            "runnel-mcp.start_failures",
+            Some(("class", "arguments"))
+        ),
+        1
+    );
 }
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -3775,13 +3881,25 @@ fn output_schemas_are_listed_from_the_revision_that_defines_them() {
             .find(|tool| tool["name"] == name)
             .unwrap_or_else(|| panic!("{name} in {listed}"))
     };
+    // Every tool says what it returns when its command succeeds: the keys of the envelope are open,
+    // and the shape of a success is held to `exit_code` 0 (`explain`, which runs no command, has it
+    // in `properties`).
+    for tool in tools {
+        let schema = &tool["outputSchema"];
+        let shaped = if tool["name"] == "explain" {
+            schema["properties"]["output"]["required"].is_array()
+        } else {
+            schema["then"]["properties"].is_object() && schema["if"].is_object()
+        };
+        assert!(shaped, "{} has no result shape: {schema}", tool["name"]);
+    }
     for name in ["enrich_plan", "enrich_status"] {
         assert!(
-            by_name(name)["outputSchema"]["properties"]["output"].is_object(),
+            by_name(name)["outputSchema"]["then"]["properties"]["output"].is_object(),
             "{name}"
         );
     }
-    assert!(by_name("explain")["outputSchema"]["properties"]["output"].is_null());
+    assert!(by_name("explain")["outputSchema"]["properties"]["output"].is_object());
 
     // A client on an earlier revision gets the list it always got.
     let initialized = session.request(

@@ -1,0 +1,52 @@
+{
+  "exit_code": 0,
+  "output": {
+    "manifest_policy": "strict",
+    "applied_overlay": null,
+    "source_type": "view",
+    "source_sha256": "41cf6794ba4200b839c53531555f0f3998df4cbb01a4d5cb0b94e3ca5e23947d",
+    "source_semantic_sha256": "76d35980f176a00abacfeff004663c68c34048da2ae0b44ebb58db8051d026aa",
+    "pipeline_sha256": "23bf0d244a4cb62c85fc3aa0e8ebf8eb7eb970522a51326adf1ac015fc738c7c",
+    "pipeline_semantic_sha256": "a66164a4c6d0a2d7233eeb18366bf268d045b9b8e297e84f10fb2a0b0ac6483a",
+    "destination_sha256": "b5c755aaab1038b3d5627bbde7f47ca80c5f5c0481c6d33f04139d07aa1530e7",
+    "destination_semantic_sha256": "84a4e12098831a82e0bb167b518b22b831b2bc9237d6d32476fec0c011d3122a",
+    "cursor_definition_sha256": "46a4eebd20d881ecfc0ecb54f6d8346524fadb143726d256b1a045303fc67717",
+    "selected_streams": 1,
+    "ignored_streams": {
+      "count": 0,
+      "streams": []
+    },
+    "enrich": {
+      "stream": "survey_memos",
+      "model": "gemini-2.5-flash",
+      "outputs": [
+        {
+          "table": "memo_enrichment",
+          "digest": "0be48f5b4a37745d447929c5a6107a26773c12994a7a96562642a75c3329d6bb",
+          "operations": [
+            {
+              "name": "transcript",
+              "kind": "transcription",
+              "digest": "54e6289e14c7b0e7ad9acc2dfc4c1e3d027d0eef7f5c4c3fe7c292761d0e06a6"
+            },
+            {
+              "name": "summary",
+              "kind": "summary",
+              "digest": "761b7ad8ad439b2855fcbb611331c646ef0870b0631247bba3f3025cb6df5a53"
+            },
+            {
+              "name": "sentiment",
+              "kind": "sentiment",
+              "digest": "df82d7244147796b6a6486dc21c4502c0c4d67a8aecc64d86ab310926503c5e3"
+            },
+            {
+              "name": "visit_reason",
+              "kind": "classification",
+              "digest": "c8c0671585e1ed0de9a1efc8cb82b2d8995ed24b51f9f0843b2cf744df92dc3d"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

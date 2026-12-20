@@ -2,7 +2,7 @@
 
 `runnel-ops repartition` rewrites one committed stream without requesting its records again from the source. It ships in the separate `runnel-ops` binary, which the `ops` image target builds; `runnel` refuses the command with `RNL-COMMAND-MOVED`. It reads the exact generations and digests in the commit pointer, writes new immutable files, then replaces the selected view through the existing lease and compare-and-swap protocol. Old objects remain retained. This operation does not advance the source cursor or reserve another metadata generation.
 
-The initial implementation supports the existing GCS destination with Avro or Parquet output, which always carries the `_runnel_*` control columns. A CSV or ORC destination is refused with `repartition_target_unsupported`. Source and target must use the same format, append/overwrite mode, schema apart from the owned partition column, and destination namespace/prefix. The target configuration must specify `date_partitioning`. Empty views, format conversion, dynamic sources and ambiguous transformed/compacted history are outside this release.
+The initial implementation supports the existing GCS destination with Avro or Parquet output, which always carries the `_runnel_*` control columns. A CSV, ORC or JSON Lines destination is refused with `repartition_target_unsupported`. Source and target must use the same format, append/overwrite mode, schema apart from the owned partition column, and destination namespace/prefix. The target configuration must specify `date_partitioning`. Empty views, format conversion, dynamic sources and ambiguous transformed/compacted history are outside this release.
 
 ## Plan and apply
 

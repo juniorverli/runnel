@@ -627,6 +627,14 @@ impl SpillState {
                 progress,
                 &mut visit,
             )?,
+            DestinationFormat::Jsonl => super::jsonl_read::visit_jsonl_records(
+                &object,
+                &super::parquet_columns(schema)?,
+                max_bytes,
+                remaining_rows,
+                progress,
+                &mut visit,
+            )?,
         }
         writer.finish()?;
         meter.release(object.len());

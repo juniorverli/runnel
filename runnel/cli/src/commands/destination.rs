@@ -67,7 +67,7 @@ pub(crate) fn run(args: DestinationArgs, json: bool) -> ExitCode {
                 ExitCode::from(EXIT_SUCCESS)
             }
             Err(refusal) => {
-                eprintln!("{refusal}");
+                eprint!("{}", runnel_core::diagnostic_stderr_text_of_lines(&refusal));
                 ExitCode::from(EXIT_NOT_STARTED)
             }
         },
@@ -78,7 +78,7 @@ fn finish(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::from(EXIT_SUCCESS),
         Err(line) => {
-            eprintln!("{line}");
+            eprint!("{}", runnel_core::diagnostic_stderr_text_of_lines(&line));
             ExitCode::from(EXIT_NOT_STARTED)
         }
     }

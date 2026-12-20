@@ -3064,7 +3064,7 @@ FROM pokemon"#;
             (
                 2,
                 r#"{"code":"RNL-RUN-IDEMPOTENCY-KEY-INVALID","hint":"Pass a key in that form, or leave it out to have one generated.","retry_class":"unknown","retryable":true}"#,
-                "RNL-RUN-IDEMPOTENCY-KEY-INVALID"
+                "RNL-RUN-IDEMPOTENCY-KEY-INVALID\nAction: Pass a key in that form, or leave it out to have one generated.\nRun `runnel explain RNL-RUN-IDEMPOTENCY-KEY-INVALID` for what this code means."
             )
         );
         assert!(tables_written(&world).is_empty());

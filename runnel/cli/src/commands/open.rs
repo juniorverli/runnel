@@ -165,7 +165,7 @@ pub(crate) fn open_pipeline<'a>(open: &Open<'a>) -> Result<Opened<'a>, OpenFailu
         Some(_) => String::new(),
         None => match destination_control_bucket(
             &offline.destination_type,
-            std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
+            std::env::var(runnel_core::product::env::CONTROL_BUCKET).ok(),
         ) {
             Ok(Some(bucket)) => bucket,
             _ => String::new(),
@@ -255,7 +255,7 @@ pub(crate) fn control_bucket_of(
     }
     match destination_control_bucket(
         &loaded.destination_type,
-        std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
+        std::env::var(runnel_core::product::env::CONTROL_BUCKET).ok(),
     ) {
         Ok(Some(bucket)) => Ok(bucket),
         Ok(None)

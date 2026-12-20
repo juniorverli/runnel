@@ -1,0 +1,4 @@
+{
+  "exit_code": 0,
+  "output": "Cursor reset committed at pointer generation 42 (audit ID: 3f1c3a52-0d4e-4a43-9c3e-1d1c2f9a0004).\nCleared cursor checkpoint: yes.\nCleared external table reference: no.\nReleased stream identity: schema aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, format bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb. The next commit adopts a successor identity only when its columns are unchanged.\n"
+}

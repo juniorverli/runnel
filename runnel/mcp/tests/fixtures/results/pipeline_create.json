@@ -1,0 +1,16 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "pipeline": "pipelines/pokemon/pipeline.yaml",
+    "equivalent_command": null,
+    "files": [
+      ".gitattributes",
+      ".gitignore",
+      "README.md",
+      "manifests/pokeapi/manifest.yaml",
+      "pipelines/pokemon/pipeline.yaml",
+      "product.lock"
+    ]
+  }
+}

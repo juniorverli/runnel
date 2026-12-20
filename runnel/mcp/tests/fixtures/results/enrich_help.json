@@ -1,0 +1,160 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "binary": "runnel-enrich",
+    "version": "0.1.10",
+    "global_arguments": [
+      {
+        "long": "--log-level",
+        "value_name": "LEVEL",
+        "value_type": "string",
+        "required": false,
+        "repeatable": false,
+        "help": "Level of the structured events on stderr: `error`, `warn`, `info` (the default) or `debug`. Overrides `RUNNEL_ENRICH_LOG_LEVEL`"
+      },
+      {
+        "long": "--json",
+        "value_type": "boolean",
+        "required": false,
+        "repeatable": false,
+        "help": "Emit machine-readable JSON on stdout and errors on stderr"
+      },
+      {
+        "long": "--quiet",
+        "short": "-q",
+        "value_type": "boolean",
+        "required": false,
+        "repeatable": false,
+        "help": "Suppress non-error progress and info logs on stderr (mirrors `RUNNEL_ENRICH_QUIET=1`)"
+      }
+    ],
+    "commands": [
+      {
+        "path": [
+          "run"
+        ],
+        "about": "Enrich what Runnel committed: call the model for each input row and write each output table to the pipeline's GCS or local destination. Exit codes: 0 succeeded, 2 could not start, 3 failed (budget, breaker, credentials), 4 cancelled",
+        "takes_documents": [
+          "pipeline:reads"
+        ],
+        "effect": "spends",
+        "reaches": [
+          "destination",
+          "model"
+        ],
+        "arguments": [
+          {
+            "long": "--pipeline",
+            "value_name": "PIPELINE",
+            "value_type": "path",
+            "required": false,
+            "repeatable": false,
+            "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
+          },
+          {
+            "long": "--stage",
+            "value_name": "STAGE",
+            "value_type": "string",
+            "required": false,
+            "repeatable": false,
+            "help": "The stage of the Pipeline to run: its key under `enrich`. Needed only when the Pipeline holds more than one"
+          },
+          {
+            "long": "--idempotency-key",
+            "value_name": "IDEMPOTENCY_KEY",
+            "value_type": "string",
+            "required": false,
+            "repeatable": false,
+            "help": "Names this run: a run started again with the same key returns the outcome of the first instead of running twice"
+          },
+          {
+            "long": "--json",
+            "value_type": "boolean",
+            "required": false,
+            "repeatable": false,
+            "help": "Print the result, or the failure, as JSON"
+          },
+          {
+            "long": "--memory-limit-bytes",
+            "value_name": "MEMORY_LIMIT_BYTES",
+            "value_type": "integer",
+            "required": false,
+            "repeatable": false,
+            "help": "Estimated heap one run may retain at once, in bytes [default a quarter of the instance memory, 72 to 256 MiB; 256 MiB when no instance limit is known; at most 64 GiB]. It must be at least 8 times the batch and record sizes together (72 MiB with their defaults). It is not process memory: leave room for the allocator, TLS and destination engines. When one process runs several runs at once, this budget is divided among them"
+          },
+          {
+            "long": "--max-runs",
+            "value_name": "MAX_RUNS",
+            "value_type": "integer",
+            "default": "1",
+            "required": false,
+            "repeatable": false,
+            "help": "Run again, up to this many runs in all (1 to 1000), while each succeeds leaving windows for the next (`windows_remaining`). Each run has its own deadline and limits"
+          },
+          {
+            "long": "--backfill",
+            "value_name": "BACKFILL",
+            "value_type": "string",
+            "required": false,
+            "repeatable": true,
+            "help": "Backfill these analysis fields (comma-separated): the input is read from its start, and each row that lacks one of them asks the model once, for the missing fields only. The cursor of the pipeline is not moved, and rows that need nothing make no call"
+          }
+        ]
+      },
+      {
+        "path": [
+          "plan"
+        ],
+        "about": "Print what a run would call and cost: items, model calls, cache hits, tokens and USD. Nothing is paid and nothing is written",
+        "takes_documents": [
+          "pipeline:reads"
+        ],
+        "effect": "none",
+        "reaches": [
+          "destination"
+        ],
+        "arguments": [
+          {
+            "long": "--pipeline",
+            "value_name": "PIPELINE",
+            "value_type": "path",
+            "required": false,
+            "repeatable": false,
+            "help": "Pipeline document that holds the `enrich` stage. It names its source and destination documents itself"
+          },
+          {
+            "long": "--stage",
+            "value_name": "STAGE",
+            "value_type": "string",
+            "required": false,
+            "repeatable": false,
+            "help": "The stage of the Pipeline to plan: its key under `enrich`. Needed only when the Pipeline holds more than one"
+          },
+          {
+            "long": "--json",
+            "value_type": "boolean",
+            "required": false,
+            "repeatable": false,
+            "help": "Print the estimate as JSON"
+          },
+          {
+            "long": "--backfill",
+            "value_name": "BACKFILL",
+            "value_type": "string",
+            "required": false,
+            "repeatable": true,
+            "help": "Estimate a backfill of these analysis fields (comma-separated), as `runnel-enrich run --backfill` would run it: the input from its start, and only the rows that lack one of them"
+          },
+          {
+            "long": "--count-tokens",
+            "value_type": "boolean",
+            "required": false,
+            "repeatable": false,
+            "help": "Unsupported: planning never makes provider calls"
+          }
+        ]
+      }
+    ]
+  }
+}

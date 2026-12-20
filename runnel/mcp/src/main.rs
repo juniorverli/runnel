@@ -12,6 +12,7 @@ mod protocol;
 mod redact;
 mod report;
 mod resources;
+mod start_failure;
 mod tools;
 
 use std::ffi::OsString;
@@ -58,7 +59,7 @@ const BASE_ENVIRONMENT: [&str; 13] = [
 
 #[derive(Parser)]
 #[command(
-    name = "runnel-mcp",
+    name = runnel_core::product::binary::MCP,
     version,
     disable_help_subcommand = true,
     subcommand_negates_reqs = true,
@@ -154,9 +155,9 @@ fn refusal(code: &str, message: &str) -> String {
 
 /// The variables of the installation's token limit, passed to every child that has them.
 const TOKEN_ENVIRONMENT: [&str; 3] = [
-    "RUNNEL_TOKEN_LIMIT",
-    "RUNNEL_TOKEN_LIMIT_PERIOD",
-    "RUNNEL_TOKEN_LEDGER",
+    runnel_core::product::env::TOKEN_LIMIT,
+    runnel_core::product::env::TOKEN_LIMIT_PERIOD,
+    runnel_core::product::env::TOKEN_LEDGER,
 ];
 
 /// The environment of a `runnel` child and the mask over the secret values in it.
@@ -445,10 +446,16 @@ fn main() -> ExitCode {
             cli.json,
         );
     }
+    // Started before `start`, so a refusal to start is counted by its class and exported.
+    let _telemetry = runnel_runtime::telemetry::ProcessTelemetry::from_environment(
+        env!("CARGO_BIN_NAME"),
+        env!("CARGO_PKG_VERSION"),
+    );
     let server = match start(&cli) {
         Ok(server) => server,
         Err(message) => {
             eprintln!("{message}");
+            runnel_runtime::telemetry::record_start_failure(start_failure::class_of(&message));
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };
@@ -471,10 +478,6 @@ fn main() -> ExitCode {
             if server.allow_effects { "on" } else { "off" },
             if server.audit.is_some() { "on" } else { "off" }
         ))
-    );
-    let _telemetry = runnel_runtime::telemetry::ProcessTelemetry::from_environment(
-        env!("CARGO_BIN_NAME"),
-        env!("CARGO_PKG_VERSION"),
     );
     // A termination signal ends the child of the request being served, flushes the telemetry
     // produced so far within its bound, and exits; the default action would skip both.

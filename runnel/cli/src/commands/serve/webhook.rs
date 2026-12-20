@@ -237,7 +237,7 @@ fn diagnostic_code(answer: &[u8]) -> Option<String> {
         .iter()
         .filter_map(|key| answer.get(key).and_then(serde_json::Value::as_str))
         .find(|code| {
-            code.starts_with("RNL-")
+            runnel_core::product::diagnostic::has_prefix(code)
                 && code.len() <= 96
                 && code
                     .bytes()

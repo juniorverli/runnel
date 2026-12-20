@@ -319,6 +319,10 @@ pub enum DestinationFormat {
     Csv,
     /// Apache ORC, written by the `orc-rust` library. Decimals and times are text in the file.
     Orc,
+    /// JSON Lines: one JSON object per record per line, in the columns of the other formats. An
+    /// object carries its own key names, and a reader still takes the types from the stream's
+    /// schema.
+    Jsonl,
 }
 
 /// An object destination's compression codec. `Default` is the format's own default: Snappy for

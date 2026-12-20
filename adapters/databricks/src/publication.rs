@@ -495,7 +495,7 @@ impl Publisher<'_> {
                     // Operator confirmation applies only to one operation tag, and only when no
                     // statement id could be recovered.
                     let confirmed = id.is_none()
-                        && env::var("RUNNEL_DATABRICKS_QUIESCENT_OPERATION")
+                        && env::var(runnel_core::product::env::DATABRICKS_QUIESCENT_OPERATION)
                             .is_ok_and(|tag| tag == journal.tag);
                     if !failed && !confirmed {
                         return Err(unresolved);

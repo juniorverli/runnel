@@ -295,7 +295,7 @@ fn the_read_only_check_refuses_data_of_a_newer_version() {
     record_version(&mut store, PIPELINE, CONTRACT_VERSION + 1, T).unwrap();
     assert!(matches!(
         check_current_contract(&mut store, PIPELINE, T),
-        Err(RunFailure::Execution("control_state_invalid"))
+        Err(RunFailure::Execution(VERSION_NEWER))
     ));
 }
 
@@ -305,8 +305,40 @@ fn data_of_a_newer_version_is_not_taken_for_current() {
     record_version(&mut store, PIPELINE, CONTRACT_VERSION + 1, T).unwrap();
     assert!(matches!(
         require_current_contract(&mut store, PIPELINE, T),
-        Err(RunFailure::Execution("control_state_invalid"))
+        Err(RunFailure::Execution(VERSION_NEWER))
     ));
+}
+
+#[test]
+fn data_of_a_newer_version_is_refused_with_its_own_code_and_an_upgrade_hint() {
+    // The two checks, a run's and a companion's, report the same code, and it is not the generic
+    // `control_state_invalid` of a damaged pointer.
+    let mut store = MemoryObjectStore::default();
+    record_version(&mut store, PIPELINE, CONTRACT_VERSION + 1, T).unwrap();
+    for refused in [
+        require_current_contract(&mut store, PIPELINE, T),
+        check_current_contract(&mut store, PIPELINE, T),
+    ] {
+        let Err(RunFailure::Execution(code)) = refused else {
+            panic!("data of a newer version is refused: {refused:?}")
+        };
+        assert_eq!(code, VERSION_NEWER);
+        assert_ne!(code, "control_state_invalid");
+    }
+    // The refusal writes nothing: no record of the current version appears beside the newer one.
+    assert!(
+        store
+            .read(&output_contract_version_path(PIPELINE, CONTRACT_VERSION), T)
+            .unwrap()
+            .is_none()
+    );
+    // The code is registered, and its hint tells the operator to upgrade.
+    let hint = crate::diagnostic_registry::hint(VERSION_NEWER).expect("the code has a hint");
+    assert!(
+        hint.contains("newer version") && hint.contains("upgrade"),
+        "{hint}"
+    );
+    assert!(hint.chars().count() <= 160, "{hint}");
 }
 
 #[test]

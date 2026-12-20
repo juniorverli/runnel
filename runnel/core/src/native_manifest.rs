@@ -32,7 +32,7 @@ static SCHEMA: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
 });
 
 pub(crate) fn is_native(value: &Value) -> bool {
-    value["api_version"] == "runnel/v1" && value["kind"] == "manifest"
+    value["api_version"] == crate::product::document::API_VERSION && value["kind"] == "manifest"
 }
 
 fn invalid(path: impl Into<String>, message: &'static str) -> Diagnostic {

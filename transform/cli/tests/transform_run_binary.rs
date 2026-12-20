@@ -101,18 +101,18 @@ fn a_run_without_inputs_refuses_with_the_input_selection_code_and_exit_code_2() 
     assert_eq!(text(&output.stdout), "");
     assert_eq!(
         without_start_event(&text(&output.stderr)),
-        "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n"
+        "configuration_invalid\nAction: Run runnel validate against the same pipeline and fix the diagnostics.\nRun `runnel explain configuration_invalid` for what this code means.\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n  Action: Add --pipeline <file> with the path of the Pipeline document.\nRun `runnel explain RNL-CLI-PIPELINE-REQUIRED` for what this code means.\n"
     );
     // A failed `--json` run prints its error document on stdout and the code as text on stderr.
     let output = transform(&["run", "--json"], &[], &dir);
     assert_eq!(output.status.code(), Some(2));
     assert_eq!(
         text(&output.stdout),
-        "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\",\"retry_class\":\"input\",\"retryable\":false}\n"
+        "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"hint\":\"Add --pipeline <file> with the path of the Pipeline document.\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\",\"retry_class\":\"input\",\"retryable\":false}\n"
     );
     assert_eq!(
         without_start_event(&text(&output.stderr)),
-        "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n"
+        "configuration_invalid\nAction: Run runnel validate against the same pipeline and fix the diagnostics.\nRun `runnel explain configuration_invalid` for what this code means.\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n  Action: Add --pipeline <file> with the path of the Pipeline document.\nRun `runnel explain RNL-CLI-PIPELINE-REQUIRED` for what this code means.\n"
     );
 }
 
@@ -124,7 +124,7 @@ fn a_missing_document_refuses_with_the_file_read_code_and_exit_code_2() {
     assert_eq!(text(&output.stdout), "");
     assert_eq!(
         without_start_event(&text(&output.stderr)),
-        "configuration_invalid\nRNL-FILE-READ [pipeline] Document file could not be read.\n"
+        "configuration_invalid\nAction: Run runnel validate against the same pipeline and fix the diagnostics.\nRun `runnel explain configuration_invalid` for what this code means.\nRNL-FILE-READ [pipeline] Document file could not be read.\n  Action: Check that the file exists, that the path is right and that this process may read it.\nRun `runnel explain RNL-FILE-READ` for what this code means.\n"
     );
 }
 
@@ -144,7 +144,7 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
             ],
             vec![],
             "",
-            "RNL-RUN-IDEMPOTENCY-KEY-INVALID\n",
+            "RNL-RUN-IDEMPOTENCY-KEY-INVALID\nAction: Pass a key in that form, or leave it out to have one generated.\nRun `runnel explain RNL-RUN-IDEMPOTENCY-KEY-INVALID` for what this code means.\n",
         ),
         (
             vec![
@@ -159,7 +159,7 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
             ],
             vec![],
             "{\"code\":\"RNL-RUN-MAX-RUNS-INVALID\",\"hint\":\"Pass a --max-runs from 1 to 1000.\",\"retry_class\":\"unknown\",\"retryable\":true}\n",
-            "RNL-RUN-MAX-RUNS-INVALID\n",
+            "RNL-RUN-MAX-RUNS-INVALID\nAction: Pass a --max-runs from 1 to 1000.\nRun `runnel explain RNL-RUN-MAX-RUNS-INVALID` for what this code means.\n",
         ),
         (
             vec!["run", "--pipeline", file, "--idempotency-key", "matrix-key"],
@@ -169,7 +169,7 @@ fn an_invalid_idempotency_key_max_runs_deadline_and_a_wrong_pin_stop_the_run_wit
                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
             )],
             "",
-            "RNL-RUN-PIPELINE-CONFIG-MISMATCH\n",
+            "RNL-RUN-PIPELINE-CONFIG-MISMATCH\nAction: Deploy the Pipeline document the pin names, or set the pin to the SHA-256 that validate prints for the document.\nRun `runnel explain RNL-RUN-PIPELINE-CONFIG-MISMATCH` for what this code means.\n",
         ),
     ] {
         let output = transform(&args, &env, &project.dir);

@@ -14,7 +14,7 @@
 use super::migrate_stages::{self, Found, Target};
 use runnel_core::commit::{
     self, CommitControlPort, CommitError, DataVersion, MIGRATION_IDENTITY_UNAVAILABLE,
-    MIGRATION_UNSUPPORTED, Step,
+    MIGRATION_UNSUPPORTED, Step, VERSION_NEWER,
 };
 use runnel_core::destinations::{
     ContractMigration, ContractRenameRequest, ControlAccess, ControlOpenError, ControlRequest,
@@ -520,7 +520,7 @@ fn open_control(
     match runnel_core::destinations::open_control(ControlRequest {
         loaded,
         secrets: &mut secrets,
-        configured_bucket: std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
+        configured_bucket: std::env::var(runnel_core::product::env::CONTROL_BUCKET).ok(),
         access: if dry_run {
             ControlAccess::ReadOnly
         } else {
@@ -648,20 +648,33 @@ fn walk<C: CommitControlPort>(
         DataVersion::Version(version) => version,
     };
     if from > CONTRACT_VERSION {
-        note_failure(stage::VERSION, "control_state_invalid");
+        note_failure(stage::VERSION, VERSION_NEWER);
         return Err(Failure::refused(json!({
-            "code": "control_state_invalid",
+            "code": VERSION_NEWER,
             "version": from,
             "supported_version": CONTRACT_VERSION,
         })));
     }
     // A run that stopped with its lease unexpired is a run the next version check would refuse:
     // recover it, so the data is not held by a run no process owns. A run still alive is refused
-    // by the step itself. Recovery changes no version, so the one read above stands.
+    // by the step itself. Recovery changes no version, so the one read above stands. Only a
+    // pipeline that a run holds is recovered: recovery of one that no run holds would still write
+    // the manifest of its newest outcome when that was never written (a repartition leaves none),
+    // and a migration that finds nothing to move writes nothing.
     if !args.dry_run {
-        match commit::recover_expired_run(control, &loaded.pipeline_id, chrono::Utc::now(), timeout)
-        {
-            Ok(_) | Err(CommitError::LeaseAlreadyHeld) => {}
+        match commit::require_no_active_run(control, &loaded.pipeline_id, timeout) {
+            Ok(()) => {}
+            Err(CommitError::LeaseAlreadyHeld) => {
+                match commit::recover_expired_run(
+                    control,
+                    &loaded.pipeline_id,
+                    chrono::Utc::now(),
+                    timeout,
+                ) {
+                    Ok(_) | Err(CommitError::LeaseAlreadyHeld) => {}
+                    Err(error) => return Err(failed(stage::RECOVER, &error)),
+                }
+            }
             Err(error) => return Err(failed(stage::RECOVER, &error)),
         }
     }

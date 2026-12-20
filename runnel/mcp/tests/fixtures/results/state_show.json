@@ -1,0 +1,54 @@
+{
+  "exit_code": 0,
+  "output": {
+    "pipeline_id": "orders",
+    "pointer_generation": 7,
+    "pointer_schema_version": 3,
+    "active_run": null,
+    "streams": [
+      {
+        "stream_key": "[null,\"items\"]",
+        "stream": "items",
+        "output": {
+          "schema": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "format": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "previous_identities": 0,
+          "identity_reset": false,
+          "table": "items"
+        },
+        "cursor": {
+          "kind": "datetime",
+          "sync_mode": "incremental",
+          "manifest_version": "2",
+          "partitions": 4,
+          "value": null,
+          "redacted": true,
+          "definition": "0123456789ab",
+          "previous": {
+            "kind": "incrementing",
+            "manifest_version": "1",
+            "definition": "ba9876543210",
+            "partitions": 2,
+            "value": null,
+            "redacted": true,
+            "value_kept": true
+          }
+        },
+        "last_commit": {
+          "run_id": "run-9",
+          "attempt_id": "attempt-1",
+          "write_mode": "append",
+          "source_mode": "incremental",
+          "repair_id": "repair-1"
+        }
+      },
+      {
+        "stream_key": "[\"ns\",\"cursor_only\"]",
+        "stream": "ns/cursor_only",
+        "output": null,
+        "cursor": null,
+        "last_commit": null
+      }
+    ]
+  }
+}

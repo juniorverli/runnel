@@ -1,0 +1,142 @@
+{
+  "exit_code": 0,
+  "output": {
+    "pipeline_id": "example-items",
+    "stream": "items",
+    "range": {
+      "from": "2026-01-01T00:00:00Z",
+      "to": "2026-01-07T00:00:00Z",
+      "from_basis": "start_date",
+      "to_basis": "argument"
+    },
+    "start_date": "2026-01-01T00:00:00Z",
+    "live_cursor": "2026-03-05",
+    "cursor_field": "updated_at",
+    "step": {
+      "value": "P1D",
+      "basis": "manifest"
+    },
+    "windows": 6,
+    "dedup": {
+      "value": "replace",
+      "basis": "no_primary_key",
+      "primary_key": null
+    },
+    "count": {
+      "basis": "metadata",
+      "partition_column": "updated_at",
+      "partition_is_cursor": true,
+      "partial": false,
+      "counted_through": null
+    },
+    "days": [
+      {
+        "day": "2026-01-01",
+        "objects": 1,
+        "rows": 100,
+        "source_rows": null,
+        "would_write": null,
+        "would_skip": null,
+        "flag": null
+      },
+      {
+        "day": "2026-01-02",
+        "objects": 1,
+        "rows": 10,
+        "source_rows": null,
+        "would_write": null,
+        "would_skip": null,
+        "flag": "low"
+      },
+      {
+        "day": "2026-01-03",
+        "objects": 0,
+        "rows": 0,
+        "source_rows": null,
+        "would_write": null,
+        "would_skip": null,
+        "flag": "empty"
+      },
+      {
+        "day": "2026-01-04",
+        "objects": 1,
+        "rows": 90,
+        "source_rows": null,
+        "would_write": null,
+        "would_skip": null,
+        "flag": null
+      },
+      {
+        "day": "2026-01-05",
+        "objects": 0,
+        "rows": 0,
+        "source_rows": null,
+        "would_write": null,
+        "would_skip": null,
+        "flag": "empty"
+      },
+      {
+        "day": "2026-01-06",
+        "objects": 1,
+        "rows": 110,
+        "source_rows": null,
+        "would_write": null,
+        "would_skip": null,
+        "flag": null
+      }
+    ],
+    "median_rows": 95,
+    "first_day_with_rows": "2026-01-01",
+    "days_missing_before_first": 0,
+    "rows_before_start_date": 0,
+    "totals": {
+      "objects": 4,
+      "rows": 310
+    },
+    "gaps": [
+      {
+        "from": "2026-01-02T00:00:00Z",
+        "to": "2026-01-04T00:00:00Z",
+        "days": 2
+      },
+      {
+        "from": "2026-01-05T00:00:00Z",
+        "to": "2026-01-06T00:00:00Z",
+        "days": 1
+      }
+    ],
+    "overlapping_repairs": [
+      {
+        "id": "r1",
+        "status": "open",
+        "from": "2026-01-01T00:00:00Z",
+        "to": "2026-01-07T00:00:00Z"
+      }
+    ],
+    "warnings": [
+      {
+        "code": "period_replaced",
+        "message": "the rows the source returns for each window replace what the destination holds for that period, so a row the destination held that the source no longer returns for the period is removed; each window is read in full and written before the rows it replaces are removed"
+      }
+    ],
+    "repair_id": null,
+    "run_arguments": {
+      "pipeline": "pipelines/example-items.yaml",
+      "stream": "items",
+      "from": "2026-01-01T00:00:00Z",
+      "to": "2026-01-07T00:00:00Z",
+      "step": "P1D",
+      "allow_before_start_date": false,
+      "dedup": "replace"
+    },
+    "partitions": {
+      "known": 3,
+      "parents": [],
+      "cursor_per_partition": false,
+      "asynchronous_job": false,
+      "windows_per_partition": 6,
+      "requests_at_least": 18,
+      "requests_bounded": false
+    }
+  }
+}

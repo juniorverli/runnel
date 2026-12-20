@@ -2,8 +2,8 @@
 use opentelemetry::Context;
 use opentelemetry::trace::{SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId, TraceState};
 
-const CHILD_TRACEPARENT: &str = "RUNNEL_TRACEPARENT";
-const CHILD_TRACESTATE: &str = "RUNNEL_TRACESTATE";
+const CHILD_TRACEPARENT: &str = runnel_core::product::env::TRACEPARENT;
+const CHILD_TRACESTATE: &str = runnel_core::product::env::TRACESTATE;
 
 /// Only the exact, lowercase version 00 wire form is admitted. Invalid input is never an error.
 pub fn remote_context(parent: Option<&str>, state: Option<&str>) -> Context {

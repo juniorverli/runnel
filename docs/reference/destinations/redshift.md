@@ -103,12 +103,14 @@ pipeline moves by the window's progress, the rows of the window replace or join 
 and the stream's staging table is emptied. The cursor column must be declared as a date, a `date-time` or a
 `date-time-local` for `--dedup replace`; a primary key of top-level, declared columns is needed for `skip_existing`
 and `when_changed`. See [Repair on table destinations](../repair.md#repair-on-table-destinations).
-This path was exercised only against a recording transport inside this repository, never against a cluster: the
-tests cover the statements and how a window is composed, not how Redshift answers them. It stays experimental until a
-repair runs end to end against a Redshift cluster. No test covers a resume after a kill, `repair abandon` or the
-repair's telemetry on this destination. `--dedup replace` refuses a window bound the cursor column cannot hold
-(`RNL-REPAIR-BOUND-UNREPRESENTABLE`, as on the other table destinations; a `DATE` column holds midnights only); the type
-and unit of the column are unit-tested, the refusal through the binary is not.
+This path was exercised only against recording fakes inside this repository, never against a cluster: the unit tests
+cover the statements and how a window is composed, and the run-level tests of `adapters/redshift/tests/runs.rs` drive
+a repair through the runtime against an in-memory stand-in for the Data API (the order of a window's statements, the
+pointer fence, a lost answer, the re-run, the counts of the plan). They do not show how Redshift answers the
+statements. It stays experimental until a repair runs end to end against a Redshift cluster. No test through the
+binary covers a resume after a kill, `repair abandon` or the repair's telemetry on this destination. `--dedup replace`
+refuses a window bound the cursor column cannot hold (`RNL-REPAIR-BOUND-UNREPRESENTABLE`, as on the other table
+destinations; a `DATE` column holds midnights only); the refusal runs against the stand-in, not through the binary.
 
 ## Schema drift
 

@@ -61,11 +61,19 @@ together: no destination plans a repair that it cannot run.
   disposable server; no managed cloud service has run it.
 - **experimental (unproven)**: the repair is declared or reachable, and nothing has run it against a service or an
   emulator. `snowflake` and `redshift` have unit tests of the statements they send and of the type and unit of the
-  cursor column (`adapters/snowflake/src/repair.rs`, `adapters/redshift/src/repair.rs`, run by `gate`) and a
-  manifest-level test that they declare a repair; there is no resume, `abandon` or telemetry test, and the refusal
-  of an unrepresentable bound is not tested through the binary. `table: iceberg` takes the repair of the object
-  store it sits on: the repair code does not look at the table format, no repair test uses it, and whether a
-  repair publishes an Iceberg snapshot for its windows is untested.
+  cursor column (`adapters/snowflake/src/repair.rs`, `adapters/redshift/src/repair.rs`, run by `gate`), a
+  manifest-level test that they declare a repair, and run-level tests against an in-repository stand-in for the
+  service's API (`adapters/snowflake/tests/integration.rs`, `adapters/redshift/tests/runs.rs`, run by `gate`): the
+  statements of each window of a `replace`, `skip_existing` and `when_changed` repair in the order the adapter sends
+  them, the pointer fence, a lost answer that landed and one that did not (the re-run reaches the same table), the
+  counts of the plan, and the refusal of an unrepresentable bound. The stand-in keeps the tables in memory and
+  interprets only the statements the adapter builds: it shows which statements run and with which values, and
+  nothing about how the service answers them. There is no run through the `runnel` binary, no resume, `abandon` or
+  telemetry test on these two destinations, and no service has checked the SQL. `table: iceberg` takes the repair of the object
+  store it sits on: the repair code does not look at the table format and no repair test uses it. By the code a
+  repair's run is followed by the destination's Iceberg publication of the whole committed view, and a snapshot
+  published before a `replace` keeps listing the data files the repair deletes; none of this is tested. The
+  repair of an Iceberg table cannot be more stable than the Iceberg destination, which is experimental.
 - **refused (code)**: the command ends before any read or write with that diagnostic and names the destination
   type. `bigquery` and `databricks` publish a run by load jobs or staged files and a statement per stream, and have no
   repair window for that path; `clickhouse` keeps no commit pointer to record a repair's progress in; `kafka`,
@@ -323,8 +331,14 @@ manifest declares it, in the same folder of the destination.
   optional columns. `--count data` and the committed-row reads of `skip_existing` and `when_changed` decode each
   Parquet object under its own columns and read a column an older object lacks as null. An object whose columns
   differ in another way (a column removed, retyped or reordered) is still refused with
-  `RNL-EXECUTION-UNSUPPORTED`; the view of another format is read under one schema only.
-- In this release `skip_existing` and `when_changed` read Parquet output only. An Avro stream needs `--dedup replace`.
+  `RNL-EXECUTION-UNSUPPORTED`. A CSV, ORC or JSON Lines object is read through the view's columns by the same rule: a
+  column an older object lacks reads as null when it is the only difference. An Avro view is read under one schema
+  only.
+- In this release `skip_existing` and `when_changed` read Parquet output only: an Avro, CSV or ORC stream is refused
+  with `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED` before any request and needs `--dedup replace`. `--dedup replace`, and the
+  merge of an `append_deduped` stream, work on all four formats. An Avro object is read under the schema it was
+  written with, which must equal the stream's current schema: an Avro view that adopted added columns is not
+  replaced (`RNL-EXECUTION-UNSUPPORTED`).
 
 ## Replacing the period
 
@@ -461,8 +475,9 @@ request of the job, so a stream whose creation request sends no bound is refused
 bound.
 
 A job that fails, expires or is skipped fails or skips its window as it does in a live run: a window that fails
-commits nothing and the next run reads it again. The plan counts at least three requests for each window of a
-partition (the creation, one poll and the download).
+commits nothing and the next run reads it again. For a stream with partitions the plan counts at least three
+requests for each window of a partition (the creation, one poll and the download); the plan of a job stream without
+partitions counts windows only.
 
 ## Streams with no window bound
 
@@ -568,10 +583,14 @@ What a window does to the table, in the transaction that also records the window
   table changes. Use a range whose bounds fall on the column's unit, or `--dedup skip_existing` or `when_changed`,
   which compare keys and delete nothing by period. The check runs on `duckdb`, `postgres`, `mysql`, `mssql`,
   `snowflake` and `redshift`; the proof through the binary covers the first four, and on `snowflake` and `redshift`
-  only the type and unit of the column are unit-tested.
+  the type and unit of the column and the refusal run against the in-repository stand-in of the service's API
+  (not through the binary).
 - The quality checks of the pipeline's stream run on a window's rows before its transaction begins, as they do
   on the object stores. A window that fails a check ends the run with `RNL-QUALITY-CHECK-FAILED`, commits nothing
   and leaves the table and the repair's progress as they were.
+- `rows.removed` of `repair run --json` counts the rows a `--dedup replace` window removed from an object store. A
+  table destination deletes the period's rows inside the window's transaction and does not count them: its
+  `rows.removed` is 0, and `rows.written` counts the rows inserted.
 - A window for which the source returned no rows leaves the table as it is. A repair replaces a period with what
   the source returns for it; it does not empty a period because the source returned nothing.
 - A row of the window without a value for every key path fails the window with
@@ -755,8 +774,28 @@ against a loopback source whose rows the test changes between runs:
 | `postgres` | a PostgreSQL 17 container | the same file, `postgres_repair_proof::cell_1` to `cell_8` | `postgres` | stable |
 | `mysql` | a MySQL 8.4 container | the same file, `mysql_repair_proof::cell_1` to `cell_8` | `mysql` | stable |
 | `mssql` | a SQL Server 2022 container | the same file, `mssql_repair_proof::cell_1` to `cell_8` | `mssql` | stable |
-| `snowflake` | in-repository fakes only | the unit tests of `adapters/snowflake/src/repair.rs` (statements, the composition of a window and the unit of the cursor column; no resume, `abandon` or telemetry test) | `gate` | experimental |
-| `redshift` | in-repository fakes only | the unit tests of `adapters/redshift/src/repair.rs` (the same) | `gate` | experimental |
+| `snowflake` | an in-repository stand-in for the SQL API | the unit tests of `adapters/snowflake/src/repair.rs` (statements, the composition of a window and the unit of the cursor column) and the run-level repair tests of `adapters/snowflake/tests/integration.rs`; no run through the binary, no resume, `abandon` or telemetry test | `gate` | experimental |
+| `redshift` | an in-repository stand-in for the Data API | the unit tests of `adapters/redshift/src/repair.rs` and the run-level repair tests of `adapters/redshift/tests/runs.rs` (the same) | `gate` | experimental |
+
+Beside the eight cases, the Gate runs these proofs, through the `runnel` binary against a loopback source (job `gate`):
+
+- **A child of parent records and `--client-side-range`**, on `local` and `duckdb`
+  (`runnel/cli/tests/repair_stream_shapes.rs`): a child read once for each record of its parent
+  (`incremental_dependency`) is replaced window by window for every partition, a partition that is down commits nothing
+  of its window, a re-run reads no committed window again and no live cursor moves; a stream whose API sends no end
+  bound is refused with `RNL-REPAIR-NO-END-BOUND` before any request, and with `--client-side-range` each partition is
+  read once, the rows outside the range are counted and the period is replaced.
+- **An asynchronous job stream**, on `local` and `duckdb` (`runnel/cli/tests/repair_async_job.rs`): one job for each
+  window, created with the window's own start and end; a job that fails commits nothing and the same command resumes
+  at its window; a creation request that sends no window is refused before any job is created.
+- **Avro, CSV and ORC views**, on `local` (`runnel/cli/tests/audit_regression/repair.rs`): `--dedup replace` replaces
+  the period of each of the three, `skip_existing` and `when_changed` are refused for each with
+  `RNL-REPAIR-DEDUP-FORMAT-UNSUPPORTED`, and an Avro `append_deduped` stream is merged by key. `duckdb` writes no file
+  format. The `gcs`, `s3` and `azure_blob` stores have no repair test with another format than Parquet.
+- **A view migrated by `runnel-ops migrate`**, in the in-memory harness of the core tests
+  (`runnel/core/tests/unit/execution/tests/repair_run.rs`): a `replace` repair of a period that cuts through migrated
+  parts replaces it, removes the superseded parts from the view and deletes them at their migrated names, and a repair
+  of an `append_deduped` stream merges into the migrated view by key. A repair never reads the moved-part records.
 
 The emulators are third-party implementations: a pass shows that the repair works over each store's protocol against a
 server Runnel did not write, and says nothing about the cloud services. The `flat_parts` layout shares the commit path

@@ -391,7 +391,7 @@ pub(crate) const TOOLS: &[Tool] = &[
     Tool {
         name: "state_reset",
         title: "Reset the state of one stream",
-        description: "Run `runnel state reset --pipeline <path> --stream-key <stream> --confirm <stream>`: clear the saved state of exactly one stream of a pipeline whose destination is `gcs` or `bigquery`. This deletes state, and the next incremental run of the stream reads from its start. `confirm` is required: the id of the Pipeline, `state_reset` and the stream, joined by `:`.",
+        description: "Run `runnel state reset --pipeline <path> --stream-key <stream> --confirm <stream>`: clear the saved state of exactly one stream of a pipeline whose destination keeps its commit state in a store the command can open, such as `gcs`, `local` or `bigquery`; any other type is refused by the command. This deletes state, and the next incremental run of the stream reads from its start. `confirm` is required: the id of the Pipeline, `state_reset` and the stream, joined by `:`.",
         class: Class::Deletes {
             effect: "state_reset",
             scope: Some("stream"),
@@ -892,7 +892,7 @@ pub(crate) const TOOLS: &[Tool] = &[
             required("descriptor", Kind::Path, "Attachment descriptor file."),
             required(
                 "format",
-                Kind::Choice(&["parquet", "avro", "csv", "orc"]),
+                Kind::Choice(&["parquet", "avro", "csv", "orc", "jsonl"]),
                 "Committed part format."
             )
         ],
@@ -1188,7 +1188,7 @@ pub(crate) const TOOLS: &[Tool] = &[
             required("descriptor", Kind::Path, "Attachment descriptor file."),
             required(
                 "format",
-                Kind::Choice(&["parquet", "avro", "csv", "orc"]),
+                Kind::Choice(&["parquet", "avro", "csv", "orc", "jsonl"]),
                 "Committed part format."
             ),
             required("target_bucket", Kind::Text, "Target Cloud Storage bucket."),

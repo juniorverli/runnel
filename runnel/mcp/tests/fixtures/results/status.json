@@ -1,0 +1,43 @@
+{
+  "exit_code": 0,
+  "output": {
+    "pipeline_id": "orders",
+    "pointer_generation": 42,
+    "active_run": {
+      "run_id": "6f1c3a52-0d4e-4a43-9c3e-1d1c2f9a0001",
+      "attempt_id": "a1",
+      "started_at": "2026-12-02T10:00:00Z",
+      "lease_deadline": "2026-12-02T10:15:00Z"
+    },
+    "runs": [
+      {
+        "run_id": "6f1c3a52-0d4e-4a43-9c3e-1d1c2f9a0002",
+        "attempt_id": "a1",
+        "state": "succeeded",
+        "started_at": "2026-12-01T10:00:00Z",
+        "finished_at": "2026-12-01T10:02:00Z",
+        "rows": 25,
+        "error_code": null,
+        "exit_code": 0
+      },
+      {
+        "run_id": "6f1c3a52-0d4e-4a43-9c3e-1d1c2f9a0003",
+        "attempt_id": "a1",
+        "state": "failed",
+        "started_at": "2026-11-30T10:00:00Z",
+        "finished_at": "2026-11-30T10:00:30Z",
+        "rows": 0,
+        "error_code": "RNL-RUN-BUDGET",
+        "exit_code": 3
+      }
+    ],
+    "more": true,
+    "streams": [
+      {
+        "stream": "items",
+        "last_progress_run_id": "6f1c3a52-0d4e-4a43-9c3e-1d1c2f9a0002",
+        "last_progress_at": "2026-12-01T10:02:00Z"
+      }
+    ]
+  }
+}

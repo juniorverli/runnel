@@ -271,7 +271,7 @@ fn stage_value(stage: &Stage<'_>, table: Option<&str>, limits: &Limits) -> Value
 fn describe_value(stages: &[Stage<'_>], table: Option<&str>, limits: &[Limits]) -> Value {
     json!({
         "schema_version": SCHEMA_VERSION,
-        "tool": "runnel-enrich",
+        "tool": runnel_core::product::binary::ENRICH,
         "stages": stages.iter().zip(limits).map(|(s, l)| stage_value(s, table, l)).collect::<Vec<_>>(),
     })
 }
@@ -345,7 +345,7 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
             if args.json {
                 console.err(&serde_json::to_string(&failure.0).expect("diagnostics serialize"));
             } else {
-                console.err_raw(&failure.to_string());
+                console.err_raw(&failure.stderr_text());
             }
             return EXIT_NOT_STARTED;
         }
@@ -376,7 +376,9 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
         if args.json {
             console.err(&serde_json::to_string(&[diagnostic]).expect("diagnostics serialize"));
         } else {
-            console.err_raw(&format!("{diagnostic}\n"));
+            console.err_raw(&crate::validate::diagnostics_stderr_text(
+                std::slice::from_ref(&diagnostic),
+            ));
         }
         return EXIT_NOT_STARTED;
     }
@@ -389,7 +391,9 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
                     console
                         .err(&serde_json::to_string(&[diagnostic]).expect("diagnostics serialize"));
                 } else {
-                    console.err_raw(&format!("{diagnostic}\n"));
+                    console.err_raw(&crate::validate::diagnostics_stderr_text(
+                        std::slice::from_ref(&diagnostic),
+                    ));
                 }
                 return EXIT_NOT_STARTED;
             }

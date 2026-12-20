@@ -350,7 +350,7 @@ fn u7_t16_destination_list_and_describe() {
     );
     assert_eq!(
         described["formats"],
-        json!(["parquet", "avro", "csv", "orc"])
+        json!(["parquet", "avro", "csv", "orc", "jsonl"])
     );
     assert!(described["dual_source"].is_boolean());
     assert!(described["cdc_supported"].is_boolean());

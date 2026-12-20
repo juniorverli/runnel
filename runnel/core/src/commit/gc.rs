@@ -23,7 +23,7 @@ pub struct StagedListing {
 }
 
 /// The listed objects nothing references: a staged part of this pipeline (exactly
-/// `staging/<pipeline>/<run>/<attempt>/<stream>/[partition_date=YYYY-MM-DD/]part-NNNNN.<avro|parquet|csv|orc>` after any
+/// `staging/<pipeline>/<run>/<attempt>/<stream>/[partition_date=YYYY-MM-DD/]part-NNNNN.<avro|parquet|csv|orc|jsonl>` after any
 /// destination prefix, so another pipeline's output under a nested prefix never matches),
 /// not in a stream view (segments included), not in the history (inline or archived), not
 /// under the active attempt, and last written before `now - min_age`. Without a commit pointer
@@ -336,7 +336,7 @@ pub fn strike_file_references<S: CommitControlPort>(
 }
 
 /// The run and attempt of a staged part of `pipeline_id`: a path that ends in exactly
-/// `staging/<pipeline>/<run>/<attempt>/<stream>/[partition_date=YYYY-MM-DD/]part-NNNNN.<avro|parquet|csv|orc>`.
+/// `staging/<pipeline>/<run>/<attempt>/<stream>/[partition_date=YYYY-MM-DD/]part-NNNNN.<avro|parquet|csv|orc|jsonl>`.
 fn staged_part_attempt<'p>(path: &'p str, pipeline_id: &str) -> Option<(&'p str, &'p str)> {
     let mut segments = path.rsplit('/');
     let part = segments.next()?;
@@ -369,6 +369,7 @@ fn staged_part_attempt<'p>(path: &'p str, pipeline_id: &str) -> Option<(&'p str,
         .or_else(|| part.strip_suffix(".parquet"))
         .or_else(|| part.strip_suffix(".csv"))
         .or_else(|| part.strip_suffix(".orc"))
+        .or_else(|| part.strip_suffix(".jsonl"))
         .is_some_and(|stem| {
             let original = if super::contract_version::migrated_version(stem).is_some() {
                 stem.split_once('-')

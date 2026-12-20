@@ -392,9 +392,15 @@ fn assert_refused_as_newer_and_unchanged(workspace: &Workspace) {
         let output = workspace.migrate(args);
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         let refusal = json_of(&output);
-        assert_eq!(refusal["code"], "control_state_invalid", "{refusal}");
+        assert_eq!(refusal["code"], "RNL-CONTRACT-VERSION-NEWER", "{refusal}");
         assert_eq!(refusal["version"], 4, "{refusal}");
         assert_eq!(refusal["supported_version"], 3, "{refusal}");
+        assert!(
+            refusal["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("newer version") && hint.contains("upgrade")),
+            "the refusal names no upgrade hint: {refusal}"
+        );
         assert_eq!(
             workspace.listing(),
             before,

@@ -103,6 +103,7 @@ pub(crate) fn verified_mapper(
         DestinationFormat::Parquet => "parquet",
         DestinationFormat::Csv => "csv",
         DestinationFormat::Orc => "orc",
+        DestinationFormat::Jsonl => "jsonl",
     };
     let mapper = Mapper::compile_with_metadata(&base["schema"], name)
         .map_err(|_| ExecutionError::Unsupported)?;
@@ -159,8 +160,12 @@ impl RepartitionMapping {
         format: DestinationFormat,
         target_policy: DatePartitionPolicy,
     ) -> Result<Self, ExecutionError> {
-        // Repartition rewrites typed objects only, so CSV and ORC are refused before any document is verified.
-        if matches!(format, DestinationFormat::Csv | DestinationFormat::Orc) {
+        // Repartition rewrites typed objects only, so the text formats and ORC are refused before any
+        // document is verified.
+        if matches!(
+            format,
+            DestinationFormat::Csv | DestinationFormat::Orc | DestinationFormat::Jsonl
+        ) {
             return Err(ExecutionError::Unsupported);
         }
         let (source, source_partitioned, extracted_column) =
@@ -360,7 +365,8 @@ impl<O: ObjectPort> RepartitionWriter<O> {
             ConfiguredRecordSink::Deduplicating(_)
             | ConfiguredRecordSink::Mixed(_)
             | ConfiguredRecordSink::Csv(_)
-            | ConfiguredRecordSink::Orc(_) => {
+            | ConfiguredRecordSink::Orc(_)
+            | ConfiguredRecordSink::Jsonl(_) => {
                 return Err(ExecutionError::Unsupported);
             }
         };
@@ -414,7 +420,8 @@ impl<O: ObjectPort> RepartitionWriter<O> {
             ConfiguredRecordSink::Deduplicating(_)
             | ConfiguredRecordSink::Mixed(_)
             | ConfiguredRecordSink::Csv(_)
-            | ConfiguredRecordSink::Orc(_) => {
+            | ConfiguredRecordSink::Orc(_)
+            | ConfiguredRecordSink::Jsonl(_) => {
                 return Err(ExecutionError::Unsupported);
             }
         }
@@ -429,7 +436,8 @@ impl<O: ObjectPort> RepartitionWriter<O> {
             ConfiguredRecordSink::Deduplicating(_)
             | ConfiguredRecordSink::Mixed(_)
             | ConfiguredRecordSink::Csv(_)
-            | ConfiguredRecordSink::Orc(_) => {
+            | ConfiguredRecordSink::Orc(_)
+            | ConfiguredRecordSink::Jsonl(_) => {
                 unreachable!()
             }
         };

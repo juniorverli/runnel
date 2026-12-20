@@ -22,6 +22,8 @@ mod deployment_contract;
 mod destination_refusals;
 #[path = "dockerfile_pins.rs"]
 mod dockerfile_pins;
+#[path = "docs_index.rs"]
+mod docs_index;
 #[path = "documentation_blocks.rs"]
 mod documentation_blocks;
 #[path = "duckdb_example_validate.rs"]
@@ -92,6 +94,10 @@ mod raw_files_run;
 mod release_image;
 #[path = "removed_location_flags.rs"]
 mod removed_location_flags;
+#[path = "repair_async_job.rs"]
+mod repair_async_job;
+#[path = "repair_stream_shapes.rs"]
+mod repair_stream_shapes;
 #[path = "repository_hygiene.rs"]
 mod repository_hygiene;
 #[path = "runnel_view_dedup.rs"]

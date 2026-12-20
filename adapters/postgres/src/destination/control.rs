@@ -33,7 +33,7 @@ impl Connector {
             .dbname(&config.database)
             .user(&config.username)
             .password(password)
-            .application_name("runnel")
+            .application_name(runnel_core::product::NAME)
             .connect_timeout(Duration::from_secs(config.connect_timeout_seconds));
         let timeout_ms = config.statement_timeout_seconds.saturating_mul(1000);
         // UTC makes a `timestamptz` read back in one zone; the timeouts bound every statement and

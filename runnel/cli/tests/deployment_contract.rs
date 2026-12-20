@@ -127,8 +127,9 @@ fn collect_code(root: &Path, dir: &Path, files: &mut Vec<(String, String)>) {
 const PRODUCT_PREFIXES: [&str; 3] = ["RUNNEL_", "RUNNEL_TRANSFORM_", "RUNNEL_ENRICH_"];
 
 /// Literals with a product prefix that are not environment variables: the value names clap shows
-/// for the arguments `runnel transform` and `runnel enrich` pass on.
-const NOT_VARIABLES: [&str; 2] = ["RUNNEL_TRANSFORM_ARGS", "RUNNEL_ENRICH_ARGS"];
+/// for the arguments `runnel transform` and `runnel enrich` pass on, and the prefix itself
+/// (`runnel_core::product::env::PREFIX`).
+const NOT_VARIABLES: [&str; 3] = ["RUNNEL_TRANSFORM_ARGS", "RUNNEL_ENRICH_ARGS", "RUNNEL_"];
 
 /// Every string literal in `text` that starts with a product prefix and holds only `A-Z`, `0-9`
 /// and `_`.

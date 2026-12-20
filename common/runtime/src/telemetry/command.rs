@@ -46,7 +46,7 @@ impl Providers {
                 "Commands that could not start (exit code 2), by closed class (validation, configuration, arguments, secrets, webhook, resources, environment, other) ({failure})",
             )
             .build();
-        let features = (service == "runnel")
+        let features = (service == runnel_core::product::binary::CLI)
             .then(|| Arc::new(runnel_core::telemetry::FeatureMetrics::new(&meter)));
         Self {
             traces,
@@ -434,14 +434,14 @@ pub fn configure_child(command: &mut std::process::Command) {
     {
         use opentelemetry::trace::TraceContextExt;
         command
-            .env_remove("RUNNEL_TRACEPARENT")
-            .env_remove("RUNNEL_TRACESTATE");
+            .env_remove(runnel_core::product::env::TRACEPARENT)
+            .env_remove(runnel_core::product::env::TRACESTATE);
         let context = opentelemetry::Context::current();
         let span = context.span();
         let ids = span.span_context();
         if ids.is_valid() {
             command.env(
-                "RUNNEL_TRACEPARENT",
+                runnel_core::product::env::TRACEPARENT,
                 format!(
                     "00-{}-{}-{:02x}",
                     ids.trace_id(),
@@ -451,7 +451,7 @@ pub fn configure_child(command: &mut std::process::Command) {
             );
             let state = ids.trace_state().header();
             if !state.is_empty() {
-                command.env("RUNNEL_TRACESTATE", state);
+                command.env(runnel_core::product::env::TRACESTATE, state);
             }
         }
     }

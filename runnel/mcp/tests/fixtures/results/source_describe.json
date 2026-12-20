@@ -1,0 +1,67 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "role": "source",
+    "id": "tickets",
+    "version": "0.2.0",
+    "kind": "manifest",
+    "origin": "local",
+    "path": "manifests/tickets/manifest.yaml",
+    "streams": [
+      {
+        "name": "tickets",
+        "namespace": null,
+        "sync_modes": [
+          "full_refresh",
+          "incremental"
+        ],
+        "primary_key": [
+          "id"
+        ],
+        "cursor_field": "updated_at",
+        "schema_declared": true
+      }
+    ],
+    "values": [
+      {
+        "name": "api_key",
+        "path": "/source/secrets/api_key",
+        "type": "string",
+        "required": true,
+        "secret": true,
+        "default": null,
+        "rules": {},
+        "description": "API key sent in the X-Api-Key header.",
+        "flag": "--source-secret api_key=REFERENCE"
+      },
+      {
+        "name": "start_date",
+        "path": "/source/config/start_date",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "default": null,
+        "rules": {
+          "format": "date"
+        },
+        "description": "First day to read.",
+        "flag": "--source-value start_date=VALUE"
+      },
+      {
+        "name": "page_size",
+        "path": "/source/config/page_size",
+        "type": "integer",
+        "required": false,
+        "secret": false,
+        "default": 100,
+        "rules": {
+          "minimum": 1,
+          "maximum": 500
+        },
+        "description": null,
+        "flag": "--source-value page_size=VALUE"
+      }
+    ]
+  }
+}

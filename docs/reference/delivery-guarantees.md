@@ -148,6 +148,10 @@ Reading the cells:
   the seven types with a refused cell answer with the code of their own configuration error
   ([W1](#divergences-from-the-single-contract)); `devnull` answers with the pair code, once for each selected stream.
   A test pins today's code of each cell, so a change is visible.
+- The matrix does not depend on the output format. An object destination (`local`, `gcs`, `s3`, `azure_blob`) takes the
+  same four modes, the same pairs of sync mode and write mode and the same refusals for `avro`, `parquet`, `csv`, `orc`
+  and `jsonl` (JSON Lines), and an absent or unknown mode is refused alike. A test checks every format of `gcs` against
+  the same eight pairs (`every_output_format_of_an_object_destination_has_the_same_write_mode_contract`).
 
 ### Commit class and defaults
 
@@ -159,12 +163,12 @@ Reading the cells:
 | `s3` | pointer | refused (RNL-DESTINATION-WRITE-MODE-INVALID) | W2, W3, W4, W6 |
 | `azure_blob` | pointer | refused (RNL-DESTINATION-WRITE-MODE-INVALID) | W2, W3, W4, W6 |
 | `iceberg` | pointer, then snapshot | as the destination | W2, W6 |
-| `duckdb` | transaction, then pointer | overwrite | W3, W4, W5, W7 |
-| `postgres` | transaction | overwrite | W3, W4, W5 |
-| `mysql` | transaction | overwrite | W3, W4, W5, W7 |
-| `mssql` | transaction | overwrite | W3, W4, W5, W10 |
+| `duckdb` | transaction, then pointer | overwrite | W3, W4, W7 |
+| `postgres` | transaction | overwrite | W3, W4 |
+| `mysql` | transaction | overwrite | W3, W4, W7 |
+| `mssql` | transaction | overwrite | W3, W4, W10 |
 | `bigquery` | job, then control state | refused (RNL-BIGQUERY-DESTINATION-INVALID) | W2, W3, W4, W6, W7, W10 |
-| `databricks` | statement or steps | refused (RNL-DESTINATION-WRITE-MODE-INVALID) | W2, W3, W4, W5, W7, W10 |
+| `databricks` | statement or steps | refused (RNL-DESTINATION-WRITE-MODE-INVALID) | W2, W3, W4, W7, W10 |
 | `clickhouse` | table swap, then markers | overwrite | W1, W3, W4, W5, W6, W7, W9, W10, W11 |
 | `snowflake` | transaction | overwrite | W1, W3, W10 |
 | `redshift` | transaction | overwrite | W1, W3, W10 |
@@ -192,7 +196,7 @@ not that every promise holds the same way.
 | W2 | `write_mode` has no default: a document that omits it is refused (the column above gives the code). On the other types an omitted mode is the one the column names. The Databricks page describes a default by sync mode that `runnel validate` does not reach, because the type declares no default. | `local`, `gcs`, `s3`, `azure_blob`, `iceberg`, `bigquery`, `databricks` |
 | W3 | `reject_empty_overwrite` is a setting (default `true`) on `local`, `gcs`, `s3`, `azure_blob`, `duckdb`, `postgres`, `mysql`, `mssql`, `bigquery` and `databricks`. On ClickHouse it is accepted only as `true`, and on Snowflake, Redshift and Sheets the refusal is always on and no setting exists. | `local`, `gcs`, `s3`, `azure_blob`, `duckdb`, `postgres`, `mysql`, `mssql`, `bigquery`, `databricks`, `clickhouse`, `snowflake`, `redshift`, `sheets` |
 | W4 | The shape of the primary key differs. Object stores take an ordered key of several paths. PostgreSQL takes one top-level column that is not `jsonb`. MySQL serialises the key into at most 2,048 bytes; a composite key is accepted by the code and no test covers it. SQL Server takes paths that are declared top-level scalar fields. BigQuery takes at most three keys. Databricks takes exactly one path of a type that compares exactly. ClickHouse orders the table by the key. The DuckDB page states no shape. | `local`, `gcs`, `s3`, `azure_blob`, `duckdb`, `postgres`, `mysql`, `mssql`, `bigquery`, `databricks`, `clickhouse` |
-| W5 | The winner rule is owned by `runnel_core::dedup`, and object stores and BigQuery apply it from the shared code over the shared fixture `runnel/core/tests/fixtures/dedup/winner-parity.json` (the core, the object formats and BigQuery are its only test inputs). DuckDB applies the shared order and has no test over the fixture. PostgreSQL, MySQL, SQL Server and Databricks restate the rule in their own SQL (`cursor DESC`, then the later position, nulls last) with no test over the fixture. ClickHouse gives every row of a run the same run version and lets `ReplacingMergeTree` pick one row per key, so the cursor does not take part in its ranking. | `duckdb`, `postgres`, `mysql`, `mssql`, `databricks`, `clickhouse` |
+| W5 | The winner rule is owned by `runnel_core::dedup`, and object stores and BigQuery apply it from the shared code over the shared fixture `runnel/core/tests/fixtures/dedup/winner-parity.json`. DuckDB, PostgreSQL, MySQL, SQL Server and Databricks restate the rule in their own SQL (`cursor DESC`, then the later position, nulls last) and each has a test over the same fixture: DuckDB in the hosted gate, PostgreSQL, MySQL and SQL Server against a disposable server in their `test-*-local.sh` scripts, Databricks over the SQL its planner emits. ClickHouse gives every row of a run the same run version and lets `ReplacingMergeTree` pick one row per key, so the cursor does not take part in its ranking; the ignored test `open_a_clickhouse_overwrite_deduped_run_keeps_the_row_with_the_highest_cursor` states the rule and fails until that changes. ClickHouse also does not refuse a null or missing key (`RNL-DEDUP-PRIMARY-KEY-MISSING`) and does not apply the `RNL-DEDUP-CURSOR-*` checks of the shared code. | `clickhouse` |
 | W6 | One row per key in the view a reader sees is not uniform. `compact_every_runs` above 1 on an object store leaves a key once per run until the next merge (Iceberg forces 1). BigQuery in an incremental run replaces only the keys it read, so a table has one row per key only if it had before. ClickHouse `overwrite_deduped` can show two rows of a key until background merges finish. | `local`, `gcs`, `s3`, `azure_blob`, `iceberg`, `bigquery`, `clickhouse` |
 | W7 | The commit is not one atomic unit. DuckDB writes the rows, the state and the run record in one transaction and moves the pointer to it in a separate step. BigQuery publishes its control state after the job succeeded and can recover the job by its identifier. Databricks in `separate` mode runs one journaled statement per stream and a reader can see a partial publication. MySQL commits table creation and added columns before the row transaction. ClickHouse swaps each table on its own and keeps no transaction across streams, and an `append` whose insert spans more than one block is not atomic. Sheets appends one request per tab, and Pub/Sub and Kafka send their batches as separate requests, so a run is not one unit there. `devnull` stores nothing, so it has no commit and no view. | `duckdb`, `mysql`, `bigquery`, `databricks`, `clickhouse`, `sheets`, `pubsub`, `kafka`, `devnull` |
 | W8 | A retried run delivers its rows again: Sheets append, Pub/Sub and Kafka are at-least-once, also with a `control` location, and ask the reader to drop repeats by `_runnel_raw_id`. | `sheets`, `pubsub`, `kafka` |
@@ -224,6 +228,65 @@ the same code for every type. `runnel validate` and `runnel run` do not read tha
 gives the code in the table above. A pair outside the standard five, or outside the pairs of a type, is refused with
 `RNL-SYNC-DESTINATION-INCOMPATIBLE` on every type. Seven codes for one situation in `runnel validate` is a known gap; they
 are existing codes and stay as they are until the owner decides on one.
+
+## Cross-destination conformance suite
+
+The one contract above is also a test: `runnel/cli/tests/write_modes/` runs the same scenarios through the `runnel`
+binary against each destination and compares what a reader sees with one model of the contract
+(`dev/test-fixtures/src/write_modes.rs`, where the model `expected_view` is the only place the rule is written as code).
+A destination takes part by implementing the `Harness` trait there: the lines of its destination document, how it reads
+its committed view and its committed cursors, and how a run stops before its commit. The five standard pairs run for
+every scenario that applies to them; the other pairs are refused offline and are covered over every type by
+`runnel/cli/tests/destination_contracts.rs`.
+
+| Scenario | Modes | What it states |
+|---|---|---|
+| `first_run` | all | The view holds the rows of the first run, one row per key for a deduplicating mode; an incremental stream commits a cursor. |
+| `rerun_with_the_same_run_key` | all | A run with the run key of a committed run adds no row and moves nothing. |
+| `rerun_with_the_same_data` | all | `append` on full refresh repeats the rows; every other pair leaves the view as it was. |
+| `rerun_with_changed_data` | all | A changed row and a new row: each mode leaves what its promise says. |
+| `crash_before_commit` | all | A run that stops before its commit leaves the previous view and cursor; its run key then completes it once. |
+| `dedup_key_and_winner` | `append_deduped`, `overwrite_deduped` | One row per key; the highest cursor wins over a later position; a newer cursor replaces the committed row. |
+| `schema_drift_addition` | all | A new nullable column is applied by default and the old rows read back with no value for it. |
+| `empty_run` | all | An empty answer is refused by `overwrite` and `overwrite_deduped` with the previous data kept, and adds no row to the others. Two differences between destinations are recorded in the suite and not hidden: `duckdb` refuses the empty overwrite under the generic code `execution_failed` where an object destination reports `RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED`; and for a deduplicating mode the records a run reports are the rows of the merged view, so a run that read nothing reports the rows already there (an object destination that merges its whole view on every run, `append_deduped` without `incremental_merge`, and DuckDB, which reports the row count of the table after the merge), with the view unchanged. |
+
+Each destination declares one guarantee class, and the runner skips the scenarios the class does not state, so a
+destination that does less than the contract runs a declared, weaker set and is never left out by omission:
+
+| Class | Meaning | Scenarios it skips |
+|---|---|---|
+| `Atomic` | The rows and the state of a run become visible together, and a run that stops before its commit leaves nothing. | none |
+| `Stepped` | A run is a series of repeatable steps, and a reader can see a middle state. | `crash_before_commit` |
+| `AtLeastOnce` | A repeated run can deliver a row again. | `rerun_with_the_same_run_key`, `crash_before_commit` |
+| `Discarding` | The destination stores nothing, so there is no view to read. | all |
+
+`local` (once for each format its manifest lists, so a new format appears in the suite when the manifest names it) and
+`duckdb` are ported and run in the hosted gate with no service. The crash of `local` is a process killed after its first
+staged upload (`RUNNEL_TEST_ABORT_AT=after_upload`); the run that died holds the lease for about 90 seconds, so the
+resume half is the ignored test `full_local_resumes_after_a_crash`, which the full sweep runs. `duckdb` has no point
+between staging and commit in the binary, so its crash is a run that fails at its source: that proves a failed run
+commits nothing and a new run completes it (the failed run's own key returns its recorded failure), and is weaker than a
+killed process. The adapter test
+`a_failed_checkpoint_transaction_leaves_no_rows_and_no_cursor` is the proof for the open transaction.
+
+The other types are not ported yet. The pattern, for each of them:
+
+1. Write `runnel/cli/tests/write_modes/<destination>.rs`: a struct that implements `Harness`, with the `type:` lines of a
+   valid destination document, a `view` that reads the committed rows back as `Seen`, `committed_cursors` (the
+   `cursor_states` of the commit pointer, which the table destinations keep in `runnel_control_objects`) and
+   `stop_before_commit`.
+2. Declare the class the type really gives. Object stores (`gcs`, `s3`, `azure_blob`) are `Atomic` and stop with the same
+   failpoint as `local`. `postgres`, `mysql`, `mssql`, `snowflake` and `redshift` are `Atomic` with a stop that fails the
+   run at its source, or a connection killed before the commit where the adapter tests already have one. `bigquery` and
+   `databricks` publish in steps (`Stepped`). `clickhouse` swaps each table on its own (`Stepped`). `sheets`, `pubsub`
+   and `kafka` are `AtLeastOnce` ([W8](#divergences-from-the-single-contract)). `devnull` is `Discarding`.
+3. List the scenario names with `scenario_tests!`; a guard test fails when a module leaves one out.
+4. For a server-backed type, ignore each test with the reason its neighbours give, read the server address from the
+   environment variables of its destination tests, and add the test names to its script under `dev/scripts/`; the
+   counts that `dev/tools/runnel-ci/tests/script_safety.rs` pins move with them.
+
+A scenario that fails on a type is a break of the contract on that type: a contained one is fixed, and the rest is
+recorded as a divergence above and as an ignored test named `open_<what must hold>`, as for ClickHouse and its winner.
 
 ## Where the commit control records live
 

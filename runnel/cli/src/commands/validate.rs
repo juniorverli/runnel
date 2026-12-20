@@ -77,7 +77,7 @@ pub(crate) fn validate(pipeline: Option<&Path>, json: bool) -> ExitCode {
                 "{}",
                 serde_json::to_string_pretty(&loaded.report).expect("report serializes")
             );
-            stages_exit(pipeline)
+            stages_exit(pipeline, json)
         }
         Ok(loaded) if json => {
             println!(
@@ -90,7 +90,7 @@ pub(crate) fn validate(pipeline: Option<&Path>, json: bool) -> ExitCode {
                 })
                 .expect("report serializes")
             );
-            stages_exit(pipeline)
+            stages_exit(pipeline, json)
         }
         Ok(loaded) => {
             let report = loaded.report;
@@ -181,7 +181,7 @@ pub(crate) fn validate(pipeline: Option<&Path>, json: bool) -> ExitCode {
             if is_experimental(&loaded.destination_type) {
                 println!("Notice: {}", experimental_notice(&loaded.destination_type));
             }
-            stages_exit(pipeline)
+            stages_exit(pipeline, json)
         }
         Err(failure) => {
             if json {
@@ -190,7 +190,7 @@ pub(crate) fn validate(pipeline: Option<&Path>, json: bool) -> ExitCode {
                     serde_json::to_string(&failure.0).expect("diagnostics serialize")
                 );
             } else {
-                eprint!("{failure}");
+                eprint!("{}", failure.stderr_text());
             }
             ExitCode::from(EXIT_NOT_STARTED)
         }
@@ -199,8 +199,9 @@ pub(crate) fn validate(pipeline: Option<&Path>, json: bool) -> ExitCode {
 
 /// The exit of a valid Pipeline: when it holds stages, the companion tool of each checks its
 /// stage as a child (`runnel-transform validate --stage`, `runnel-enrich validate --stage`). A tool that is not
-/// installed is a warning, because the Pipeline itself is valid.
-fn stages_exit(pipeline: Option<&Path>) -> ExitCode {
+/// installed is a warning, because the Pipeline itself is valid. With `--json` the line of a valid
+/// stage goes to standard error, so that standard output stays the one JSON document of the report.
+fn stages_exit(pipeline: Option<&Path>, json: bool) -> ExitCode {
     use super::companion::{ENRICH, TRANSFORM, ToolValidation, validate_quietly};
     use runnel_core::transform::{Tool, stages};
     let Some(path) = pipeline else {
@@ -219,6 +220,9 @@ fn stages_exit(pipeline: Option<&Path>) -> ExitCode {
                 id.into(),
             ];
             match validate_quietly(program, &arguments) {
+                ToolValidation::Passed if json => {
+                    eprintln!("Stage {id} ({}): valid.", tool.key());
+                }
                 ToolValidation::Passed => println!("Stage {id} ({}): valid.", tool.key()),
                 ToolValidation::Failed(output) => {
                     eprintln!("Stage {id} ({}) is not valid:\n{output}", tool.key());
@@ -251,7 +255,7 @@ pub(crate) fn validate_serve_project(path: &Path, json: bool) -> ExitCode {
                     serde_json::to_string(&failure.0).expect("diagnostics serialize")
                 );
             } else {
-                eprint!("{failure}");
+                eprint!("{}", failure.stderr_text());
             }
             return ExitCode::from(EXIT_NOT_STARTED);
         }

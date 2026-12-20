@@ -122,23 +122,32 @@ When building on a laptop or constrained host:
   package and `runnel-ops` never depend on `runnel-transform`, `runnel-transform-cli` or DataFusion, under any feature set.
   Dev-dependencies count too: `architecture.rs` reads them for these rules, and
   `dev/scripts/check-transform-tree.sh` proves them on the resolved dependency trees.
+- A name that carries the product's name (an executable, an environment variable, the diagnostic prefix,
+  a header, a document identifier, the MCP server name) is defined once, in `runnel/core/src/product.rs` or
+  `runnel/core/src/product/env.rs`, and used by path. `product_names_are_defined_once` in
+  `architecture.rs` counts the literals that still spell one, and its ceilings only go down. See
+  [Where the names are defined](docs/architecture/repository-layout.md#where-the-names-are-defined).
 - An API is a manifest under `sources/<name>/manifest.yaml`, with `api_version: runnel/v1` and
   `kind: manifest`. Add an API as YAML, not as Rust. `runnel/core/tests/shipped_sources.rs` fails when
   a directory of `sources/` holds anything else.
 - Exception: `sources/postgres/manifest.yaml` is the `kind: postgres` document of the built-in
   `postgres` source type. See [PostgreSQL source](docs/reference/sources/postgres.md).
 - The manifest format is a contract: a change to a schema or to the loader never turns a manifest
-  that loaded into one that is refused. Three test files guard it. `runnel/core/tests/shipped_sources.rs`
+  that loaded into one that is refused. Four test files guard it. `runnel/core/tests/shipped_sources.rs`
   lowers every published version of every official source, not only the newest.
+  `runnel/core/tests/shipped_source_goldens.rs` pins what the loader makes of each published version
+  (cursor meaning, primary key, schema and definition digests) in `runnel/core/tests/golden/shipped-sources/`.
   `runnel/core/tests/unit/manifest/corpus.rs` loads every manifest the repository keeps (sources,
   examples, fixtures, documentation blocks). `runnel/core/tests/schema_snapshot.rs` compares every
   schema of `schemas/` with the snapshot of the last release in
-  `runnel/core/tests/golden/schema-snapshot/` and fails on a breaking difference (a removed
-  property or enum value, a new required property, a narrowed type or bound) unless the owner
-  accepted it in the test's `ALLOWED_BREAKING` list. The same test checks that the `min_runnel` of
-  each entry of `sources/index.json` is not older than the manifest needs. After a release, take its
-  snapshot with `RUNNEL_BLESS_SCHEMA_SNAPSHOT=X.Y.Z cargo test -p runnel-core --test schema_snapshot bless_the_snapshot_of_a_release`
-  on the tagged commit.
+  `runnel/core/tests/golden/schema-snapshot/`, and each snapshot with the one before it, and fails on a
+  breaking difference (a removed property or enum value, a new required property, a narrowed type or
+  bound, a changed default) unless the owner accepted it in the test's `ALLOWED_BREAKING` list. A new
+  optional property, a new enum value or a new alternative at the end of a `oneOf` is additive and passes.
+  The same test checks that the `min_runnel` of each entry of `sources/index.json` is not older than the
+  manifest needs. After a release, snapshot its schemas with the `git show` commands of
+  [Snapshot the schemas of the release](docs/operations/release.md#snapshot-the-schemas-of-the-release);
+  no build is needed.
 
 ## Vocabulary
 

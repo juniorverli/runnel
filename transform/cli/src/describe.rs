@@ -213,7 +213,7 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
             if args.json {
                 let value = json!({
                     "schema_version": SCHEMA_VERSION,
-                    "tool": "runnel-transform",
+                    "tool": runnel_core::product::binary::TRANSFORM,
                     "stages": stages.iter().map(stage_value).collect::<Vec<_>>(),
                 });
                 console.out(&serde_json::to_string_pretty(&value).expect("description serializes"));
@@ -227,7 +227,7 @@ pub fn execute(args: &DescribeArgs, console: &mut dyn Console) -> u8 {
                 let values: Vec<Value> = failure.0.iter().map(Finding::to_value).collect();
                 console.err(&serde_json::to_string(&values).expect("diagnostics serialize"));
             } else {
-                console.err_raw(&failure.to_string());
+                console.err_raw(&failure.stderr_text());
             }
             EXIT_NOT_STARTED
         }

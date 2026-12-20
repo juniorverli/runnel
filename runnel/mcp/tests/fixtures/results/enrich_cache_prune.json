@@ -1,0 +1,14 @@
+{
+  "exit_code": 0,
+  "output": {
+    "pipeline": "growth-cause-analysis",
+    "entries": 12,
+    "live_digests": 9,
+    "unreferenced": 3,
+    "unreferenced_bytes": 4096,
+    "retention_days": 30,
+    "deletable": 2,
+    "deleted": 0,
+    "deleting": false
+  }
+}

@@ -186,7 +186,7 @@ pub(crate) fn refuse(console: &mut dyn Console, json: bool, failure: &Failure) -
     if json {
         console.err(&serde_json::to_string(&failure.0).expect("diagnostics serialize"));
     } else {
-        console.err_raw(&failure.to_string());
+        console.err_raw(&failure.stderr_text());
     }
     runnel_runtime::exit::EXIT_NOT_STARTED
 }

@@ -535,7 +535,7 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
             "runnel serve --serve-project refuses RUNNEL_PIPELINE_CONFIG_SHA256: pin each pipeline with the sha256 of its entry",
         );
     }
-    if std::env::var_os("RUNNEL_MANIFEST_SHA256").is_some() {
+    if std::env::var_os(runnel_core::product::env::MANIFEST_SHA256).is_some() {
         return refuse(
             "runnel serve --serve-project refuses RUNNEL_MANIFEST_SHA256: a single manifest pin cannot select several pipelines",
         );
@@ -545,7 +545,7 @@ pub(super) fn serve_project(args: ServeArgs, path: &Path) -> ExitCode {
         Ok(project) => project,
         Err(failure) => {
             eprintln!("runnel serve configuration is invalid");
-            eprint!("{failure}");
+            eprint!("{}", failure.stderr_text());
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };

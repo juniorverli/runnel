@@ -40,6 +40,19 @@ path. Every command below takes the global `--json`.
 The bundle is the directory `--dir` names, default the current directory, with `manifests/` and
 `pipelines/` as its children.
 
+## runnel explain
+
+`runnel explain <code>` prints what a diagnostic code means and what to do about it: the code, its
+meaning, and `Action:` with the next step. It works offline and takes every code that
+[diagnostics](diagnostics.md) lists, whichever of the four binaries (`runnel`, `runnel-transform`,
+`runnel-enrich` and `runnel-ops`) prints it. It has no `--json`. A code that is not registered exits 2
+with `Unknown diagnostic code`.
+
+A text error on standard error names the command. Under each code it shows `Action:` with the same next
+step, and its last line is ``Run `runnel explain <code>` for what this code means.`` (with a placeholder
+when the error holds more than one code). A code that is not registered gets neither line. The JSON forms
+do not carry these lines: a JSON error keeps its fields, and its `hint` is the same next step.
+
 `runnel inspect --file <path>` prints what a manifest, a Pipeline or a run record holds, offline. For a
 Pipeline it prints the number of selected streams, the config as the source manifest's
 `config_normalization` leaves it (the normalized form that the checks and the run read, with every
@@ -172,7 +185,10 @@ runnel source pull pokeapi --replace       # replace the manifest the bundle alr
   supports it), `date` and `files`: every file of the version as `path` and its own `sha256`
   (`manifest.yaml`, and for `gtfs-realtime` its `gtfs-realtime.pb` descriptor). The SHA-256 of each
   downloaded file must equal the index's. All files are downloaded and verified before any is written, so
-  one that does not verify writes none. The files are written to temporary names and renamed at the end,
+  one that does not verify writes none. The manifest must then load in this binary, the step every
+  pipeline takes first: a version this Runnel cannot read is refused with `RNL-SOURCE-PULL-MANIFEST-INVALID`,
+  which names the code and the location of the first finding, and the manifest already in the bundle is left
+  as it was (with or without `--replace`). The files are written to temporary names and renamed at the end,
   the manifest last, so an interrupted pull leaves no truncated file and a complete manifest means a
   complete pull.
 - **Which version.** `<id>` alone takes the newest version whose `min_runnel` this binary meets.
@@ -193,8 +209,8 @@ runnel source pull pokeapi --replace       # replace the manifest the bundle alr
   [observability](../operations/observability.md#source-pull-events)).
 - **Failures** exit 2 with one diagnostic line and its hint, and write nothing:
   `RNL-SOURCE-PULL-ARGUMENT-INVALID`, `-OFFLINE`, `-HTTP-STATUS`, `-RESPONSE-TOO-LARGE`, `-INDEX-INVALID`,
-  `-ID-UNKNOWN`, `-VERSION-UNKNOWN`, `-VERSION-UNSUPPORTED`, `-HASH-MISMATCH`, `-REPLACE-REQUIRED` and
-  `-WRITE-FAILED` (see [diagnostics](diagnostics.md#source)). Each also writes one `runnel_source_pull_failed`
+  `-ID-UNKNOWN`, `-VERSION-UNKNOWN`, `-VERSION-UNSUPPORTED`, `-HASH-MISMATCH`, `-MANIFEST-INVALID`,
+  `-REPLACE-REQUIRED` and `-WRITE-FAILED` (see [diagnostics](diagnostics.md#source)). Each also writes one `runnel_source_pull_failed`
   event to the log, with the code, the id and the version asked for, and no address.
 - **Build.** The command is part of the `http` feature. A build without it refuses with
   `RNL-COMMAND-NOT-COMPILED`.
@@ -217,7 +233,7 @@ runnel source pull pokeapi --replace       # replace the manifest the bundle alr
   `RNL-MANIFEST-CREATE-FILE-EXISTS`, also when another process creates the file while the manifest is
   being written: the file appears complete or not at all). `--report-json` prints a JSON report on stderr; a refusal is a
   JSON array of diagnostics there, each with `code`, `document`, `path` (a JSON Pointer into the
-  manifest) and `message`, and the command exits 2 without writing. The codes are
+  manifest) and `message`, and `hint` when the registry has an action for the code, and the command exits 2 without writing. The codes are
   `RNL-MANIFEST-CREATE-ID-INVALID`, `-BASE-URL-INVALID`, `-STREAM-INVALID`, `-AUTH-INVALID` and
   `-DOCUMENTATION-INVALID`. To start a connector from documentation, see
   [Create a connector from documentation](../operations/connector-from-documentation.md).
@@ -411,7 +427,7 @@ Supported destination types are `local` and `gcs` (when compiled with their feat
 # Print at most five committed rows as JSON Lines on standard output
 runnel-ops export --pipeline pipeline.yaml --jsonl --max-records 5
 
-# Export committed Parquet, Avro, CSV or ORC parts as plain files, grouped in one folder per stream
+# Export committed Parquet, Avro, CSV, ORC or JSON Lines parts as plain files, grouped in one folder per stream
 runnel-ops export --pipeline pipeline.yaml --out ./exported
 ```
 
@@ -419,7 +435,7 @@ runnel-ops export --pipeline pipeline.yaml --out ./exported
 |---|---|
 | `--pipeline PATH` | Required. Path to the Pipeline document. |
 | `--stream STREAM` | Limit export to one committed stream: its name, `namespace/name`, or raw stream key. An unknown stream exits 64 and lists the streams that exist. |
-| `--out DIR` | Write each committed part as a plain `.parquet`, `.avro`, `.csv` or `.orc` file under `<DIR>/<stream>/part-NNNNNNNN.<ext>` and print a summary (streams, parts, bytes, and committed records; add `--json` for JSON summary output). Refuses to overwrite an existing file (exits 2). Mutually exclusive with `--jsonl`. |
+| `--out DIR` | Write each committed part as a plain `.parquet`, `.avro`, `.csv`, `.orc` or `.jsonl` file under `<DIR>/<stream>/part-NNNNNNNN.<ext>` and print a summary (streams, parts, bytes, and committed records; add `--json` for JSON summary output). Refuses to overwrite an existing file (exits 2). Mutually exclusive with `--jsonl`. |
 | `--jsonl` | Decode committed records and print them as JSON Lines on standard output in a stable order (streams sorted by label, parts in committed view order, rows in file order). Nothing else is written to standard output in this mode. Mutually exclusive with `--out`. |
 | `--max-records N` | With `--jsonl`, stop after printing at most `N` records (default: `100`; `0` exits 64). |
 

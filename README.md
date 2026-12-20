@@ -18,7 +18,7 @@ Load the public PokeAPI list of Pokémon, then read back one record. You need no
 Each [release](https://github.com/juniorverli/runnel/releases) ([changelog](CHANGELOG.md)) carries Linux binaries for `amd64` and `arm64`: one `.tar.gz` per command with its `.sha256` file, and a signed container image at `ghcr.io/juniorverli/runnel` (see [how to verify it](docs/operations/release.md#verify-a-published-image)). Releases whose version ends in `-rc.N` are marked as pre-releases. The tarballs and the images are the default build. Install `runnel` and `runnel-ops` from the tarballs of a release:
 
 ```bash
-VERSION=0.1.9   # the version of the release you chose
+VERSION=0.1.10  # the version of the release you chose
 ARCH=amd64      # or arm64
 for tool in runnel runnel-ops; do
   file="$tool-$VERSION-linux-$ARCH.tar.gz"
@@ -62,6 +62,8 @@ runnel run --pipeline pipelines/pokeapi-local/pipeline.yaml
 ```
 
 Look for `Pipeline is valid (1 selected stream(s)).` in step 2 and `Run <id>: succeeded` in step 4.
+
+When a command stops with a diagnostic code, the text on standard error shows the next step under the code and ends with `Run runnel explain <code> for what this code means.` `runnel explain <code>` works offline and prints what the code means and what to do about it.
 
 The [local store](docs/operations/run-locally.md) at `pipelines/pokeapi-local/data` holds Parquet objects, state and run history. Use `runnel-ops` to read the committed data.
 
@@ -125,7 +127,7 @@ The small channel (Runnel) carries raw data, `runnel-transform` is the floodgate
 
 ## Documentation and feedback
 
-[Create a connector](docs/operations/connector-from-documentation.md), [schedule a job](docs/operations/orchestrators.md) or [browse the documentation](docs/README.md). [Issues](https://github.com/juniorverli/runnel/issues) are welcome under the [contribution guidelines](CONTRIBUTING.md). [Report vulnerabilities privately](SECURITY.md).
+[Create a connector](docs/operations/connector-from-documentation.md), [schedule a job](docs/operations/orchestrators.md), [upgrade from an earlier release](docs/operations/upgrading.md) or [browse the documentation](docs/README.md). [Issues](https://github.com/juniorverli/runnel/issues) are welcome under the [contribution guidelines](CONTRIBUTING.md). [Report vulnerabilities privately](SECURITY.md).
 
 Public history starts with a snapshot of the first release candidate, developed in a private repository. I kept earlier history private because it included internal planning notes and imported third-party connector manifests whose licences do not all allow redistribution. I directed and reviewed extensive work by AI coding agents and checked the results with the test suites, emulator runs and database runs listed in the [changelog](CHANGELOG.md).
 

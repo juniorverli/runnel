@@ -144,8 +144,8 @@ fn initialize(version: &'static str) -> Value {
             "prompts": {"listChanged": false},
         },
         "serverInfo": {
-            "name": "runnel-mcp",
-            "title": "Runnel",
+            "name": runnel_core::product::mcp::SERVER_NAME,
+            "title": runnel_core::product::mcp::SERVER_TITLE,
             "version": env!("CARGO_PKG_VERSION"),
         },
         "instructions": INSTRUCTIONS,
@@ -157,6 +157,7 @@ fn tool_result(id: Value, called: Called, mask: &crate::redact::Mask) -> Option<
     match called {
         Called::Cancelled => None,
         Called::Unknown => Some(error(id, INVALID_PARAMS, "Unknown tool.")),
+        Called::Invalid(reason) => Some(error(id, INVALID_PARAMS, reason)),
         Called::Reply(reply) => {
             let body = mask.value(reply.body);
             let text = serde_json::to_string_pretty(&body).unwrap_or_default();
@@ -227,16 +228,16 @@ fn answer(server: &Server, session: &mut Session, message: &Value) -> Option<Val
             tools::list(server, tools::output_schemas_offered(session.revision)),
         )),
         "tools/call" => {
-            let Some(name) = params.get("name").and_then(Value::as_str) else {
-                return Some(error(id, INVALID_PARAMS, "`name` is required."));
-            };
             let no_arguments = Map::new();
-            let arguments = match params.get("arguments") {
-                None | Some(Value::Null) => &no_arguments,
-                Some(Value::Object(arguments)) => arguments,
-                Some(_) => return Some(error(id, INVALID_PARAMS, "`arguments` is an object.")),
+            let request: tools::Request<'_> = match params.get("name").and_then(Value::as_str) {
+                None => Err("`name` is required."),
+                Some(name) => match params.get("arguments") {
+                    None | Some(Value::Null) => Ok((name, &no_arguments)),
+                    Some(Value::Object(arguments)) => Ok((name, arguments)),
+                    Some(_) => Err("`arguments` is an object."),
+                },
             };
-            let called = tools::call(server, name, arguments, &id);
+            let called = tools::call(server, request, &id);
             tool_result(id, called, &server.mask)
         }
         "resources/list" => Some(result(id, resources::list())),
@@ -544,6 +545,43 @@ mod tests {
                 tools::EFFECTS_DISABLED
             );
         }
+    }
+
+    #[test]
+    fn a_tool_call_without_a_name_or_with_arguments_that_are_not_an_object_is_invalid_params() {
+        let mut lines = handshake();
+        lines.push(request(2, "tools/call", json!({})));
+        lines.push(request(3, "tools/call", json!({"arguments": {}})));
+        lines.push(request(
+            4,
+            "tools/call",
+            json!({"name": "explain", "arguments": "RNL-FILE-READ"}),
+        ));
+        lines.push(request(
+            5,
+            "tools/call",
+            json!({"name": "explain", "arguments": null}),
+        ));
+        let responses = exchange(&server(false, &[]), &lines);
+        let errors: Vec<(i64, &str)> = responses[1..4]
+            .iter()
+            .map(|response| {
+                (
+                    response["error"]["code"].as_i64().unwrap(),
+                    response["error"]["message"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            errors,
+            [
+                (INVALID_PARAMS, "`name` is required."),
+                (INVALID_PARAMS, "`name` is required."),
+                (INVALID_PARAMS, "`arguments` is an object."),
+            ]
+        );
+        // `null` arguments are no arguments: the tool is reached, and refuses its missing value.
+        assert_eq!(responses[4]["result"]["isError"], true);
     }
 
     #[test]

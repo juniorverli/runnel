@@ -1,0 +1,4 @@
+{
+  "exit_code": 0,
+  "output": "{\"id\":1,\"label\":\"r1\",\"active\":true}\n{\"id\":2,\"label\":\"r2\",\"active\":false}\n{\"id\":3,\"label\":\"r3\",\"active\":true}"
+}

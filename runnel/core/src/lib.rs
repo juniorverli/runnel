@@ -52,6 +52,7 @@ mod overlay;
 mod partial;
 pub mod partition_retry;
 pub mod postgres_contract;
+pub mod product;
 pub mod protobuf;
 mod pycompat;
 pub mod quality;
@@ -101,7 +102,11 @@ pub use partial::{IgnoredCause, IgnoredKind, IgnoredStream, IgnoredStreams};
 pub use secret_paths::spec_secret_paths;
 
 pub(crate) use components::SUPPORTED_COMPONENTS;
-pub use diagnostics::{diagnostic, text_line as diagnostic_text_line};
+pub use diagnostics::{
+    EXPLAIN_COMMAND, diagnostic, explain_line as diagnostic_explain_line,
+    hint_lines as diagnostic_hint_lines, stderr_text as diagnostic_stderr_text,
+    stderr_text_of_lines as diagnostic_stderr_text_of_lines, text_line as diagnostic_text_line,
+};
 pub use document::parse_config_yaml;
 pub use strict_json::parse_strict_json;
 pub(crate) use validation::resolve_local_ref;

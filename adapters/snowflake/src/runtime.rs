@@ -208,8 +208,13 @@ impl DestinationRuntime for SnowflakeRuntime {
     ) -> Result<Option<RepairTableCounts>, &'static str> {
         let config = Config::from_loaded(request.loaded).ok_or("destination_invalid")?;
         let columns = crate::columns::columns(&config.schema).map_err(|_| "destination_invalid")?;
-        let kind = crate::repair::cursor_kind(&columns, request.cursor_field)
-            .ok_or("repair_cursor_column_unsupported")?;
+        // A repair that compares keys needs the total only: a cursor column that cannot be grouped
+        // by day gives the total and no days.
+        let kind = match crate::repair::cursor_kind(&columns, request.cursor_field) {
+            Some(kind) => Some(kind),
+            None if request.key_only => None,
+            None => return Err("repair_cursor_column_unsupported"),
+        };
         let transport = (self.transport)().map_err(|_| "destination_connection_failed")?;
         let (db, _) = session(
             &config.connection,
@@ -238,6 +243,10 @@ impl DestinationRuntime for SnowflakeRuntime {
         counts.total_rows = cell(&total, 0, 0)
             .and_then(|text| text.parse().ok())
             .ok_or("storage_failed")?;
+        let Some(kind) = kind else {
+            counts.daily_unavailable = true;
+            return Ok(Some(counts));
+        };
         let sql = crate::repair::count_by_day_sql(
             &target,
             request.cursor_field,

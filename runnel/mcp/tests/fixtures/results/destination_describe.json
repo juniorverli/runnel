@@ -1,0 +1,103 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "role": "destination",
+    "id": "local",
+    "destination_type": "local",
+    "available": true,
+    "stability": "stable",
+    "write_modes": [
+      "append",
+      "overwrite",
+      "append_deduped",
+      "overwrite_deduped"
+    ],
+    "formats": [
+      "parquet",
+      "avro",
+      "csv",
+      "orc",
+      "jsonl"
+    ],
+    "dual_source": true,
+    "cdc_supported": false,
+    "schema_drift": {
+      "typed_columns": true,
+      "additive": [
+        "apply",
+        "refuse"
+      ],
+      "removal": [
+        "keep",
+        "refuse"
+      ],
+      "widening": [
+        "refuse",
+        "apply"
+      ]
+    },
+    "values": [
+      {
+        "name": "format",
+        "path": "/destination/config/format",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "default": null,
+        "rules": {
+          "enum": [
+            "avro",
+            "parquet",
+            "csv",
+            "orc",
+            "jsonl"
+          ]
+        },
+        "description": "avro, parquet and orc write typed objects; csv writes text with a header row.",
+        "flag": "--destination-value format=VALUE"
+      },
+      {
+        "name": "path",
+        "path": "/destination/config/path",
+        "type": "string",
+        "required": true,
+        "secret": false,
+        "default": null,
+        "rules": {
+          "maxLength": 2048,
+          "minLength": 2
+        },
+        "description": "Absolute path of the directory that holds the data and the control state.",
+        "flag": "--destination-value path=VALUE"
+      },
+      {
+        "name": "compression",
+        "path": "/destination/config/compression",
+        "type": "string",
+        "required": false,
+        "secret": false,
+        "default": "snappy",
+        "rules": {
+          "enum": [
+            "snappy",
+            "deflate",
+            "zstd",
+            "none",
+            "gzip",
+            "lz4"
+          ]
+        },
+        "description": "Codec of the written objects.",
+        "flag": "--destination-value compression=VALUE"
+      }
+    ],
+    "specification": {
+      "type": "object",
+      "required": [
+        "path",
+        "format"
+      ]
+    }
+  }
+}

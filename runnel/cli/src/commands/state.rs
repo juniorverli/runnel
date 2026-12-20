@@ -50,7 +50,7 @@ pub(crate) fn reset_state(args: ResetStateArgs) -> ExitCode {
         let request = ControlRequest {
             loaded: &loaded,
             secrets: &mut secrets,
-            configured_bucket: std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
+            configured_bucket: std::env::var(runnel_core::product::env::CONTROL_BUCKET).ok(),
             access: ControlAccess::ReadWrite,
         };
         let mut control = match runnel_core::destinations::open_control(request) {

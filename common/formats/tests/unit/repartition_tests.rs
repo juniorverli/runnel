@@ -50,6 +50,7 @@ fn setup(format: DestinationFormat) -> (Mapper, Mapper, DestinationConfig, Repar
     let name = match format {
         DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
         DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+        DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
         DestinationFormat::Avro => "avro",
         DestinationFormat::Parquet => "parquet",
     };
@@ -252,6 +253,7 @@ fn preserves_physical_rows_payload_metadata_order_and_duplicates_in_both_formats
         match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+            DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Avro => assert_eq!(
                 apache_avro::Reader::new(bytes.as_slice())
                     .unwrap()
@@ -276,6 +278,7 @@ fn preserves_physical_rows_payload_metadata_order_and_duplicates_in_both_formats
         let rows = match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+            DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Avro => decode_avro_records(&bytes, bytes.len(), 100).unwrap(),
             DestinationFormat::Parquet => decode_parquet_records(&bytes, bytes.len(), 100).unwrap(),
         };
@@ -292,6 +295,7 @@ fn preserves_physical_rows_payload_metadata_order_and_duplicates_in_both_formats
             actual.extend(match format {
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), 100).unwrap(),
                 DestinationFormat::Parquet => {
                     decode_parquet_records(bytes, bytes.len(), 100).unwrap()
@@ -383,6 +387,7 @@ fn input_boundaries_flush_partitioned_output_and_preserve_order_and_limits() {
             let decoded = match format {
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), 100).unwrap(),
                 DestinationFormat::Parquet => {
                     decode_parquet_records(bytes, bytes.len(), 100).unwrap()
@@ -553,6 +558,7 @@ fn repeated_maintenance_uses_the_preserved_original_payload() {
         let rows = match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+            DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Avro => decode_avro_records(encoded, encoded.len(), 10).unwrap(),
             DestinationFormat::Parquet => {
                 decode_parquet_records(encoded, encoded.len(), 10).unwrap()

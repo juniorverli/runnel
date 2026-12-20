@@ -1,0 +1,27 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "destinations": [
+      {
+        "id": "gcs",
+        "destination_type": "gcs",
+        "available": true,
+        "stability": "stable"
+      },
+      {
+        "id": "local",
+        "destination_type": "local",
+        "available": true,
+        "stability": "stable"
+      },
+      {
+        "id": "pubsub",
+        "destination_type": "pubsub",
+        "available": false,
+        "stability": "experimental",
+        "feature": "pubsub"
+      }
+    ]
+  }
+}

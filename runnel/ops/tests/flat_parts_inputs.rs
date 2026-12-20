@@ -123,3 +123,8 @@ fn a_csv_destination_is_refused_compaction_before_any_storage_access() {
 fn an_orc_destination_is_refused_compaction_before_any_storage_access() {
     assert_compaction_refused("orc");
 }
+
+#[test]
+fn a_jsonl_destination_is_refused_compaction_before_any_storage_access() {
+    assert_compaction_refused("jsonl");
+}

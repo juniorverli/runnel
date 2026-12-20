@@ -337,3 +337,52 @@ mod enrich_not_in_runnel {
         assert_refused(&output, "serve");
     }
 }
+
+/// With `--json`, standard output is the one JSON document of the report: the line for a stage that
+/// its companion accepted goes to standard error. The companion here is a script that answers its
+/// identity and accepts every `validate`.
+#[cfg(unix)]
+#[test]
+fn a_stage_that_its_companion_accepts_leaves_standard_output_one_json_document() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let pipeline = configuration(
+        "stage-json",
+        Some(&stage(&output(
+            "pokemon_abilities",
+            Some("[pokemon_id, ability_name]"),
+        ))),
+    );
+    let companion = pipeline.with_file_name("companion-that-accepts.sh");
+    std::fs::write(
+        &companion,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n  --version) printf '{{\"product\":\"{}\",\"version\":\"{}\"}}\\n' ;;\n  validate) exit 0 ;;\n  *) exit 64 ;;\nesac\n",
+            runnel_core::product::binary::TRANSFORM,
+            env!("CARGO_PKG_VERSION")
+        ),
+    )
+    .expect("write the companion");
+    std::fs::set_permissions(&companion, std::fs::Permissions::from_mode(0o755))
+        .expect("make the companion executable");
+
+    let output: Output = Command::new(env!("CARGO_BIN_EXE_runnel"))
+        .args(["validate", "--json", "--pipeline"])
+        .arg(&pipeline)
+        .env(runnel_core::product::env::TRANSFORM_BIN, &companion)
+        .output()
+        .expect("run the Runnel CLI");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
+        panic!(
+            "standard output is not one JSON document ({error}): {}",
+            String::from_utf8_lossy(&output.stdout)
+        )
+    });
+    assert!(report["selected_streams"].is_u64(), "{report}");
+    assert!(
+        stderr.contains("Stage pokemon-derived (transform): valid."),
+        "{stderr}"
+    );
+}

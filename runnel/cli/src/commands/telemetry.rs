@@ -822,7 +822,7 @@ impl Active {
         metrics: Option<&str>,
     ) -> Result<Self, ()> {
         let (traces, metrics) = runnel_runtime::telemetry::trace_metric_providers(
-            "runnel",
+            runnel_core::product::binary::CLI,
             env!("CARGO_PKG_VERSION"),
             endpoint,
             traces,
@@ -838,7 +838,7 @@ impl Active {
     ) -> Self {
         use opentelemetry::metrics::MeterProvider;
         use opentelemetry::trace::TracerProvider;
-        let meter = metrics.meter("runnel");
+        let meter = metrics.meter(runnel_core::product::binary::CLI);
         let bytes = |name: &'static str, description: &'static str| {
             meter
                 .u64_histogram(name)
@@ -852,7 +852,7 @@ impl Active {
             features: std::sync::Arc::new(runnel_core::telemetry::FeatureMetrics::new(&meter)),
             maintenance: maintenance_metrics::MaintenanceMetrics::new(&meter),
             serve: serve_metrics::ServeMetrics::new(&meter),
-            tracer: traces.tracer("runnel"),
+            tracer: traces.tracer(runnel_core::product::binary::CLI),
             runs: meter
                 .u64_counter("runnel.runs")
                 .with_description("Runs that ended, by outcome and, for a failure, its error class")
@@ -1107,7 +1107,11 @@ use runnel_runtime::telemetry::{exporter_failed_warning, metrics_temporality};
 
 #[cfg(all(test, feature = "otel-otlp"))]
 fn resource_from_environment(read: impl Fn(&str) -> Option<String>) -> opentelemetry_sdk::Resource {
-    runnel_runtime::telemetry::resource_from_environment("runnel", env!("CARGO_PKG_VERSION"), read)
+    runnel_runtime::telemetry::resource_from_environment(
+        runnel_core::product::binary::CLI,
+        env!("CARGO_PKG_VERSION"),
+        read,
+    )
 }
 
 #[cfg(feature = "otel")]

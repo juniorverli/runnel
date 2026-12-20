@@ -1,0 +1,7 @@
+release: 0.1.9
+commit: 63af303cfde78ee408c9c34677e178679be3cc65
+The tag v0.1.9 did not exist when this was taken: this is public/main at the merge of 'Release 0.1.9 (#32)', the commit that carries the 0.1.9 version number.
+Taken without compiling, byte for byte:
+  for f in $(git ls-tree --name-only 63af303cfde78ee408c9c34677e178679be3cc65 schemas/ | grep '\.schema\.json$'); do git show 63af303cfde78ee408c9c34677e178679be3cc65:$f > 0.1.9/$(basename $f); done
+  (cd 0.1.9 && sha256sum *.schema.json > SHA256SUMS)
+Never edit these files: they are what that release published.

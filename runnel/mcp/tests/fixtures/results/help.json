@@ -1,0 +1,114 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "binary": "runnel",
+    "version": "0.1.10",
+    "global_arguments": [
+      {
+        "long": "--log-level",
+        "value_name": "LEVEL",
+        "value_type": "string",
+        "required": false,
+        "repeatable": false,
+        "help": "Level of the structured events on stderr: `error`, `warn`, `info` (the default) or `debug`. Overrides `RUNNEL_LOG_LEVEL`"
+      },
+      {
+        "long": "--json",
+        "value_type": "boolean",
+        "required": false,
+        "repeatable": false,
+        "help": "Emit machine-readable JSON on stdout and errors on stderr"
+      },
+      {
+        "long": "--quiet",
+        "short": "-q",
+        "value_type": "boolean",
+        "required": false,
+        "repeatable": false,
+        "help": "Suppress non-error progress and info logs on stderr (mirrors `RUNNEL_QUIET=1`)"
+      }
+    ],
+    "commands": [
+      {
+        "path": [
+          "destination",
+          "describe"
+        ],
+        "about": "Describe one destination: its write modes, formats and every value its config_schema asks for",
+        "takes_documents": [
+          "destination_manifest:reads"
+        ],
+        "effect": "none",
+        "arguments": [
+          {
+            "positional": "id",
+            "value_name": "ID",
+            "value_type": "string",
+            "required": true,
+            "repeatable": false,
+            "help": "A destination id `destination list` shows"
+          }
+        ]
+      },
+      {
+        "path": [
+          "destination",
+          "check"
+        ],
+        "about": "Check access to the destination a Pipeline names, without publishing records",
+        "takes_documents": [
+          "pipeline:reads",
+          "destination_manifest:reads"
+        ],
+        "effect": "none",
+        "reaches": [
+          "destination"
+        ],
+        "arguments": [
+          {
+            "long": "--pipeline",
+            "value_name": "PIPELINE",
+            "value_type": "path",
+            "required": false,
+            "repeatable": false,
+            "help": "The Pipeline document; the destination block it carries is the one checked"
+          },
+          {
+            "long": "--timeout-seconds",
+            "value_name": "TIMEOUT_SECONDS",
+            "value_type": "integer",
+            "default": "30",
+            "required": false,
+            "repeatable": false
+          }
+        ]
+      },
+      {
+        "path": [
+          "destination",
+          "list"
+        ],
+        "about": "List the destinations compiled into the catalog, and whether this build can run each",
+        "takes_documents": [
+          "destination_manifest:reads"
+        ],
+        "effect": "none",
+        "arguments": []
+      }
+    ],
+    "companions": [
+      {
+        "binary": "runnel-transform",
+        "available": true,
+        "path": "/usr/local/bin/runnel-transform",
+        "version": "0.1.10"
+      },
+      {
+        "binary": "runnel-enrich",
+        "available": false,
+        "install": "Install runnel-enrich from the same release, or set RUNNEL_ENRICH_BIN to its absolute path."
+      }
+    ]
+  }
+}

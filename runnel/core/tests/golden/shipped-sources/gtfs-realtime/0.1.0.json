@@ -1,0 +1,100 @@
+{
+  "id": "gtfs-realtime",
+  "lowered_sha256": "0bd40ee3a94ccc6ca1576da3d1fc3bc3af5d269f93d04dcced845821c370416a",
+  "manifest_sha256": "db602730d7b487291f3b2125a4e36b1f19dd8b0b946ff94b62acef5cc3e9c144",
+  "streams": [
+    {
+      "cursor_definition_sha256": "157fae90aa3644818d887c80db4c484b7b9d6ddff844f7803d6e5cf329a1d7dd",
+      "cursor_field": "snapshot_time",
+      "cursor_meaning": {
+        "cursor": {
+          "field": "snapshot_time",
+          "kind": "incrementing",
+          "start_offset": 0
+        },
+        "stream": "[null,\"vehicle_positions\"]",
+        "version": 1
+      },
+      "definition_sha256": "c4986732b9791d0dc1f5ae6b3dbdb713debf63b6278295174b519061083ec4e0",
+      "name": "vehicle_positions",
+      "namespace": null,
+      "primary_key": [
+        [
+          "id"
+        ],
+        [
+          "vehicle",
+          "timestamp"
+        ]
+      ],
+      "schema_is_dynamic": false,
+      "schema_sha256": "acc14016b0c2d938b5ccc24fdab46aee5891e6b4f09b87507169f682c31504dc",
+      "source_mode": "incremental",
+      "supported_sync_modes": [
+        "full_refresh",
+        "incremental"
+      ]
+    },
+    {
+      "cursor_definition_sha256": "b47f6277f686b58c7d0db33d4efc4a75dab193f649c13c5f9c5ef40c7dde582d",
+      "cursor_field": "snapshot_time",
+      "cursor_meaning": {
+        "cursor": {
+          "field": "snapshot_time",
+          "kind": "incrementing",
+          "start_offset": 0
+        },
+        "stream": "[null,\"trip_updates\"]",
+        "version": 1
+      },
+      "definition_sha256": "6b5423bbc33948e622d2edc6fff8dc75c72129cc956f3749dbddc7057ecf1ffd",
+      "name": "trip_updates",
+      "namespace": null,
+      "primary_key": [
+        [
+          "id"
+        ],
+        [
+          "trip_update",
+          "timestamp"
+        ]
+      ],
+      "schema_is_dynamic": false,
+      "schema_sha256": "c246b00219014e5e2622dcd0934550cc8fd666a7767c415a782d39d12b30bbf7",
+      "source_mode": "incremental",
+      "supported_sync_modes": [
+        "full_refresh",
+        "incremental"
+      ]
+    },
+    {
+      "cursor_definition_sha256": "b8e7278fd6a69c223b1036ec16d03e54ae05dd7c4e21ba870cb7983c2940c152",
+      "cursor_field": "snapshot_time",
+      "cursor_meaning": {
+        "cursor": {
+          "field": "snapshot_time",
+          "kind": "incrementing",
+          "start_offset": 0
+        },
+        "stream": "[null,\"alerts\"]",
+        "version": 1
+      },
+      "definition_sha256": "08efd6122d8beba4b2c95ab4851a7846cdf3737d079ce1b5fb4a73636125cfde",
+      "name": "alerts",
+      "namespace": null,
+      "primary_key": [
+        [
+          "id"
+        ]
+      ],
+      "schema_is_dynamic": false,
+      "schema_sha256": "69e2255d9d70db0561e0a57eba97a8d4fa71b942ebff7767783433c15b8e69f1",
+      "source_mode": "incremental",
+      "supported_sync_modes": [
+        "full_refresh",
+        "incremental"
+      ]
+    }
+  ],
+  "version": "0.1.0"
+}

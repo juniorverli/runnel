@@ -81,11 +81,17 @@ fn structured_json_separates_machine_code_from_human_message() {
     assert_eq!(value["http_error"], serde_json::json!(diagnostic));
 
     let deadline = SourceOperationError::from(ExecutionError::Deadline);
+    // The registry action of the code is the `hint` of the object, as for every diagnostic of the
+    // JSON forms; the code and the message stay what they were.
+    let hint = runnel_core::diagnostic_registry::hint("RNL-EXECUTION-DEADLINE")
+        .expect("the code has an action");
+    assert!(!hint.is_empty());
     assert_eq!(
         deadline.structured_json(),
         serde_json::json!({
             "code": "RNL-EXECUTION-DEADLINE",
             "message": "RNL-EXECUTION-DEADLINE",
+            "hint": hint,
         })
     );
 }

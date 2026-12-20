@@ -48,7 +48,7 @@ pub(crate) struct ExportArgs {
     /// Limit the export to one committed stream: its name, `namespace/name`, or raw stream key.
     #[arg(long, value_name = "STREAM")]
     stream: Option<String>,
-    /// Write each committed part as a plain Parquet, Avro, CSV or ORC file under this directory,
+    /// Write each committed part as a plain Parquet, Avro, CSV, ORC or JSON Lines file under this directory,
     /// grouped in one folder per stream. Refuses to overwrite an existing file.
     #[arg(
         long,
@@ -87,10 +87,11 @@ fn emit_error(
     } else if json && args.jsonl {
         eprintln!("{}", with_hint(payload));
     } else {
-        eprintln!("Export failed: {code}");
-        if let Some(message) = message {
-            eprintln!("{message}");
-        }
+        let first = match message {
+            Some(message) => format!("Export failed: {code}\n{message}"),
+            None => format!("Export failed: {code}"),
+        };
+        super::eprint_failure(first, code, &[]);
     }
     Exit::code(exit_code)
 }
@@ -122,10 +123,7 @@ fn fail_with_diagnostics(
             println!("{payload}");
         }
     } else {
-        eprintln!("Export failed: {code}");
-        for diagnostic in diagnostics {
-            eprintln!("{}", diagnostic.line());
-        }
+        super::eprint_failure(format!("Export failed: {code}"), code, diagnostics);
     }
     Exit::code(EXIT_NOT_STARTED)
 }
@@ -420,6 +418,8 @@ fn part_format(object_path: &str, default_format: DestinationFormat) -> Destinat
         DestinationFormat::Csv
     } else if object_path.ends_with(".orc") {
         DestinationFormat::Orc
+    } else if object_path.ends_with(".jsonl") {
+        DestinationFormat::Jsonl
     } else {
         default_format
     }
@@ -432,6 +432,7 @@ fn format_extension(format: DestinationFormat) -> &'static str {
         DestinationFormat::Avro => "avro",
         DestinationFormat::Csv => "csv",
         DestinationFormat::Orc => "orc",
+        DestinationFormat::Jsonl => "jsonl",
     }
 }
 

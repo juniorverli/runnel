@@ -63,7 +63,9 @@ fn digest_matches(bytes: &[u8], pin: Option<&str>) -> bool {
 pub(super) fn local_manifest_pin_matches(manifest: &[u8]) -> bool {
     local_manifest_pin_matches_with(
         manifest,
-        std::env::var("RUNNEL_MANIFEST_SHA256").ok().as_deref(),
+        std::env::var(runnel_core::product::env::MANIFEST_SHA256)
+            .ok()
+            .as_deref(),
     )
 }
 
@@ -262,10 +264,12 @@ pub(super) fn load(path: &Path) -> Result<Option<Snapshot>, Refusal> {
         let mut client = runnel_gcs_client::GoogleStorageClient::default();
         build(
             path,
-            std::env::var("RUNNEL_PIPELINE_CONFIG_SHA256")
+            std::env::var(runnel_core::product::env::PIPELINE_CONFIG_SHA256)
                 .ok()
                 .as_deref(),
-            std::env::var("RUNNEL_MANIFEST_SHA256").ok().as_deref(),
+            std::env::var(runnel_core::product::env::MANIFEST_SHA256)
+                .ok()
+                .as_deref(),
             |bucket, object| {
                 client
                     .read_latest_bounded(bucket, object, MAX_BYTES, TIMEOUT)

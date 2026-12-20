@@ -5,6 +5,7 @@
 //! and every other column is taken as it is. The rows then go through the same cell decoder as
 //! Parquet, so a value reads back the same in both formats. A file whose columns differ from the
 //! stream's schema is refused, as a Parquet file with other columns is.
+use super::csv_read::held_columns;
 use super::decimal;
 use super::decode::parquet_cell;
 use super::orc_format::orc_schema;
@@ -13,8 +14,9 @@ use super::scalar_encoding::parse_time;
 use crate::retained::RetainedMeter;
 use arrow_array::{
     Array, ArrayRef, Decimal128Array, RecordBatch, StringArray, Time64MicrosecondArray,
+    new_null_array,
 };
-use arrow_schema::{DataType, SchemaRef, TimeUnit};
+use arrow_schema::{DataType, Schema, SchemaRef, TimeUnit};
 use orc_rust::arrow_reader::ArrowReaderBuilder;
 use orc_rust::schema::TimestampPrecision;
 use runnel_core::execution::{DeduplicationProgress, ExecutionError, retained_value_bytes};
@@ -84,14 +86,23 @@ pub(crate) fn visit_orc_records(
     if builder.file_metadata().number_of_rows() > max_records as u64 {
         return Err(ExecutionError::Budget);
     }
-    if !same_orc_columns(&builder.schema(), &columns)? {
-        return Err(ExecutionError::Unsupported);
-    }
+    let present = held_orc_columns(&builder.schema(), &columns)?;
+    // The columns the file holds, as the Parquet types the cell decoder reads.
+    let held = Arc::new(Schema::new(
+        columns
+            .schema
+            .fields()
+            .iter()
+            .zip(&present)
+            .filter(|(_, is_held)| **is_held)
+            .map(|(field, _)| Arc::clone(field))
+            .collect::<Vec<_>>(),
+    ));
     let reader = builder.with_batch_size(max_records.min(1_024)).build();
     let mut count = 0_usize;
     for batch in reader {
         let batch = batch.map_err(|_| ExecutionError::Sink)?;
-        let batch = parquet_typed(&batch, &columns.schema)?;
+        let batch = view_columns(parquet_typed(&batch, &held)?, &columns.schema, &present)?;
         let batch_bytes = batch.get_array_memory_size();
         meter.charge(batch_bytes)?;
         let fields = batch.schema();
@@ -117,19 +128,44 @@ pub(crate) fn visit_orc_records(
     Ok(())
 }
 
-/// Whether the file's columns are the stream's columns: the same names, in the same order, with the
-/// types the ORC writer gives them.
-fn same_orc_columns(actual: &SchemaRef, columns: &ParquetColumns) -> Result<bool, ExecutionError> {
+/// Which columns of the stream's schema the file holds: the same names, in the same order, with
+/// the types the ORC writer gives them, except that the optional columns added after the file was
+/// written are absent. Any other difference is unsupported.
+fn held_orc_columns(
+    actual: &SchemaRef,
+    columns: &ParquetColumns,
+) -> Result<Vec<bool>, ExecutionError> {
     let expected = orc_schema(&columns.schema)?;
-    Ok(actual.fields().len() == expected.fields().len()
-        && actual
-            .fields()
-            .iter()
-            .zip(expected.fields())
-            .all(|(found, wanted)| {
-                found.name() == wanted.name()
-                    && same_orc_type(found.data_type(), wanted.data_type())
-            }))
+    held_columns(actual.fields().iter(), columns, |found, index| {
+        let wanted = expected.field(index);
+        found.name() == wanted.name() && same_orc_type(found.data_type(), wanted.data_type())
+    })
+}
+
+/// The batch widened to every column of `target`: a column the file did not hold is null in every
+/// row.
+fn view_columns(
+    batch: RecordBatch,
+    target: &SchemaRef,
+    present: &[bool],
+) -> Result<RecordBatch, ExecutionError> {
+    if present.iter().all(|is_held| *is_held) {
+        return Ok(batch);
+    }
+    let mut held = batch.columns().iter();
+    let columns = target
+        .fields()
+        .iter()
+        .zip(present)
+        .map(|(field, is_held)| {
+            if *is_held {
+                held.next().cloned().ok_or(ExecutionError::Sink)
+            } else {
+                Ok(new_null_array(field.data_type(), batch.num_rows()))
+            }
+        })
+        .collect::<Result<Vec<ArrayRef>, ExecutionError>>()?;
+    RecordBatch::try_new(Arc::clone(target), columns).map_err(|_| ExecutionError::Sink)
 }
 
 /// The ORC reader gives instants in UTC at microsecond precision, the type the Parquet columns use.

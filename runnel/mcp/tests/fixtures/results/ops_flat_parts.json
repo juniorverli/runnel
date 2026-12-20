@@ -1,0 +1,34 @@
+{
+  "exit_code": 0,
+  "output": {
+    "streams": [
+      {
+        "stream": "items",
+        "outcome": {
+          "status": "published",
+          "copied": 2,
+          "reused": 0,
+          "retired": 0
+        },
+        "pruned": 0,
+        "compacted": [
+          {
+            "day": "2026-01-01",
+            "name": "items/2026-01-01.parquet",
+            "merged": 3,
+            "rows": 300,
+            "deleted": 3
+          }
+        ]
+      },
+      {
+        "stream": "orders",
+        "outcome": {
+          "status": "already_published"
+        },
+        "pruned": null,
+        "compacted": null
+      }
+    ]
+  }
+}

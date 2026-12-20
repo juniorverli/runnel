@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Runnel files document",
+  "description": "The document of a files source (kind: files). It declares streams of Parquet, CSV, JSON, JSONL, Avro, ORC or Excel (.xlsx) objects under local file:/// or object-storage prefixes, written by anything. This schema checks shape only; runnel validate and runnel-transform run stay authoritative: they also refuse overlapping prefixes (RNL-FILES-PATH-OVERLAP) and duplicate column names (RNL-FILES-COLUMN-DUPLICATE). See docs/reference/sources/files.md.",
+  "type": "object",
+  "required": ["api_version", "kind", "format", "streams"],
+  "additionalProperties": false,
+  "properties": {
+    "api_version": {
+      "description": "The only api_version a Runnel document may declare.",
+      "const": "runnel/v1"
+    },
+    "kind": {
+      "description": "Must be files.",
+      "const": "files"
+    },
+    "format": {
+      "description": "The object format: parquet, csv, json, jsonl, avro, orc or xlsx. Any other value is refused with RNL-FILES-FORMAT-UNSUPPORTED.",
+      "enum": ["parquet", "csv", "json", "jsonl", "avro", "orc", "xlsx"]
+    },
+    "delimiter": {
+      "description": "Optional default single-character delimiter for format: csv (default ','). Streams may override it.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1
+    },
+    "sheet": {
+      "description": "Optional default worksheet name for format: xlsx (defaults to the first worksheet). Streams may override it.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "streams": {
+      "description": "Between 1 and 256 streams, each with a distinct name.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "required": ["name", "path"],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "The stream, and the relation its SQL reads. 1 to 512 characters without control characters; a transform stage also requires a lower-case identifier.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "path": {
+            "description": "The prefix of the stream's objects: <scheme>://<bucket>/<prefix>/ (gs://, s3://, az://) or file:///<absolute-dir>/ for local directories. s3:// reads Amazon S3 or an S3-compatible service and az:// reads Azure Blob Storage (its bucket is the container; the storage account is the account setting of the pipeline's source config); a build reads a scheme only when the feature of its store is compiled in (RNL-FILES-SCHEME-UNSUPPORTED otherwise). The prefix is empty or ends with /, has no empty, . or .. segment, and the path carries no user information, query or fragment: credentials come from the store's own chain or the pipeline's source secrets.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024,
+            "pattern": "^([a-z][a-z0-9+.-]*://[a-z0-9][a-z0-9._-]{1,220}[a-z0-9](/([^?#\\\\\\x00-\\x1f\\x7f]*/)?)?|file:///[^?#\\\\\\x00-\\x1f\\x7f]+/)$"
+          },
+          "delimiter": {
+            "description": "Optional single-character delimiter for format: csv (default ',').",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1
+          },
+          "sheet": {
+            "description": "Optional worksheet name for format: xlsx (defaults to the first worksheet).",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "primary_key": {
+            "description": "Optional: 1 to 16 distinct columns that identify an input row. Required when the destination deduplicates (append_deduped). Output tables deduplicate on their own primary_key.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1, "maxLength": 256}
+          },
+          "columns": {
+            "description": "Optional: the columns the stream reads, as a projection. The relation the SQL reads is exactly these columns, in this order; other columns of the objects are ignored. Every object must hold each declared column with a compatible Parquet type, or the run stops with RNL-FILES-SCHEMA-MISMATCH. Without columns the stream reads the objects' own columns. runnel-transform validate plans the SQL over them. Adding or changing columns on a stream that has a cursor is refused as a changed source document until the stream is reset with runnel state reset.",
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1024,
+            "items": {
+              "type": "object",
+              "required": ["name", "type"],
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "description": "The column's name in the objects and in the relation. 1 to 256 bytes without control characters; distinct from the other columns' names (RNL-FILES-COLUMN-DUPLICATE).",
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                },
+                "type": {
+                  "description": "string (Utf8), integer (Int64), number (Float64), boolean, timestamp (microsecond, UTC), date (Date32) or binary. Any other value is refused with RNL-FILES-COLUMN-TYPE-UNKNOWN.",
+                  "enum": ["string", "integer", "number", "boolean", "timestamp", "date", "binary"]
+                },
+                "nullable": {
+                  "description": "Whether the column may hold a null. Default true. A null in a column declared false stops the run with RNL-FILES-SCHEMA-MISMATCH.",
+                  "type": "boolean",
+                  "default": true
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

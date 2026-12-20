@@ -369,3 +369,8 @@ path = "tests/type_pages.rs"
 [[test]]
 name = "validate"
 path = "tests/validate.rs"
+
+# standalone: it starts the binary with a failpoint variable (`RUNNEL_TEST_ABORT_AT`), its ignored `full_` test waits for the lease of a killed run, and it includes dev/test-fixtures/src/write_modes.rs
+[[test]]
+name = "write_modes"
+path = "tests/write_modes/main.rs"

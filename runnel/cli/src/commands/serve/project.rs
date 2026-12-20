@@ -34,7 +34,7 @@ use super::super::resources::ResourceArgs;
 /// The `kind` of a serve project.
 const SERVE_KIND: &str = "serve";
 /// The only `api_version` a serve project may declare.
-const API_VERSION: &str = "runnel/v1";
+const API_VERSION: &str = runnel_core::product::document::API_VERSION;
 /// The class of an entry that names none. Its cap is the process's.
 pub(crate) const DEFAULT_CLASS: &str = "default";
 /// How long a stopping process waits for its runs when the project does not say: Cloud Run sends
@@ -673,7 +673,7 @@ pub(crate) fn report(project: &ServeProject) -> Value {
             };
             serde_json::json!({
                 "pipeline_id": entry.pipeline_id(),
-                "runner": if entry.is_transform() { "runnel-transform" } else { "runnel" },
+                "runner": if entry.is_transform() { runnel_core::product::binary::TRANSFORM } else { runnel_core::product::binary::CLI },
                 "class": entry.class,
                 "cadence_seconds": cadence,
                 "phase_seconds": phase,

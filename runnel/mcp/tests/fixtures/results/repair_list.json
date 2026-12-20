@@ -1,0 +1,43 @@
+{
+  "exit_code": 0,
+  "output": {
+    "pipeline_id": "example-items",
+    "active_repair_id": null,
+    "repairs": [
+      {
+        "schema_version": 1,
+        "id": "r1",
+        "stream": "items",
+        "from": "2026-01-01T00:00:00Z",
+        "to": "2026-01-31T00:00:00Z",
+        "dedup": "replace",
+        "cursor_identity": {
+          "manifest_version": "1",
+          "manifest_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "cursor_definition_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "output_identity": {
+          "schema": "s",
+          "format": "parquet"
+        },
+        "status": "open",
+        "done_through": "2026-01-11T00:00:00Z",
+        "windows_committed": 1,
+        "last_step": "P10D",
+        "counts": {
+          "rows_written": 5,
+          "rows_skipped_existing": 0,
+          "rows_skipped_unchanged": 0,
+          "rows_outside_range": 1,
+          "existing_rows_without_key": 0
+        },
+        "runs": 1,
+        "created_at": "2026-01-02T00:00:00Z",
+        "updated_at": "2026-01-02T00:00:00Z",
+        "completed_at": null,
+        "windows_total": 3,
+        "active": false
+      }
+    ]
+  }
+}

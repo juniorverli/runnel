@@ -47,9 +47,9 @@ use serde_json::{Map, Value, json};
 pub const SOURCE_TYPE: &str = "view";
 
 /// The `kind` a view document declares.
-const DOCUMENT_KIND: &str = "runnel-view";
+const DOCUMENT_KIND: &str = runnel_core::product::document::VIEW_KIND;
 /// The only `api_version` a view document may declare.
-const API_VERSION: &str = "runnel/v1";
+const API_VERSION: &str = runnel_core::product::document::API_VERSION;
 /// The column that identifies an origin row: the column the destination deduplicates on and the
 /// stream's primary key.
 pub use runnel_core::mapping::RUNNEL_RAW_ID_COLUMN as RAW_ID_COLUMN;
@@ -310,7 +310,7 @@ fn compile_origin(value: Option<&Value>) -> Result<(String, OriginLocation, Stri
             diag(
                 "RNL-VIEW-ORIGIN-INVALID",
                 "/origin/format",
-                "Origin format must be avro, parquet, csv, or orc.",
+                "Origin format must be avro, parquet, csv, orc, or jsonl.",
             )
         })?;
     Ok((pipeline_id.to_owned(), location, format.to_owned()))
@@ -924,6 +924,7 @@ fn destination_format(format: &str) -> Result<DestinationFormat, ExecutionError>
         "parquet" => Ok(DestinationFormat::Parquet),
         "csv" => Ok(DestinationFormat::Csv),
         "orc" => Ok(DestinationFormat::Orc),
+        "jsonl" => Ok(DestinationFormat::Jsonl),
         _ => Err(ExecutionError::Unsupported),
     }
 }

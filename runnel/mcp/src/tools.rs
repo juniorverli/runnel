@@ -84,7 +84,14 @@ pub(crate) enum Called {
     Cancelled,
     /// No tool has this name.
     Unknown,
+    /// The request had no tool name, or its `arguments` was not an object: the reason, which the
+    /// protocol answers as an invalid-params error. The call still has a span and a count.
+    Invalid(&'static str),
 }
+
+/// What a `tools/call` request carried: the tool name and its arguments, or why the request is
+/// malformed.
+pub(crate) type Request<'a> = Result<(&'a str, &'a Map<String, Value>), &'static str>;
 
 /// Why a tool stopped before it had a result of `runnel`.
 enum Stop {
@@ -491,14 +498,16 @@ fn span_effect(tool: Option<&Tool>, arguments: &Map<String, Value>) -> &'static 
     tool.map_or("unknown", |tool| tool.class_for(arguments).effect())
 }
 
-/// Call tool `name` for request `id`, and record the call in the audit log when there is one.
-pub(crate) fn call(
-    server: &Server,
-    name: &str,
-    arguments: &Map<String, Value>,
-    id: &Value,
-) -> Called {
+/// Call the tool `request` names for request `id`, and record the call in the audit log when there
+/// is one. A malformed request is a failed call with the tool name `unknown` and the refusal code
+/// of an invalid argument; it runs nothing and has no audit line.
+pub(crate) fn call(server: &Server, request: Request<'_>, id: &Value) -> Called {
     let clock = std::time::Instant::now();
+    let no_arguments = Map::new();
+    let (name, arguments, malformed) = match request {
+        Ok((name, arguments)) => (name, arguments, None),
+        Err(reason) => ("", &no_arguments, Some(reason)),
+    };
     let tool = TOOLS.iter().find(|tool| tool.name == name);
     let call = Call::new(tool, name, arguments);
     let tool_name = tool.map_or("unknown", |tool| tool.name);
@@ -516,16 +525,21 @@ pub(crate) fn call(
         );
         return called;
     };
-    let (called, refusal) = dispatch(server, name, arguments, id);
+    let (called, refusal) = match malformed {
+        Some(reason) => (Called::Invalid(reason), ARGUMENT_INVALID),
+        None => dispatch(server, name, arguments, id),
+    };
     operation.finish_with(
         match &called {
             Called::Reply(reply) if !reply.is_error => "succeeded",
-            Called::Reply(_) | Called::Unknown => "failed",
+            Called::Reply(_) | Called::Unknown | Called::Invalid(_) => "failed",
             Called::Cancelled => "cancelled",
         },
         &[("tool.name", tool_name), ("refusal.code", refusal)],
     );
-    if let Some(audit) = &server.audit {
+    if malformed.is_none()
+        && let Some(audit) = &server.audit
+    {
         let call = Call {
             took: clock.elapsed(),
             ..call
@@ -620,7 +634,7 @@ impl ChildEnvironment {
             Self::Probe => false,
             Self::Runnel => true,
             Self::Status { cloud: enabled } => {
-                enabled && (cloud || name == Some("RUNNEL_CONTROL_BUCKET"))
+                enabled && (cloud || name == Some(runnel_core::product::env::CONTROL_BUCKET))
             }
             Self::Companion => {
                 cloud
@@ -628,13 +642,13 @@ impl ChildEnvironment {
                     || matches!(
                         name,
                         Some(
-                            "RUNNEL_PIPELINE_CONFIG_SHA256"
-                                | "RUNNEL_TOKEN_LIMIT"
-                                | "RUNNEL_TOKEN_LIMIT_PERIOD"
-                                | "RUNNEL_TOKEN_LEDGER"
-                                | "RUNNEL_INSTANCE_MEMORY_BYTES"
-                                | "RUNNEL_DEDUP_SPILL_DIR"
-                                | "RUNNEL_DEDUP_SPILL_MAX_BYTES"
+                            runnel_core::product::env::PIPELINE_CONFIG_SHA256
+                                | runnel_core::product::env::TOKEN_LIMIT
+                                | runnel_core::product::env::TOKEN_LIMIT_PERIOD
+                                | runnel_core::product::env::TOKEN_LEDGER
+                                | runnel_core::product::env::INSTANCE_MEMORY_BYTES
+                                | runnel_core::product::env::DEDUP_SPILL_DIR
+                                | runnel_core::product::env::DEDUP_SPILL_MAX_BYTES
                                 | "OTEL_SDK_DISABLED"
                         )
                     )
@@ -722,7 +736,7 @@ fn companion_run(
     };
     let mut command = command_for(server, program, ChildEnvironment::Companion);
     if let Some(pin) = pin {
-        command.env("RUNNEL_PIPELINE_CONFIG_SHA256", pin);
+        command.env(runnel_core::product::env::PIPELINE_CONFIG_SHA256, pin);
     }
     spawn(
         server,
@@ -754,7 +768,7 @@ fn validate(
     }
     let mut command = command_for(server, &server.runnel, ChildEnvironment::Probe);
     if let Some(transform) = server.companions.get(Companion::Transform) {
-        command.env("RUNNEL_TRANSFORM_BIN", transform);
+        command.env(runnel_core::product::env::TRANSFORM_BIN, transform);
     }
     let captured = spawn(
         server,
@@ -1090,7 +1104,7 @@ fn enrich_run(
 
 fn approved_enrich(server: &Server, path: &Path) -> Result<String, Stop> {
     let pin = server.environment.iter().find_map(|(name, value)| {
-        (name == "RUNNEL_ENRICH_MCP_PIPELINE_SHA256")
+        (name == runnel_core::product::env::ENRICH_MCP_PIPELINE_SHA256)
             .then_some(value)
             .and_then(|value| value.to_str())
     });
@@ -1100,7 +1114,8 @@ fn approved_enrich(server: &Server, path: &Path) -> Result<String, Stop> {
 fn command_report(captured: Captured) -> Reply {
     let mut reply = report(captured, Shape::Json);
     let known = |code: &str| {
-        code.starts_with("RNL-") && runnel_core::diagnostic_registry::lookup(code).is_some()
+        runnel_core::product::diagnostic::has_prefix(code)
+            && runnel_core::diagnostic_registry::lookup(code).is_some()
     };
     // The code of a failure is on standard error as a diagnostic, or in the error object of
     // standard output, which the tool returns as `output` (CHANGELOG 0.1.0-rc.3, Breaking).
@@ -1444,7 +1459,7 @@ mod tests {
         ),
         (
             "runnel-enrich ledger release",
-            "The installation-wide ledger can release reservations still held by live runs. The operator verifies the invocation has stopped before releasing its reservations from a shell.",
+            "The installation-wide ledger can release reservations still held by live runs. The operator verifies the run has stopped before releasing its reservations from a shell.",
         ),
         (
             "runnel-enrich completions",
@@ -1855,6 +1870,36 @@ mod tests {
         };
         assert!(reply.is_error);
         assert_eq!(label, ARGUMENT_INVALID);
+    }
+
+    #[test]
+    fn the_state_reset_text_names_every_destination_type_its_guard_admits() {
+        // The guard of `state_reset` is `Use::Destination`: it takes no type out, so a `local`
+        // store is admitted, and the text says so beside `gcs` and `bigquery`.
+        let tool = TOOLS
+            .iter()
+            .find(|tool| tool.name == "state_reset")
+            .expect("the tool is in the catalog");
+        for name in ["`gcs`", "`local`", "`bigquery`"] {
+            assert!(tool.description.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_malformed_request_is_a_failed_call_that_runs_nothing() {
+        let server = plain_server();
+        let id = json!(1);
+        let called = call(&server, Err("`name` is required."), &id);
+        assert!(matches!(called, Called::Invalid("`name` is required.")));
+        let called = call(&server, Err("`arguments` is an object."), &id);
+        assert!(matches!(
+            called,
+            Called::Invalid("`arguments` is an object.")
+        ));
+        // A well-formed request is dispatched as before.
+        let arguments = Map::new();
+        let called = call(&server, Ok(("no_such_tool", &arguments)), &id);
+        assert!(matches!(called, Called::Unknown));
     }
 
     #[test]

@@ -129,6 +129,22 @@ impl Finding {
 #[derive(Debug)]
 pub struct Failure(pub Vec<Finding>);
 
+impl Failure {
+    /// The failure as a text error on standard error: the lines of [`std::fmt::Display`], the
+    /// registry action of each code under its first line, and the line that names `explain`.
+    pub fn stderr_text(&self) -> String {
+        runnel_core::diagnostic_stderr_text(self.0.iter().map(|finding| {
+            let mut block = format!("{}\n", finding.diagnostic.line());
+            if let Some(detail) = &finding.detail {
+                block.push_str("  ");
+                block.push_str(detail);
+                block.push('\n');
+            }
+            (finding.diagnostic.code, block)
+        }))
+    }
+}
+
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         for finding in &self.0 {
@@ -551,7 +567,7 @@ pub fn execute(args: &ValidateArgs, console: &mut dyn Console) -> u8 {
                 let findings: Vec<Value> = failure.0.iter().map(Finding::to_value).collect();
                 console.err(&serde_json::to_string(&findings).expect("diagnostics serialize"));
             } else {
-                console.err_raw(&failure.to_string());
+                console.err_raw(&failure.stderr_text());
             }
             EXIT_NOT_STARTED
         }

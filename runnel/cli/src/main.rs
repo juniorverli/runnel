@@ -8,6 +8,9 @@ mod commands;
 #[path = "../tests/unit/tests.rs"]
 mod tests;
 
+use runnel_runtime::cli::{
+    REASON_CONTROL_STORE, REASON_DUCKDB_PATH, REASON_PIPELINE_ID, RemovedFlag,
+};
 use runnel_runtime::exit::EXIT_NOT_STARTED;
 use std::{path::PathBuf, process::ExitCode};
 
@@ -29,7 +32,7 @@ use commands::status::StatusArgs;
 
 #[derive(Parser)]
 #[command(
-    name = "runnel",
+    name = runnel_core::product::binary::CLI,
     version,
     disable_help_subcommand = true,
     arg_required_else_help = true,
@@ -580,143 +583,61 @@ fn moved_to_ops(name: &str, _args: &[String]) -> ExitCode {
     ExitCode::from(EXIT_NOT_STARTED)
 }
 
-/// Extract up to two leading subcommand names from `args`, skipping global flags before them.
-fn command_path_from_args(args: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut path = Vec::new();
-    let mut iter = args.into_iter().skip(1);
-    while let Some(arg) = iter.next() {
-        if arg == "--" {
-            break;
-        }
-        if path.is_empty() {
-            if arg == "--log-level" || arg == "--log_level" {
-                let _ = iter.next();
-                continue;
-            }
-            if arg.starts_with('-') {
-                continue;
-            }
-            path.push(arg);
-        } else if arg.starts_with('-') {
-            break;
-        } else {
-            path.push(arg);
-            if path.len() == 2 {
-                break;
-            }
-        }
-    }
-    path
-}
-
-/// If `error` is a removed location flag, return a diagnostic that names the flag, its
-/// replacement (`--pipeline`), and the command's help path.
-fn removed_flag_diagnostic(error: &clap::Error) -> Option<String> {
-    if error.kind() != clap::error::ErrorKind::UnknownArgument {
-        return None;
-    }
-    let raw = match error.get(clap::error::ContextKind::InvalidArg)? {
-        clap::error::ContextValue::String(value) => value.as_str(),
-        _ => return None,
-    };
-    let flag = raw.split('=').next().unwrap_or(raw);
-    let path = command_path_from_args(std::env::args());
-    let (help_path, reason) = match (
-        path.first().map(String::as_str),
-        path.get(1).map(String::as_str),
-        flag,
-    ) {
-        (Some("status"), _, "--pipeline-id") => (
-            "runnel status --help",
-            "the pipeline id is read from the Pipeline document",
-        ),
-        (Some("status"), _, "--database") => (
-            "runnel status --help",
-            "the DuckDB path is read from the Pipeline document",
-        ),
-        (Some("state"), Some("reset"), "--pipeline-id") => (
-            "runnel state reset --help",
-            "the pipeline id is read from the Pipeline document",
-        ),
-        (Some("run"), _, "--control-database") => (
-            "runnel run --help",
-            "the control store is determined by the Pipeline document",
-        ),
-        (Some("serve"), _, "--control-database") => (
-            "runnel serve --help",
-            "the control store is determined by the Pipeline document",
-        ),
-        _ => return None,
-    };
-    Some(format!(
-        "error: `{flag}` was removed; pass `--pipeline` ({reason}). See `{help_path}`."
-    ))
-}
-
-fn parse_cli() -> Result<Cli, ExitCode> {
-    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
-    Cli::try_parse_from(&args).map_err(|error| {
-        if let Some(diagnostic) = removed_flag_diagnostic(&error) {
-            eprintln!("{diagnostic}");
-            return ExitCode::from(runnel_runtime::exit::EXIT_USAGE);
-        }
-        let cmd = <Cli as clap::CommandFactory>::command();
-        let (code, to_stderr, text) = runnel_runtime::exit::format_cli_error(&cmd, &args, &error);
-        if to_stderr {
-            eprint!("{text}");
-        } else {
-            print!("{text}");
-        }
-        ExitCode::from(code)
-    })
-}
+/// The flags that `--pipeline` replaced, each refused with its replacement and the help of its
+/// command (`runnel_runtime::cli::parse_cli`).
+const REMOVED_FLAGS: &[RemovedFlag] = &[
+    RemovedFlag {
+        path: &["status"],
+        flag: "--pipeline-id",
+        reason: REASON_PIPELINE_ID,
+    },
+    RemovedFlag {
+        path: &["status"],
+        flag: "--database",
+        reason: REASON_DUCKDB_PATH,
+    },
+    RemovedFlag {
+        path: &["state", "reset"],
+        flag: "--pipeline-id",
+        reason: REASON_PIPELINE_ID,
+    },
+    RemovedFlag {
+        path: &["run"],
+        flag: "--control-database",
+        reason: REASON_CONTROL_STORE,
+    },
+    RemovedFlag {
+        path: &["serve"],
+        flag: "--control-database",
+        reason: REASON_CONTROL_STORE,
+    },
+];
 
 fn main() -> ExitCode {
     // Before any other effect, so a panic anywhere writes its `runnel_panic` line.
     runnel_runtime::panic_hook::install();
-    let cli = match parse_cli() {
+    let cli = match runnel_runtime::cli::parse_cli::<Cli>(REMOVED_FLAGS) {
         Ok(cli) => cli,
         Err(code) => return code,
     };
-    // Before any other effect: an invalid level refuses the command with exit code 2.
-    let level = match runnel_runtime::log::resolve_level(
+    // Before any other effect: an invalid level refuses the command with exit code 2. The archive
+    // writer's collection warnings go through the same level filter as every event.
+    if let Err(code) = runnel_runtime::cli::start_logging(
+        &runnel_runtime::cli::RUNTIME_LOG,
         cli.log_level.as_deref(),
-        std::env::var("RUNNEL_LOG_LEVEL").ok().as_deref(),
+        cli.quiet,
     ) {
-        Ok(level) => level,
-        Err(()) => {
-            eprintln!("{}", runnel_runtime::log::INVALID_LEVEL_CODE);
-            return ExitCode::from(EXIT_NOT_STARTED);
-        }
-    };
-    runnel_runtime::log::set_level(
-        if (cli.quiet || std::env::var("RUNNEL_QUIET").ok().as_deref() == Some("1"))
-            && cli.log_level.is_none()
-        {
-            runnel_runtime::log::resolve_level(Some("error"), None).unwrap()
-        } else {
-            level
-        },
-    );
+        return code;
+    }
     // The exporters start once per process: through the wrapper for a command it observes, through
     // `source pull` for itself, and only as the log export otherwise (`run` and `serve` start
     // their own providers beside it).
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     let telemetry = telemetry_of(&invoked_path(&args));
-    // The archive writer's collection warnings go through the same level filter as every event.
-    runnel_core::commit::set_run_index_warning_sink(runnel_runtime::log::emit);
-    if let Some(&CommandTelemetry::Observed {
-        operation,
-        start_failure_class,
-    }) = telemetry
-    {
-        let _telemetry = runnel_runtime::telemetry::ProcessTelemetry::from_environment(
-            env!("CARGO_BIN_NAME"),
-            env!("CARGO_PKG_VERSION"),
-        );
-        return runnel_runtime::telemetry::observed_command(operation, start_failure_class, || {
-            dispatch(cli)
-        });
+    if matches!(telemetry, Some(CommandTelemetry::Observed { .. })) {
+        let _telemetry =
+            runnel_runtime::cli::start_telemetry(env!("CARGO_BIN_NAME"), env!("CARGO_PKG_VERSION"));
+        return runnel_runtime::cli::run_observed(telemetry, || dispatch(cli));
     }
     let starts_own_telemetry = match &cli.command {
         Command::Source(args) => args.starts_telemetry(),
@@ -787,7 +708,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             {
                 let _ = args;
                 runnel_runtime::exit::command_not_compiled(
-                    "runnel",
+                    runnel_core::product::binary::CLI,
                     "iceberg maintain",
                     "iceberg",
                     cli.json,
@@ -806,7 +727,11 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::Completions { shell } => {
             let subcommands = runnel_runtime::help::top_level_subcommands(&Cli::command());
             let names: Vec<&str> = subcommands.iter().map(String::as_str).collect();
-            runnel_runtime::exit::print_shell_completions("runnel", &shell, &names)
+            runnel_runtime::exit::print_shell_completions(
+                runnel_core::product::binary::CLI,
+                &shell,
+                &names,
+            )
         }
         Command::Enrich { .. } => {
             unreachable!("`runnel-enrich` returns before the adapters register")

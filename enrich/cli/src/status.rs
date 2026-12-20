@@ -47,9 +47,7 @@ fn refuse(console: &mut dyn Console, json: bool, diagnostics: &[runnel_enrich::D
     if json {
         console.err(&serde_json::to_string(diagnostics).expect("diagnostics serialize"));
     } else {
-        for diagnostic in diagnostics {
-            console.err_raw(&format!("{diagnostic}\n"));
-        }
+        console.err_raw(&crate::validate::diagnostics_stderr_text(diagnostics));
     }
     EXIT_NOT_STARTED
 }
@@ -334,7 +332,7 @@ pub fn execute(args: &StatusArgs, console: &mut dyn Console) -> u8 {
     if args.json {
         let value = json!({
             "schema_version": SCHEMA_VERSION,
-            "tool": "runnel-enrich",
+            "tool": runnel_core::product::binary::ENRICH,
             "stage": stage,
             "mode": valid.block.mode.name(),
             "observed_at": stamp(now),

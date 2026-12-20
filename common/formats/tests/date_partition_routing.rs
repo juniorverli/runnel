@@ -46,6 +46,7 @@ fn assert_files(store: &mut Store, format: DestinationFormat) {
         match format {
             DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+            DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
             DestinationFormat::Avro => {
                 let reader = apache_avro::Reader::new(bytes.as_slice()).unwrap();
                 let apache_avro::Schema::Record(schema) = reader.writer_schema() else {

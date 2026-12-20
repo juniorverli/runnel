@@ -198,6 +198,7 @@ fn verified_base<'a>(
         DestinationFormat::Parquet => "parquet",
         DestinationFormat::Csv => "csv",
         DestinationFormat::Orc => "orc",
+        DestinationFormat::Jsonl => "jsonl",
     };
     let mapper = Mapper::compile_with_metadata(&base["schema"], format_name)
         .map_err(|_| SnapshotError::UnsupportedSchema)?;
@@ -553,6 +554,7 @@ pub(crate) fn capture<S: CommitControlPort>(
             DestinationFormat::Parquet => "parquet",
             DestinationFormat::Csv => "csv",
             DestinationFormat::Orc => "orc",
+            DestinationFormat::Jsonl => "jsonl",
         },
         parent_key: request.parent_key.to_owned(),
         extra_fields: request.extra_fields.to_vec(),

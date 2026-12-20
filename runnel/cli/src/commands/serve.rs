@@ -215,13 +215,13 @@ pub(crate) fn serve(mut args: ServeArgs) -> ExitCode {
         Ok(report) => report,
         Err(failure) => {
             eprintln!("runnel serve configuration is invalid");
-            eprint!("{failure}");
+            eprint!("{}", failure.stderr_text());
             return ExitCode::from(EXIT_NOT_STARTED);
         }
     };
     if let Err(failure) = super::check_transform(&loaded) {
         eprintln!("runnel serve configuration is invalid");
-        eprint!("{failure}");
+        eprint!("{}", failure.stderr_text());
         return ExitCode::from(EXIT_NOT_STARTED);
     }
     if let Err(message) = check_control_store(&loaded) {
@@ -372,7 +372,7 @@ fn check_control_store(loaded: &runnel_core::ValidatedConfiguration) -> Result<(
     }
     if destination_control_bucket(
         &loaded.destination_type,
-        std::env::var("RUNNEL_CONTROL_BUCKET").ok(),
+        std::env::var(runnel_core::product::env::CONTROL_BUCKET).ok(),
     )
     .is_err()
     {
@@ -578,7 +578,7 @@ fn resolve_run_idempotency_key(
             .get(name)
             .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
     };
-    let key = text("x-runnel-idempotency-key");
+    let key = text(runnel_core::product::header::IDEMPOTENCY_KEY);
     let scheduled = headers
         .get_all("x-cloudscheduler")
         .iter()
@@ -845,7 +845,7 @@ fn run_command(exe: PathBuf, idempotency_key: &str, args: &ServeArgs) -> Option<
         .args(args.resources.child_args(args.max_active_runs))
         .args(args.webhook.child_args())
         .envs(child_environment(args.max_active_runs))
-        .env("RUNNEL_LOG_LEVEL", log::level().as_str())
+        .env(runnel_core::product::env::LOG_LEVEL, log::level().as_str())
         .arg("--json")
         .stdin(Stdio::null());
     runnel_core::serve_auth::remove_serve_variables(&mut command);
