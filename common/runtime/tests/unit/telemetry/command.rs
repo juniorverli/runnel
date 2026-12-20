@@ -177,7 +177,7 @@ fn command_count_and_trace_use_bounded_operation_labels() {
     };
     // One series with its one closed label; the labels and the series count are in the message when
     // this fails, because the failure was seen once in a workspace run and not again.
-    let series: Vec<_> = sum
+    let exported: Vec<_> = sum
         .data_points()
         .map(|point| {
             (
@@ -187,7 +187,7 @@ fn command_count_and_trace_use_bounded_operation_labels() {
         })
         .collect();
     assert_eq!(
-        series,
+        exported,
         vec![(1, vec![KeyValue::new("class", "validation")])],
         "the start failure counter"
     );

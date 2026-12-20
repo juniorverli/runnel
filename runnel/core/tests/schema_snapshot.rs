@@ -305,6 +305,11 @@ fn looseness(mode: Option<&str>) -> u8 {
     }
 }
 
+/// The `additionalProperties` mode a node records (`true`, `false` or `schema`), when it has one.
+fn additional_mode(node: &Node) -> Option<&str> {
+    node.get("additionalProperties").and_then(Value::as_str)
+}
+
 fn compare_node(path: &str, before: &Node, after: &Node, out: &mut Vec<Change>) {
     let mut push = |kind: Kind, what: String| {
         out.push(Change {
@@ -398,8 +403,7 @@ fn compare_node(path: &str, before: &Node, after: &Node, out: &mut Vec<Change>) 
     }
 
     // additionalProperties
-    let mode = |node: &Node| node.get("additionalProperties").and_then(Value::as_str);
-    let (was, now) = (mode(before), mode(after));
+    let (was, now) = (additional_mode(before), additional_mode(after));
     match looseness(now).cmp(&looseness(was)) {
         std::cmp::Ordering::Greater => push(
             Kind::Additive,

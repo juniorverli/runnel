@@ -389,11 +389,6 @@ impl Variant {
         end: "2026-02-07",
     };
     /// Seconds in the request, dates in the records, and a DATE column in the table.
-    #[cfg(any(
-        feature = "duckdb",
-        feature = "postgres-destination",
-        feature = "mysql"
-    ))]
     const SECONDS_OVER_DATES: Self = Self {
         format: "%Y-%m-%dT%H:%M:%SZ",
         read_formats: "      read_formats: [\"%Y-%m-%d\"]\n",

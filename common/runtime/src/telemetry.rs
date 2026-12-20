@@ -35,7 +35,8 @@ pub use command::{
     record_start_failure, shutdown,
 };
 pub use table::{
-    CommandTable, CommandTelemetry, invoked_path, observed, operation_name, telemetry_of,
+    CommandTable, CommandTelemetry, invoked_path, observed, operation_name, paths_where,
+    telemetry_of, verify_table,
 };
 #[cfg(feature = "otel-otlp")]
 pub use {

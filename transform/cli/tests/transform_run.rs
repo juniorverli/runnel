@@ -4891,9 +4891,9 @@ FROM pokemon"#;
         let (code, first) = transform_run(&world, &transform_args(&world, Some("key-1"), true));
         assert_eq!(code, 0, "{}", first.stderr);
 
-        // Only the outputs are behind: the stage's own pipeline is current, so the run starts, reads
-        // the new window and stops at the first output run, whose refusal names the code on standard
-        // error (`transform output <table>: run <id> did not start: <code>`).
+        // Only the outputs are behind: the stage's own pipeline is current. The run reads the version
+        // of every output pipeline before it reads the origin (`run_derived`), so it is refused with
+        // the code before any output run starts.
         let outputs = [
             world.output_id("pokemon_abilities"),
             world.output_id("pokemon_primary_type"),
@@ -4912,7 +4912,7 @@ FROM pokemon"#;
 
         assert_ne!(code, 0, "{}", console.stdout);
         let result = json_of(&console.stdout);
-        assert_eq!(result["status"], "failed", "{result}");
+        assert_eq!(result["code"], commit::MIGRATION_REQUIRED, "{result}");
         assert_eq!(table_rows(&world, "pokemon_abilities"), abilities);
         assert_eq!(table_rows(&world, "pokemon_primary_type"), primary_types);
         let own = format!("{}--", world.derived_id());
