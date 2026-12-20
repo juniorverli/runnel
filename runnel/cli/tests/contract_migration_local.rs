@@ -922,7 +922,24 @@ fn a_destination_with_an_archive_is_migrated_its_superseded_parts_are_released_a
         .output()
         .expect("run runnel status");
     assert_eq!(status.status.code(), Some(0), "{}", rendered(&status));
-    assert_eq!(json_of(&status)["runs"].as_array().map(Vec::len), Some(2));
+    let listed = json_of(&status);
+    assert_eq!(listed["runs"].as_array().map(Vec::len), Some(2), "{listed}");
+    // Nothing has run since the migration: the stream's last progress is a run of before it, whose
+    // manifest names parts that are gone.
+    assert_eq!(
+        listed["streams"][0]["last_progress_run_id"],
+        listed["runs"]
+            .as_array()
+            .and_then(|runs| runs
+                .iter()
+                .find(|run| run["run_id"] == listed["streams"][0]["last_progress_run_id"]))
+            .map_or(Value::Null, |run| run["run_id"].clone()),
+        "{listed}"
+    );
+    assert!(
+        listed["streams"][0]["last_progress_at"].is_string(),
+        "no time for the last progress of before the migration: {listed}"
+    );
     for key in ["first", "second"] {
         let replayed = runnel_run(&workspace, key);
         assert_eq!(replayed.status.code(), Some(0), "{}", rendered(&replayed));
