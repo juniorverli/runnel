@@ -31,7 +31,7 @@ Every page under `docs/` is linked once on this page, by topic. A test (`docs_in
 
 ## Operate
 
-- [Upgrading](operations/upgrading.md): what each version from 0.1.0 to 0.1.10 asks of an operator, the contract version 3 migration and its limits, and what a rollback can and cannot do.
+- [Upgrading](operations/upgrading.md): what each version from 0.1.0 to 0.1.11 asks of an operator, the contract version 3 migration and its limits, and what a rollback can and cannot do.
 - [Observability with OpenTelemetry](operations/observability.md)
 - [MCP server](operations/mcp.md) and [MCP client recipes](operations/mcp-clients.md)
 - [Automatic maintenance](operations/automatic-maintenance.md) and the [commit pointer archive](operations/commit-pointer-archive.md)

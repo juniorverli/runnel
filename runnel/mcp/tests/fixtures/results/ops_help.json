@@ -3,7 +3,7 @@
   "output": {
     "schema_version": 1,
     "binary": "runnel-ops",
-    "version": "0.1.10",
+    "version": "0.1.11",
     "global_arguments": [
       {
         "long": "--log-level",

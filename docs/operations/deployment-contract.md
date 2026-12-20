@@ -27,12 +27,12 @@ The runtime image contains all five release binaries: `runnel`, `runnel-ops`, `r
 ### Resolve a release image
 
 ```sh
-deploy/resolve-image.sh 0.1.10                                 # prints ghcr.io/<owner>/runnel@sha256:<digest>, after cosign verify
-deploy/resolve-image.sh --ops 0.1.10                           # the operations image
-deploy/resolve-image.sh --mirror <registry>/<path> 0.1.10      # copies the verified digest, prints the mirrored reference
+deploy/resolve-image.sh 0.1.11                                 # prints ghcr.io/<owner>/runnel@sha256:<digest>, after cosign verify
+deploy/resolve-image.sh --ops 0.1.11                           # the operations image
+deploy/resolve-image.sh --mirror <registry>/<path> 0.1.11      # copies the verified digest, prints the mirrored reference
 ```
 
-The script is an example that was not run (see its header). It needs `docker` (for `buildx imagetools`), `cosign` v2 and, for `--mirror`, `docker` with a login to the target registry. It prints one line to standard output and every message to standard error, so `IMAGE=$(deploy/resolve-image.sh 0.1.10)` is the reference to put in a manifest. The digest it prints is the one that `cosign verify` accepted; it never prints a reference it did not verify. For a fork or another repository, set the variable `RUNNEL_IMAGE_REPOSITORY=<owner>/<name>` for the script (it is read by the script, not by `runnel`, so it is not in the table below); the image path and the signature identity follow from it.
+The script is an example that was not run (see its header). It needs `docker` (for `buildx imagetools`), `cosign` v2 and, for `--mirror`, `docker` with a login to the target registry. It prints one line to standard output and every message to standard error, so `IMAGE=$(deploy/resolve-image.sh 0.1.11)` is the reference to put in a manifest. The digest it prints is the one that `cosign verify` accepted; it never prints a reference it did not verify. For a fork or another repository, set the variable `RUNNEL_IMAGE_REPOSITORY=<owner>/<name>` for the script (it is read by the script, not by `runnel`, so it is not in the table below); the image path and the signature identity follow from it.
 
 ### Scheduled transform and enrich jobs
 
