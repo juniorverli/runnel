@@ -1,48 +1,51 @@
 //! A published schema is a contract: a change to one must never silently break a document that
 //! was valid before.
 //!
-//! `runnel/core/tests/golden/schema-snapshot/<release>/` holds, for the newest release that was
-//! snapshotted, one file per schema of `schemas/` (`<name>.snapshot.json`): the digest of the
-//! schema file as that release published it, and a readable summary of every schema node (its
-//! type, required list, property names, enum values, bounds, default and the like). The manifest
-//! schema is also kept there whole (`runnel-manifest.schema.json`), because the check of
-//! `min_runnel` below validates a manifest against it.
+//! `runnel/core/tests/golden/schema-snapshot/<release>/` holds, for every release that was
+//! snapshotted, every schema of `schemas/` exactly as that release published it
+//! (`<name>.schema.json`, byte for byte, taken with `git show`), a `SHA256SUMS` file with the
+//! digest of each, and a `SOURCE.txt` that names the commit and the command. There is no summary
+//! to keep in step: the tests below summarize the schema files themselves (each schema node's
+//! type, required list, property names, enum values, bounds, default and the like).
 //!
-//! The tests compare the schemas of the working tree with that summary and classify each
-//! difference:
-//! - additive: a new optional property, a new enum value, a lower minimum, a higher maximum, a
-//!   removed required name, a looser `additionalProperties`, a widened type;
+//! # The classifier
+//!
+//! The schemas of the working tree are compared with the newest snapshot, and every pair of
+//! consecutive snapshots with each other. Each difference is classified:
+//! - additive: a new optional property, a new enum value, a new alternative at the end of a
+//!   `oneOf` or `anyOf`, a lower minimum, a higher maximum, a removed required name, a looser
+//!   `additionalProperties`, a widened type, a newly documented default;
 //! - breaking: a removed property or enum value, a new required property, a narrowed type, a
 //!   higher minimum, a lower maximum, a new pattern, a tightened `additionalProperties`, a changed
 //!   or removed default, a new constraint.
 //!
-//! A breaking difference fails the test unless it is listed in `ALLOWED_BREAKING` with a reason.
-//! An entry is the owner's decision to break the contract for that change, so adding one needs a
-//! migration for every user and the CHANGELOG entry that names it. An entry that no longer matches
-//! a difference fails too, so the list never keeps a stale permission. After a release the list is
-//! emptied: the snapshot of that release becomes the new baseline.
+//! A new alternative goes at the end of its list: nodes are located by position, so one inserted
+//! in the middle shifts the others and reads as changes to them.
 //!
-//! # Taking the snapshot of a release (the one documented step)
+//! A breaking difference fails the test unless it is listed in `ALLOWED_BREAKING` with the
+//! release that carries it and a reason. An entry is the owner's decision to break the contract
+//! for that change, so adding one needs a migration for every user and the CHANGELOG entry that
+//! names it. An entry that no longer matches a difference fails too, so the list never keeps a
+//! stale permission. An entry for the working tree (`UNRELEASED`) turns into an entry for the
+//! release when that release is snapshotted.
 //!
-//! On the commit that carries the tag of release `X.Y.Z` (the workspace version must be `X.Y.Z`):
+//! # Taking the snapshot of a release (the one documented step, no build needed)
 //!
-//! ```text
-//! RUNNEL_BLESS_SCHEMA_SNAPSHOT=X.Y.Z cargo test -p runnel-core --test schema_snapshot bless_the_snapshot_of_a_release
-//! ```
-//!
-//! This writes `golden/schema-snapshot/X.Y.Z/`. Commit it, and empty `ALLOWED_BREAKING`. Older
-//! release folders stay: the `min_runnel` check reads the manifest schema of each of them. When a
-//! snapshot or a summary differs from what this test computes (for example after a change of the
-//! summary rules below), run the same command: the folder is rewritten from the schemas of the
-//! working tree, so run it only on a tagged commit.
+//! After release `X.Y.Z` is merged and tagged, add `golden/schema-snapshot/X.Y.Z/` with the
+//! commands of `docs/operations/release.md` ("Snapshot the schemas of the release"): a `git show`
+//! of each file of `schemas/` at the tag, `sha256sum` over them, and the `SOURCE.txt`. Older
+//! release folders stay: the `min_runnel` check reads the manifest schema of each of them.
 //!
 //! # `min_runnel`
 //!
 //! Each entry of `sources/index.json` says the oldest Runnel that can use it. The test validates
 //! the manifest of the entry against the manifest schema of that release and fails when the
 //! schema refuses it: the manifest then uses a field the release did not know. A `min_runnel`
-//! newer than every snapshot is not checked yet (the schema of that release is not published);
-//! one older than the first snapshot fails, since nothing can show that it holds.
+//! newer than every snapshot but not newer than this workspace is not checked yet (the schema of
+//! that release is not snapshotted); one newer than this workspace names a release that does not
+//! exist, and one older than the first snapshot fails, since nothing can show that it holds.
+//! The schema is the whole check: a feature that only the loader of a release understands (a
+//! value the schema accepts and an older loader refused) is not seen here.
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -52,8 +55,15 @@ type Summary = BTreeMap<String, Node>;
 
 // ---- the permission to break a contract -----------------------------------------------------
 
+/// The release field of an entry that allows a difference between the newest snapshot and the
+/// working tree.
+const UNRELEASED: &str = "unreleased";
+
 /// A breaking difference that the owner accepted.
 struct AllowedBreaking {
+    /// `UNRELEASED` for a difference between the newest snapshot and the working tree, or the
+    /// release `X.Y.Z` whose snapshot carries the change (compared with the snapshot before it).
+    release: &'static str,
     /// The schema file, for example `runnel-manifest.schema.json`.
     schema: &'static str,
     /// The difference as the failure prints it: `<path>: <what>`.
@@ -62,7 +72,7 @@ struct AllowedBreaking {
     reason: &'static str,
 }
 
-/// Empty at the 0.1.7 baseline. Add an entry only on the owner's word.
+/// Empty: no release since 0.1.7 broke a schema. Add an entry only on the owner's word.
 const ALLOWED_BREAKING: &[AllowedBreaking] = &[];
 
 // ---- the summary of a schema --------------------------------------------------------------
@@ -610,6 +620,11 @@ fn release_number(text: &str) -> Option<(u64, u64, u64)> {
     Some((numbers[0], numbers[1], numbers[2]))
 }
 
+/// The version of this workspace as numbers.
+fn workspace_release() -> (u64, u64, u64) {
+    release_number(env!("CARGO_PKG_VERSION")).expect("the workspace version is x.y.z")
+}
+
 /// One snapshotted release: `(number, name, folder)`.
 type Release = ((u64, u64, u64), String, PathBuf);
 
@@ -628,16 +643,16 @@ fn releases() -> Vec<Release> {
     found
 }
 
-fn newest_release() -> ((u64, u64, u64), String, PathBuf) {
+fn newest_release() -> Release {
     releases()
         .pop()
         .expect("at least one release is snapshotted")
 }
 
-/// The schema files of the working tree, by file name.
-fn schema_names() -> Vec<String> {
-    let mut names: Vec<String> = std::fs::read_dir(repository().join("schemas"))
-        .unwrap()
+/// The names of the `*.schema.json` files of a folder, sorted.
+fn schema_files(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .unwrap_or_else(|error| panic!("{}: {error}", folder.display()))
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
         .filter(|name| name.ends_with(".schema.json"))
         .collect();
@@ -645,160 +660,189 @@ fn schema_names() -> Vec<String> {
     names
 }
 
-fn snapshot_name(schema: &str) -> String {
-    format!("{}.snapshot.json", schema.trim_end_matches(".schema.json"))
-}
-
 fn read_json(path: &Path) -> Value {
     let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
     serde_json::from_slice(&bytes).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-struct Snapshot {
-    release: String,
-    sha256: String,
-    nodes: Summary,
+/// Every schema of a folder, by file name.
+fn schemas_of(folder: &Path) -> BTreeMap<String, Value> {
+    schema_files(folder)
+        .into_iter()
+        .map(|name| {
+            let schema = read_json(&folder.join(&name));
+            (name, schema)
+        })
+        .collect()
 }
 
-fn read_snapshot(path: &Path) -> Snapshot {
-    let document = read_json(path);
-    let nodes = document["nodes"]
-        .as_object()
-        .unwrap_or_else(|| panic!("{} has no nodes", path.display()))
+/// The schemas of the working tree.
+fn working_tree() -> BTreeMap<String, Value> {
+    schemas_of(&repository().join("schemas"))
+}
+
+/// Differences, each with the schema file it is in.
+type Differences = Vec<(String, Change)>;
+
+/// The differences of the schemas that both sides have, each with the schema file it is in. A
+/// schema only one side has is not compared here: a new one is snapshotted at its release, and a
+/// removed one is reported by `no_snapshot_names_a_schema_that_is_gone`.
+fn differences(before: &BTreeMap<String, Value>, after: &BTreeMap<String, Value>) -> Differences {
+    let mut found = Vec::new();
+    for (name, old) in before {
+        if let Some(new) = after.get(name) {
+            for change in compare(&summarize(old), &summarize(new)) {
+                found.push((name.clone(), change));
+            }
+        }
+    }
+    found
+}
+
+/// Whether the owner accepted a breaking difference of `release` (`UNRELEASED` or `X.Y.Z`).
+fn is_allowed(release: &str, schema: &str, change: &Change) -> bool {
+    ALLOWED_BREAKING.iter().any(|entry| {
+        entry.release == release && entry.schema == schema && entry.change == change.key()
+    })
+}
+
+/// The breaking differences of `found` that no entry of `ALLOWED_BREAKING` accepts, as lines.
+fn unallowed(release: &str, found: &[(String, Change)]) -> Vec<String> {
+    found
         .iter()
-        .map(|(location, node)| {
+        .filter(|(schema, change)| {
+            change.kind == Kind::Breaking && !is_allowed(release, schema, change)
+        })
+        .map(|(schema, change)| format!("schemas/{schema}: {}", change.key()))
+        .collect()
+}
+
+/// The differences between the newest snapshot and the working tree.
+fn changes_since_last_release() -> Differences {
+    let (_, _, folder) = newest_release();
+    differences(&schemas_of(&folder), &working_tree())
+}
+
+/// The differences of `release` with the snapshot before it.
+fn release_changes<'a>(history: &'a [(String, Differences)], release: &str) -> &'a Differences {
+    &history
+        .iter()
+        .find(|(name, _)| name == release)
+        .unwrap_or_else(|| panic!("no snapshot pair for {release}"))
+        .1
+}
+
+/// The differences between each snapshot and the one before it: `(release, differences)`.
+fn changes_between_releases() -> Vec<(String, Differences)> {
+    let all = releases();
+    all.windows(2)
+        .map(|pair| {
             (
-                location.clone(),
-                node.as_object().expect("a node is an object").clone(),
+                pair[1].1.clone(),
+                differences(&schemas_of(&pair[0].2), &schemas_of(&pair[1].2)),
             )
         })
-        .collect();
-    Snapshot {
-        release: document["release"].as_str().expect("a release").to_owned(),
-        sha256: document["sha256"].as_str().expect("a sha256").to_owned(),
-        nodes,
-    }
-}
-
-fn render_snapshot(schema: &str, release: &str, bytes: &[u8]) -> String {
-    let parsed: Value = serde_json::from_slice(bytes).expect("a schema is JSON");
-    let nodes: Map<String, Value> = summarize(&parsed)
-        .into_iter()
-        .map(|(location, node)| (location, Value::Object(node)))
-        .collect();
-    let mut document = Map::new();
-    document.insert("schema".into(), schema.into());
-    document.insert("release".into(), release.into());
-    document.insert(
-        "sha256".into(),
-        runnel_core::digest::sha256_hex(bytes).into(),
-    );
-    document.insert("nodes".into(), Value::Object(nodes));
-    let mut rendered = serde_json::to_string_pretty(&Value::Object(document)).unwrap();
-    rendered.push('\n');
-    rendered
-}
-
-/// The differences between the newest snapshot and the working tree for `schema`.
-fn changes_since_last_release(schema: &str) -> Vec<Change> {
-    let (_, _, folder) = newest_release();
-    let snapshot = read_snapshot(&folder.join(snapshot_name(schema)));
-    let current = read_json(&repository().join("schemas").join(schema));
-    compare(&snapshot.nodes, &summarize(&current))
+        .collect()
 }
 
 // ---- the tests ----------------------------------------------------------------------------------
 
-/// The snapshot of the newest release lists exactly the schemas of `schemas/`: a new schema is
-/// snapshotted at the next release, and one that disappears is a break of its own.
+/// The releases whose schemas are kept: a snapshot of a release that shipped is never removed,
+/// because the `min_runnel` check and the history of the classifier read it.
 #[test]
-fn every_schema_has_a_snapshot_in_the_newest_release_and_every_snapshot_has_a_schema() {
-    let (_, name, folder) = newest_release();
-    let snapshots: BTreeSet<String> = std::fs::read_dir(folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|file| file.ends_with(".snapshot.json"))
-        .collect();
-    let schemas: BTreeSet<String> = schema_names().iter().map(|s| snapshot_name(s)).collect();
-    let missing: Vec<_> = schemas.difference(&snapshots).collect();
-    let stale: Vec<_> = snapshots.difference(&schemas).collect();
-    // A schema published after the release has no snapshot yet: that is the normal state between
-    // two releases, so only a snapshot with no schema (a removed schema) fails here.
+fn the_snapshots_of_the_released_tags_are_kept() {
+    let names: Vec<String> = releases().into_iter().map(|(_, name, _)| name).collect();
+    for expected in ["0.1.7", "0.1.8", "0.1.9"] {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "the snapshot of release {expected} is missing: {names:?}"
+        );
+    }
+    let (newest, name, _) = newest_release();
     assert!(
-        stale.is_empty(),
-        "snapshot {name} has files for schemas that are gone: {stale:?}. Removing a published schema breaks editors and users that read it."
+        newest <= workspace_release(),
+        "the snapshot {name} is newer than this workspace ({}): a snapshot is taken after its release",
+        env!("CARGO_PKG_VERSION")
     );
-    for file in missing {
-        eprintln!(
-            "schemas/{file}: published after release {name}, snapshotted at the next release"
+}
+
+/// A snapshot is what its release published: every file has the digest `SHA256SUMS` names, the
+/// file lists agree, every file is JSON, and `SOURCE.txt` names the release and a commit. A copy
+/// that was edited, reformatted or checked out with other line endings fails here.
+#[test]
+fn a_snapshot_is_the_files_its_digests_name() {
+    for (_, release, folder) in releases() {
+        let sums = std::fs::read_to_string(folder.join("SHA256SUMS"))
+            .unwrap_or_else(|error| panic!("{release}/SHA256SUMS: {error}"));
+        let mut listed = BTreeMap::new();
+        for line in sums.lines().filter(|line| !line.trim().is_empty()) {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            assert_eq!(parts.len(), 2, "{release}/SHA256SUMS: bad line {line:?}");
+            listed.insert(parts[1].to_owned(), parts[0].to_owned());
+        }
+        let files = schema_files(&folder);
+        assert_eq!(
+            listed.keys().cloned().collect::<Vec<_>>(),
+            files,
+            "{release}: SHA256SUMS and the schema files of the folder differ"
+        );
+        for (name, digest) in &listed {
+            let bytes = std::fs::read(folder.join(name)).unwrap();
+            assert_eq!(
+                runnel_core::digest::sha256_hex(&bytes),
+                *digest,
+                "{release}/{name} is not the file that release published (the digest printed first is the file's)"
+            );
+            serde_json::from_slice::<Value>(&bytes)
+                .unwrap_or_else(|error| panic!("{release}/{name}: {error}"));
+        }
+        let source = std::fs::read_to_string(folder.join("SOURCE.txt"))
+            .unwrap_or_else(|error| panic!("{release}/SOURCE.txt: {error}"));
+        let mut lines = source.lines();
+        assert_eq!(lines.next(), Some(format!("release: {release}").as_str()));
+        let commit = lines
+            .next()
+            .and_then(|line| line.strip_prefix("commit: "))
+            .unwrap_or_else(|| panic!("{release}/SOURCE.txt names no commit"));
+        assert!(
+            commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{release}/SOURCE.txt: {commit:?} is not a commit"
         );
     }
 }
 
-/// A snapshot is what its release published, and the summary is what this test computes: the
-/// digest of the snapshot is the digest of the schema it was taken from. When the working tree
-/// still holds that very file, the summary must be the one computed now, so a change of the
-/// summary rules cannot pass unnoticed. On the first run, a mismatch prints the value to commit.
+/// Removing a published schema breaks the editors and the users that read it: a snapshot of the
+/// newest release that has no schema in the working tree fails. A schema published after that
+/// release has no snapshot yet, which is the normal state between two releases.
 #[test]
-fn a_snapshot_is_the_summary_of_the_schema_it_names() {
-    let (_, release, folder) = newest_release();
-    for schema in schema_names() {
-        let path = folder.join(snapshot_name(&schema));
-        if !path.exists() {
-            continue;
-        }
-        let snapshot = read_snapshot(&path);
-        assert_eq!(snapshot.release, release, "{}", path.display());
-        let current = std::fs::read(repository().join("schemas").join(&schema)).unwrap();
-        if runnel_core::digest::sha256_hex(&current) == snapshot.sha256 {
-            let computed: Summary = summarize(&serde_json::from_slice(&current).unwrap());
-            assert!(
-                computed == snapshot.nodes,
-                "{} disagrees with the summary computed from schemas/{schema}, whose digest it names (needs first CI run if the snapshot was written without running this test). Regenerate it with RUNNEL_BLESS_SCHEMA_SNAPSHOT={release} on the tagged commit; the summary this test computes is:\n{}",
-                path.display(),
-                render_snapshot(&schema, &release, &current)
+fn no_snapshot_names_a_schema_that_is_gone() {
+    let (_, name, folder) = newest_release();
+    let present: BTreeSet<String> = schema_files(&repository().join("schemas"))
+        .into_iter()
+        .collect();
+    let gone: Vec<String> = schema_files(&folder)
+        .into_iter()
+        .filter(|file| !present.contains(file))
+        .collect();
+    assert!(
+        gone.is_empty(),
+        "snapshot {name} has schemas that are gone: {gone:?}. Removing a published schema breaks editors and users that read it."
+    );
+    for file in &present {
+        if !folder.join(file).exists() {
+            eprintln!(
+                "schemas/{file}: published after release {name}, snapshotted at the next release"
             );
         }
     }
-    // The manifest schema is also kept whole: its digest is the digest of its snapshot, and its
-    // summary is the one of the snapshot.
-    let whole = std::fs::read(folder.join(MANIFEST_SCHEMA)).expect("the manifest schema copy");
-    let snapshot = read_snapshot(&folder.join(snapshot_name(MANIFEST_SCHEMA)));
-    assert_eq!(
-        runnel_core::digest::sha256_hex(&whole),
-        snapshot.sha256,
-        "the copy of {MANIFEST_SCHEMA} in {release} is not the file its snapshot was taken from (actual digest printed on the left)"
-    );
-    let computed = summarize(&serde_json::from_slice(&whole).unwrap());
-    assert!(
-        computed == snapshot.nodes,
-        "the snapshot of {MANIFEST_SCHEMA} disagrees with its copy; the summary computed now is:\n{}",
-        render_snapshot(MANIFEST_SCHEMA, &release, &whole)
-    );
 }
 
 /// No published schema changed in a breaking way since the newest snapshotted release, unless the
 /// owner accepted the change (`ALLOWED_BREAKING`).
 #[test]
 fn no_schema_changed_in_a_breaking_way_since_the_last_release() {
-    let (_, release, folder) = newest_release();
-    let mut failures = Vec::new();
-    for schema in schema_names() {
-        if !folder.join(snapshot_name(&schema)).exists() {
-            continue;
-        }
-        for change in changes_since_last_release(&schema) {
-            if change.kind != Kind::Breaking {
-                continue;
-            }
-            let allowed = ALLOWED_BREAKING
-                .iter()
-                .any(|entry| entry.schema == schema && entry.change == change.key());
-            if !allowed {
-                failures.push(format!("schemas/{schema}: {}", change.key()));
-            }
-        }
-    }
+    let (_, release, _) = newest_release();
+    let failures = unallowed(UNRELEASED, &changes_since_last_release());
     assert!(
         failures.is_empty(),
         "breaking changes since release {release}:\n{}\n\nA schema is a contract: a document valid under release {release} must stay valid. Make the change additive, or have the owner accept it with a migration and list it in ALLOWED_BREAKING with a reason.",
@@ -806,10 +850,29 @@ fn no_schema_changed_in_a_breaking_way_since_the_last_release() {
     );
 }
 
+/// The same rule for the history: no snapshotted release broke the one before it, unless an entry
+/// of `ALLOWED_BREAKING` names that release.
+#[test]
+fn no_release_broke_the_schemas_of_the_release_before_it() {
+    let mut failures = Vec::new();
+    for (release, found) in changes_between_releases() {
+        for line in unallowed(&release, &found) {
+            failures.push(format!("{release}: {line}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "a release changed a schema in a breaking way:\n{}\n\nThe release shipped; the entry that accepts it belongs in ALLOWED_BREAKING with the release and the migration that protected users.",
+        failures.join("\n")
+    );
+}
+
 /// An allowed break matches a real difference and says why: the list never keeps a permission
-/// after the change was undone or after the release that made it the baseline.
+/// after the change was undone.
 #[test]
 fn every_allowed_break_is_a_real_difference_with_a_reason() {
+    let history = changes_between_releases();
+    let unreleased = changes_since_last_release();
     for entry in ALLOWED_BREAKING {
         assert!(
             entry.reason.trim().len() >= 20,
@@ -817,15 +880,90 @@ fn every_allowed_break_is_a_real_difference_with_a_reason() {
             entry.schema,
             entry.change
         );
-        let found = changes_since_last_release(entry.schema)
-            .iter()
-            .any(|change| change.kind == Kind::Breaking && change.key() == entry.change);
+        let found: &Differences = if entry.release == UNRELEASED {
+            &unreleased
+        } else {
+            release_changes(&history, entry.release)
+        };
         assert!(
-            found,
-            "{} {}: no such breaking difference since the last release; remove the entry",
-            entry.schema, entry.change
+            found.iter().any(|(schema, change)| {
+                change.kind == Kind::Breaking
+                    && schema == entry.schema
+                    && change.key() == entry.change
+            }),
+            "{} {}: no such breaking difference in {}; remove the entry",
+            entry.schema,
+            entry.change,
+            entry.release
         );
     }
+}
+
+/// What the three snapshots say about the schemas, as a check on the data and on the reading of
+/// it: 0.1.8 changed no schema, and 0.1.9 changed three, adding one decoder alternative to the
+/// manifest schema and rewording two descriptions (a description is not a difference).
+#[test]
+fn the_history_of_the_schemas_from_0_1_7_to_0_1_9_is_additive() {
+    let history = changes_between_releases();
+    let of = |release: &str| release_changes(&history, release);
+    assert!(
+        of("0.1.8").is_empty(),
+        "0.1.8 published the schemas of 0.1.7 again: {:?}",
+        of("0.1.8")
+    );
+    let sums = |release: &str| {
+        std::fs::read_to_string(snapshot_root().join(release).join("SHA256SUMS")).unwrap()
+    };
+    assert_eq!(sums("0.1.7"), sums("0.1.8"));
+    let added: Vec<String> = of("0.1.9")
+        .iter()
+        .map(|(schema, change)| {
+            assert_eq!(change.kind, Kind::Additive, "{schema}: {}", change.key());
+            format!("{schema} {}", change.key())
+        })
+        .collect();
+    assert_eq!(
+        added,
+        [format!(
+            "{MANIFEST_SCHEMA} #/$defs/stream/properties/decoder/oneOf/3: subschema added"
+        )]
+    );
+}
+
+/// The real manifest schema, with a value added to an enum and with one taken away: a new value
+/// for a format is additive, a removed one is breaking, so the format value `jsonl` that a later
+/// release adds passes and its removal would not.
+#[test]
+fn a_new_value_in_a_real_enum_is_additive_and_its_removal_is_breaking() {
+    let (_, _, folder) = newest_release();
+    let schema = read_json(&folder.join(MANIFEST_SCHEMA));
+    let pointer = "/$defs/stream/properties/decoder/oneOf/3/properties/namespaces/enum";
+    let mut with_value = schema.clone();
+    with_value
+        .pointer_mut(pointer)
+        .and_then(Value::as_array_mut)
+        .expect("the enum of the xml decoder")
+        .push(Value::String("jsonl".into()));
+    assert_eq!(
+        changes(schema.clone(), with_value),
+        [(
+            Kind::Additive,
+            "#/$defs/stream/properties/decoder/oneOf/3/properties/namespaces: enum value \"jsonl\" added".to_owned()
+        )]
+    );
+    let mut without_value = schema.clone();
+    without_value
+        .pointer_mut(pointer)
+        .and_then(Value::as_array_mut)
+        .expect("the enum of the xml decoder")
+        .retain(|value| value != "keep");
+    assert_eq!(
+        changes(schema, without_value),
+        [(
+            Kind::Breaking,
+            "#/$defs/stream/properties/decoder/oneOf/3/properties/namespaces: enum value \"keep\" removed".to_owned()
+        )]
+    );
 }
 
 fn node(value: Value) -> Node {
@@ -1036,11 +1174,15 @@ fn identical_schemas_have_no_difference_and_a_description_is_not_one() {
 
 // ---- min_runnel ------------------------------------------------------------------------------------
 
-/// The failures of the entries of an index: `entries` are `(id, version, min_runnel, manifest)`,
-/// `schemas` the manifest schema of each snapshotted release.
+/// An index entry as the check reads it: `(id, version, min_runnel, manifest)`.
+type IndexedManifest = (String, String, String, Value);
+
+/// The failures of the entries of an index: `schemas` is the manifest schema of each snapshotted
+/// release, `workspace` the release this tree is.
 fn min_runnel_failures(
-    entries: &[(String, String, String, Value)],
+    entries: &[IndexedManifest],
     schemas: &BTreeMap<(u64, u64, u64), Value>,
+    workspace: (u64, u64, u64),
 ) -> Vec<String> {
     let newest = schemas.keys().next_back().copied();
     let mut failures = Vec::new();
@@ -1049,9 +1191,16 @@ fn min_runnel_failures(
             failures.push(format!("{id} {version}: min_runnel {minimum} is not x.y.z"));
             continue;
         };
+        if number > workspace {
+            failures.push(format!(
+                "{id} {version}: min_runnel {minimum} names a release that does not exist yet (this tree is {}.{}.{})",
+                workspace.0, workspace.1, workspace.2
+            ));
+            continue;
+        }
         let Some(schema) = schemas.get(&number) else {
             if newest.is_some_and(|newest| number > newest) {
-                // The schema of that release is not published yet: nothing to compare with.
+                // The release exists but its schema is not snapshotted yet: nothing to compare with.
                 continue;
             }
             failures.push(format!(
@@ -1075,9 +1224,8 @@ fn min_runnel_failures(
     failures
 }
 
-/// Every index entry is accepted by the manifest schema of the release it names as its minimum.
-#[test]
-fn no_index_entry_names_a_min_runnel_older_than_its_manifest_needs() {
+/// The entries of `sources/index.json` with their manifests.
+fn indexed_manifests() -> Vec<IndexedManifest> {
     let sources = repository().join("sources");
     let index = read_json(&sources.join("index.json"));
     let mut entries = Vec::new();
@@ -1099,15 +1247,59 @@ fn no_index_entry_names_a_min_runnel_older_than_its_manifest_needs() {
             ));
         }
     }
+    entries
+}
+
+/// The manifest schema of each snapshotted release.
+fn manifest_schemas() -> BTreeMap<(u64, u64, u64), Value> {
+    releases()
+        .into_iter()
+        .filter(|(_, _, folder)| folder.join(MANIFEST_SCHEMA).exists())
+        .map(|(number, _, folder)| (number, read_json(&folder.join(MANIFEST_SCHEMA))))
+        .collect()
+}
+
+/// Every index entry is accepted by the manifest schema of the release it names as its minimum,
+/// and names a release that exists.
+#[test]
+fn no_index_entry_names_a_min_runnel_older_than_its_manifest_needs() {
+    let entries = indexed_manifests();
     assert!(!entries.is_empty(), "the index lists no version");
-    let mut schemas = BTreeMap::new();
-    for (number, _, folder) in releases() {
-        let path = folder.join(MANIFEST_SCHEMA);
-        if path.exists() {
-            schemas.insert(number, read_json(&path));
-        }
-    }
-    let failures = min_runnel_failures(&entries, &schemas);
+    let failures = min_runnel_failures(&entries, &manifest_schemas(), workspace_release());
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The check above can fail on this index: at least one entry names a release whose schema is
+/// snapshotted, and the newest snapshot accepts every manifest of the index (the manifests are
+/// written for the tree, so a refusal by the newest snapshot would be a loader change, not a
+/// `min_runnel` one).
+#[test]
+fn the_index_is_checked_against_a_snapshot_and_the_newest_snapshot_accepts_every_entry() {
+    let entries = indexed_manifests();
+    let schemas = manifest_schemas();
+    let checked = entries
+        .iter()
+        .filter(|(_, _, minimum, _)| {
+            release_number(minimum).is_some_and(|n| schemas.contains_key(&n))
+        })
+        .count();
+    assert!(
+        checked >= 1,
+        "no entry of the index names a release with a snapshot, so min_runnel is not checked"
+    );
+    let newest = *schemas.keys().next_back().expect("a snapshot");
+    let as_newest: Vec<IndexedManifest> = entries
+        .into_iter()
+        .map(|(id, version, _, manifest)| {
+            (
+                id,
+                version,
+                format!("{}.{}.{}", newest.0, newest.1, newest.2),
+                manifest,
+            )
+        })
+        .collect();
+    let failures = min_runnel_failures(&as_newest, &schemas, workspace_release());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
@@ -1116,6 +1308,7 @@ fn a_manifest_that_uses_a_newer_field_than_its_min_runnel_is_found() {
     let old = serde_json::json!({"type": "object", "additionalProperties": false, "properties": {"a": {"type": "string"}}});
     let new = serde_json::json!({"type": "object", "additionalProperties": false, "properties": {"a": {"type": "string"}, "b": {"type": "string"}}});
     let schemas = BTreeMap::from([((0, 1, 7), old), ((0, 1, 8), new)]);
+    let workspace = (0, 1, 9);
     let entry = |minimum: &str, manifest: Value| {
         vec![(
             "items".to_owned(),
@@ -1126,50 +1319,19 @@ fn a_manifest_that_uses_a_newer_field_than_its_min_runnel_is_found() {
     };
     let uses_new = serde_json::json!({"a": "x", "b": "y"});
     let uses_old = serde_json::json!({"a": "x"});
-    // The field `b` is new in 0.1.8: 0.1.7 is too low, 0.1.8 is right.
-    assert_eq!(
-        min_runnel_failures(&entry("0.1.7", uses_new.clone()), &schemas).len(),
-        1
-    );
-    assert!(min_runnel_failures(&entry("0.1.8", uses_new.clone()), &schemas).is_empty());
-    // A manifest that needs nothing new may still name a higher minimum.
-    assert!(min_runnel_failures(&entry("0.1.8", uses_old.clone()), &schemas).is_empty());
-    assert!(min_runnel_failures(&entry("0.1.7", uses_old), &schemas).is_empty());
-    // A release newer than every snapshot is not checked yet; one older than the first cannot be.
-    assert!(min_runnel_failures(&entry("0.1.9", uses_new.clone()), &schemas).is_empty());
-    assert_eq!(
-        min_runnel_failures(&entry("0.1.6", uses_new), &schemas).len(),
-        1
-    );
-}
-
-// ---- taking the snapshot of a release -----------------------------------------------------------
-
-/// Writes `golden/schema-snapshot/<release>/` from the schemas of the working tree. It does
-/// nothing unless `RUNNEL_BLESS_SCHEMA_SNAPSHOT` names the release, and it refuses a release that is
-/// not the workspace version, so it can only run on the commit that carries the version.
-#[test]
-fn bless_the_snapshot_of_a_release() {
-    let Ok(release) = std::env::var("RUNNEL_BLESS_SCHEMA_SNAPSHOT") else {
-        return;
+    let failures = |minimum: &str, manifest: &Value| {
+        min_runnel_failures(&entry(minimum, manifest.clone()), &schemas, workspace)
     };
-    assert_eq!(
-        release,
-        env!("CARGO_PKG_VERSION"),
-        "a snapshot is taken on the commit of its release: the workspace version is {}",
-        env!("CARGO_PKG_VERSION")
-    );
-    let folder = snapshot_root().join(&release);
-    std::fs::create_dir_all(&folder).unwrap();
-    for schema in schema_names() {
-        let bytes = std::fs::read(repository().join("schemas").join(&schema)).unwrap();
-        std::fs::write(
-            folder.join(snapshot_name(&schema)),
-            render_snapshot(&schema, &release, &bytes),
-        )
-        .unwrap();
-        if schema == MANIFEST_SCHEMA {
-            std::fs::write(folder.join(&schema), &bytes).unwrap();
-        }
-    }
+    // The field `b` is new in 0.1.8: 0.1.7 is too low, 0.1.8 is right.
+    assert_eq!(failures("0.1.7", &uses_new).len(), 1);
+    assert!(failures("0.1.8", &uses_new).is_empty());
+    // A manifest that needs nothing new may still name a higher minimum.
+    assert!(failures("0.1.8", &uses_old).is_empty());
+    assert!(failures("0.1.7", &uses_old).is_empty());
+    // A release newer than every snapshot but not newer than the tree is not checked yet; one
+    // older than the first cannot be; one newer than the tree does not exist.
+    assert!(failures("0.1.9", &uses_new).is_empty());
+    assert_eq!(failures("0.1.6", &uses_new).len(), 1);
+    assert_eq!(failures("0.1.10", &uses_new).len(), 1);
+    assert_eq!(failures("latest", &uses_new).len(), 1);
 }

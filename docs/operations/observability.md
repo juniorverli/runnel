@@ -518,7 +518,7 @@ Meter `runnel`.
 | `runnel.schema.field_changes` | counter | `{field}` | `pipeline_id`, `change_type` (`nulled`, `coerced`), `reason_type` (`type_mismatch`): the values the mapper wrote as null because their JSON type is not the column's (`nulled`), and the values `schema_normalization: default` converted to the column's type (`coerced`). |
 | `runnel.cdc.records` | counter | `{record}` | `pipeline_id`, `operation` (`read`, `insert`, `update`, `delete`, `truncate`) |
 | `runnel.cdc.lag` | histogram | `s` | `pipeline_id`, `operation` (`insert`, `update`, `delete`, `truncate` when a position timestamp is available) |
-| `runnel.start_failures` | counter | `{failure}` | `class` (`validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment`, `other`); a refused `source pull` counts here too, as `arguments`, `environment` (network, answer or hash), `resources` (write) or `other` |
+| `runnel.start_failures` | counter | `{failure}` | `class` (`validation`, `configuration`, `arguments`, `secrets`, `webhook`, `resources`, `environment`, `other`); a refused `source pull` counts here too, as `arguments`, `environment` (network, answer, hash or a manifest this binary cannot load), `resources` (write) or `other` |
 | `runnel.partition_states.evicted` | counter | `{state}` | `pipeline_id`, `reason` (`unresolved`, `oldest`) |
 | `runnel.cursor.beyond_ceiling.records` | counter | `{record}` | `pipeline_id`, `action` (`clamp`, `drop`, `fail`) |
 | `runnel.run.soft_stop` | counter | `{stream}` | `pipeline_id` (one per stream that stopped opening request windows at the run's soft stop; see [Soft stop](#soft-stop)) |

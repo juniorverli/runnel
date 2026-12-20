@@ -3,9 +3,12 @@
 //!
 //! The index and the files of a version come from the public repository (or from
 //! `RUNNEL_SOURCES_URL`). Every file is checked against the SHA-256 of the index before any is
-//! written; then each goes to a temporary file beside its target and is renamed into place, the
-//! manifest last, to `manifests/<id>/<name>`. A file that did not verify is never written. Stored
-//! cursors live in the Pipeline's state, not in the manifest, so replacing a manifest keeps them.
+//! written, and the manifest must then lower in this binary (the step the loader takes first), so
+//! a version this Runnel cannot read never replaces one it can. Then each file goes to a temporary
+//! file beside its target and is renamed into place, the manifest last, to
+//! `manifests/<id>/<name>`. A file that did not verify, or a manifest that does not lower, is
+//! never written and the bundle is left as it was. Stored cursors live in the Pipeline's state,
+//! not in the manifest, so replacing a manifest keeps them.
 use super::source_index::{Entry, Index, IndexFault, MANIFEST_FILE, Version, is_id};
 use runnel_core::digest::sha256_hex;
 use serde_json::{Value, json};
@@ -51,6 +54,7 @@ impl Refusal {
             | "RNL-SOURCE-PULL-HTTP-STATUS"
             | "RNL-SOURCE-PULL-RESPONSE-TOO-LARGE"
             | "RNL-SOURCE-PULL-INDEX-INVALID"
+            | "RNL-SOURCE-PULL-MANIFEST-INVALID"
             | "RNL-SOURCE-PULL-HASH-MISMATCH" => "environment",
             _ => "other",
         }
@@ -237,6 +241,47 @@ fn declared_version(bytes: &[u8]) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The characters of a document location that are safe to print: a downloaded file is the text of
+/// a server, so nothing but plain name characters reaches the terminal.
+fn printable(text: &str) -> String {
+    text.chars()
+        .filter(|character| character.is_ascii_alphanumeric() || "/_-.~".contains(*character))
+        .take(100)
+        .collect()
+}
+
+/// Refuses a downloaded manifest that this binary cannot lower: the document is read and lowered
+/// as the loader reads a manifest before any pipeline, so a manifest that passes here loads, and
+/// one that does not would have broken every pipeline that names it. Only the code and the
+/// location of the first finding are said, never a value of the file.
+fn check_lowers(id: &str, version: &str, bytes: &[u8]) -> Result<(), Refusal> {
+    let refuse = |finding: String| {
+        Refusal::new(
+            "RNL-SOURCE-PULL-MANIFEST-INVALID",
+            format!(
+                "Version {version} of {id} does not load in this Runnel ({finding}). Nothing was written and the manifest in the bundle is unchanged. Upgrade Runnel, or pull an older version of {id}."
+            ),
+        )
+    };
+    let document = runnel_core::parse_config_yaml(bytes)
+        .map_err(|error| refuse(format!("{} in the document", error.code)))?;
+    runnel_core::native_manifest::lower(&document).map_err(|failure| {
+        let finding = failure.0.first().map_or_else(
+            || "the manifest is refused".to_owned(),
+            |first| {
+                let path = printable(&first.path);
+                if path.is_empty() {
+                    first.code.to_owned()
+                } else {
+                    format!("{} at {path}", first.code)
+                }
+            },
+        );
+        refuse(finding)
+    })?;
+    Ok(())
+}
+
 /// Picks the entry a request names, or refuses with the reason.
 pub(crate) fn choose<'a>(
     index: &'a Index,
@@ -363,6 +408,12 @@ pub(crate) fn pull(
         } else {
             files.push((file.name.as_str(), bytes, digest));
         }
+    }
+
+    // The manifest must lower in this binary before anything of the version reaches the bundle:
+    // with or without --replace, and when the bundle already holds the same bytes.
+    if let Some((_, bytes, _)) = files.iter().find(|(name, _, _)| *name == MANIFEST_FILE) {
+        check_lowers(&request.id, &entry.version, bytes)?;
     }
 
     let folder = format!("manifests/{}", request.id);

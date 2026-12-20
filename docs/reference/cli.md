@@ -172,7 +172,10 @@ runnel source pull pokeapi --replace       # replace the manifest the bundle alr
   supports it), `date` and `files`: every file of the version as `path` and its own `sha256`
   (`manifest.yaml`, and for `gtfs-realtime` its `gtfs-realtime.pb` descriptor). The SHA-256 of each
   downloaded file must equal the index's. All files are downloaded and verified before any is written, so
-  one that does not verify writes none. The files are written to temporary names and renamed at the end,
+  one that does not verify writes none. The manifest must then load in this binary, the step every
+  pipeline takes first: a version this Runnel cannot read is refused with `RNL-SOURCE-PULL-MANIFEST-INVALID`,
+  which names the code and the location of the first finding, and the manifest already in the bundle is left
+  as it was (with or without `--replace`). The files are written to temporary names and renamed at the end,
   the manifest last, so an interrupted pull leaves no truncated file and a complete manifest means a
   complete pull.
 - **Which version.** `<id>` alone takes the newest version whose `min_runnel` this binary meets.
@@ -193,8 +196,8 @@ runnel source pull pokeapi --replace       # replace the manifest the bundle alr
   [observability](../operations/observability.md#source-pull-events)).
 - **Failures** exit 2 with one diagnostic line and its hint, and write nothing:
   `RNL-SOURCE-PULL-ARGUMENT-INVALID`, `-OFFLINE`, `-HTTP-STATUS`, `-RESPONSE-TOO-LARGE`, `-INDEX-INVALID`,
-  `-ID-UNKNOWN`, `-VERSION-UNKNOWN`, `-VERSION-UNSUPPORTED`, `-HASH-MISMATCH`, `-REPLACE-REQUIRED` and
-  `-WRITE-FAILED` (see [diagnostics](diagnostics.md#source)). Each also writes one `runnel_source_pull_failed`
+  `-ID-UNKNOWN`, `-VERSION-UNKNOWN`, `-VERSION-UNSUPPORTED`, `-HASH-MISMATCH`, `-MANIFEST-INVALID`,
+  `-REPLACE-REQUIRED` and `-WRITE-FAILED` (see [diagnostics](diagnostics.md#source)). Each also writes one `runnel_source_pull_failed`
   event to the log, with the code, the id and the version asked for, and no address.
 - **Build.** The command is part of the `http` feature. A build without it refuses with
   `RNL-COMMAND-NOT-COMPILED`.

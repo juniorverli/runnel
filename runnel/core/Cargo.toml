@@ -85,7 +85,7 @@ path = "tests/output_contract_version.rs"
 name = "secret_registry_empty"
 path = "tests/secret_registry_empty.rs"
 
-# standalone: reads RUNNEL_BLESS_SCHEMA_SNAPSHOT
+# standalone: reads only its own golden folder
 [[test]]
 name = "schema_snapshot"
 path = "tests/schema_snapshot.rs"

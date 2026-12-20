@@ -96,6 +96,8 @@ mod scoped_rows;
 mod secret_rules_golden;
 #[path = "shared_parent_child_incremental.rs"]
 mod shared_parent_child_incremental;
+#[path = "shipped_source_goldens.rs"]
+mod shipped_source_goldens;
 #[path = "shipped_sources.rs"]
 mod shipped_sources;
 #[path = "slo_latency.rs"]

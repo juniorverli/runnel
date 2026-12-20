@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-898 codes in 107 families.
+899 codes in 107 families.
 
 ## adapter
 
@@ -1250,6 +1250,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-SOURCE-PULL-HTTP-STATUS` | The server answered source pull with a status other than 200 for the index or a file of the version, so nothing was written. | Check the address in RUNNEL_SOURCES_URL, or that the version is published on the main branch, and retry. |
 | `RNL-SOURCE-PULL-ID-UNKNOWN` | The index read by source pull has no manifest with the id asked for. | Run runnel source list to see the ids this release publishes. |
 | `RNL-SOURCE-PULL-INDEX-INVALID` | The index downloaded by source pull is not usable: not JSON, a bad version, digest, date or file, or a version listed twice. | Use a mirror that serves the sources folder of the public repository, or leave RUNNEL_SOURCES_URL unset. |
+| `RNL-SOURCE-PULL-MANIFEST-INVALID` | The manifest downloaded by source pull matches the index but does not load in this Runnel, so nothing was written and the bundle's manifest is unchanged. | Upgrade Runnel, or pull an older version of the id; the message names the code and location of the first finding. |
 | `RNL-SOURCE-PULL-OFFLINE` | source pull could not reach the server, or was pointed at plain HTTP for a host that is not this machine, so nothing was written. | Check the network and retry, or set RUNNEL_SOURCES_URL to a mirror reachable over HTTPS. |
 | `RNL-SOURCE-PULL-REPLACE-REQUIRED` | source pull would replace a file of the bundle that differs from the one pulled, and --replace was not given. | Run it again with --replace; stored cursors are kept. The message names both versions. |
 | `RNL-SOURCE-PULL-RESPONSE-TOO-LARGE` | The index or a file answered to source pull is larger than the command reads (1 MiB and 4 MiB). | Use a mirror that serves the sources folder of the public repository. |
