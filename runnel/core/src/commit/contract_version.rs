@@ -235,6 +235,28 @@ pub(crate) fn is_migrated_part(path: &str) -> bool {
     migrated_version(path).is_some()
 }
 
+/// The paths the part at `path`, which a migration to `version` wrote, can have had before it, the
+/// newest first: the name without the prefix, then the name an earlier migration gave it.
+pub(crate) fn paths_before(path: &str, version: u32) -> Vec<String> {
+    let (directory, name) = match path.rsplit_once('/') {
+        Some((directory, name)) => (Some(directory), name),
+        None => (None, path),
+    };
+    let base = migrated_base(name).unwrap_or(name);
+    let place = |file: &str| match directory {
+        Some(directory) => format!("{directory}/{file}"),
+        None => file.to_owned(),
+    };
+    let mut paths: Vec<String> = STEPS
+        .iter()
+        .filter(|step| step.to < version)
+        .rev()
+        .map(|step| place(&format!("contract-{}-{base}", step.to)))
+        .collect();
+    paths.push(place(base));
+    paths
+}
+
 /// The contract version a migration gave the part at `path` (`contract-<version>-...`), `None` for
 /// a part no migration wrote.
 pub(crate) fn migrated_version(path: &str) -> Option<u32> {

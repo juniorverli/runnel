@@ -11,6 +11,8 @@
 //! `MAX_SYNC_TOKEN_BYTES`, and a growing view exceeds that cap long before a day of commits ends.
 //! A read holds only the objects past the cursor: the consumed prefix is hashed one segment at a
 //! time and dropped, so memory follows the unconsumed objects, not the whole view.
+use super::contract_version::{migrated_version, paths_before};
+use super::moved_parts::read_moved_part;
 use super::view::validate_visible_ref;
 use super::view_segments::read_segment;
 use super::{
@@ -37,6 +39,17 @@ pub struct ViewCursor {
     pub consumed_objects: u64,
     /// SHA-256 over the identities (path, generation, digest) of the consumed objects.
     pub consumed_sha256: String,
+    /// The view held parts that a migration wrote when the cursor was taken, and the digest is of
+    /// those parts as they are named. A cursor without this mark that meets such parts was taken
+    /// before the migration, over the parts as they were named then: the scan hashes the old
+    /// identity of each, which the migration recorded (`moved_parts`), so a migration does not make
+    /// the reader visit the whole view again.
+    #[serde(default, skip_serializing_if = "is_unset")]
+    pub migrated: bool,
+}
+
+fn is_unset(value: &bool) -> bool {
+    !*value
 }
 
 /// What a read of one origin stream view reports once its objects have been visited.
@@ -163,13 +176,13 @@ fn scan_stream<S: CommitControlPort + ?Sized>(
     if !valid_identity(&view.identity) {
         return Err(CommitError::InvalidPointer);
     }
-    let mut scanner = Scanner::new(at.pipeline_id, cursor);
+    let mut scanner = Scanner::new(at.pipeline_id, cursor, at.timeout);
     for_each_batch(
         store,
         at,
         history,
         &view,
-        |_, batch| scanner.absorb(batch),
+        |store, batch| scanner.absorb(store, batch),
         |error| error,
     )?;
     let rewritten = cursor.is_some() && !scanner.matched;
@@ -184,7 +197,8 @@ fn scan_stream<S: CommitControlPort + ?Sized>(
             schema_version: VIEW_CURSOR_SCHEMA_VERSION,
             pointer_generation: object.generation,
             consumed_objects: scanner.total,
-            consumed_sha256: digest_hex(&scanner.digest),
+            consumed_sha256: digest_hex(&scanner.direct),
+            migrated: scanner.saw_migrated,
         },
     };
     Ok(Some(Located {
@@ -237,8 +251,16 @@ struct Scanner<'a> {
     consumed: u64,
     /// The cursor's digest of the consumed prefix, if there is a cursor.
     expected: Option<&'a str>,
-    /// The digest of every object seen so far, in view order.
+    /// The digest the cursor is compared with: of every object seen so far, in view order, and for
+    /// a cursor taken before a migration, of the old identity of each part the migration wrote.
     digest: Sha256,
+    /// The digest of every object seen so far as it is named now: the one the next cursor holds.
+    direct: Sha256,
+    /// Whether the cursor was taken before a migration of a view it has since met parts of.
+    translate: bool,
+    /// Whether the view holds a part a migration wrote.
+    saw_migrated: bool,
+    timeout: Duration,
     total: u64,
     /// Whether the prefix seen so far matches the cursor. Only decided at the consumed count.
     matched: bool,
@@ -246,7 +268,7 @@ struct Scanner<'a> {
 }
 
 impl<'a> Scanner<'a> {
-    fn new(pipeline_id: &'a str, cursor: Option<&'a ViewCursor>) -> Self {
+    fn new(pipeline_id: &'a str, cursor: Option<&'a ViewCursor>, timeout: Duration) -> Self {
         let consumed = cursor.map_or(0, |cursor| cursor.consumed_objects);
         let expected = cursor.map(|cursor| cursor.consumed_sha256.as_str());
         // A cursor that consumed nothing matches only the digest of nothing.
@@ -259,6 +281,10 @@ impl<'a> Scanner<'a> {
             consumed,
             expected,
             digest: Sha256::new(),
+            direct: Sha256::new(),
+            translate: cursor.is_some_and(|cursor| !cursor.migrated),
+            saw_migrated: false,
+            timeout,
             total: 0,
             matched,
             pending: Vec::new(),
@@ -267,10 +293,22 @@ impl<'a> Scanner<'a> {
 
     /// Absorb one batch in view order. A reference past the consumed prefix is kept only while
     /// that prefix matches the cursor.
-    fn absorb(&mut self, batch: &[ObjectRef]) -> Result<(), CommitError> {
+    fn absorb<S: CommitControlPort + ?Sized>(
+        &mut self,
+        store: &mut S,
+        batch: &[ObjectRef],
+    ) -> Result<(), CommitError> {
         for reference in batch {
             validate_visible_ref(reference, self.pipeline_id)?;
-            absorb_object(&mut self.digest, reference);
+            let migrated = migrated_version(&reference.path).is_some();
+            self.saw_migrated |= migrated;
+            absorb_object(&mut self.direct, reference);
+            let before = if migrated && self.translate {
+                self.part_before_migration(store, reference)?
+            } else {
+                None
+            };
+            absorb_object(&mut self.digest, before.as_ref().unwrap_or(reference));
             self.total += 1;
             if self.total == self.consumed
                 && let Some(expected) = self.expected
@@ -282,6 +320,29 @@ impl<'a> Scanner<'a> {
             }
         }
         Ok(())
+    }
+}
+
+impl Scanner<'_> {
+    /// The part `reference` replaced, as the cursors taken before the migration name it; `None`
+    /// when the migration left no record of it (the part is then taken as it is named).
+    fn part_before_migration<S: CommitControlPort + ?Sized>(
+        &self,
+        store: &mut S,
+        reference: &ObjectRef,
+    ) -> Result<Option<ObjectRef>, CommitError> {
+        let Some(version) = migrated_version(&reference.path) else {
+            return Ok(None);
+        };
+        for path in paths_before(&reference.path, version) {
+            if let Some(moved) =
+                read_moved_part(store, self.pipeline_id, version, &path, self.timeout)?
+                && moved.new == *reference
+            {
+                return Ok(Some(moved.old));
+            }
+        }
+        Ok(None)
     }
 }
 
