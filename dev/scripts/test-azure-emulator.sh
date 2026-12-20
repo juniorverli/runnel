@@ -54,6 +54,7 @@ trap 'rm -f "$test_log"; cleanup' EXIT
   cargo test --locked -p runnel --features azure --test object_store_emulators -- --ignored azure_proof:: --nocapture
   cargo test --locked -p runnel --features azure --test emulator_repair -- --ignored azure_blob_emulator_repair --nocapture
   cargo test --locked -p runnel --features azure --test object_store_emulators -- --ignored drift::azure --nocapture
+  cargo test --locked -p runnel --features azure --test object_store_emulators -- --ignored migration::azure --nocapture
   cargo test --locked -p runnel-ops --features gcs,azure --test emulator_object_stores -- --ignored azure:: --nocapture
   cargo test --locked -p runnel-transform-cli --features azure --test emulator_object_stores -- --ignored azure_emulator_stage --nocapture
   cargo test --locked -p runnel-enrich-cli --features azure --test emulator_object_stores -- --ignored azure_emulator_stage --nocapture

@@ -62,6 +62,7 @@ test_log=$(mktemp)
   cargo test --locked -p runnel --test object_store_emulators -- --ignored gcs_proof:: --nocapture
   cargo test --locked -p runnel --test emulator_repair -- --ignored gcs_emulator_repair --nocapture
   cargo test --locked -p runnel --test object_store_emulators -- --ignored drift::gcs --nocapture
+  cargo test --locked -p runnel --test object_store_emulators -- --ignored migration::gcs --nocapture
   cargo test --locked -p runnel-ops --features gcs --test emulator_object_stores -- --ignored gcs:: --nocapture
   cargo test --locked -p runnel-transform-cli --test emulator_object_stores -- --ignored gcs_emulator_stage --nocapture
   cargo test --locked -p runnel-enrich-cli --test emulator_object_stores -- --ignored gcs_emulator_stage --nocapture

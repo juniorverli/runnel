@@ -9,7 +9,9 @@
 //!   followed by a fresh incremental replay from the start cursor);
 //! - two concurrent `runnel run` processes on one pipeline (one commits, the other is refused);
 //! - a run killed between staging and the commit pointer write, followed by recovery on the next
-//!   run (committed view intact) and staging garbage collection of the killed attempt's leftover.
+//!   run (committed view intact) and staging garbage collection of the killed attempt's leftover;
+//! - the output contract migration of `runnel-ops migrate` on a destination made version 2
+//!   (`object_store_emulators/migration.rs`), through the `runnel` and `runnel-ops` binaries.
 //!
 //! Every test is `#[ignore]`d by default and returns early unless its emulator environment variable
 //! is set.
@@ -37,6 +39,9 @@ use runnel_core::sources::SourceObjectStore;
 use runnel_gcs::{GcsObjectStore as ObjectStore, StagingGarbage, StagingGcOptions};
 use serde_json::{Value, json};
 use tiny_http::{Header, Response, Server};
+
+#[path = "support/companion_binary.rs"]
+mod companion_binary;
 
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -1272,6 +1277,10 @@ fn run_full_proof<S, F>(
 #[cfg(feature = "gcs")]
 #[path = "object_store_emulators/drift.rs"]
 mod drift;
+
+#[cfg(feature = "gcs")]
+#[path = "object_store_emulators/migration.rs"]
+mod migration;
 
 mod gcs_proof {
     use super::*;

@@ -51,6 +51,7 @@ trap 'rm -f "$test_log"; cleanup' EXIT
   cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored s3_proof:: --nocapture
   cargo test --locked -p runnel --features s3 --test emulator_repair -- --ignored s3_emulator_repair --nocapture
   cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored drift::s3 --nocapture
+  cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored migration::s3 --nocapture
   cargo test --locked -p runnel-ops --features gcs,s3 --test emulator_object_stores -- --ignored s3:: --nocapture
   cargo test --locked -p runnel-transform-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
   cargo test --locked -p runnel-enrich-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
