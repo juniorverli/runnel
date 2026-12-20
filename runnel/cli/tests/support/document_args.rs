@@ -230,7 +230,9 @@ fn pipeline_document(
             field if OUTPUT_FIELDS.contains(&field) => {
                 output.insert(field.to_owned(), value.clone());
             }
-            field if field.ends_with("_secret") => {
+            // A reference goes under `secrets`: a field named `..._secret`, and the Azure Blob
+            // `secret` (the account key or the signature), which the specification marks secret.
+            field if field == "secret" || field.ends_with("_secret") => {
                 secrets.insert(field.to_owned(), value.clone());
             }
             field => {

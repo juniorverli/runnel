@@ -195,7 +195,7 @@ impl Drop for Api {
 }
 
 const ITEM_SCHEMA: &str = "{type: object, properties: {id: {type: integer}, name: {type: string}}}";
-const DATED_SCHEMA: &str = "{type: object, properties: {id: {type: integer}, name: {type: string}, updated_at: {type: string}}}";
+const DATED_SCHEMA: &str = "{type: object, properties: {id: {type: integer}, name: {type: string}, updated_at: {type: string, format: date-time}}}";
 
 fn item(id: i64, name: &str) -> Value {
     json!({"id": id, "name": name})

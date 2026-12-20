@@ -1275,6 +1275,12 @@ fn a_repair_of_an_avro_append_deduped_stream_merges_by_key_and_the_newest_cursor
         "  write_mode: append\n",
         "  write_mode: append_deduped\n",
     );
+    // A deduplicated stream with a cursor needs the cursor as a typed destination column.
+    scenario.edit(
+        "pipeline.yaml",
+        "      updated_at: { type: string }\n",
+        "      updated_at: { type: string, format: date }\n",
+    );
     scenario.run_key("live").assert_succeeded("the live run");
     scenario.edit(
         "pipeline.yaml",
