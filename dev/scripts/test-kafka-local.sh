@@ -66,10 +66,41 @@ broker_tests=(
   a_missing_topic_ends_the_run_as_a_failed_write
   an_unreachable_broker_ends_the_run_as_a_failed_write
 )
-for test in "${broker_tests[@]}"; do
-  cargo test --locked -p runnel-kafka --test broker "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable Kafka gate must execute exactly one passing broker test: $test." >&2
-    exit 1
+executed=0
+failed=()
+cargo_status=0
+# check KIND TEST COMMAND...: run one ignored test and require that exactly one test ran and passed.
+# A test that fails, or that does not run as exactly one passing test, is recorded and the run goes
+# on, so one run shows every failure; the script fails at the end with the list.
+check() {
+  local kind=$1 test=$2 status=0
+  shift 2
+  "$@" | tee "$test_log" || status=$?
+  if ((status != 0)); then
+    echo "Kafka gate: the $kind test $test failed (cargo exit status $status)." >&2
+    failed+=("$kind: $test")
+    ((cargo_status != 0)) || cargo_status=$status
+  elif ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable Kafka gate must execute exactly one passing $kind test: $test." >&2
+    failed+=("$kind: $test (did not run as exactly one passing test)")
+  else
+    executed=$((executed + 1))
   fi
+}
+for test in "${broker_tests[@]}"; do
+  check broker "$test" cargo test --locked -p runnel-kafka --test broker "$test" -- --ignored --exact --nocapture
 done
+# Each loop passed only after the harness check saw exactly one passing test, so this counts tests
+# that ran. It fails when none did, as an empty list would.
+if ((${#failed[@]} > 0)); then
+  echo "Kafka gate: ${#failed[@]} of $((executed + ${#failed[@]})) tests failed:" >&2
+  printf '  %s\n' "${failed[@]}" >&2
+  # The exit status of the first failing cargo run is kept, as before; a test that ran but was not
+  # exactly one passing test exits 1.
+  exit "$((cargo_status != 0 ? cargo_status : 1))"
+fi
+echo "Kafka gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
+if ((executed == 0)); then
+  echo 'Kafka gate: no test ran, so the run proves nothing.' >&2
+  exit 1
+fi

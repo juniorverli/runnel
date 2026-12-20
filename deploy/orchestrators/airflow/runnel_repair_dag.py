@@ -3,12 +3,16 @@
 #
 # Why a separate DAG: `runnel run` reads from the committed cursor to now, so an Airflow data
 # interval, `catchup` or `dags backfill` does not select data. A range is a repair
-# (docs/reference/repair.md), which is experimental on Snowflake and Redshift only: it supports
-# the object-store destinations that commit through a pointer and, through one transaction per
-# window, DuckDB, PostgreSQL, MySQL, SQL Server, Snowflake and Redshift with write mode `append`.
-# It refuses full-refresh streams, id or sync-token cursors, child streams, `append_deduped` and
-# overwrite, BigQuery, Databricks and ClickHouse, and a `to` ahead of the live cursor
-# (RNL-REPAIR-TO-AHEAD-OF-CURSOR) or a `from` before the stream's start date
+# (docs/reference/repair.md). A repair works on the object-store destinations that commit through a
+# pointer (gcs, local, s3, azure_blob) and, through one transaction per window, on DuckDB,
+# PostgreSQL, MySQL and SQL Server, each with an end-to-end proof in the hosted Gate; it is
+# experimental on Snowflake and Redshift, which only in-repository fakes have exercised. It takes
+# streams with write mode `append` (with `--dedup replace|skip_existing|when_changed`) and
+# `append_deduped` (no `--dedup`), child streams of parent records, partitioned streams and
+# asynchronous job streams. It refuses full-refresh streams, id or sync-token cursors, the write
+# modes `overwrite` and `overwrite_deduped`, BigQuery, Databricks, ClickHouse and the other
+# destinations that hold no table of rows (RNL-REPAIR-DESTINATION-UNSUPPORTED), a `to` ahead of the
+# live cursor (RNL-REPAIR-TO-AHEAD-OF-CURSOR) and a `from` before the stream's start date
 # (RNL-REPAIR-BEFORE-START-DATE).
 #
 # Keys and retries: a repair has no idempotency key. The same `--pipeline`, `--stream`, `--from`,

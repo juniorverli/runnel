@@ -2307,6 +2307,38 @@ mod tests {
     }
 
     #[test]
+    fn lower_xml_decoder_and_its_namespaces_mode() {
+        let mut manifest = golden(1);
+        // Without the field the decoder is what it was before the field: no `namespaces` key.
+        for decoder in [json!("xml"), json!({"type": "xml"})] {
+            manifest["streams"][0]["decoder"] = decoder;
+            assert_eq!(
+                lower(&manifest).unwrap()["streams"][0]["reader"]["decoder"],
+                json!({"type": "XmlDecode"})
+            );
+        }
+        for mode in ["refuse", "strip", "keep"] {
+            manifest["streams"][0]["decoder"] = json!({"type": "xml", "namespaces": mode});
+            let lowered = lower(&manifest).unwrap();
+            assert_eq!(
+                lowered["streams"][0]["reader"]["decoder"],
+                json!({"type": "XmlDecode", "namespaces": mode})
+            );
+            crate::manifest::resolve(&lowered).unwrap();
+        }
+        for refused in [
+            json!({"type": "xml", "namespaces": "Strip"}),
+            json!({"type": "xml", "namespaces": true}),
+            json!({"type": "xml", "namespaces": null}),
+            json!({"type": "xml", "delimiter": ";"}),
+            json!({"type": "xml", "namespaces": "strip", "extra": 1}),
+        ] {
+            manifest["streams"][0]["decoder"] = refused;
+            assert!(lower(&manifest).is_err());
+        }
+    }
+
+    #[test]
     fn lower_flatten_key_transforms_and_expander() {
         let mut manifest = golden(1);
         manifest["streams"][0]["transformations"] = json!({

@@ -62,6 +62,7 @@ RNL-EXECUTION-UNSAFE-REQUEST	execution	runnel-core	A request would carry a secre
 RNL-EXECUTION-UNSUPPORTED	execution	runnel-core	A source or pipeline uses a feature that this build does not implement.	
 RNL-EXECUTION-WAIT-EXCEEDS-BUDGET	execution	runnel-core	A backoff or API-budget wait does not fit the retry-delay budget or the time left before the run deadline.	
 RNL-EXECUTION-WAIT-EXCEEDS-MAXIMUM	execution	runnel-core	A server-directed wait reached the strategy's max_waiting_time_in_seconds, so the run stops instead of waiting.	
+RNL-EXECUTION-XML-NAME-COLLISION	execution	runnel-core	An xml decoder with namespaces: strip met two names that become equal once their prefixes are dropped (a:id and b:id), so it refuses the body.	Set namespaces: keep to read the names as written, or ask the endpoint for a response whose names differ without their prefixes. A retry fails the same way.
 RNL-EXTENSION-FORBIDDEN	extension	runnel-core	A manifest may not name a Runnel extension class; only explicit import rules add one.	
 RNL-FILE-READ	file	runnel-core	A document file could not be opened or read from its path.	
 RNL-FILES-CONFIG-INVALID	files	runnel-core	The files block of a stream selection is malformed: unknown or missing field, value out of range, bad origin or content type, or contradictory limits.	Correct the files block to match schemas/runnel-pipeline.schema.json; each diagnostic path names the field.

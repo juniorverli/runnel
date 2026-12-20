@@ -1,0 +1,166 @@
+{
+  "nodes": {
+    "#": {
+      "additionalProperties": "false",
+      "properties": [
+        "api_version",
+        "classes",
+        "kind",
+        "limits",
+        "pipelines"
+      ],
+      "required": [
+        "api_version",
+        "kind",
+        "limits",
+        "pipelines"
+      ],
+      "role": "root",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/api_version": {
+      "const": "runnel/v1",
+      "role": "property"
+    },
+    "#/properties/classes": {
+      "additionalProperties": "schema",
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/classes/additionalProperties": {
+      "additionalProperties": "false",
+      "properties": [
+        "max_concurrent_runs"
+      ],
+      "required": [
+        "max_concurrent_runs"
+      ],
+      "role": "additional",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/classes/additionalProperties/properties/max_concurrent_runs": {
+      "maximum": 64,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/classes/propertyNames": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "role": "property_names"
+    },
+    "#/properties/kind": {
+      "const": "serve",
+      "role": "property"
+    },
+    "#/properties/limits": {
+      "additionalProperties": "false",
+      "properties": [
+        "max_concurrent_runs",
+        "memory_bytes",
+        "shutdown_seconds"
+      ],
+      "required": [
+        "max_concurrent_runs"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/limits/properties/max_concurrent_runs": {
+      "maximum": 64,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/memory_bytes": {
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/limits/properties/shutdown_seconds": {
+      "default": 9,
+      "maximum": 3600,
+      "minimum": 1,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/properties/pipelines": {
+      "maxItems": 256,
+      "minItems": 1,
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/properties/pipelines/items": {
+      "additionalProperties": "false",
+      "properties": [
+        "after",
+        "class",
+        "pipeline",
+        "sha256",
+        "stage"
+      ],
+      "required": [
+        "pipeline"
+      ],
+      "role": "items",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/pipelines/items/properties/after": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/pipelines/items/properties/class": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/pipelines/items/properties/pipeline": {
+      "minLength": 1,
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/pipelines/items/properties/sha256": {
+      "pattern": "^[0-9a-fA-F]{64}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/pipelines/items/properties/stage": {
+      "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    }
+  },
+  "release": "0.1.7",
+  "schema": "runnel-serve.schema.json",
+  "sha256": "45b9f17a744423399aa35d12f044801860eaffba9f8c5ef7db67164b1947bbdc"
+}

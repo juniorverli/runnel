@@ -68,21 +68,37 @@ if [[ $ready != true ]]; then
   exit 1
 fi
 executed=0
+failed=()
+cargo_status=0
+# check KIND TEST COMMAND...: run one ignored test and require that exactly one test ran and passed.
+# A test that fails, or that does not run as exactly one passing test, is recorded and the run goes
+# on, so one run shows every failure; the script fails at the end with the list.
+check() {
+  local kind=$1 test=$2 status=0
+  shift 2
+  "$@" | tee "$test_log" || status=$?
+  if ((status != 0)); then
+    echo "PostgreSQL gate: the $kind test $test failed (cargo exit status $status)." >&2
+    failed+=("$kind: $test")
+    ((cargo_status != 0)) || cargo_status=$status
+  elif ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable PostgreSQL gate must execute exactly one passing $kind test: $test." >&2
+    failed+=("$kind: $test (did not run as exactly one passing test)")
+  else
+    executed=$((executed + 1))
+  fi
+}
 tests=(
   tests::local_postgres_snapshot_and_incremental_resume
   tests::json_contract::local_postgres_json_values_and_rejections
+  tests::json_contract::local_postgres_datetime_cursor_resumes_with_typed_bounds
   tests::json_contract::local_postgres_integer_cursor_boundaries
   tests::json_contract::local_postgres_json_row_batch_and_run_budgets
   tests::publication::local_postgres_json_committed_reads_and_retry
 )
 [[ $mode != --local-podman ]] || tests=()
 for test in "${tests[@]}"; do
-  RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable PostgreSQL gate must execute exactly one passing integration test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check integration "$test" env RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres "$test" -- --ignored --exact --nocapture
 done
 # The PostgreSQL destination: its adapter tests, then the binary end to end. Each is one ignored
 # test run alone, so the harness check counts exactly one passing test per run.
@@ -119,27 +135,42 @@ destination_tests=(
   a_second_run_whose_writer_is_killed_leaves_the_first_run_whole_and_its_retry_adds_it_once
   a_second_run_whose_commit_answer_is_lost_is_settled_by_its_key_without_duplicates
   a_second_run_with_a_changed_schema_is_judged_against_the_first_before_anything_is_written
+  a_backfill_with_more_windows_than_the_partition_limit_finishes_over_chained_runs
+  a_failure_in_a_later_chained_run_keeps_the_windows_of_the_runs_before_it
   the_migration_renames_the_payload_column_in_one_transaction_and_is_idempotent
   a_table_with_both_column_names_is_refused_and_no_table_changes
 )
 for test in "${destination_tests[@]}"; do
-  RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres --features destination --test destination_db "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable PostgreSQL gate must execute exactly one passing destination test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check destination "$test" env RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel-postgres --features destination --test destination_db "$test" -- --ignored --exact --nocapture
 done
 for test in the_binary_writes_a_loopback_source_into_postgres_twice the_binary_names_the_refusal_of_a_table_it_does_not_own; do
-  RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel --no-default-features --features http,postgres-destination --test postgres_destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable PostgreSQL gate must execute exactly one passing end-to-end test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check end-to-end "$test" env RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p runnel --no-default-features --features http,postgres-destination --test postgres_destination "$test" -- --ignored --exact --nocapture
 done
+# A Runnel Transform stage and a Runnel Enrich stage write a table of their own on PostgreSQL. Both
+# tests read the password of the hosted fixture through RUNNEL_TEST_PG_PASSWORD.
+export RUNNEL_TEST_PG_PASSWORD=${RUNNEL_TEST_POSTGRES_PASSWORD:-runnel-test}
+for stage in \
+  'runnel-transform-cli table_destinations::a_stage_writes_its_own_postgres_table_and_a_replay_adds_no_row' \
+  'runnel-enrich-cli table_destinations::a_stage_enriches_into_its_own_postgres_table'; do
+  read -r package test <<<"$stage"
+  check stage "$test" env RUNNEL_TEST_POSTGRES_DISPOSABLE=1 RUNNEL_TEST_POSTGRES_PORT="$port" cargo test --locked -p "$package" --features postgres-destination --test integration "$test" -- --ignored --exact --nocapture
+done
+# The logical-replication source test needs a second server, started with `wal_level=logical`, that
+# the caller names; it runs only then. The full sweep starts one and requires this test in its log.
+if [[ -n ${RUNNEL_TEST_PG_CDC_PORT:-} ]]; then
+  [[ -n ${RUNNEL_TEST_PG_CDC_PASSWORD:-} ]] || { echo 'RUNNEL_TEST_PG_CDC_PORT also needs RUNNEL_TEST_PG_CDC_PASSWORD' >&2; exit 64; }
+  test=cdc::tests::live_postgres_dynamic_discover_and_logical_replication_cdc
+  check replication "$test" cargo test --locked -p runnel-postgres --lib "$test" -- --ignored --exact --nocapture
+fi
 # Each loop above passed only after the harness check saw exactly one passing test, so this counts
 # tests that ran. It fails when none did, as an empty list or a mode that selects nothing would.
+if ((${#failed[@]} > 0)); then
+  echo "PostgreSQL gate: ${#failed[@]} of $((executed + ${#failed[@]})) tests failed:" >&2
+  printf '  %s\n' "${failed[@]}" >&2
+  # The exit status of the first failing cargo run is kept, as before; a test that ran but was not
+  # exactly one passing test exits 1.
+  exit "$((cargo_status != 0 ? cargo_status : 1))"
+fi
 echo "PostgreSQL gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
 if ((executed == 0)); then
   echo 'PostgreSQL gate: no test ran, so the run proves nothing.' >&2

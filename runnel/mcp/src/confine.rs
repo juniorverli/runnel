@@ -797,6 +797,31 @@ mod tests {
         );
     }
 
+    /// Only `gs://` is a files address a companion may read here. A companion child gets the Google
+    /// credential settings and no AWS or Azure variable, and a files stream of `s3://` or `az://` is
+    /// read through a source `config` whose `endpoint` the document chooses: neither has the
+    /// guarantee that the one fixed public endpoint of Cloud Storage gives. They stay refused as
+    /// addresses outside the working directory until the owner decides how a companion gets those
+    /// credentials (`docs/operations/mcp.md`, "Paths stay in the working directory").
+    #[test]
+    fn a_files_address_other_than_gs_is_refused_for_a_companion() {
+        let (dir, workdir) = sandbox("files-schemes");
+        for address in [
+            "s3://bucket/prefix/",
+            "az://container/prefix/",
+            "file:///data/prefix/",
+            "https://host.example/prefix/",
+        ] {
+            let files = format!("kind: files\nstreams:\n  - path: {address}\n");
+            let path = bundle(&dir, "", "", &files, LOCAL);
+            assert_eq!(
+                code(workdir.pipeline(&path, "/c", Use::Companion)),
+                PATH_OUTSIDE,
+                "{address}"
+            );
+        }
+    }
+
     #[test]
     fn cloud_uris_are_refused_in_local_companion_file_fields() {
         let (dir, workdir) = sandbox("local-file-uri");

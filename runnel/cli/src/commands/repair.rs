@@ -62,18 +62,13 @@ pub(crate) struct PipelineArgs {
     pipeline: Option<PathBuf>,
 }
 
+/// The four repair commands. Their spans (`runnel.repair.plan|run|list|abandon`), the counter and
+/// the start-failure count belong to the wrapper in `main`, which starts the process telemetry once
+/// (`COMMAND_TELEMETRY`); nothing here starts it again, or a repair would be counted twice.
 pub(crate) fn repair(args: RepairArgs) -> ExitCode {
-    let _telemetry = runnel_runtime::telemetry::ProcessTelemetry::from_environment(
-        "runnel",
-        env!("CARGO_PKG_VERSION"),
-    );
     match args.command {
-        RepairCommand::Plan(args) => {
-            runnel_runtime::telemetry::command("runnel.repair.plan", || plan::run(args))
-        }
-        RepairCommand::Run(args) => {
-            runnel_runtime::telemetry::command("runnel.repair.run", || run::run(args))
-        }
+        RepairCommand::Plan(args) => plan::run(args),
+        RepairCommand::Run(args) => run::run(args),
         RepairCommand::List(args) => list::run(args),
         RepairCommand::Abandon(args) => abandon::run(args),
     }

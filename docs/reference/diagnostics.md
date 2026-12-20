@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-896 codes in 107 families.
+898 codes in 107 families.
 
 ## adapter
 
@@ -530,6 +530,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-EXECUTION-UNSUPPORTED` | A source or pipeline uses a feature that this build does not implement. |  |
 | `RNL-EXECUTION-WAIT-EXCEEDS-BUDGET` | A backoff or API-budget wait does not fit the retry-delay budget or the time left before the run deadline. |  |
 | `RNL-EXECUTION-WAIT-EXCEEDS-MAXIMUM` | A server-directed wait reached the strategy's max_waiting_time_in_seconds, so the run stops instead of waiting. |  |
+| `RNL-EXECUTION-XML-NAME-COLLISION` | An xml decoder with namespaces: strip met two names that become equal once their prefixes are dropped (a:id and b:id), so it refuses the body. | Set namespaces: keep to read the names as written, or ask the endpoint for a response whose names differ without their prefixes. A retry fails the same way. |
 
 ## export
 
@@ -580,15 +581,16 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-FILES-LIST-LIMIT` | A record's list of files is longer than max_files_per_run, so the run stops before it downloads any file of that page. The list is never shortened. | Raise max_files_per_run to hold the longest list, or point list_path at the field that holds the files. |
 | `RNL-FILES-OBJECT-TOO-LARGE` | An object under a files stream's prefix is over the bytes, rows or memory one object may take, so the run stopped before it committed. | Raise limits.max_total_bytes or limits.max_records (at most 64 MiB and 1,000,000 rows per object), or have the writer write smaller objects. |
 | `RNL-FILES-OBJECT-UNREADABLE` | An object under a files stream's prefix is not a Parquet file the reader decodes, so the run stopped before it committed. | Remove or fix the named object, or give it a name that is not read: a last segment starting with _ or ., or another extension than .parquet. |
-| `RNL-FILES-PATH-CREDENTIALS` | A files stream path carries user information, a query or a fragment, where a credential or signature could be. | Write the path as <scheme>://<bucket>/<prefix>/ only; the store's own credentials are used. |
-| `RNL-FILES-PATH-INVALID` | A files stream path is not a URI <scheme>://<bucket>/<prefix>/ with a valid bucket and a prefix that ends with /. | Write the path as gs://bucket/prefix/, ending with /, without empty, . or .. segments. |
+| `RNL-FILES-PATH-CREDENTIALS` | A files stream path carries user information, a query or a fragment, where a credential or signature could be. | Write the path as <scheme>://<bucket>/<prefix>/ only; credentials come from the store's own chain, or from source.secrets of the pipeline for an az:// path. |
+| `RNL-FILES-PATH-INVALID` | A files stream path is not a URI <scheme>://<bucket>/<prefix>/ with a valid bucket and a prefix that ends with /. | Write the path as <scheme>://<bucket>/<prefix>/ with a scheme of gs, s3 or az (or file:///dir/), ending with /, without empty, . or .. segments. |
 | `RNL-FILES-PATH-OVERLAP` | Two files streams' paths overlap: one prefix starts the other in the same bucket, so an object would be read by both. | Give each stream a prefix of its own that no other stream's prefix starts. |
 | `RNL-FILES-POOL-MEMORY` | The memory limit is smaller than what the downloads of every partition worker hold together, so the run is refused before its first request. | Lower partitions.concurrency, files.concurrency or files.upload_chunk_bytes, or raise the run's memory limit. |
 | `RNL-FILES-PREFIX-TOO-LARGE` | A files stream's prefix lists more than 100,000 objects, or its consumed set no longer fits the cursor records, so the run read nothing. | Split the prefix into several streams, or move consumed objects out of it. |
 | `RNL-FILES-SCHEMA-MISMATCH` | An object of a files stream differs from its stream: other columns, a declared column missing or of an incompatible type, or a null in a required one. | Rewrite the named object so it holds the stream's columns with compatible types, or read it as a stream of its own; the cursor did not advance. |
-| `RNL-FILES-SCHEME-UNSUPPORTED` | A files stream path names an object store that this build does not read. | Use a gs:// path in this build. |
+| `RNL-FILES-SCHEME-UNSUPPORTED` | A files stream path names a store this build does not read: its scheme is not file, gs, s3 or az, or its feature (gcs, s3, azure) is not compiled in. | Use a file:///, gs://, s3:// or az:// path, and for the last three a build with the gcs, s3 or azure feature (docs/operations/build-features.md). |
 | `RNL-FILES-SINK-UNAVAILABLE` | The destination could not open a file sink for a download worker, so the run stops before it lands a file. | Check the destination's storage client and credentials, then run again. |
 | `RNL-FILES-SOURCE-INVALID` | The source document is not a files document. | Set kind to files at the top level of the source document. |
+| `RNL-FILES-STORE-CONFIG-INVALID` | A files stream has an az:// path, but the pipeline's source config names no storage account (an az:// path names the container only). | Add account (the storage account of the container) to the source config; for auth shared_key or sas, also name the key or signature in source.secrets.secret. |
 | `RNL-FILES-STREAM-DUPLICATE` | A files source declares the same stream name twice. | Name each stream once. |
 | `RNL-FILES-STREAM-INVALID` | A files stream is not an object with a valid name, or its primary_key is not 1 to 16 distinct column names. | Give each stream a name of 1 to 512 characters, a path, and optionally a primary_key list of distinct columns. |
 | `RNL-FILES-STREAMS-INVALID` | A files source declares no stream, or more than 256. | Declare between 1 and 256 streams. |

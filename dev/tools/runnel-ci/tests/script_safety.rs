@@ -13,12 +13,18 @@ const UNLABELLED: &str = r#"{"labels":{}}"#;
 const TARGET: &str = "smoke_0123456789ab_abc";
 const BQ_LABEL: &str = "f8613153db9e1636841cd5bd97a6694a";
 const IAM_LABEL: &str = "353811963e098976770c99793803880c";
-/// The cargo runs of the PostgreSQL script: the five source checks, the 34 destination checks of
-/// the adapter and the 2 end-to-end checks of the binary, each one exact ignored test.
-const POSTGRES_CARGO_RUNS: usize = 5 + 34 + 2;
-/// The cargo runs of the MySQL script: 3 adapter checks, 36 destination checks and the 2
-/// end-to-end checks of the binary, each one exact ignored test.
-const MYSQL_CARGO_RUNS: usize = 3 + 36 + 2;
+/// The source checks of the PostgreSQL script. `--local-podman` does not run them: they use fixed
+/// credentials.
+const POSTGRES_SOURCE_RUNS: usize = 6;
+/// The cargo runs of the PostgreSQL script: the six source checks, the 36 destination checks of
+/// the adapter, the 2 end-to-end checks of the binary and the 2 stage checks (a Transform and an
+/// Enrich stage writing a table), each one exact ignored test. The logical-replication check runs
+/// only when `RUNNEL_TEST_PG_CDC_PORT` names a second server, which these tests do not set.
+const POSTGRES_CARGO_RUNS: usize = POSTGRES_SOURCE_RUNS + 36 + 2 + 2;
+/// The cargo runs of the MySQL script: 5 adapter checks (the two source tests included), 38
+/// destination checks, the 2 end-to-end checks of the binary and the 3 operator checks (`serve`,
+/// `status`, `history`), each one exact ignored test.
+const MYSQL_CARGO_RUNS: usize = 5 + 38 + 2 + 3;
 struct Fixture {
     temp: Temp,
     kind: String,
@@ -408,6 +414,7 @@ fn postgres_exact_ignored_test_with_lockfile_loopback_port_and_cleanup() {
     let expected = [
         "tests::local_postgres_snapshot_and_incremental_resume",
         "tests::json_contract::local_postgres_json_values_and_rejections",
+        "tests::json_contract::local_postgres_datetime_cursor_resumes_with_typed_bounds",
         "tests::json_contract::local_postgres_integer_cursor_boundaries",
         "tests::json_contract::local_postgres_json_row_batch_and_run_budgets",
         "tests::publication::local_postgres_json_committed_reads_and_retry",
@@ -472,7 +479,7 @@ fn local_podman_starts_one_limited_loopback_container_with_a_generated_password(
     // The destination and end-to-end checks run against it with that password, and the source
     // checks, which use fixed credentials, do not.
     let cargo: Vec<_> = calls.iter().filter(|c| c["name"] == "cargo").collect();
-    assert_eq!(cargo.len(), POSTGRES_CARGO_RUNS - 5);
+    assert_eq!(cargo.len(), POSTGRES_CARGO_RUNS - POSTGRES_SOURCE_RUNS);
     for call in &cargo {
         assert_eq!(call["port"], "54321");
         assert_eq!(call["password_length"], 24);
@@ -1027,8 +1034,18 @@ fn later_postgres_test_cannot_be_missing_without_failing_the_gate() {
         .unwrap();
     code(&r, 1);
     contains(&r, "exactly one passing integration test");
+    // The script goes on after the test that did not run as one passing test, so one run shows
+    // every failure, and it ends by naming that test in the list of failures.
+    contains(&r, "PostgreSQL gate: 1 of ");
+    contains(
+        &r,
+        "integration: tests::publication::local_postgres_json_committed_reads_and_retry (did not run as exactly one passing test)",
+    );
     let calls = f.calls();
-    assert_eq!(calls.iter().filter(|c| c["name"] == "cargo").count(), 5);
+    assert_eq!(
+        calls.iter().filter(|c| c["name"] == "cargo").count(),
+        POSTGRES_CARGO_RUNS
+    );
     pg_cleanup(&calls);
 }
 

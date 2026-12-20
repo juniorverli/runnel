@@ -61,6 +61,20 @@ pub(super) fn lower_decoder(
         return Err(invalid(path, "Decoder must be a string or an object."));
     };
     match object.get("type").and_then(Value::as_str) {
+        Some("xml") => {
+            allow_fields(decoder, path, &["type", "namespaces"])?;
+            let mut lowered = json!({"type": "XmlDecode"});
+            if let Some(mode) = object.get("namespaces") {
+                if !matches!(mode.as_str(), Some("refuse" | "strip" | "keep")) {
+                    return Err(invalid(
+                        format!("{path}/namespaces"),
+                        "XML namespaces must be 'refuse', 'strip' or 'keep'.",
+                    ));
+                }
+                lowered["namespaces"] = mode.clone();
+            }
+            Ok(Some(lowered))
+        }
         Some("json_items") => {
             allow_fields(decoder, path, &["type", "items_path"])?;
             require_fields(decoder, path, &["items_path"])?;
@@ -130,7 +144,7 @@ pub(super) fn lower_decoder(
         }
         _ => Err(invalid(
             path,
-            "Decoder object must have type 'json_items', 'csv', 'protobuf', 'gzip' or 'zip'.",
+            "Decoder object must have type 'xml', 'json_items', 'csv', 'protobuf', 'gzip' or 'zip'.",
         )),
     }
 }

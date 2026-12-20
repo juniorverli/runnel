@@ -29,8 +29,14 @@ impl LogExport {
 }
 
 mod command;
+mod table;
 pub use command::{
-    Operation, ProcessTelemetry, command, configure_child, record_start_failure, shutdown,
+    Operation, ProcessTelemetry, command, configure_child, failure_code, observed_command,
+    record_start_failure, shutdown,
+};
+pub use table::{
+    CommandTable, CommandTelemetry, invoked_path, observed, operation_name, paths_where,
+    telemetry_of, verify_table,
 };
 #[cfg(feature = "otel-otlp")]
 pub use {

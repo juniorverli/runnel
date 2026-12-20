@@ -218,6 +218,10 @@ pub(crate) fn migrate(args: MigrateArgs) -> ExitCode {
             );
         }
     };
+    // The child span of the `runnel-ops.migrate` span that `main` opens and counts: one for the whole
+    // command, whatever the number of pipelines it moves (the Pipeline's own, each stage, each
+    // output). It carries the outcome and the mode of the Pipeline's own destination, and is not
+    // counted a second time.
     let operation = telemetry::Operation::start("runnel.migrate", &[]);
     let result = run_all(&args, &loaded, found);
     let outcome = if result.is_ok() {
@@ -226,7 +230,7 @@ pub(crate) fn migrate(args: MigrateArgs) -> ExitCode {
         "failed"
     };
     let mode = result.as_ref().map_or("none", |done| done.pipeline.mode);
-    operation.finish_with(outcome, &[("mode", mode)]);
+    operation.finish_span(outcome, &[("mode", mode)]);
     finish(args.json, args.dry_run, result)
 }
 

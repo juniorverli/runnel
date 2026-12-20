@@ -39,7 +39,7 @@ if [[ $mode == --local-podman ]]; then
   RUNNEL_TEST_MYSQL_PASSWORD=$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)
   export RUNNEL_TEST_MYSQL_PASSWORD MYSQL_ROOT_PASSWORD=$RUNNEL_TEST_MYSQL_PASSWORD
   podman run --detach --rm --name "$container_name" --memory 768m \
-    --env MYSQL_ROOT_PASSWORD \
+    --env MYSQL_ROOT_PASSWORD --env MYSQL_DATABASE=runnel_test \
     --publish 127.0.0.1::3306 docker.io/library/mysql:8.4 \
     --max-connections=200 --performance-schema=OFF --innodb-buffer-pool-size=128M >/dev/null
   unset MYSQL_ROOT_PASSWORD
@@ -59,19 +59,36 @@ if [[ $ready != true ]]; then
 fi
 export RUNNEL_TEST_MYSQL_DISPOSABLE=1 RUNNEL_TEST_MYSQL_PORT="$port"
 executed=0
+failed=()
+cargo_status=0
+# check KIND TEST COMMAND...: run one ignored test and require that exactly one test ran and passed.
+# A test that fails, or that does not run as exactly one passing test, is recorded and the run goes
+# on, so one run shows every failure; the script fails at the end with the list.
+check() {
+  local kind=$1 test=$2 status=0
+  shift 2
+  "$@" | tee "$test_log" || status=$?
+  if ((status != 0)); then
+    echo "MySQL gate: the $kind test $test failed (cargo exit status $status)." >&2
+    failed+=("$kind: $test")
+    ((cargo_status != 0)) || cargo_status=$status
+  elif ! "$ci_bin" verify-harness "$test_log"; then
+    echo "Disposable MySQL gate must execute exactly one passing $kind test: $test." >&2
+    failed+=("$kind: $test (did not run as exactly one passing test)")
+  else
+    executed=$((executed + 1))
+  fi
+}
 # Each check is one ignored test run alone, so the harness check counts exactly one passing test.
 adapter_unit_tests=(
   tests::the_control_table_meets_the_store_contract
   tests::racing_compare_and_swaps_have_exactly_one_winner
   tests::the_control_table_is_created_once_and_a_foreign_one_is_kept
+  source::tests::mysql_source_reads_real_mysql_full_refresh_and_incremental
+  cdc::tests::live_mysql_dynamic_discover_and_binlog_cdc
 )
 for test in "${adapter_unit_tests[@]}"; do
-  cargo test --locked -p runnel-mysql --lib "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable MySQL gate must execute exactly one passing adapter test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check adapter "$test" cargo test --locked -p runnel-mysql --lib "$test" -- --ignored --exact --nocapture
 done
 destination_tests=(
   thirty_concurrent_runs_produce_a_single_commit
@@ -109,26 +126,38 @@ destination_tests=(
   a_run_reports_its_table_and_record_count_in_the_manifest
   conforms_to_output_contract
   a_table_without_the_contract_columns_is_refused
+  a_backfill_with_more_windows_than_the_partition_limit_finishes_over_chained_runs
+  a_failure_in_a_later_chained_run_keeps_the_windows_of_the_runs_before_it
   the_migration_renames_the_payload_column_and_is_idempotent
 )
 for test in "${destination_tests[@]}"; do
-  cargo test --locked -p runnel-mysql --test destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable MySQL gate must execute exactly one passing destination test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check destination "$test" cargo test --locked -p runnel-mysql --test destination "$test" -- --ignored --exact --nocapture
 done
 for test in the_binary_writes_a_loopback_source_into_mysql_twice the_binary_names_the_refusal_of_a_table_it_does_not_own; do
-  cargo test --locked -p runnel --no-default-features --features http,mysql --test mysql_destination "$test" -- --ignored --exact --nocapture | tee "$test_log"
-  if ! "$ci_bin" verify-harness "$test_log"; then
-    echo "Disposable MySQL gate must execute exactly one passing end-to-end test: $test." >&2
-    exit 1
-  fi
-  executed=$((executed + 1))
+  check end-to-end "$test" cargo test --locked -p runnel --no-default-features --features http,mysql --test mysql_destination "$test" -- --ignored --exact --nocapture
+done
+# The operator commands on a MySQL destination, through the destination contract. They name the
+# database `runnel_test` (RUNNEL_TEST_MYSQL_DATABASE overrides it) and need it to exist: the service
+# container of the hosted jobs creates it (MYSQL_DATABASE), and --local-podman does the same.
+mysql_operator_tests=(
+  'runnel serve_reports_ready_for_live_mysql --no-default-features --features http,localfs,mysql --test serve_every_destination'
+  'runnel status_and_state_work_on_mysql_and_obey_lease --no-default-features --features http,localfs,mysql --test operator_control_stores'
+  'runnel-ops history_every_destination::history_audit_and_index_work_on_mysql --features mysql --test integration'
+)
+for operator in "${mysql_operator_tests[@]}"; do
+  read -r package test arguments <<<"$operator"
+  # shellcheck disable=SC2086 # the cargo arguments are words by construction
+  check operator "$test" cargo test --locked -p "$package" $arguments "$test" -- --ignored --exact --nocapture
 done
 # Each loop above passed only after the harness check saw exactly one passing test, so this counts
 # tests that ran. It fails when none did, as an empty list or a mode that selects nothing would.
+if ((${#failed[@]} > 0)); then
+  echo "MySQL gate: ${#failed[@]} of $((executed + ${#failed[@]})) tests failed:" >&2
+  printf '  %s\n' "${failed[@]}" >&2
+  # The exit status of the first failing cargo run is kept, as before; a test that ran but was not
+  # exactly one passing test exits 1.
+  exit "$((cargo_status != 0 ? cargo_status : 1))"
+fi
 echo "MySQL gate: $executed tests ran, each checked to be exactly one passing test; none skipped."
 if ((executed == 0)); then
   echo 'MySQL gate: no test ran, so the run proves nothing.' >&2

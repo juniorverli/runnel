@@ -15,6 +15,11 @@ mod fake_gcs;
 #[cfg(any(feature = "s3", feature = "azure"))]
 #[path = "support/object_doubles.rs"]
 mod object_doubles;
+// What the conformance test at the end of this file reads back from the local destination.
+#[cfg(feature = "localfs")]
+#[allow(dead_code)]
+#[path = "support/output_contract_check.rs"]
+mod output_contract_check;
 
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -1113,4 +1118,106 @@ fn serve_hosts_the_listener_commits_before_answering_and_stops_on_sigterm() {
     let output = ends_within(service, 60);
     assert!(output.status.success(), "{}", rendered(&output));
     assert_eq!(local_committed_values(&bundle.store), [1]);
+}
+
+/// The webhook form through `runnel run` into a local destination that writes Avro, judged against
+/// the output contract (`output_contract_check`, the same code that judges the pull forms in
+/// `streaming_source_run.rs`): the six `_runnel_*` columns in the names and types of the contract,
+/// the recorded contract version, and one row for each key after the sender repeats its messages.
+#[cfg(feature = "localfs")]
+mod output_contract_conformance {
+    use super::{
+        Answer, Bundle, NEXT, SECRET, SHORT_SESSION, now, output_contract_check as check, rendered,
+        result, send, signed_headers,
+    };
+    use serde_json::{Value, json};
+    use std::sync::atomic::Ordering;
+
+    const PIPELINE: &str = "webhook-feed";
+    /// The stream declares `sensor` as its primary key.
+    const KEYED: (&str, &str) = (
+        "  - name: readings\n    streaming:",
+        "  - name: readings\n    primary_key: [sensor]\n    streaming:",
+    );
+
+    /// A correctly signed request that carries one reading.
+    fn post(port: u16, sequence: u64, sensor: &str, value: u64) -> Answer {
+        let body = serde_json::to_vec(&json!({
+            "sequence": sequence,
+            "readings": [{"sensor": sensor, "value": value}],
+        }))
+        .unwrap();
+        let headers = signed_headers(&body, now(), SECRET);
+        send(port, "POST", "/hooks/readings", &headers, &body, None).expect("post a reading")
+    }
+
+    fn avro_bundle() -> Bundle {
+        let store = std::env::temp_dir().join(format!(
+            "runnel-webhook-contract-store-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&store);
+        Bundle::new(
+            &format!(
+                "  manifest: local\n  config:\n    path: {}\n    format: avro",
+                serde_json::to_string(store.to_str().unwrap()).unwrap()
+            ),
+            "  write_mode: append_deduped\n  schema: {type: object, properties: {sensor: {type: string}, value: {type: number}}}",
+            store,
+            &[SHORT_SESSION, KEYED],
+            Vec::new(),
+        )
+    }
+
+    #[test]
+    fn webhook_rows_carry_the_output_contract_and_a_repeated_message_leaves_one_row_per_key() {
+        let bundle = avro_bundle();
+        let (run, port) = bundle.start_listening("webhook-contract-1");
+        // The answer of each request comes after its batch is committed. The sender then sends
+        // the same three messages again, as a sender does that did not see the answers.
+        for (sequence, sensor, value) in [
+            (1, "a", 1),
+            (2, "b", 2),
+            (3, "c", 3),
+            (4, "a", 1),
+            (5, "b", 2),
+            (6, "c", 3),
+        ] {
+            let answer = post(port, sequence, sensor, value);
+            assert_eq!(answer.status, 200, "{answer:?}");
+        }
+        let output = run.finish();
+        assert_eq!(
+            result(&output)["status"],
+            "succeeded",
+            "{}",
+            rendered(&output)
+        );
+        let stream = check::stream_key("readings");
+        let rows = check::assert_output_contract(&bundle.store, PIPELINE, &stream);
+        let mut found: Vec<(String, u64)> = rows
+            .iter()
+            .map(|row| {
+                let record: Value = check::payload(row);
+                (
+                    record["sensor"].as_str().expect("a sensor").to_owned(),
+                    record["value"].as_u64().expect("a value"),
+                )
+            })
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                ("a".to_owned(), 1),
+                ("b".to_owned(), 2),
+                ("c".to_owned(), 3)
+            ]
+        );
+        assert_eq!(
+            check::committed_token(&bundle.store, PIPELINE, &stream).as_deref(),
+            Some("6")
+        );
+    }
 }

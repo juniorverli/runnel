@@ -21,12 +21,13 @@ fn semver(text: &str) -> Option<(u64, u64, u64)> {
     Some((numbers[0], numbers[1], numbers[2]))
 }
 
-/// The manifest of a folder of `sources/`: its own `manifest.yaml`, or, for a versioned source, the
-/// one of its newest `x.y.z` folder.
-fn manifest_file(directory: &Path) -> std::path::PathBuf {
+/// The manifests of a folder of `sources/`, oldest first: its own `manifest.yaml`, or, for a
+/// versioned source, the one of each `x.y.z` folder in version order (numbers, so `0.10.0` follows
+/// `0.9.0`).
+fn manifest_files(directory: &Path) -> Vec<std::path::PathBuf> {
     let flat = directory.join("manifest.yaml");
     if flat.is_file() {
-        return flat;
+        return vec![flat];
     }
     let mut versions: Vec<_> = fs::read_dir(directory)
         .unwrap()
@@ -38,10 +39,30 @@ fn manifest_file(directory: &Path) -> std::path::PathBuf {
         })
         .collect();
     versions.sort();
-    versions
-        .pop()
+    let files: Vec<_> = versions
+        .into_iter()
         .map(|(_, folder)| folder.join("manifest.yaml"))
-        .unwrap_or(flat)
+        .collect();
+    if files.is_empty() { vec![flat] } else { files }
+}
+
+/// The manifest of a folder of `sources/`: its own `manifest.yaml`, or, for a versioned source, the
+/// one of its newest `x.y.z` folder.
+fn manifest_file(directory: &Path) -> std::path::PathBuf {
+    manifest_files(directory)
+        .pop()
+        .expect("manifest_files returns at least one path")
+}
+
+fn read_yaml(manifest: &Path) -> serde_json::Value {
+    let yaml = fs::read_to_string(manifest)
+        .unwrap_or_else(|error| panic!("could not read {}: {error}", manifest.display()));
+    serde_saphyr::from_str(&yaml)
+        .unwrap_or_else(|error| panic!("invalid YAML in {}: {error}", manifest.display()))
+}
+
+fn is_native(doc: &serde_json::Value) -> bool {
+    doc["api_version"] == "runnel/v1" && doc["kind"] == "manifest"
 }
 
 /// Reads every reference under `sources/`. Returns the names of the native manifests (`kind: manifest`,
@@ -63,16 +84,29 @@ fn read_references() -> (Vec<String>, Vec<String>) {
             continue;
         }
         let name = directory.file_name().unwrap().to_str().unwrap().to_owned();
-        let manifest = manifest_file(&directory);
-        let yaml = fs::read_to_string(&manifest)
-            .unwrap_or_else(|error| panic!("could not read {}: {error}", manifest.display()));
-        let doc: serde_json::Value = serde_saphyr::from_str(&yaml)
-            .unwrap_or_else(|error| panic!("invalid YAML in {}: {error}", manifest.display()));
-        if doc["api_version"] == "runnel/v1" && doc["kind"] == "manifest" {
-            runnel_core::native_manifest::lower(&doc)
-                .unwrap_or_else(|error| panic!("could not lower {}: {error}", manifest.display()));
+        // Every published version is read, not only the newest: a user may pin an older one with
+        // `id@version`, so a change that refuses it is a break of the manifest contract.
+        let files = manifest_files(&directory);
+        let newest = read_yaml(files.last().expect("at least one manifest"));
+        if is_native(&newest) {
+            for manifest in &files {
+                let doc = read_yaml(manifest);
+                assert!(
+                    is_native(&doc),
+                    "{} is not a native manifest, but a newer version of {name} is",
+                    manifest.display()
+                );
+                runnel_core::native_manifest::lower(&doc).unwrap_or_else(|error| {
+                    panic!(
+                        "could not lower {}: {error}. A published version must keep loading: \
+                         this is a break of the manifest contract, not a manifest to edit.",
+                        manifest.display()
+                    )
+                });
+            }
             native.push(name);
         } else {
+            let doc = newest;
             assert!(
                 is_family_document(&name, &doc),
                 "sources/{name} has no adapter that reads it"
@@ -410,28 +444,135 @@ fn a_published_entry_that_changed_or_disappeared_is_found() {
     );
 }
 
+/// Whether the environment says this is a CI run: GitHub sets `CI=true`, and a value of `false` or
+/// `0` or an empty one says it is not.
+fn running_in_ci() -> bool {
+    std::env::var("CI").is_ok_and(|value| !matches!(value.as_str(), "" | "0" | "false"))
+}
+
+/// A file of the base branch, read with git. Two outcomes that `git show` reports alike are told
+/// apart here: `Err` says the base itself cannot be read (git is missing, the branch or commit does
+/// not exist), and `Ok(None)` says the base is readable and has no such path (nothing was published
+/// there). The path is looked up with `git ls-tree`, which succeeds with no output for an absent
+/// path.
+fn base_file(root: &Path, base: &str, path: &str) -> Result<Option<Vec<u8>>, String> {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .output()
+            .map_err(|error| format!("git did not run: {error}"))
+    };
+    let failed =
+        |output: &std::process::Output| String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let commit = git(&[
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{base}^{{commit}}"),
+    ])?;
+    if !commit.status.success() {
+        return Err(format!("{base} is not a commit this checkout holds"));
+    }
+    let listed = git(&["ls-tree", "--name-only", base, "--", path])?;
+    if !listed.status.success() {
+        return Err(failed(&listed));
+    }
+    if listed.stdout.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    let shown = git(&["show", &format!("{base}:{path}")])?;
+    if shown.status.success() {
+        Ok(Some(shown.stdout))
+    } else {
+        Err(failed(&shown))
+    }
+}
+
+/// The index of the base branch: see `base_file`.
+fn base_index(root: &Path, base: &str) -> Result<Option<Vec<u8>>, String> {
+    base_file(root, base, "sources/index.json")
+}
+
 /// Published versions never change. The index of the base branch (`RUNNEL_SOURCES_INDEX_BASE`,
 /// default `origin/main`) is read with git: every entry of it must still be in the index, byte for
-/// byte. Without git, without that branch or without an index on it, there is nothing published to
-/// compare with and the test says so.
+/// byte.
+///
+/// A check that passes because it found nothing to compare with proves nothing, so when the base
+/// cannot be read the test fails in two cases: the base was named with `RUNNEL_SOURCES_INDEX_BASE`
+/// (somebody asked for that comparison), and `CI` is set (a hosted checkout holds only the commit
+/// under test, so the jobs fetch the base first, with `dev/scripts/fetch-sources-index-base.sh`).
+/// Only a local run without either says that there is nothing published to compare with and passes.
+///
+/// A base that can be read and has no index is a different case: the index did not exist there, so
+/// nothing was published and there is no entry to compare. That passes with a note, in CI too.
 #[test]
 fn the_published_entries_of_the_base_index_are_unchanged() {
-    let base = std::env::var("RUNNEL_SOURCES_INDEX_BASE").unwrap_or_else(|_| "origin/main".into());
+    let named = std::env::var("RUNNEL_SOURCES_INDEX_BASE")
+        .ok()
+        .filter(|base| !base.is_empty());
+    let required = named.is_some() || running_in_ci();
+    let base = named.unwrap_or_else(|| "origin/main".into());
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let shown = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&root)
-        .args(["show", &format!("{base}:sources/index.json")])
-        .output();
-    let Some(shown) = shown.ok().filter(|output| output.status.success()) else {
-        eprintln!("no sources/index.json at {base}: nothing published to compare with");
-        return;
+    let shown = match base_index(&root, &base) {
+        Ok(Some(shown)) => shown,
+        Ok(None) => {
+            eprintln!(
+                "{base} has no sources/index.json: nothing was published there, so no published entry is compared"
+            );
+            return;
+        }
+        Err(reason) => {
+            assert!(
+                !required,
+                "the published index of {base} cannot be read ({reason}), so no published entry was compared. \
+                 In CI, fetch the base first: dev/scripts/fetch-sources-index-base.sh; elsewhere, name a base that has \
+                 sources/index.json in RUNNEL_SOURCES_INDEX_BASE."
+            );
+            eprintln!("{base} cannot be read ({reason}): nothing published to compare with");
+            return;
+        }
     };
     let current = read_index(&fs::read(sources_dir().join("index.json")).unwrap());
-    let changed = changed_published_entries(&read_index(&shown.stdout), &current);
+    let changed = changed_published_entries(&read_index(&shown), &current);
     assert!(
         changed.is_empty(),
         "published versions changed or disappeared since {base}: {changed:?}. A published version is immutable: publish a new version instead."
+    );
+}
+
+/// A base that does not exist is an error with git's reason, which the test above turns into a
+/// failure whenever the comparison was asked for.
+#[test]
+fn a_base_that_does_not_exist_cannot_be_read() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let reason = base_index(&root, "runnel-no-such-branch-for-the-index-check")
+        .expect_err("a branch that does not exist has no index");
+    assert!(!reason.is_empty(), "the failure carries git's reason");
+}
+
+/// A base that exists and lacks the path is not an error: it is the case of a base from before the
+/// index, and it must not be confused with a base that cannot be read.
+#[test]
+fn a_readable_base_without_the_path_has_nothing_published() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Without git or without a commit (a source archive) there is no base to read at all.
+    if base_file(&root, "HEAD", "Cargo.toml").is_err() {
+        eprintln!("no git history here: nothing to read a base from");
+        return;
+    }
+    assert_eq!(
+        base_file(
+            &root,
+            "HEAD",
+            "sources/runnel-no-such-file-in-the-tree.json"
+        ),
+        Ok(None)
+    );
+    assert!(
+        matches!(base_file(&root, "HEAD", "Cargo.toml"), Ok(Some(bytes)) if !bytes.is_empty()),
+        "a path the base holds is read"
     );
 }
 
@@ -449,5 +590,83 @@ fn a_version_is_three_plain_numbers() {
         "v1.2.3",
     ] {
         assert_eq!(semver(refused), None, "{refused:?}");
+    }
+}
+
+/// Every version the index lists lowers, whatever the folders hold: the index is what a user can
+/// pin with `id@version`, and a change to the schema or the lowering that refuses an older
+/// published manifest breaks that user's pipelines. The failure names the version and its
+/// `min_runnel`.
+#[test]
+fn every_published_version_of_the_index_lowers() {
+    let sources = sources_dir();
+    let index = read_index(&fs::read(sources.join("index.json")).unwrap());
+    let entries = entries_of(&index);
+    assert!(!entries.is_empty(), "the index lists no version");
+    for (id, entry) in &entries {
+        let version = entry["version"].as_str().expect("a version");
+        let doc = read_yaml(&sources.join(format!("{id}/{version}/manifest.yaml")));
+        assert!(is_native(&doc), "{id} {version} is not a native manifest");
+        runnel_core::native_manifest::lower(&doc).unwrap_or_else(|error| {
+            panic!(
+                "{id} {version} (min_runnel {}) no longer lowers: {error}. A published version must keep loading: this is a break of the manifest contract.",
+                entry["min_runnel"]
+            )
+        });
+    }
+}
+
+/// Versions are read in version order, numbers and not text, and every folder is read: the check
+/// above the index does not depend on how the folders sort.
+#[test]
+fn every_version_folder_of_a_versioned_source_is_read_in_version_order() {
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR")).join("shipped-sources-versions");
+    let _ = fs::remove_dir_all(&directory);
+    for version in ["0.10.0", "0.9.0", "1.0.0", "0.2.1"] {
+        fs::create_dir_all(directory.join(version)).unwrap();
+        fs::write(directory.join(version).join("manifest.yaml"), version).unwrap();
+    }
+    // Not a version: ignored.
+    fs::create_dir_all(directory.join("extras")).unwrap();
+    fs::write(directory.join("README.md"), "x").unwrap();
+    let order: Vec<String> = manifest_files(&directory)
+        .iter()
+        .map(|path| fs::read_to_string(path).unwrap())
+        .collect();
+    assert_eq!(order, ["0.2.1", "0.9.0", "0.10.0", "1.0.0"]);
+    assert_eq!(
+        fs::read_to_string(manifest_file(&directory)).unwrap(),
+        "1.0.0"
+    );
+    // A folder with its own manifest.yaml is not versioned.
+    fs::write(directory.join("manifest.yaml"), "flat").unwrap();
+    assert_eq!(
+        manifest_files(&directory),
+        [directory.join("manifest.yaml")]
+    );
+}
+
+/// The copies of the PokeAPI manifest that tests and the fuzzer read are the shipped file of the
+/// version they declare, byte for byte. A fixture that drifts from what ships stops testing what
+/// users run; one that must change is changed together with a new published version, never alone.
+#[test]
+fn the_copies_of_the_pokeapi_manifest_equal_the_shipped_file() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for copy in [
+        "runnel/core/tests/fixtures/pokeapi/manifests/pokeapi/manifest.yaml",
+        "runnel/cli/tests/fixtures/pipeline-create-pokeapi/manifests/pokeapi/manifest.yaml",
+        "dev/fuzz/corpus/document/pokeapi-manifest.yaml",
+    ] {
+        let bytes = fs::read(root.join(copy)).unwrap_or_else(|error| panic!("{copy}: {error}"));
+        let doc = read_yaml(&root.join(copy));
+        assert_eq!(doc["id"], "pokeapi", "{copy}");
+        let version = doc["version"].as_str().expect("a version");
+        let shipped = sources_dir().join(format!("pokeapi/{version}/manifest.yaml"));
+        let shipped_bytes = fs::read(shipped)
+            .unwrap_or_else(|_| panic!("{copy} declares pokeapi {version}, which does not ship"));
+        assert!(
+            bytes == shipped_bytes,
+            "{copy} differs from sources/pokeapi/{version}/manifest.yaml"
+        );
     }
 }

@@ -112,7 +112,7 @@ const REPLACED_LITERALS: &[(&str, &[&str])] = &[
             "$params",
         ] as &[&str],
     ),
-    ("XmlDecode", &[] as &[&str]),
+    ("XmlDecode", &["namespaces"] as &[&str]),
     ("ZipfileDecode", &["decoder"] as &[&str]),
 ];
 

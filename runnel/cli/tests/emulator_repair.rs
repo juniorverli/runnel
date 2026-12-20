@@ -2992,7 +2992,8 @@ macro_rules! proof_cells {
     };
 }
 
-/// `local`: a directory, no emulator, so these run in every Gate.
+/// `local`: a directory, no emulator. The cells are ignored in the `gate` job and run in the
+/// `repair-emulators` job (`--include-ignored`).
 mod local_repair_proof {
     use super::*;
 

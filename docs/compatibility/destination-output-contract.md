@@ -10,10 +10,32 @@ Runnel's GCS destination writes Runnel-managed logical tables directly as Avro, 
 
 ## Sync-mode matrix
 
+Every destination type, one row each, from the manifests under `destinations/` and the pairs each type declares. A test
+(`runnel/cli/tests/type_pages.rs`) keeps the table equal to them. `Implemented` is a stable destination, `Experimental` a
+destination that no test has run against a real service or an emulator, `Not accepted` a pair the type refuses. What each
+write mode promises, and where a destination does less, is stated once in
+[Write modes: one contract](../reference/delivery-guarantees.md#write-modes-one-contract). Iceberg is an option of `gcs`,
+`s3` and `azure_blob` and takes the row of its host (experimental).
+
 | Destination | Full Refresh - Overwrite | Full Refresh - Append | Full Refresh - Overwrite + Deduped | Incremental - Append | Incremental - Append + Deduped |
 | --- | --- | --- | --- | --- | --- |
-| GCS (object view) | Implemented | Implemented | Implemented (Runnel-managed compaction) | Implemented | Implemented (Runnel-managed compaction) |
-| BigQuery | Implemented | Implemented | Implemented (transactional DML) | Implemented | Implemented (transactional DML) |
+| `local` | Implemented | Implemented | Implemented (Runnel-managed compaction) | Implemented | Implemented (Runnel-managed compaction) |
+| `gcs` (object view) | Implemented | Implemented | Implemented (Runnel-managed compaction) | Implemented | Implemented (Runnel-managed compaction) |
+| `s3` | Implemented | Implemented | Implemented (Runnel-managed compaction) | Implemented | Implemented (Runnel-managed compaction) |
+| `azure_blob` | Implemented | Implemented | Implemented (Runnel-managed compaction) | Implemented | Implemented (Runnel-managed compaction) |
+| `bigquery` | Implemented | Implemented | Implemented (transactional DML) | Implemented | Implemented (transactional DML) |
+| `duckdb` | Implemented | Implemented | Implemented (one transaction) | Implemented | Implemented (one transaction) |
+| `postgres` | Implemented | Implemented | Implemented (one transaction) | Implemented | Implemented (one transaction) |
+| `mysql` | Implemented | Implemented | Implemented (one transaction) | Implemented | Implemented (one transaction) |
+| `mssql` | Implemented | Implemented | Implemented (one transaction) | Implemented | Implemented (one transaction) |
+| `databricks` | Experimental | Experimental | Experimental | Experimental | Experimental |
+| `clickhouse` | Experimental | Experimental | Experimental (eventual: `ReplacingMergeTree`) | Experimental | Not accepted |
+| `snowflake` | Experimental | Experimental | Not accepted | Experimental | Not accepted |
+| `redshift` | Experimental | Experimental | Not accepted | Experimental | Not accepted |
+| `sheets` | Experimental | Experimental | Not accepted | Experimental (needs a `control` location) | Not accepted |
+| `pubsub` | Not accepted | Experimental | Not accepted | Experimental (needs a `control` location) | Not accepted |
+| `kafka` | Not accepted | Experimental | Not accepted | Experimental (needs a `control` location) | Not accepted |
+| `devnull` | Implemented (nothing stored) | Implemented (nothing stored) | Implemented (nothing stored) | Not accepted | Not accepted |
 
 GCS implements all five sync-mode semantics, including bounded deduplication and atomic pointer publication of the visible object set, over a Runnel-managed logical table. Offline Rust suites cover every mode, file format, corrupt prior output, bounded compaction, partial staging, output verification, cancellation, and fenced pointer publication. Plain GCS object views are not Iceberg tables; use the opt-in Iceberg destination integration when catalog table interoperability is required. See [Delivery guarantees](../reference/delivery-guarantees.md) for the exact commit boundaries and tested guarantees of every destination.
 

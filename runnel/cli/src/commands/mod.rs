@@ -227,7 +227,7 @@ pub(crate) fn load_executable_source_pipeline_with_ports(
 ) -> Result<runnel_core::ValidatedConfiguration, runnel_core::ValidationFailure> {
     let pipeline = selected_pipeline(pipeline)?;
     crate::register_for_validation()?;
-    let loaded = runnel_core::load_pipeline_for_source(
+    let mut loaded = runnel_core::load_pipeline_for_source(
         &pipeline,
         scope,
         Some(runnel_core::LoadPorts {
@@ -250,6 +250,11 @@ pub(crate) fn load_executable_source_pipeline_with_ports(
             loaded.plan.source_type(),
             &loaded.destination_type,
         )?;
+    }
+    // The commands that load here are covered by the process telemetry alone, so their source
+    // requests are counted on its meter like a run's (`runnel.http.*`). Nothing without an exporter.
+    if let Some(observer) = telemetry::process_request_observer(&loaded.pipeline_id) {
+        loaded.plan.set_request_observer(Some(observer));
     }
     Ok(loaded)
 }

@@ -1,0 +1,600 @@
+{
+  "nodes": {
+    "#": {
+      "additionalProperties": "false",
+      "properties": [
+        "api_version",
+        "cdc_supported",
+        "config_schema",
+        "destination_type",
+        "dual_source",
+        "formats",
+        "id",
+        "kind",
+        "message",
+        "repair",
+        "schema_drift",
+        "stability",
+        "status",
+        "write_modes"
+      ],
+      "required": [
+        "api_version",
+        "cdc_supported",
+        "config_schema",
+        "destination_type",
+        "dual_source",
+        "formats",
+        "id",
+        "kind",
+        "schema_drift",
+        "stability",
+        "write_modes"
+      ],
+      "role": "root",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/alternative": {
+      "additionalProperties": "false",
+      "properties": [
+        "else",
+        "if",
+        "not",
+        "properties",
+        "required",
+        "then"
+      ],
+      "role": "definition",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/alternative/properties/else": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/alternative/properties/if": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/alternative/properties/not": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/alternative/properties/properties": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/alternative/properties/required": {
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/$defs/alternative/properties/required/items": {
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/$defs/alternative/properties/then": {
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/config_schema": {
+      "additionalProperties": "false",
+      "properties": [
+        "additionalProperties",
+        "allOf",
+        "anyOf",
+        "oneOf",
+        "properties",
+        "required",
+        "type"
+      ],
+      "required": [
+        "additionalProperties",
+        "properties",
+        "type"
+      ],
+      "role": "definition",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/config_schema/properties/additionalProperties": {
+      "const": false,
+      "role": "property"
+    },
+    "#/$defs/config_schema/properties/allOf": {
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/$defs/config_schema/properties/allOf/items": {
+      "$ref": "#/$defs/alternative",
+      "role": "items"
+    },
+    "#/$defs/config_schema/properties/anyOf": {
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/$defs/config_schema/properties/anyOf/items": {
+      "$ref": "#/$defs/alternative",
+      "role": "items"
+    },
+    "#/$defs/config_schema/properties/oneOf": {
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/$defs/config_schema/properties/oneOf/items": {
+      "$ref": "#/$defs/alternative",
+      "role": "items"
+    },
+    "#/$defs/config_schema/properties/properties": {
+      "additionalProperties": "schema",
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/config_schema/properties/properties/additionalProperties": {
+      "$ref": "#/$defs/property",
+      "role": "additional"
+    },
+    "#/$defs/config_schema/properties/properties/propertyNames": {
+      "role": "property_names"
+    },
+    "#/$defs/config_schema/properties/properties/propertyNames/not": {
+      "enum": [
+        "date_partitioning",
+        "events",
+        "prefix",
+        "raw_path",
+        "schema",
+        "schema_drift",
+        "stream_overrides",
+        "stream_schema_drift",
+        "stream_schemas",
+        "table_prefix",
+        "type",
+        "write_mode"
+      ],
+      "role": "not"
+    },
+    "#/$defs/config_schema/properties/required": {
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/$defs/config_schema/properties/required/items": {
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/$defs/config_schema/properties/type": {
+      "const": "object",
+      "role": "property"
+    },
+    "#/$defs/property": {
+      "additionalProperties": "false",
+      "properties": [
+        "additionalProperties",
+        "const",
+        "default",
+        "description",
+        "enum",
+        "examples",
+        "format",
+        "items",
+        "maxItems",
+        "maxLength",
+        "maximum",
+        "minItems",
+        "minLength",
+        "minimum",
+        "pattern",
+        "properties",
+        "required",
+        "secret",
+        "title",
+        "type"
+      ],
+      "role": "definition",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/property/allOf/0": {
+      "role": "all_of"
+    },
+    "#/$defs/property/allOf/0/if": {
+      "required": [
+        "secret"
+      ],
+      "role": "if"
+    },
+    "#/$defs/property/allOf/0/then": {
+      "role": "then"
+    },
+    "#/$defs/property/allOf/0/then/not": {
+      "role": "not"
+    },
+    "#/$defs/property/allOf/0/then/not/anyOf/0": {
+      "required": [
+        "default"
+      ],
+      "role": "any_of"
+    },
+    "#/$defs/property/allOf/0/then/not/anyOf/1": {
+      "required": [
+        "examples"
+      ],
+      "role": "any_of"
+    },
+    "#/$defs/property/allOf/1": {
+      "role": "all_of"
+    },
+    "#/$defs/property/allOf/1/if": {
+      "properties": [
+        "type"
+      ],
+      "required": [
+        "type"
+      ],
+      "role": "if"
+    },
+    "#/$defs/property/allOf/1/if/properties/type": {
+      "const": "object",
+      "role": "property"
+    },
+    "#/$defs/property/allOf/1/then": {
+      "required": [
+        "additionalProperties"
+      ],
+      "role": "then"
+    },
+    "#/$defs/property/properties/additionalProperties": {
+      "const": false,
+      "role": "property"
+    },
+    "#/$defs/property/properties/description": {
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/$defs/property/properties/enum": {
+      "minItems": 1,
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/$defs/property/properties/examples": {
+      "role": "property",
+      "type": [
+        "array"
+      ]
+    },
+    "#/$defs/property/properties/format": {
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/$defs/property/properties/items": {
+      "$ref": "#/$defs/property",
+      "role": "property"
+    },
+    "#/$defs/property/properties/maxItems": {
+      "minimum": 0,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/$defs/property/properties/maxLength": {
+      "minimum": 0,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/$defs/property/properties/maximum": {
+      "role": "property",
+      "type": [
+        "number"
+      ]
+    },
+    "#/$defs/property/properties/minItems": {
+      "minimum": 0,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/$defs/property/properties/minLength": {
+      "minimum": 0,
+      "role": "property",
+      "type": [
+        "integer"
+      ]
+    },
+    "#/$defs/property/properties/minimum": {
+      "role": "property",
+      "type": [
+        "number"
+      ]
+    },
+    "#/$defs/property/properties/pattern": {
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/$defs/property/properties/properties": {
+      "additionalProperties": "schema",
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/$defs/property/properties/properties/additionalProperties": {
+      "$ref": "#/$defs/property",
+      "role": "additional"
+    },
+    "#/$defs/property/properties/required": {
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/$defs/property/properties/required/items": {
+      "role": "items",
+      "type": [
+        "string"
+      ]
+    },
+    "#/$defs/property/properties/secret": {
+      "const": true,
+      "role": "property"
+    },
+    "#/$defs/property/properties/title": {
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/$defs/property/properties/type": {
+      "enum": [
+        "array",
+        "boolean",
+        "integer",
+        "number",
+        "object",
+        "string"
+      ],
+      "role": "property"
+    },
+    "#/properties/api_version": {
+      "const": "runnel/v1",
+      "role": "property"
+    },
+    "#/properties/cdc_supported": {
+      "role": "property",
+      "type": [
+        "boolean"
+      ]
+    },
+    "#/properties/config_schema": {
+      "$ref": "#/$defs/config_schema",
+      "role": "property"
+    },
+    "#/properties/destination_type": {
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/dual_source": {
+      "role": "property",
+      "type": [
+        "boolean"
+      ]
+    },
+    "#/properties/formats": {
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/formats/items": {
+      "enum": [
+        "avro",
+        "csv",
+        "jsonl",
+        "orc",
+        "parquet"
+      ],
+      "role": "items"
+    },
+    "#/properties/id": {
+      "pattern": "^[a-z][a-z0-9_]{0,63}$",
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/kind": {
+      "const": "destination_manifest",
+      "role": "property"
+    },
+    "#/properties/message": {
+      "role": "property",
+      "type": [
+        "string"
+      ]
+    },
+    "#/properties/repair": {
+      "additionalProperties": "false",
+      "properties": [
+        "commit",
+        "dedup"
+      ],
+      "required": [
+        "commit",
+        "dedup"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/repair/properties/commit": {
+      "enum": [
+        "pointer",
+        "steps",
+        "transaction"
+      ],
+      "role": "property"
+    },
+    "#/properties/repair/properties/dedup": {
+      "minItems": 1,
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/repair/properties/dedup/items": {
+      "enum": [
+        "replace",
+        "skip_existing",
+        "when_changed"
+      ],
+      "role": "items"
+    },
+    "#/properties/schema_drift": {
+      "additionalProperties": "false",
+      "properties": [
+        "additive",
+        "removal",
+        "typed_columns",
+        "widening"
+      ],
+      "required": [
+        "additive",
+        "removal",
+        "typed_columns",
+        "widening"
+      ],
+      "role": "property",
+      "type": [
+        "object"
+      ]
+    },
+    "#/properties/schema_drift/properties/additive": {
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/schema_drift/properties/additive/items": {
+      "enum": [
+        "apply",
+        "refuse"
+      ],
+      "role": "items"
+    },
+    "#/properties/schema_drift/properties/removal": {
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/schema_drift/properties/removal/items": {
+      "enum": [
+        "keep",
+        "refuse"
+      ],
+      "role": "items"
+    },
+    "#/properties/schema_drift/properties/typed_columns": {
+      "role": "property",
+      "type": [
+        "boolean"
+      ]
+    },
+    "#/properties/schema_drift/properties/widening": {
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/schema_drift/properties/widening/items": {
+      "enum": [
+        "apply",
+        "refuse"
+      ],
+      "role": "items"
+    },
+    "#/properties/stability": {
+      "enum": [
+        "experimental",
+        "stable"
+      ],
+      "role": "property"
+    },
+    "#/properties/status": {
+      "const": "unavailable",
+      "role": "property"
+    },
+    "#/properties/write_modes": {
+      "minItems": 1,
+      "role": "property",
+      "type": [
+        "array"
+      ],
+      "uniqueItems": true
+    },
+    "#/properties/write_modes/items": {
+      "enum": [
+        "append",
+        "append_deduped",
+        "overwrite",
+        "overwrite_deduped"
+      ],
+      "role": "items"
+    }
+  },
+  "release": "0.1.7",
+  "schema": "runnel-destination-manifest.schema.json",
+  "sha256": "bf27811306b1a61a6407caacbee81db0d502cc2297e1751d03d784801381b4ec"
+}

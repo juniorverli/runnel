@@ -72,4 +72,6 @@ if grep -q ': skipped, ' "$test_log"; then
   exit 1
 fi
 # The count of what ran: the script fails when no test ran or a test binary ran none.
-dev/scripts/count-executed-tests.sh 'Cloud Storage emulator' "$test_log"
+# The floor is counted by reading the `#[ignore]` attributes the commands above select: the 20 of the first four commands, one each for the proof, drift, the contract migration proof (`gcs_contract_migration_proof`), ops and the two stage tests, and the fourteen `gcs_emulator_repair_*` and proof-cell tests of the repair file at the least.
+# A filter that stops matching drops the count under it and fails the script.
+dev/scripts/count-executed-tests.sh 'Cloud Storage emulator' "$test_log" 38+

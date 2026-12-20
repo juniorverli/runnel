@@ -39,6 +39,10 @@ mod object_store_destinations;
 mod otlp_tests;
 #[path = "run.rs"]
 mod run;
+#[path = "stage_column_names_golden.rs"]
+mod stage_column_names_golden;
+#[path = "stage_contract.rs"]
+mod stage_contract;
 #[path = "stage_output.rs"]
 mod stage_output;
 #[path = "status.rs"]

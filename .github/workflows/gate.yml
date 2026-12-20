@@ -1,11 +1,19 @@
 name: Gate
 # The checks a change must pass: formatting, Clippy and the workspace tests, all
 # through dev/scripts/gate.sh, which CONTRIBUTING.md names for local runs. The feature matrix and
-# the PostgreSQL, MySQL and SQL Server container checks (with the repair proof of each) and the
-# Cloud Storage emulator checks run beside it, and so does `repair-emulators`, the repair proof of
-# the object stores. The feature
+# the PostgreSQL, MySQL and SQL Server container checks (the destination suite of each, run by
+# dev/scripts/test-{postgres,mysql,mssql}-local.sh, and the repair proof of each) and the Cloud
+# Storage emulator checks run beside it, and so does `repair-emulators`, the repair proof of the
+# object stores. The feature
 # matrix is the parallel jobs `feature-group`, joined by the one check `feature-matrix`. Dependency
-# checks are in supply-chain.yml. The full release sweep is the manual workflow full-sweep.yml.
+# checks are in supply-chain.yml. The full release sweep is the manual workflow full-sweep.yml; it
+# also runs what waits too long for every Gate (the ignored `full_` tests, which wait for a lease).
+#
+# Every job that runs a service-backed test counts what it ran and fails when the count is not the
+# one written beside the command (dev/scripts/count-executed-tests.sh LABEL LOG EXPECTED): a name
+# filter that stops matching, or a test that returns early, cannot pass an empty run. A job that
+# runs the workspace tests first fetches `origin/main`, because the test that guards the published
+# index compares it with that branch (dev/scripts/fetch-sources-index-base.sh).
 on:
   workflow_dispatch:
   pull_request:
@@ -38,6 +46,8 @@ jobs:
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Fetch the published index of main (the immutability test reads it)
+        run: dev/scripts/fetch-sources-index-base.sh
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -98,6 +108,8 @@ jobs:
       FEATURE_GROUP: ${{ matrix.group }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Fetch the published index of main (runnel-core's tests read it)
+        run: dev/scripts/fetch-sources-index-base.sh
       - name: Free disk space
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -134,7 +146,7 @@ jobs:
           fi
   postgres:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     env:
       DUCKDB_LIB_DIR: ${{ github.workspace }}/target/native-duckdb
       LD_LIBRARY_PATH: ${{ github.workspace }}/target/native-duckdb
@@ -153,6 +165,10 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/install-ci-duckdb.sh "$DUCKDB_LIB_DIR"
       - run: dev/scripts/record-ci-environment.sh target/ci/postgres
@@ -173,7 +189,9 @@ jobs:
           RUNNEL_TEST_POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
           cargo test --locked -p runnel --no-default-features --features http,postgres-destination,otel-otlp --test table_repair -- --ignored postgres_ --nocapture --test-threads=4 2>&1 | tee target/ci/postgres/repair-tests.log
-          dev/scripts/count-executed-tests.sh 'PostgreSQL repair proof' target/ci/postgres/repair-tests.log
+          # 13 = the five scenarios (replace, abandon and lost connection, bounds, quality checks,
+          # key-only plan) and the eight proof cells of the PostgreSQL destination.
+          dev/scripts/count-executed-tests.sh 'PostgreSQL repair proof' target/ci/postgres/repair-tests.log 13
       - name: Capture PostgreSQL source RSS and separate service cgroup
         env:
           RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -188,7 +206,7 @@ jobs:
           path: target/ci/postgres
   mysql:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       RUNNEL_TEST_MYSQL_DISPOSABLE: '1'
       RUNNEL_TEST_MYSQL_PASSWORD: runnel-test
@@ -197,6 +215,8 @@ jobs:
         image: mysql:8.4
         env:
           MYSQL_ROOT_PASSWORD: runnel-test
+          # The empty database the operator tests (serve, status, history) name.
+          MYSQL_DATABASE: runnel_test
         ports:
           - 3306/tcp
         options: >-
@@ -204,6 +224,10 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/record-ci-environment.sh target/ci/mysql
       - name: Record actual ephemeral MySQL server and image
@@ -223,7 +247,8 @@ jobs:
           RUNNEL_TEST_MYSQL_PORT: ${{ job.services.mysql.ports['3306'] }}
         run: |
           cargo test --locked -p runnel --no-default-features --features http,mysql,otel-otlp --test table_repair -- --ignored mysql_ --nocapture --test-threads=4 2>&1 | tee target/ci/mysql/repair-tests.log
-          dev/scripts/count-executed-tests.sh 'MySQL repair proof' target/ci/mysql/repair-tests.log
+          # 13 = the five scenarios and the eight proof cells of the MySQL destination.
+          dev/scripts/count-executed-tests.sh 'MySQL repair proof' target/ci/mysql/repair-tests.log 13
       - name: Retain MySQL evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -290,7 +315,8 @@ jobs:
             exit 1
           fi
           # How many tests ran, were ignored or filtered out; fails when none ran.
-          dev/scripts/count-executed-tests.sh 'Cloud Storage emulator (gate subset)' target/ci/gcs-emulator/tests.log
+          # 21 = 12 (the client: 10 and 2 in two files), 2 (conformance), 4 (flat parts run), 2 (audit battery) and 1 (contract migration proof).
+          dev/scripts/count-executed-tests.sh 'Cloud Storage emulator (gate subset)' target/ci/gcs-emulator/tests.log 21
       - name: Retain emulator evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -298,12 +324,14 @@ jobs:
           name: gcs-emulator
           path: target/ci/gcs-emulator
   mssql:
-    # The repair proof on SQL Server: the table_repair cells of the `mssql` destination against a
-    # disposable server of the hosted service container. The image is the amd64 manifest that
-    # `2022-latest` named when this job was written (the OCI manifest digest; the registry also
-    # answers a converted digest that cannot be pulled); update it deliberately, never by tag.
+    # SQL Server against a disposable server of the hosted service container: the destination suite
+    # of dev/scripts/test-mssql-local.sh (the adapter's ignored tests, the binary end to end and the
+    # operator commands) and the repair proof, the table_repair cells of the `mssql` destination. The
+    # image is the amd64 manifest that `2022-latest` named when this job was written (the OCI manifest
+    # digest; the registry also answers a converted digest that cannot be pulled); update it
+    # deliberately, never by tag.
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       RUNNEL_TEST_MSSQL_DISPOSABLE: '1'
       RUNNEL_TEST_MSSQL_PASSWORD: Runnel-Test-1
@@ -320,22 +348,27 @@ jobs:
           --health-interval 5s --health-timeout 5s --health-retries 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Free disk space
+        env:
+          RUNNEL_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: dev/scripts/free-ci-disk.sh
       - run: rustup show active-toolchain || rustup toolchain install
       - run: dev/scripts/record-ci-environment.sh target/ci/mssql
       - name: Record actual ephemeral SQL Server image
         run: docker inspect --format '{{.Image}}' ${{ job.services.mssql.id }} > target/ci/mssql/image-id.txt
+      - name: Counted SQL Server destination correctness checks on ephemeral hosted service
+        env:
+          RUNNEL_TEST_MSSQL_PORT: ${{ job.services.mssql.ports['1433'] }}
+        run: dev/scripts/test-mssql-local.sh --external 2>&1 | tee target/ci/mssql/tests.log
       - name: Repair proof on SQL Server (the table_repair cells, ignored without a server)
+        # Runs after a failing destination suite too, so one run shows both.
+        if: ${{ !cancelled() }}
         env:
           RUNNEL_TEST_MSSQL_PORT: ${{ job.services.mssql.ports['1433'] }}
         run: |
           cargo test --locked -p runnel --no-default-features --features http,mssql,otel-otlp --test table_repair -- --ignored mssql_ --nocapture --test-threads=4 2>&1 | tee target/ci/mssql/repair-tests.log
-          dev/scripts/count-executed-tests.sh 'SQL Server repair proof' target/ci/mssql/repair-tests.log
-      - name: Contract migration proof on SQL Server (the payload column rename, ignored without a server)
-        env:
-          RUNNEL_TEST_MSSQL_PORT: ${{ job.services.mssql.ports['1433'] }}
-        run: |
-          cargo test --locked -p runnel-mssql --test destination -- --ignored the_migration_renames_the_payload_column_and_is_idempotent --nocapture 2>&1 | tee target/ci/mssql/migration-tests.log
-          dev/scripts/count-executed-tests.sh 'SQL Server contract migration proof' target/ci/mssql/migration-tests.log
+          # 13 = the five scenarios and the eight proof cells of the SQL Server destination.
+          dev/scripts/count-executed-tests.sh 'SQL Server repair proof' target/ci/mssql/repair-tests.log 13
       - name: Retain SQL Server evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -404,7 +437,9 @@ jobs:
             echo 'a repair proof test skipped itself' >&2
             exit 1
           fi
-          dev/scripts/count-executed-tests.sh 'Repair proof (object stores)' target/ci/repair-emulators/tests.log
+          # At least 33: the eight proof cells of each of the four stores (a directory, Cloud Storage, S3,
+          # Azure Blob) and the crash cell of the directory, besides the scenarios of the file.
+          dev/scripts/count-executed-tests.sh 'Repair proof (object stores)' target/ci/repair-emulators/tests.log 33+
       - name: Retain repair proof evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

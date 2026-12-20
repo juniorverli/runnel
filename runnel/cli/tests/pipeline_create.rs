@@ -463,6 +463,28 @@ fn a_write_mode_the_destination_does_not_take_and_a_bad_pipeline_id_are_refused(
 }
 
 #[test]
+fn a_write_mode_the_manifest_does_not_list_is_refused_at_creation_and_nothing_is_written() {
+    // `devnull` lists `append`, `overwrite` and `overwrite_deduped`: `pipeline create` reads that list
+    // from the manifest of the destination, so this is the one refusal of an absent write mode that
+    // every destination type shares. `runnel validate` refuses it later with the code of the type.
+    let workspace = Workspace::new();
+    let text = refused(&workspace.create(&[
+        "--source",
+        "pokeapi",
+        "--pipeline",
+        "pokemon",
+        "--destination",
+        "devnull",
+        "--write-mode",
+        "append_deduped",
+        "--yes",
+    ]));
+    assert!(text.contains("RNL-VALUE-INVALID"), "{text}");
+    assert!(text.contains("append_deduped"), "{text}");
+    assert!(!workspace.repo().exists());
+}
+
+#[test]
 fn refusals_leave_no_repository() {
     for change in [
         ("pokeapi", "unknown"),

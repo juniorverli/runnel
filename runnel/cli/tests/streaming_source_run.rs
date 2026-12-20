@@ -14,6 +14,16 @@ mod fake_gcs;
 #[cfg(any(feature = "s3", feature = "azure"))]
 #[path = "support/object_doubles.rs"]
 mod object_doubles;
+// What the conformance tests below read back from the local destination, and the receiver of the
+// telemetry test. Neither is used in full by every build of this file.
+#[cfg(all(feature = "otel-otlp", feature = "localfs"))]
+#[allow(dead_code)]
+#[path = "../../../dev/test-fixtures/src/otlp.rs"]
+mod otlp;
+#[cfg(feature = "localfs")]
+#[allow(dead_code)]
+#[path = "support/output_contract_check.rs"]
+mod output_contract_check;
 
 use std::{
     io::{Read, Write},
@@ -2572,5 +2582,451 @@ mod killed_between_staging_and_commit {
     #[ignore = "full profile: waits for the 90 s lease of the killed run"]
     fn full_a_kill_between_staging_and_commit_converges_under_deduplication() {
         story(true);
+    }
+}
+
+/// Every form that reads from a server (server-sent events, newline-delimited JSON, long polling
+/// and WebSocket) run through `runnel run` into a local destination that writes Avro, and judged
+/// against the output contract and the schema drift policy of a batch run. The webhook and the
+/// gRPC forms have the same control-column test in their own files.
+///
+/// What a test here pins down:
+///
+/// * the six `_runnel_*` columns are in each part with the names and the types of the contract
+///   (`runnel_core::output_contract`), and each row holds a value in each of them;
+/// * the control store records the current contract version, and so does the header of each part;
+/// * under `append_deduped` a replay of the same messages leaves one row per key;
+/// * a new field is applied and reported with the code of a batch run, a type change that loses
+///   data is refused with `RNL-SCHEMA-DRIFT-BREAKING` before anything is committed, and the stream
+///   goes on when the schema is declared again.
+#[cfg(feature = "localfs")]
+mod output_contract_conformance {
+    use super::{
+        Bundle, EXAMPLE, NEXT, NdjsonServer, Server, WsServer, ndjson_manifest, ndjson_reading,
+        output_contract_check as check, output_within, reading, rendered, result, ws_manifest,
+    };
+    use serde_json::Value;
+    use std::{process::Output, sync::atomic::Ordering, time::Duration};
+
+    const PIPELINE: &str = "event-feed";
+    /// The schema the destination declares: two typed columns.
+    const TYPED: &str =
+        "{type: object, properties: {sensor: {type: string}, value: {type: number}}}";
+    /// The same with a column added.
+    const WITH_REGION: &str = "{type: object, properties: {sensor: {type: string}, value: {type: number}, region: {type: string}}}";
+    /// A column that changes from `number` to `integer`, which loses data.
+    const VALUE_AS_INTEGER: &str = "{type: object, properties: {sensor: {type: string}, value: {type: integer}, region: {type: string}}}";
+
+    /// The two settings of a manifest that make an NDJSON run end by itself.
+    const NDJSON_SESSION: &str = "      on_close: finish
+      batch:
+        max_records: 2
+        window_seconds: 1
+      max_duration_seconds: 10
+      reconnect:
+        initial_delay_ms: 50
+        max_delay_seconds: 1
+        max_attempts: 5";
+
+    /// The same, for a long-polling endpoint: each answer commits, the next request opens at once.
+    const LONG_POLL_SESSION: &str = "      on_close: reconnect
+      batch:
+        max_records: 10
+        window_seconds: 1
+      max_duration_seconds: 3
+      reconnect:
+        initial_delay_ms: 20
+        max_delay_seconds: 1
+        max_attempts: 5";
+
+    /// A bundle that writes Avro to a local directory, and whose output document the test can
+    /// declare again between two runs, as an operator edits a pipeline.
+    struct Flow {
+        bundle: Bundle,
+        port: u16,
+    }
+
+    impl Flow {
+        fn new(port: u16, manifest: &str, write_mode: &str, schema: &str) -> Self {
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!(
+                "runnel-streaming-contract-{}-{id}",
+                std::process::id()
+            ));
+            let store = std::env::temp_dir().join(format!(
+                "runnel-streaming-contract-store-{}-{id}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            let _ = std::fs::remove_dir_all(&store);
+            std::fs::create_dir_all(root.join("pipelines")).unwrap();
+            std::fs::create_dir_all(root.join("manifests/event-feed")).unwrap();
+            std::fs::write(root.join("manifests/event-feed/manifest.yaml"), manifest).unwrap();
+            let flow = Self {
+                bundle: Bundle {
+                    root,
+                    store,
+                    env: Vec::new(),
+                },
+                port,
+            };
+            flow.declare(write_mode, schema);
+            flow
+        }
+
+        /// Write the pipeline with `write_mode` and the output `schema` (a YAML mapping).
+        fn declare(&self, write_mode: &str, schema: &str) {
+            let store = serde_json::to_string(self.bundle.store.to_str().unwrap()).unwrap();
+            std::fs::write(
+                self.bundle.root.join("pipelines/pipeline.yaml"),
+                format!(
+                    "api_version: runnel/v1
+kind: pipeline
+id: {PIPELINE}
+source:
+  manifest: event-feed
+  network:
+    allow_hosts: [\"127.0.0.1\"]
+    insecure_http_hosts: [\"127.0.0.1:{port}\"]
+destination:
+  manifest: local
+  config:
+    path: {store}
+    format: avro
+output:
+  write_mode: {write_mode}
+  schema: {schema}
+streams:
+  - name: readings
+    sync_mode: incremental
+",
+                    port = self.port
+                ),
+            )
+            .unwrap();
+        }
+
+        /// `runnel run --json` of the pipeline, with its own idempotency key.
+        fn run(&self, key: &str) -> Output {
+            self.bundle.run(key)
+        }
+
+        fn stream() -> String {
+            check::stream_key("readings")
+        }
+
+        fn token(&self) -> Option<String> {
+            check::committed_token(&self.bundle.store, PIPELINE, &Self::stream())
+        }
+
+        fn rows(&self) -> Vec<Value> {
+            check::view_rows(&self.bundle.store, PIPELINE, &Self::stream())
+        }
+
+        /// The rows, judged against the output contract.
+        fn judged_rows(&self) -> Vec<Value> {
+            check::assert_output_contract(&self.bundle.store, PIPELINE, &Self::stream())
+        }
+    }
+
+    /// The example manifest of the event stream, pointed at the test server and made quick. With
+    /// `keyed`, the stream declares `sensor` as its primary key.
+    fn sse_manifest(port: u16, keyed: bool) -> String {
+        let manifest = EXAMPLE
+            .replace(
+                "https://events.example.com/v1/",
+                &format!("http://127.0.0.1:{port}/v1/"),
+            )
+            .replace("window_seconds: 5", "window_seconds: 1")
+            .replace("max_duration_seconds: 3600", "max_duration_seconds: 30")
+            .replace("initial_delay_ms: 1000", "initial_delay_ms: 50");
+        if !keyed {
+            return manifest;
+        }
+        let with_key = manifest.replace(
+            "    method: GET\n    streaming:",
+            "    method: GET\n    primary_key: [sensor]\n    streaming:",
+        );
+        assert_ne!(
+            with_key, manifest,
+            "the example has no stream to give a key"
+        );
+        with_key
+    }
+
+    /// The server ends the stream once it has sent the event `id`.
+    fn end_at(server: &Server, id: u64) {
+        server.script.lock().unwrap().end_after_id = Some(id);
+    }
+
+    fn succeeded(output: &Output) {
+        assert!(output.status.success(), "{}", rendered(output));
+        assert_eq!(
+            result(output)["status"],
+            "succeeded",
+            "{}",
+            rendered(output)
+        );
+    }
+
+    /// The schema drift diagnostics a refused run printed, one JSON line each.
+    fn refusals(output: &Output) -> Vec<Value> {
+        assert!(!output.status.success(), "{}", rendered(output));
+        String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|value| {
+                value["code"]
+                    .as_str()
+                    .is_some_and(|code| code.starts_with("RNL-SCHEMA-DRIFT-"))
+            })
+            .collect()
+    }
+
+    /// `(sensor, value)` pairs, sorted.
+    fn pairs(list: &[(&str, u64)]) -> Vec<(String, u64)> {
+        let mut pairs: Vec<(String, u64)> = list
+            .iter()
+            .map(|(sensor, value)| ((*sensor).to_owned(), *value))
+            .collect();
+        pairs.sort();
+        pairs
+    }
+
+    /// The `(sensor, value)` of the record of each row, sorted.
+    fn records(rows: &[Value]) -> Vec<(String, u64)> {
+        let mut found: Vec<(String, u64)> = rows
+            .iter()
+            .map(|row| {
+                let record = check::payload(row);
+                (
+                    record["sensor"].as_str().expect("a sensor").to_owned(),
+                    record["value"].as_u64().expect("a value"),
+                )
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// A run that read the readings 1, 2 and 3 of `sensor`: the contract holds for what it wrote.
+    fn delivers_three_readings(flow: &Flow, output: &Output, sensor: &str) {
+        succeeded(output);
+        let rows = flow.judged_rows();
+        let expected: Vec<(String, u64)> =
+            (1..=3).map(|value| (sensor.to_owned(), value)).collect();
+        assert_eq!(records(&rows), expected);
+        assert_eq!(flow.token().as_deref(), Some("3"));
+    }
+
+    #[test]
+    fn an_event_stream_delivers_the_output_contract_and_a_replay_leaves_one_row_per_key() {
+        let server = Server::start();
+        for (id, sensor) in [(1, "a"), (2, "b"), (3, "c"), (4, "d")] {
+            server.push(id, reading(sensor, id));
+        }
+        end_at(&server, 4);
+        let flow = Flow::new(
+            server.port,
+            &sse_manifest(server.port, true),
+            "append_deduped",
+            TYPED,
+        );
+        let first = flow.run("contract-sse-1");
+        succeeded(&first);
+        let keys = pairs(&[("a", 1), ("b", 2), ("c", 3), ("d", 4)]);
+        assert_eq!(records(&flow.judged_rows()), keys);
+        assert_eq!(flow.token().as_deref(), Some("4"));
+
+        // The sender sends the same four messages again, as new events.
+        for (id, sensor, value) in [(5, "a", 1), (6, "b", 2), (7, "c", 3), (8, "d", 4)] {
+            server.push(id, reading(sensor, value));
+        }
+        end_at(&server, 8);
+        let replay = flow.run("contract-sse-2");
+        succeeded(&replay);
+        assert_eq!(flow.token().as_deref(), Some("8"), "the replay was read");
+        assert_eq!(
+            records(&flow.judged_rows()),
+            keys,
+            "one row for each key after the replay"
+        );
+    }
+
+    #[test]
+    fn an_event_stream_follows_the_schema_drift_policy_of_a_batch_run() {
+        let server = Server::start();
+        for id in 1..=3 {
+            server.push(id, reading("a", id));
+        }
+        end_at(&server, 3);
+        let flow = Flow::new(
+            server.port,
+            &sse_manifest(server.port, false),
+            "append",
+            TYPED,
+        );
+        succeeded(&flow.run("drift-sse-1"));
+        assert_eq!(flow.token().as_deref(), Some("3"));
+        assert_eq!(flow.rows().len(), 3);
+
+        // An additive field is applied by default, and the run reports it with the batch code. The
+        // text form of the result is read: the JSON of a chain of runs holds the last run only.
+        server.push(4, reading("a", 4));
+        end_at(&server, 4);
+        flow.declare("append", WITH_REGION);
+        let applied = output_within(flow.bundle.command(&[
+            "run",
+            "--pipeline",
+            "pipeline.yaml",
+            "--idempotency-key",
+            "drift-sse-2",
+        ]));
+        assert!(applied.status.success(), "{}", rendered(&applied));
+        assert!(
+            rendered(&applied).contains("RNL-SCHEMA-DRIFT-ADDITIVE"),
+            "{}",
+            rendered(&applied)
+        );
+        assert_eq!(flow.token().as_deref(), Some("4"));
+        assert_eq!(flow.rows().len(), 4);
+        assert!(
+            check::view_parts(&flow.bundle.store, PIPELINE, &Flow::stream())
+                .iter()
+                .any(|part| check::avro_columns(part)
+                    .iter()
+                    .any(|name| name == "region")),
+            "the files written after the change hold the new column"
+        );
+
+        // A type change that loses data is refused before anything is committed.
+        server.push(5, reading("a", 5));
+        end_at(&server, 5);
+        flow.declare("append", VALUE_AS_INTEGER);
+        let before = flow.rows();
+        let refused = flow.run("drift-sse-3");
+        let found = refusals(&refused);
+        assert_eq!(found.len(), 1, "{}", rendered(&refused));
+        assert_eq!(found[0]["code"], "RNL-SCHEMA-DRIFT-BREAKING");
+        assert_eq!(found[0]["field"], "value");
+        assert_eq!(found[0]["outcome"], "refused");
+        let message = found[0]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("Nothing was written"), "{message}");
+        let action = found[0]["action"].as_str().unwrap_or_default();
+        assert!(action.contains("runnel state reset"), "{action}");
+        assert_eq!(flow.token().as_deref(), Some("4"), "the position moved");
+        assert_eq!(flow.rows(), before, "the refused run committed rows");
+
+        // The stream goes on when the schema is declared as it was.
+        flow.declare("append", WITH_REGION);
+        succeeded(&flow.run("drift-sse-4"));
+        assert_eq!(flow.token().as_deref(), Some("5"));
+        assert_eq!(flow.rows().len(), 5);
+    }
+
+    #[test]
+    fn an_ndjson_stream_delivers_the_output_contract() {
+        let server = NdjsonServer::start();
+        for id in 1..=3 {
+            server.push(id, ndjson_reading(id, "nd"));
+        }
+        server.script.lock().unwrap().end_after_id = Some(3);
+        let manifest = ndjson_manifest(server.port, NDJSON_SESSION);
+        let flow = Flow::new(server.port, &manifest, "append", TYPED);
+        let output = flow.run("contract-ndjson-1");
+        delivers_three_readings(&flow, &output, "nd");
+    }
+
+    #[test]
+    fn a_long_polling_stream_delivers_the_output_contract() {
+        let server = NdjsonServer::start();
+        server.script.lock().unwrap().long_poll_delay = Some(Duration::from_millis(100));
+        for id in 1..=3 {
+            server.push(id, ndjson_reading(id, "lp"));
+        }
+        let manifest = ndjson_manifest(server.port, LONG_POLL_SESSION);
+        let flow = Flow::new(server.port, &manifest, "append", TYPED);
+        let output = flow.run("contract-longpoll-1");
+        delivers_three_readings(&flow, &output, "lp");
+    }
+
+    #[test]
+    fn a_websocket_stream_delivers_the_output_contract() {
+        let server = WsServer::start();
+        for id in 1..=3 {
+            server.push(id, ndjson_reading(id, "ws"));
+        }
+        let flow = Flow::new(server.port, &ws_manifest(server.port), "append", TYPED);
+        let output = flow.run("contract-ws-1");
+        delivers_three_readings(&flow, &output, "ws");
+    }
+
+    /// The span of a streaming batch and the streaming metrics reach a collector from a real
+    /// run, as the other signals do (`otlp.rs`): the unit tests of the telemetry module call the
+    /// helpers, and this one goes through the binary. The first connection drops, so that the
+    /// reconnect counter has a point too.
+    #[cfg(feature = "otel-otlp")]
+    #[test]
+    fn the_batch_span_and_the_streaming_metrics_are_exported_through_a_run() {
+        use super::otlp;
+
+        let receiver = otlp::Receiver::start();
+        let server = Server::start();
+        for id in 1..=4 {
+            server.push(id, reading("t", id));
+        }
+        {
+            let mut script = server.script.lock().unwrap();
+            script.drop_after = Some((3, None));
+            script.end_after_id = Some(4);
+        }
+        // Two records to a batch, so that the four events make several commits.
+        let manifest =
+            sse_manifest(server.port, false).replace("max_records: 500", "max_records: 2");
+        let flow = Flow::new(server.port, &manifest, "append", TYPED);
+        let mut command = flow.bundle.command(&[
+            "run",
+            "--pipeline",
+            "pipeline.yaml",
+            "--idempotency-key",
+            "stream-otlp-1",
+        ]);
+        otlp::clean_environment(&mut command);
+        command.env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint());
+        let output = otlp::run(&mut command, b"");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(flow.token().as_deref(), Some("4"));
+
+        let batch = receiver.assert_span("runnel", "runnel.streaming.batch");
+        assert!(
+            !batch.parent_span_id.is_empty(),
+            "a batch span is a child of the span of its run"
+        );
+        let metrics = receiver.metric_names("runnel");
+        for name in [
+            "runnel.streaming.batches",
+            "runnel.streaming.batch.records",
+            "runnel.streaming.batch.window.duration",
+            "runnel.streaming.batch.commit.lag",
+            "runnel.streaming.reconnects",
+        ] {
+            assert!(
+                metrics.iter().any(|exported| exported == name),
+                "{name} was not exported: {metrics:?}"
+            );
+        }
+        let pipeline = Some(("pipeline_id", PIPELINE));
+        assert!(
+            receiver.metric_total("runnel", "runnel.streaming.batches", pipeline) >= 2,
+            "a counter point for each committed batch, labelled with the pipeline"
+        );
+        assert!(
+            receiver.metric_total("runnel", "runnel.streaming.reconnects", pipeline) >= 1,
+            "the dropped connection was counted"
+        );
     }
 }

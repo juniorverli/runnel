@@ -8,15 +8,18 @@
 | Cargo feature | `files` |
 | Sync modes | `full_refresh`, `incremental` (the cursor is the family's own token over the objects it has read). |
 | Change capture | No. |
-| What a stream is | The objects under one prefix of a bucket or of a local directory: `parquet`, `csv`, `json`, `jsonl`, `avro`, `orc` or `xlsx`. |
-| Required settings | `format` and a list of `streams`, each with a `name` and a `path` (`gs://` prefix or `file:///` directory). Read by `runnel-transform run` only. |
-| Against a real server | Tested in the tests of this repository; no live cloud store is involved. The sections below describe Parquet objects; the rules for the other formats are in `adapters/files/src/format.rs`. |
+| What a stream is | The objects under one prefix of a bucket, a container or a local directory: `parquet`, `csv`, `json`, `jsonl`, `avro`, `orc` or `xlsx`. |
+| Required settings | `format` and a list of `streams`, each with a `name` and a `path` (a `gs://`, `s3://` or `az://` prefix, or a `file:///` directory). An `az://` path also needs `account` in the pipeline's source `config`. Read by `runnel run` in a build with the `files` feature, and by `runnel-transform run`. |
+| Against a real server | Tested in the tests of this repository; no live cloud store is involved. The `s3://` and `az://` stores are written against the floci and floci-az emulators (`dev/scripts/test-s3-emulator.sh`, `dev/scripts/test-azure-emulator.sh`) and have never run against Amazon S3 or Azure Blob Storage. The sections below describe Parquet objects; the rules for the other formats are in `adapters/files/src/format.rs`. |
 
 
 The `files` source family reads Parquet objects that any writer put under an object-storage prefix: a
 Spark or DuckDB export, a vendor drop, another tool's output. No Runnel commit has to exist, and the
-rows need no Runnel control column. Only `runnel-transform run` reads it, for a pipeline with a `transform`
-stage; see [Runnel Transform](../../operations/transform.md). The crate is `sources/files`.
+rows need no Runnel control column. Both executables read it. `runnel run`, `read`, `discover` and
+`validate` read it in a build with the `files` feature (`gs://` also needs `gcs`, `s3://` needs `s3` and
+`az://` needs `azure`; see [Object stores](#object-stores)), and write the rows to the Pipeline's destination
+as they do for any source. `runnel-transform run` reads it for a pipeline with a `transform` stage; see
+[Runnel Transform](../../operations/transform.md). The crate is `adapters/files`.
 
 ## The files document
 
@@ -46,12 +49,17 @@ streams:
 - `streams` lists 1 to 256 streams, each an object with:
   - `name`: the stream, and the relation its SQL reads. 1 to 512 characters, no duplicate
     (`RNL-FILES-STREAM-DUPLICATE`). A transform stage also requires a lower-case identifier.
-  - `path`: the prefix of the stream's objects, `<scheme>://<bucket>/<prefix>/`. This build reads
-    `gs://` and local `file:///` directories (`RNL-FILES-SCHEME-UNSUPPORTED` otherwise). The prefix is empty (the whole bucket) or ends
+  - `path`: the prefix of the stream's objects, `<scheme>://<bucket>/<prefix>/`, with a scheme of `gs`, `s3`
+    or `az`, or a local `file:///` directory. A build reads a scheme only when the feature of its store is
+    compiled in, and refuses the others with `RNL-FILES-SCHEME-UNSUPPORTED` (see [Object stores](#object-stores)).
+    The prefix is empty (the whole bucket) or ends
     with `/`, so `exports/orders/` never reaches `exports/orders_old/`, and has no empty, `.` or `..`
-    segment (`RNL-FILES-PATH-INVALID`). A path carries no credential: user information, a query (where
-    a signed URL keeps its signature) or a fragment is refused with `RNL-FILES-PATH-CREDENTIALS`; the
-    store's own credentials are used. Two streams whose prefixes in one bucket start one another would
+    segment (`RNL-FILES-PATH-INVALID`). The bucket name follows the rules of its store: for `s3://` 3 to 63
+    lower-case letters, digits, dots or hyphens; for `az://` (where it is the container) 3 to 63
+    lower-case letters, digits or hyphens with no two hyphens in a row. A path carries no credential: user
+    information, a query (where a signed URL keeps its signature) or a fragment is refused with
+    `RNL-FILES-PATH-CREDENTIALS`; the store's own credentials are used (see
+    [Credentials](#credentials)). Two streams whose prefixes in one bucket start one another would
     read the same objects, and are refused with `RNL-FILES-PATH-OVERLAP`.
   - `primary_key` (optional): 1 to 16 distinct columns that identify an input row. A destination
     that deduplicates (`append_deduped`, the mode a transform pipeline uses so its stage runs under
@@ -62,6 +70,74 @@ streams:
 
 Unknown fields are refused with `RNL-FILES-FIELD-UNKNOWN`. Every check above is offline: no store is
 opened before the document is valid.
+
+## Object stores
+
+| Scheme | Store | Cargo feature of the build |
+|---|---|---|
+| `file:///dir/` | A local directory | none |
+| `gs://bucket/prefix/` | Google Cloud Storage | `gcs` |
+| `s3://bucket/prefix/` | Amazon S3, or an S3-compatible service (Cloudflare R2, MinIO) through `endpoint` | `s3` |
+| `az://container/prefix/` | Azure Blob Storage; the path names the container, and the storage account is `account` in the pipeline's source `config` | `azure` |
+
+Together with the `files` feature itself. A build without the feature of a store refuses the scheme when the
+document is loaded, before any store is opened or any object listed, with `RNL-FILES-SCHEME-UNSUPPORTED`
+whose message names the feature (`An s3:// stream path needs a build with the s3 feature, and this build was
+compiled without it.`) and whose hint names the schemes. Rebuild with the feature, or point the stream at a
+store the build reads.
+
+Every store is read the same way. A stream lists its prefix through the store's own listing, reads
+the objects in the order below, one at a time, and keeps the cursor of consumed objects described below. An
+object's generation is the store's own: the Cloud Storage generation, or the ETag of an S3 or Azure
+Blob object. A read asks the store for exactly the generation that was listed, and an object that was
+deleted or rewritten since the listing is skipped by this run (the next run lists the rewrite). The bytes of an
+object are read through a bounded read that stops at the object's byte budget (see [Budget](#budget)): the
+run holds one object at a time, never the whole prefix and never an object over its cap. The listing is
+bounded at 100,000 objects (`RNL-FILES-PREFIX-TOO-LARGE`).
+
+### Credentials
+
+A path holds no credential. The credentials of a store are the ones its destination of the same store uses,
+and a pipeline sets them with the `config` and `secrets` of its `source` block, which take the same names as
+the destination document of that store. There is no other mechanism: a `source` block with no `config` reads
+`gs://` and `file:///` as before.
+
+| Scheme | `source.config` | `source.secrets` | Credentials |
+|---|---|---|---|
+| `s3://` | `region` (default: `AWS_REGION`, then `AWS_DEFAULT_REGION`, else `us-east-1`), `endpoint` (an `https` origin, or plain `http` on a loopback address with `allow_insecure_loopback: true`), `allow_insecure_loopback` | none | The AWS credential chain, as the S3 destination: environment variables, shared config file, web identity token, instance metadata |
+| `az://` | `account` (required), `auth` (`shared_key`, the default, `sas`, `workload_identity` or `managed_identity`), `client_id` (`managed_identity` only), `endpoint`, `allow_insecure_loopback` | `secret`: the account key (`shared_key`) or the shared access signature (`sas`), as a secret reference; none for the identities | As the Azure Blob Storage destination: the account key or signature from the secret, or a Microsoft Entra ID identity |
+
+```yaml
+# The source block of a Pipeline that reads s3://raw-bucket/exports/orders/
+source:
+  manifest: raw-orders
+  config:
+    region: eu-west-1
+```
+
+```yaml
+# The source block of a Pipeline that reads az://raw-container/exports/orders/
+source:
+  manifest: raw-orders
+  config:
+    account: rawaccount
+    auth: shared_key
+  secrets:
+    secret: env:AZURE_STORAGE_KEY
+```
+
+The settings are checked by the destination's own rules when the store is opened, so the same value is
+accepted or refused as it is in a destination document. A setting that belongs to another store than the one
+a stream names is accepted by the pipeline and not read for that stream. An `az://` stream with no `account` is refused when the document is loaded, with
+`RNL-FILES-STORE-CONFIG-INVALID`. The requests of a store go through the same egress policy as its
+destination's.
+
+The version of the secret is recorded with the run, as every source's is. A secret that cannot be read
+stops the run at the step `secret`; a store that cannot be opened (settings its destination would refuse, a
+client that cannot be built) stops it at the step `store_open`. Both are printed with the failure of the run
+as `Failure: files step=<step> code=<code>`, and a `store_open` failure is also the event
+`runnel_step_failed` of the files source with `step: store_open`. No bucket, container, account, endpoint,
+secret reference or provider text is in either.
 
 ## Which objects a stream reads
 
@@ -234,5 +310,7 @@ event's ID is stable across reruns and changes when the row changes.
   `RNL-FILES-SCHEMA-MISMATCH`: printed on standard error as `files source: <code> at /streams/<index>:
   <message> (<object> generation <generation>...)`. The run fails, nothing is committed, and the cursor
   does not advance.
+- `RNL-FILES-SCHEME-UNSUPPORTED`, `RNL-FILES-PATH-INVALID`, `RNL-FILES-PATH-CREDENTIALS`,
+  `RNL-FILES-STORE-CONFIG-INVALID`: found when the document is loaded; no store is opened.
 - `RNL-EXECUTION-SOURCE-CURSOR-INVALID`: the committed token or a record it names is missing or altered.
   Reset the stream with `runnel state reset`; the next run reads every object under the prefix again.

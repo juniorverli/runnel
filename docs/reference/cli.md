@@ -47,6 +47,11 @@ value that the manifest's `config_schema` marks secret shown as `[redacted]`) an
 Pipeline's secret references; with `--json` these are the `config` and `secrets` fields. A secret
 reference itself is never printed.
 
+With an OpenTelemetry endpoint set, every command above except `help`, `completions` and `explain` is one span
+`runnel.<command path>` (`runnel.dry_run`, `runnel.state.show`), one `runnel.commands` count with its `operation`,
+`outcome` and, for a failure, `code`, and one `runnel_command_finished` event; `run`, `serve` and `source pull`
+keep their own. `read`, `dry-run`, `check` and `discover` also export the `runnel.http.*` request metrics of the requests they send to a source. See [observability](../operations/observability.md#runnel-commands). Without an endpoint nothing starts.
+
 A command that earlier versions had under another path leaves a hidden stub: it exits 2 with
 `RNL-COMMAND-MOVED` and names the path above that replaces it.
 
@@ -392,6 +397,10 @@ shows the flags of `runnel-enrich taxonomy propose`.
 The `runnel-ops` binary provides `export`, `history`, `gc`, `repartition`, `migrate`, `attachments`,
 and `flat-parts`.
 
+With an OpenTelemetry endpoint set, every command of `runnel-ops`, `runnel-transform` and `runnel-enrich` except `help` and
+`completions` is one span, one count and one `runnel_command_finished` event, once: a command that failed carries its exit code by
+name as `code`. See [observability](../operations/observability.md#companion-commands) for each span name.
+
 ### runnel-ops export
 
 Read-only export of the committed parts or decoded records that a pipeline's commit pointer
@@ -440,7 +449,7 @@ runnel-ops migrate --pipeline pipeline.yaml --json
 | `--pipeline PATH` | Required. Path to the Pipeline document. A stage the document declares (`transform` for Runnel Transform, `enrich` for Runnel Enrich) is migrated with it: the stage's own pipeline `<stage>` and the output pipeline `<stage>--<table>` of each of its output tables. Give the file that declares the stage; there is no flag for a stage. |
 | `--dry-run` | Open the destination for reading, report what each stream would get, and write nothing: no part, no pointer, no version record, no rename. |
 | `--timeout-seconds N` | Deadline of each storage call, from `1` to `604800` (default: `3600`). |
-| `--json` | Print the report as one JSON object: `status`, `from_version`, `to_version`, `mode`, `steps` (one entry per version step with its streams) and `steps_remaining` for the Pipeline's own destination, and `stages`, a list with one object of the same fields for each pipeline of each stage, with `tool` (`transform` or `enrich`), `stage`, `table` (`null` for the stage's own pipeline) and `pipeline_id`. A stage whose destination type no stage writes to has `status` `skipped` and its `code`. The list is empty when the document declares no stage. |
+| `--json` | Print the report as one JSON object: `status`, `from_version`, `to_version`, `mode`, `steps` (one entry per version step with its streams, and `parts_settled`, the number of superseded parts of an earlier attempt that the step deleted, only when it is more than zero) and `steps_remaining` for the Pipeline's own destination, and `stages`, a list with one object of the same fields for each pipeline of each stage, with `tool` (`transform` or `enrich`), `stage`, `table` (`null` for the stage's own pipeline) and `pipeline_id`. A stage whose destination type no stage writes to has `status` `skipped` and its `code`. The list is empty when the document declares no stage. |
 
 Object stores (local, GCS, S3, Azure Blob) are migrated by rewriting each committed part with the
 column renamed under a new commit, publishing the pointer atomically, recording the version, and
