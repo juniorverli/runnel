@@ -1890,11 +1890,66 @@ fn the_migration_renames_the_payload_column_and_is_idempotent() {
     let world = World::new("migrate");
     let loaded = world.load("append", &plain_properties(), &["id", "name"], false);
     run(&loaded, "run-1", &records(vec![record(1, "one")])).unwrap();
-    // The table a run of the earlier contract version left: the payload column under its old name.
-    admin().run(&format!(
-        "EXEC [{}].dbo.sp_executesql N'EXEC sp_rename N''[dbo].[runnel_items].[{PAYLOAD_COLUMN}]'', N''{RETIRED_PAYLOAD_COLUMN}'', N''COLUMN'''",
-        world.database
+    // The table a run of the earlier contract version left. Its payload column has the old name
+    // and, as every JSON column of a table Runnel made, an unnamed column-level check
+    // `CHECK (ISJSON(N'[' + [col] + N']') = 1)`; SQL Server refuses to rename a column under that
+    // check (error 15336), so the old column is made the way version 2 made it, with
+    // `ALTER TABLE ... ADD` and the check inline (the definition `Column::definition` writes), the
+    // values are copied and the new column is dropped with its check. The owners table registers
+    // the layout of the table with the column names in it, so the registration is put back as well.
+    let in_database = |sql: &str| {
+        admin().run(&format!(
+            "EXEC [{}].dbo.sp_executesql N'{}'",
+            world.database,
+            sql.replace('\'', "''")
+        ));
+    };
+    let checks_of = |column: &str| {
+        world.rows(&format!(
+            "SELECT cc.name, cc.definition, CAST(cc.is_disabled AS varchar(1)), CAST(cc.is_not_trusted AS varchar(1)) \
+             FROM [{db}].sys.check_constraints cc JOIN [{db}].sys.columns c \
+               ON c.object_id = cc.parent_object_id AND c.column_id = cc.parent_column_id \
+             WHERE cc.parent_object_id = OBJECT_ID(N'[{db}].[dbo].[runnel_items]') AND c.name = N'{column}'",
+            db = world.database
+        ))
+    };
+    let new_checks = checks_of(PAYLOAD_COLUMN);
+    assert_eq!(
+        new_checks.len(),
+        1,
+        "a fresh table has one check on the payload column"
+    );
+    in_database(&format!(
+        "ALTER TABLE [dbo].[runnel_items] ADD [{RETIRED_PAYLOAD_COLUMN}] nvarchar(max) NULL CHECK (ISJSON(N'[' + [{RETIRED_PAYLOAD_COLUMN}] + N']') = 1)"
     ));
+    in_database(&format!(
+        "UPDATE [dbo].[runnel_items] SET [{RETIRED_PAYLOAD_COLUMN}] = [{PAYLOAD_COLUMN}]"
+    ));
+    in_database(&format!(
+        "ALTER TABLE [dbo].[runnel_items] DROP CONSTRAINT [{}]",
+        new_checks[0][0].clone().unwrap().replace(']', "]]")
+    ));
+    in_database(&format!(
+        "ALTER TABLE [dbo].[runnel_items] DROP COLUMN [{PAYLOAD_COLUMN}]"
+    ));
+    in_database(&format!(
+        "UPDATE [dbo].[runnel_table_owners] SET [layout] = REPLACE([layout], N'\"{PAYLOAD_COLUMN}\"', N'\"{RETIRED_PAYLOAD_COLUMN}\"')"
+    ));
+    let registered = || {
+        world.rows(&format!(
+            "SELECT CAST(CHARINDEX(N'\"{RETIRED_PAYLOAD_COLUMN}\"', [layout]) AS varchar(10)), \
+                    CAST(CHARINDEX(N'\"{PAYLOAD_COLUMN}\"', [layout]) AS varchar(10)) \
+             FROM [{}].[dbo].[runnel_table_owners]",
+            world.database
+        ))
+    };
+    let old_checks = checks_of(RETIRED_PAYLOAD_COLUMN);
+    assert_eq!(
+        old_checks.len(),
+        1,
+        "the version 2 table has its check on the old column"
+    );
+    assert_ne!(registered()[0][0].as_deref(), Some("0"));
     let tables = vec![
         (
             "items".to_owned(),
@@ -1913,18 +1968,17 @@ fn the_migration_renames_the_payload_column_and_is_idempotent() {
             },
         ),
     ];
-    let migrate = |dry_run: bool| {
-        runnel_mssql::MssqlRuntime
-            .rename_contract_columns(ContractRenameRequest {
-                loaded: &loaded,
-                secrets: &mut Password,
-                control_database: None,
-                tables: &tables,
-                renames,
-                dry_run,
-            })
-            .unwrap()
+    let try_migrate = |dry_run: bool| {
+        runnel_mssql::MssqlRuntime.rename_contract_columns(ContractRenameRequest {
+            loaded: &loaded,
+            secrets: &mut Password,
+            control_database: None,
+            tables: &tables,
+            renames,
+            dry_run,
+        })
     };
+    let migrate = |dry_run: bool| try_migrate(dry_run).unwrap();
     let columns = || {
         world
             .rows(&format!(
@@ -1935,6 +1989,27 @@ fn the_migration_renames_the_payload_column_and_is_idempotent() {
             .map(|row| row[0].clone().unwrap())
             .collect::<Vec<_>>()
     };
+
+    // A dependency Runnel does not know how to make again stops the migration before anything
+    // changes, a dry run included, and nothing is dropped.
+    in_database(&format!(
+        "ALTER TABLE [dbo].[runnel_items] ADD CONSTRAINT [ck_other] CHECK (LEN([{RETIRED_PAYLOAD_COLUMN}]) >= 0)"
+    ));
+    for dry_run in [true, false] {
+        assert_eq!(
+            try_migrate(dry_run).unwrap_err(),
+            "migrate_column_dependency"
+        );
+    }
+    assert!(columns().iter().any(|name| name == RETIRED_PAYLOAD_COLUMN));
+    let naming_old = world.rows(&format!(
+        "SELECT CAST(COUNT(*) AS varchar(10)) FROM [{db}].sys.check_constraints \
+         WHERE parent_object_id = OBJECT_ID(N'[{db}].[dbo].[runnel_items]') \
+           AND CHARINDEX(N'[{RETIRED_PAYLOAD_COLUMN}]', definition) > 0",
+        db = world.database
+    ));
+    assert_eq!(naming_old[0][0].as_deref(), Some("2"));
+    in_database("ALTER TABLE [dbo].[runnel_items] DROP CONSTRAINT [ck_other]");
 
     let planned = migrate(true);
     assert_eq!(planned[0].renamed.len(), 1);
@@ -1952,5 +2027,33 @@ fn the_migration_renames_the_payload_column_and_is_idempotent() {
     ));
     assert_eq!(kept[0][0].as_deref(), Some("1"));
 
+    // The table ends as one a fresh run makes: one check on the new column, enforced and
+    // validated against the rows, none on the old name, under the name it had.
+    assert!(checks_of(RETIRED_PAYLOAD_COLUMN).is_empty());
+    let checks = checks_of(PAYLOAD_COLUMN);
+    assert_eq!(checks.len(), 1);
+    assert_eq!(checks[0][0], old_checks[0][0]);
+    assert!(
+        checks[0][1]
+            .as_deref()
+            .is_some_and(|definition| definition.contains(&format!("[{PAYLOAD_COLUMN}]"))),
+        "{checks:?}"
+    );
+    assert_eq!(checks[0][2].as_deref(), Some("0"), "the check is enabled");
+    assert_eq!(checks[0][3].as_deref(), Some("0"), "the check is trusted");
+    // The registration of the table names the column as a run of this version does.
+    let registration = registered();
+    assert_eq!(registration[0][0].as_deref(), Some("0"));
+    assert_ne!(registration[0][1].as_deref(), Some("0"));
+
     assert!(migrate(false)[0].renamed.is_empty());
+    assert_eq!(checks_of(PAYLOAD_COLUMN).len(), 1);
+
+    // The next run takes the migrated table: its layout is the registered one.
+    run(&loaded, "run-2", &records(vec![record(2, "two")])).unwrap();
+    let rows = world.rows(&format!(
+        "SELECT CAST(COUNT(*) AS varchar(10)) FROM {}",
+        world.table("runnel_items")
+    ));
+    assert_eq!(rows[0][0].as_deref(), Some("2"));
 }

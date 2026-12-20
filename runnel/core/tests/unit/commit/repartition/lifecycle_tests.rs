@@ -850,3 +850,146 @@ fn exhausted_operation_budget_does_not_start_cleanup_reads() {
     assert!(at_rewrite > 0, "rewrite was reached");
     assert_eq!(store.reads.load(Ordering::SeqCst), at_rewrite);
 }
+
+/// The part a migration wrote in place of `old`: the same rows under a new name.
+fn migrated_part(old: &ObjectRef) -> ObjectRef {
+    ObjectRef {
+        path: old.path.replace("part-", "contract-3-part-"),
+        generation: old.generation + 50,
+        sha256: "d".repeat(64),
+        bytes: old.bytes + 3,
+        records: old.records,
+    }
+}
+
+fn record_move(
+    store: &mut MemoryStore,
+    old: &ObjectRef,
+    new: &ObjectRef,
+    identities: (
+        &crate::mapping::OutputIdentity,
+        &crate::mapping::OutputIdentity,
+    ),
+) {
+    crate::commit::moved_parts::write_moved_part(
+        store,
+        &MovedPart::new_record("conn", 3, "items", old, new, identities),
+        TIMEOUT,
+    )
+    .unwrap();
+}
+
+/// The proof the producer of `part` owes `plan`, asked for a single part of the view.
+fn prove(
+    store: &mut MemoryStore,
+    plan: &RepartitionPlan,
+    part: &ObjectRef,
+) -> Result<(), CommitError> {
+    let pointer = decode_pointer(&store.objects[POINTER].bytes).unwrap();
+    let mut history = HistoryReadContext::new(TIMEOUT, None);
+    verify_producer_batch(
+        store,
+        &pointer,
+        plan,
+        std::slice::from_ref(part),
+        TIMEOUT,
+        &mut history,
+        &mut ProducerProofSession::default(),
+    )
+}
+
+#[test]
+fn a_migrated_part_is_proven_by_the_commit_that_named_the_part_it_replaced() {
+    let (mut store, plan, _) = fixture(1);
+    let old = next_repartition_input(&mut store, &plan, 0, TIMEOUT)
+        .unwrap()
+        .unwrap();
+    let new = migrated_part(&old);
+    // The view was migrated: its identity changed, the old part is gone, the new one is stored.
+    let mut migrated = plan.clone();
+    migrated.source_identity.schema = "e".repeat(64);
+    store.missing_outputs.insert(old.path.clone());
+
+    assert_eq!(
+        prove(&mut store, &migrated, &new),
+        Err(CommitError::InvalidPreparedOutput),
+        "without a record of the move nothing says whose part this is"
+    );
+    record_move(
+        &mut store,
+        &old,
+        &new,
+        (&plan.source_identity, &migrated.source_identity),
+    );
+    assert_eq!(prove(&mut store, &migrated, &new), Ok(()));
+
+    // The part that took its place is the one that must be stored.
+    store.missing_outputs.insert(new.path.clone());
+    assert_eq!(
+        prove(&mut store, &migrated, &new),
+        Err(CommitError::InvalidPreparedOutput)
+    );
+    store.missing_outputs.remove(&new.path);
+
+    // A record that says the part was another identity before is not the commit's.
+    let elsewhere = crate::commit::tests::identity("elsewhere", "avro");
+    record_move(
+        &mut store,
+        &old,
+        &new,
+        (&elsewhere, &migrated.source_identity),
+    );
+    assert_eq!(
+        prove(&mut store, &migrated, &new),
+        Err(CommitError::InvalidPreparedOutput)
+    );
+}
+
+#[test]
+fn a_migrated_part_is_proven_by_the_repartition_that_named_the_part_it_replaced() {
+    let (mut store, plan, _) = fixture(1);
+    run_repartition_resumable(
+        &mut store,
+        &plan,
+        "maintenance",
+        "first",
+        "owner",
+        &now,
+        &NeverCancelled,
+        lease_policy(),
+        TIMEOUT,
+        test_manifest_inputs(vec!["items".into()]),
+        &binding(),
+        rewrite_one,
+    )
+    .unwrap();
+    // The view is now the repartition's output; plan the next repartition over it.
+    let again = plan_again(&mut store, &plan).unwrap();
+    let old = output("first", 0);
+    assert_eq!(
+        prove(&mut store, &again, &old),
+        Ok(()),
+        "an unmigrated output is proven as before"
+    );
+    let new = migrated_part(&old);
+    let mut migrated = again.clone();
+    migrated.source_identity.schema = "e".repeat(64);
+    store.missing_outputs.insert(old.path.clone());
+
+    assert_eq!(
+        prove(&mut store, &migrated, &new),
+        Err(CommitError::InvalidPreparedOutput)
+    );
+    record_move(
+        &mut store,
+        &old,
+        &new,
+        (&again.source_identity, &migrated.source_identity),
+    );
+    assert_eq!(prove(&mut store, &migrated, &new), Ok(()));
+    store.missing_outputs.insert(new.path.clone());
+    assert_eq!(
+        prove(&mut store, &migrated, &new),
+        Err(CommitError::InvalidPreparedOutput)
+    );
+}

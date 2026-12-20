@@ -2307,16 +2307,40 @@ fn a_table_without_the_contract_columns_is_refused() {
 
 // ---- the migration to the current output contract version -------------------------------------
 
-#[test]
-#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
-fn the_migration_renames_the_payload_column_and_is_idempotent() {
+/// The migration of a table a run of the destination made in `mode`, faked back to the table
+/// version 2 left (the payload column under its old name; nothing else of the table differs). A
+/// deduplicating mode brings the invisible primary key and cursor columns and the key policy in the
+/// table comment, which a table made by hand does not have. Afterwards a second migration changes
+/// nothing, and a run in the same mode takes the table.
+fn migrate_a_table_made_by_a_run(label: &str, mode: &str, deduplicating: bool) {
     use runnel_core::destinations::ContractRenameRequest;
     use runnel_core::output_contract::{PAYLOAD_COLUMN, RETIRED_PAYLOAD_COLUMN};
     let renames: &[(&str, &str)] = &[(RETIRED_PAYLOAD_COLUMN, PAYLOAD_COLUMN)];
-    let world = World::new("migrate");
-    let loaded = world.load("append", &plain_properties(), &["id", "name"], false);
-    run(&loaded, "run-1", &records(vec![record(1, "one")])).unwrap();
-    // The table a run of the earlier contract version left: the payload column under its old name.
+    let world = World::new(label);
+    let properties = if deduplicating {
+        cursor_properties()
+    } else {
+        plain_properties()
+    };
+    let required: Vec<&str> = if deduplicating {
+        vec!["id", "name", "updated_at"]
+    } else {
+        vec!["id", "name"]
+    };
+    let loaded = world.load(mode, &properties, &required, deduplicating);
+    let row = |id: i64, name: &str, day: &str| {
+        if deduplicating {
+            dated(id, name, day)
+        } else {
+            record(id, name)
+        }
+    };
+    let source = records(vec![
+        row(1, "one", "2024-01-01"),
+        row(2, "two", "2024-01-01"),
+    ]);
+    run(&loaded, "run-1", &source).unwrap();
+    // The table a run of the earlier contract version left.
     let table = world.table("runnel_items");
     admin().run(&format!(
         "ALTER TABLE {table} RENAME COLUMN `{PAYLOAD_COLUMN}` TO `{RETIRED_PAYLOAD_COLUMN}`"
@@ -2354,26 +2378,85 @@ fn the_migration_renames_the_payload_column_and_is_idempotent() {
     let columns = || {
         world
             .rows(&format!(
-                "SELECT CAST(COLUMN_NAME AS CHAR) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'runnel_items'",
+                "SELECT CAST(COLUMN_NAME AS CHAR) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'runnel_items' ORDER BY ORDINAL_POSITION",
                 world.database
             ))
             .into_iter()
             .map(|row| row[0].clone().unwrap())
             .collect::<Vec<_>>()
     };
+    let marker = || {
+        world.rows(&format!(
+            "SELECT CAST(TABLE_COMMENT AS CHAR) FROM information_schema.TABLES WHERE TABLE_SCHEMA = '{}' AND TABLE_NAME = 'runnel_items'",
+            world.database
+        ))[0][0]
+            .clone()
+    };
+    let before = columns();
+    let marker_before = marker();
+    assert!(
+        marker_before
+            .as_deref()
+            .is_some_and(|text| !text.is_empty()),
+        "a table a run made carries its marker"
+    );
+    assert!(before.iter().any(|name| name == RETIRED_PAYLOAD_COLUMN));
+    if deduplicating {
+        assert!(
+            before.iter().any(|name| name == "_runnel_key"),
+            "{before:?}"
+        );
+    }
 
     let planned = migrate(true);
     assert_eq!(planned[0].renamed.len(), 1);
     assert!(planned[1].missing);
-    assert!(columns().iter().any(|name| name == RETIRED_PAYLOAD_COLUMN));
+    assert_eq!(columns(), before);
 
     let applied = migrate(false);
     assert_eq!(applied[0].renamed.len(), 1);
-    let names = columns();
-    assert!(names.iter().any(|name| name == PAYLOAD_COLUMN));
-    assert!(!names.iter().any(|name| name == RETIRED_PAYLOAD_COLUMN));
-    let kept = world.rows(&format!("SELECT COUNT(*) FROM {table}"));
-    assert_eq!(kept[0][0].as_deref(), Some("1"));
+    // The column is in the same place under its new name; the rows and the marker are as they were.
+    let after = columns();
+    let place = before
+        .iter()
+        .position(|name| name == RETIRED_PAYLOAD_COLUMN)
+        .unwrap();
+    assert_eq!(after[place], PAYLOAD_COLUMN);
+    assert_eq!(after.len(), before.len());
+    assert_eq!(marker(), marker_before);
+    let kept = world.rows(&format!(
+        "SELECT COUNT(*), COUNT(`{PAYLOAD_COLUMN}`) FROM {table}"
+    ));
+    assert_eq!(kept[0][0].as_deref(), Some("2"));
+    assert_eq!(kept[0][1].as_deref(), Some("2"));
 
     assert!(migrate(false)[0].renamed.is_empty());
+    assert_eq!(columns(), after);
+
+    // The next run in the same mode takes the migrated table.
+    *source.lock().unwrap() = vec![
+        row(1, "one-newer", "2024-01-02"),
+        row(3, "three", "2024-01-02"),
+    ];
+    run(&loaded, "run-2", &source).unwrap();
+    let mut expected = if deduplicating {
+        pairs(&[(1, "one-newer"), (2, "two"), (3, "three")])
+    } else {
+        pairs(&[(1, "one"), (1, "one-newer"), (2, "two"), (3, "three")])
+    };
+    expected.sort();
+    let mut found = id_name(&world, "id, name");
+    found.sort();
+    assert_eq!(found, expected);
+    let missing = world.rows(&format!(
+        "SELECT COUNT(*) FROM {table} WHERE `{PAYLOAD_COLUMN}` IS NULL"
+    ));
+    assert_eq!(missing[0][0].as_deref(), Some("0"));
+}
+
+#[test]
+#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+fn the_migration_renames_the_payload_column_and_is_idempotent() {
+    migrate_a_table_made_by_a_run("migrate_append", "append", false);
+    migrate_a_table_made_by_a_run("migrate_dedup", "append_deduped", true);
 }

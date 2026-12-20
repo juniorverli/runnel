@@ -44,6 +44,7 @@ mod conflict;
 pub use conflict::ConflictStage;
 mod continuation;
 mod contract_version;
+mod moved_parts;
 pub use contract_version::{
     DataVersion, ExternalMigration, MAX_DELETABLE_PARTS, MIGRATION_COMMAND,
     MIGRATION_IDENTITY_UNAVAILABLE, MIGRATION_REQUIRED, MIGRATION_UNSUPPORTED, ObjectMigration,
@@ -51,6 +52,10 @@ pub use contract_version::{
     identity_unavailable_streams, migrate_identity_document, migrate_object_streams,
     migrated_part_path, output_contract_version_path, read_data_version, record_version,
     require_current_contract, settle_superseded_parts, step_from,
+};
+pub use moved_parts::{
+    MovedPart, current_part, moved_part_path, moved_to, read_moved_part, verify_recorded_output,
+    verify_recorded_outputs,
 };
 mod cursor_state;
 pub(crate) use cursor_state::MAX_BOUNDARY_RECORD_DIGESTS;

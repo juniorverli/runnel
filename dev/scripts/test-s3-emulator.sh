@@ -51,6 +51,7 @@ trap 'rm -f "$test_log"; cleanup' EXIT
   cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored s3_proof:: --nocapture
   cargo test --locked -p runnel --features s3 --test emulator_repair -- --ignored s3_emulator_repair --nocapture
   cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored drift::s3 --nocapture
+  cargo test --locked -p runnel --features s3 --test object_store_emulators -- --ignored migration::s3 --nocapture
   cargo test --locked -p runnel-ops --features gcs,s3 --test emulator_object_stores -- --ignored s3:: --nocapture
   cargo test --locked -p runnel-transform-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
   cargo test --locked -p runnel-transform-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_files_source --nocapture
@@ -58,6 +59,6 @@ trap 'rm -f "$test_log"; cleanup' EXIT
   cargo test --locked -p runnel-enrich-cli --features s3 --test emulator_object_stores -- --ignored s3_emulator_stage --nocapture
 } 2>&1 | tee "$test_log"
 # A test that finds no emulator returns early and counts as passed: a skip, or a run of no test, fails the script.
-# The floor is counted by reading the `#[ignore]` attributes the commands above select: 4 client, 2 conformance, 6 repair attributes (the proof cells are more) and one each for the proof, drift, ops, the two stage tests and the two files-source tests (`s3_emulator_files_source_reads_a_prefix`, `s3_emulator_run_reads_a_files_prefix`).
+# The floor is counted by reading the `#[ignore]` attributes the commands above select: 4 client, 2 conformance, 6 repair attributes (the proof cells are more) and one each for the proof, drift, the contract migration proof (`s3_contract_migration_proof`), ops, the two stage tests and the two files-source tests (`s3_emulator_files_source_reads_a_prefix`, `s3_emulator_run_reads_a_files_prefix`).
 # A filter that stops matching drops the count under it and fails the script.
-dev/scripts/count-executed-tests.sh 'Amazon S3 emulator' "$test_log" 19+
+dev/scripts/count-executed-tests.sh 'Amazon S3 emulator' "$test_log" 20+

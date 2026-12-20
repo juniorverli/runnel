@@ -1828,6 +1828,214 @@ mod contract_migration_tests {
         assert_eq!(payload, "{\"a\":1}");
     }
 
+    fn index_count(connection: &Connection, name: &str) -> i64 {
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM duckdb_indexes() WHERE index_name = ? AND is_unique",
+                duckdb::params![name],
+                |row| row.get(0),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn a_table_with_the_key_index_of_a_deduplicating_mode_is_renamed_and_keeps_the_index() {
+        // DuckDB refuses to alter a table an index depends on, and a deduplicating mode keeps a
+        // unique index over the key columns: the migration drops it, renames and makes it again.
+        let config = config();
+        let table = config.table_name("items");
+        let index = format!("{table}__runnel_key");
+        let connection = open_in_memory().unwrap();
+        table_with(&connection, &table, RETIRED_PAYLOAD_COLUMN);
+        connection
+            .execute_batch(&format!(
+                "CREATE UNIQUE INDEX \"{index}\" ON \"{table}\" (id);"
+            ))
+            .unwrap();
+        let report =
+            rename_contract_columns(&connection, &config, &["items".into()], RENAMES, false)
+                .unwrap();
+        assert_eq!(report[0].renamed.len(), 1);
+        assert_eq!(columns(&connection, &table), ["id", PAYLOAD_COLUMN]);
+        assert_eq!(index_count(&connection, &index), 1);
+        // The index still keeps the key unique, and the row is still there.
+        assert!(
+            connection
+                .execute_batch(&format!("INSERT INTO \"{table}\" VALUES (1, 'again');"))
+                .is_err()
+        );
+        let rows: i64 = connection
+            .query_row(&format!("SELECT COUNT(*) FROM \"{table}\""), [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(rows, 1);
+        let again =
+            rename_contract_columns(&connection, &config, &["items".into()], RENAMES, false)
+                .unwrap();
+        assert!(again[0].renamed.is_empty());
+        assert_eq!(index_count(&connection, &index), 1);
+    }
+
+    #[test]
+    fn an_index_over_the_renamed_column_stops_the_migration_before_any_change() {
+        let config = config();
+        let first = config.table_name("first");
+        let second = config.table_name("second");
+        let connection = open_in_memory().unwrap();
+        table_with(&connection, &first, RETIRED_PAYLOAD_COLUMN);
+        table_with(&connection, &second, RETIRED_PAYLOAD_COLUMN);
+        connection
+            .execute_batch(&format!(
+                "CREATE INDEX \"{second}__other\" ON \"{second}\" (\"{RETIRED_PAYLOAD_COLUMN}\");"
+            ))
+            .unwrap();
+        let refused = rename_contract_columns(
+            &connection,
+            &config,
+            &["first".into(), "second".into()],
+            RENAMES,
+            false,
+        );
+        assert_eq!(refused.unwrap_err(), "migrate_column_dependency");
+        assert_eq!(columns(&connection, &first), ["id", RETIRED_PAYLOAD_COLUMN]);
+        assert_eq!(
+            columns(&connection, &second),
+            ["id", RETIRED_PAYLOAD_COLUMN]
+        );
+    }
+
+    /// The migration of a table a run of the destination made, faked back to version 2: the payload
+    /// column under its old name and the indexes the mode keeps, which a table made by hand lacks.
+    /// The engine refuses to alter a table an index depends on, so the fake drops each index
+    /// around its rename and makes it again from its own statement.
+    fn migrate_a_table_a_run_made(
+        write_mode: &str,
+        source_mode: SourceSyncMode,
+        second_run: &[Value],
+        expected: &[(i64, &str)],
+        indexed: bool,
+    ) {
+        let config = config();
+        let table = config.table_name("items");
+        let mut control = DuckDbControlStore::in_memory().unwrap();
+        let row = |id: i64, name: &str, version: i64| serde_json::json!({"id": id, "name": name, "version": version});
+        publish_deduped(
+            &mut control,
+            write_mode,
+            source_mode,
+            "run-one",
+            &[row(1, "one", 1), row(2, "two", 1)],
+        );
+        let indexes_of = |connection: &Connection| -> Vec<(String, String)> {
+            let mut statement = connection
+                .prepare("SELECT index_name, sql FROM duckdb_indexes() WHERE table_name = ? ORDER BY index_name")
+                .unwrap();
+            statement
+                .query_map(duckdb::params![table], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        {
+            let connection = control.connection();
+            let connection = connection.lock().unwrap();
+            let held = indexes_of(&connection);
+            assert_eq!(held.len(), usize::from(indexed), "{held:?}");
+            for (name, _) in &held {
+                connection
+                    .execute_batch(&format!("DROP INDEX \"{name}\""))
+                    .unwrap();
+            }
+            connection
+                .execute_batch(&format!(
+                    "ALTER TABLE \"{table}\" RENAME COLUMN \"{PAYLOAD_COLUMN}\" TO \"{RETIRED_PAYLOAD_COLUMN}\""
+                ))
+                .unwrap();
+            for (_, statement) in &held {
+                connection.execute_batch(statement).unwrap();
+            }
+            assert!(columns(&connection, &table).contains(&RETIRED_PAYLOAD_COLUMN.to_owned()));
+        }
+        let held = {
+            let connection = control.connection();
+            let connection = connection.lock().unwrap();
+            let held = indexes_of(&connection);
+            let report =
+                rename_contract_columns(&connection, &config, &["items".into()], RENAMES, false)
+                    .unwrap();
+            assert_eq!(report[0].renamed.len(), 1);
+            let after = columns(&connection, &table);
+            assert!(after.contains(&PAYLOAD_COLUMN.to_owned()));
+            assert!(!after.contains(&RETIRED_PAYLOAD_COLUMN.to_owned()));
+            // The indexes are the ones the mode made, and a second migration changes nothing.
+            assert_eq!(indexes_of(&connection), held);
+            let again =
+                rename_contract_columns(&connection, &config, &["items".into()], RENAMES, false)
+                    .unwrap();
+            assert!(again[0].renamed.is_empty());
+            assert_eq!(columns(&connection, &table), after);
+            held
+        };
+        assert_eq!(held.len(), usize::from(indexed));
+        let kept: Vec<_> = item_rows(&control)
+            .into_iter()
+            .map(|(id, name, _)| (id, name))
+            .collect();
+        assert_eq!(kept, [(1, "one".to_owned()), (2, "two".to_owned())]);
+        // The next run in the same mode takes the migrated table.
+        publish_deduped(&mut control, write_mode, source_mode, "run-two", second_run);
+        let names: Vec<_> = item_rows(&control)
+            .into_iter()
+            .map(|(id, name, _)| (id, name))
+            .collect();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(id, name)| (*id, (*name).to_owned()))
+            .collect();
+        assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn a_table_an_append_run_made_is_migrated_and_the_next_run_takes_it() {
+        let row = |id: i64, name: &str| serde_json::json!({"id": id, "name": name, "version": 1});
+        migrate_a_table_a_run_made(
+            "append",
+            SourceSyncMode::FullRefresh,
+            &[row(3, "three")],
+            &[(1, "one"), (2, "two"), (3, "three")],
+            false,
+        );
+    }
+
+    #[test]
+    fn a_table_an_append_deduped_run_made_is_migrated_with_its_key_index_and_the_next_run_takes_it()
+    {
+        let row = |id: i64, name: &str, version: i64| serde_json::json!({"id": id, "name": name, "version": version});
+        migrate_a_table_a_run_made(
+            "append_deduped",
+            SourceSyncMode::Incremental,
+            &[row(1, "one-newer", 2), row(3, "three", 1)],
+            &[(1, "one-newer"), (2, "two"), (3, "three")],
+            true,
+        );
+    }
+
+    #[test]
+    fn a_table_an_overwrite_deduped_run_made_is_migrated_with_its_key_index_and_the_next_run_takes_it()
+     {
+        let row = |id: i64, name: &str, version: i64| serde_json::json!({"id": id, "name": name, "version": version});
+        migrate_a_table_a_run_made(
+            "overwrite_deduped",
+            SourceSyncMode::FullRefresh,
+            &[row(1, "one-newer", 2), row(3, "three", 1)],
+            &[(1, "one-newer"), (3, "three")],
+            true,
+        );
+    }
+
     #[test]
     fn running_the_migration_again_renames_nothing() {
         let config = config();

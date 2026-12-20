@@ -1,13 +1,15 @@
 use super::*;
+use crate::commit::moved_parts::write_moved_part;
 use crate::commit::tests::{
     MemoryStore, checkpoint, commit_for_test, incremental_prepared, prepared,
 };
 use crate::commit::{
-    POINTER_SCHEMA_VERSION_VIEW_SEGMENTS, VIEW_INLINE_OBJECTS_MAX, VIEW_SEGMENT_SCHEMA_VERSION,
-    VersionedObject, ViewSegment, ViewSegmentRef, WriteMode, decode_pointer, pointer_path,
-    view_segment_path,
+    MovedPart, POINTER_SCHEMA_VERSION_VIEW_SEGMENTS, VIEW_INLINE_OBJECTS_MAX,
+    VIEW_SEGMENT_SCHEMA_VERSION, VersionedObject, ViewSegment, ViewSegmentRef, WriteMode,
+    decode_pointer, migrated_part_path, pointer_path, view_segment_path,
 };
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 const TIMEOUT: Duration = Duration::from_secs(1);
 
@@ -394,8 +396,113 @@ fn a_cursor_with_an_unknown_field_is_refused_when_decoded() {
         "schema_version": 1,
         "pointer_generation": 3,
         "consumed_objects": 0,
-        "consumed_sha256": digest_hex(&Sha256::new()),
+        "consumed_sha256": digest_hex(&BodyDigest::new()),
         "extra": true,
     });
     assert!(serde_json::from_value::<ViewCursor>(cursor).is_err());
+}
+
+/// What a migration does to the origin's visible objects: each moves to the part that takes its
+/// place, and `record` says whether the move is written down.
+fn migrate_view(store: &mut MemoryStore, old: &[ObjectRef], record: bool) -> Vec<ObjectRef> {
+    let before = OutputIdentity {
+        schema: "1".repeat(64),
+        format: "2".repeat(64),
+    };
+    let after = OutputIdentity {
+        schema: "3".repeat(64),
+        format: "2".repeat(64),
+    };
+    let moved: Vec<ObjectRef> = old
+        .iter()
+        .map(|object| ObjectRef {
+            path: migrated_part_path(&object.path, 3),
+            generation: object.generation + 100,
+            sha256: format!("{:064x}", object.generation + 100),
+            bytes: object.bytes + 1,
+            records: object.records,
+        })
+        .collect();
+    if record {
+        for (was, now) in old.iter().zip(&moved) {
+            let part = MovedPart::new_record("conn", 3, "items", was, now, (&before, &after));
+            write_moved_part(store, &part, TIMEOUT).unwrap();
+        }
+    }
+    replace_view(store, &moved);
+    moved
+}
+
+#[test]
+fn a_migration_does_not_make_the_reader_visit_the_whole_view_again() {
+    let mut store = MemoryStore::default();
+    commit_append(&mut store, "r0");
+    commit_append(&mut store, "r1");
+    let (before, taken) = read(&mut store, None).unwrap();
+    assert_eq!(before.len(), 2);
+    assert!(!taken.cursor.migrated);
+    let moved = migrate_view(&mut store, &before, true);
+
+    // The cursor was taken over the parts as they were named: they are one prefix still.
+    let (idle, idle_step) = read(&mut store, Some(&taken.cursor)).unwrap();
+    assert!(idle.is_empty());
+    assert!(!idle_step.rewritten);
+    assert_eq!(idle_step.cursor.consumed_objects, 2);
+    assert_eq!(idle_step.cursor.consumed_sha256, reference_digest(&moved));
+    assert!(idle_step.cursor.migrated);
+
+    // A run after the migration reads only itself, and so does the one after that.
+    commit_append(&mut store, "r2");
+    let (fresh, fresh_step) = read(&mut store, Some(&taken.cursor)).unwrap();
+    assert!(!fresh_step.rewritten);
+    assert_eq!(fresh.len(), 1);
+    assert!(fresh_step.cursor.migrated);
+    let (again, again_step) = read(&mut store, Some(&fresh_step.cursor)).unwrap();
+    assert!(again.is_empty());
+    assert!(!again_step.rewritten);
+}
+
+#[test]
+fn a_cursor_taken_over_migrated_parts_follows_them_as_they_are_named() {
+    let mut store = MemoryStore::default();
+    commit_append(&mut store, "r0");
+    let (before, _) = read(&mut store, None).unwrap();
+    let moved = migrate_view(&mut store, &before, true);
+    let (seen, step) = read(&mut store, None).unwrap();
+    assert_eq!(seen, moved);
+    assert!(step.cursor.migrated);
+    let (idle, idle_step) = read(&mut store, Some(&step.cursor)).unwrap();
+    assert!(idle.is_empty());
+    assert!(!idle_step.rewritten);
+}
+
+#[test]
+fn a_migration_without_a_record_of_a_part_is_a_rewrite_for_a_cursor_taken_before_it() {
+    let mut store = MemoryStore::default();
+    commit_append(&mut store, "r0");
+    commit_append(&mut store, "r1");
+    let (before, taken) = read(&mut store, None).unwrap();
+    let moved = migrate_view(&mut store, &before, false);
+    // Without the record the reader cannot tell the parts are the ones it consumed, and takes the
+    // view whole, which its consumers deduplicate.
+    let (seen, step) = read(&mut store, Some(&taken.cursor)).unwrap();
+    assert!(step.rewritten);
+    assert_eq!(seen, moved);
+}
+
+#[test]
+fn a_cursor_without_the_migrated_mark_decodes_and_does_not_write_it_unless_set() {
+    let mut cursor: ViewCursor = serde_json::from_value(json!({
+        "schema_version": 1,
+        "pointer_generation": 3,
+        "consumed_objects": 0,
+        "consumed_sha256": digest_hex(&BodyDigest::new()),
+    }))
+    .unwrap();
+    assert!(!cursor.migrated);
+    assert!(!serde_json::to_string(&cursor).unwrap().contains("migrated"));
+    cursor.migrated = true;
+    let text = serde_json::to_string(&cursor).unwrap();
+    assert!(text.contains("\"migrated\":true"));
+    assert_eq!(serde_json::from_str::<ViewCursor>(&text).unwrap(), cursor);
 }
