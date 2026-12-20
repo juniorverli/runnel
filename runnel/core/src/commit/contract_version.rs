@@ -218,6 +218,22 @@ pub fn record_version(
     }
 }
 
+/// The file name without the `contract-<number>-` prefix of a rewritten part, `None` for a name
+/// without it.
+fn migrated_base(name: &str) -> Option<&str> {
+    name.strip_prefix("contract-")
+        .and_then(|rest| rest.split_once('-'))
+        .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+        .map(|(_, rest)| rest)
+}
+
+/// Whether `path` names a part a migration wrote (see [`migrated_part_path`]). Such a part holds
+/// the rows of the part it replaced under other column names, so its generation, digest and size
+/// are not those the run that wrote the original recorded.
+pub(crate) fn is_migrated_part(path: &str) -> bool {
+    migrated_base(path.rsplit('/').next().unwrap_or(path)).is_some()
+}
+
 /// The name a rewritten part takes under `version`: the file name of `path` with the prefix
 /// `contract-<version>-`, replacing the prefix of an earlier migration. The directory stays, so the
 /// part keeps its place in the staging layout and its partition date.
@@ -226,11 +242,7 @@ pub fn migrated_part_path(path: &str, version: u32) -> String {
         Some((directory, name)) => (Some(directory), name),
         None => (None, path),
     };
-    let base = name
-        .strip_prefix("contract-")
-        .and_then(|rest| rest.split_once('-'))
-        .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-        .map_or(name, |(_, rest)| rest);
+    let base = migrated_base(name).unwrap_or(name);
     match directory {
         Some(directory) => format!("{directory}/contract-{version}-{base}"),
         None => format!("contract-{version}-{base}"),

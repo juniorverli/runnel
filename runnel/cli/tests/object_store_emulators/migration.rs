@@ -180,6 +180,8 @@ struct Seeded {
     records: u64,
     /// The parts the view named as version 2.
     old_parts: Vec<ObjectRef>,
+    /// The parts the two runs wrote, which the commit records and the run manifests still name.
+    run_parts: Vec<ObjectRef>,
     /// The generation of the commit pointer as version 2.
     generation: u64,
     /// The bucket as version 2: every object with its generation.
@@ -401,7 +403,7 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         let records: u64 = current_parts.iter().map(|part| part.records).sum();
         assert_eq!(records, 5);
 
-        let old_parts = self.make_version_2();
+        let (old_parts, run_parts) = self.make_version_2();
         assert!(
             old_parts.iter().all(|part| {
                 part.path
@@ -424,16 +426,21 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
             rows,
             records,
             old_parts,
+            run_parts,
             generation,
             objects,
         }
     }
 
     /// Makes the destination what the release before the version record left: parts under the
-    /// retired column, the retired identity and schema document, no version record. The parts the
-    /// runs wrote are deleted after the pointer names the others, so the bucket holds only what that
-    /// release would have.
-    fn make_version_2(&mut self) -> Vec<ObjectRef> {
+    /// retired column, the retired identity and schema document, no version record. Returns the
+    /// parts the view names now and the parts the runs wrote.
+    ///
+    /// The parts the runs wrote stay in the bucket: their commit records and the manifests of the
+    /// runs still name them, and a recovery that rebuilds a manifest reads them. A destination of
+    /// the earlier release holds records that name its own parts, which the migration deletes;
+    /// [`Proof::delete_the_parts_of_the_runs`] makes the same of these once the migration is done.
+    fn make_version_2(&mut self) -> (Vec<ObjectRef>, Vec<ObjectRef>) {
         let id = self.pipeline_id.clone();
         let mut store = self.control();
         let current = store
@@ -505,15 +512,6 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
             )
             .expect("swap the commit pointer");
         assert!(matches!(written, CasResult::Written { .. }), "{written:?}");
-        for original in &originals {
-            assert!(
-                store
-                    .delete_object_generation(&original.path, original.generation, TIMEOUT)
-                    .expect("delete a part of the runs"),
-                "the part {} is gone already",
-                original.path
-            );
-        }
         // The release before the version record kept none: remove the one the runs wrote.
         let marker_path = output_contract_version_path(&id, 3);
         let marker = store
@@ -526,7 +524,26 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
                 .expect("delete the version record"),
             "the version record is gone already"
         );
-        replaced.into_iter().map(|(_, moved)| moved).collect()
+        (
+            replaced.into_iter().map(|(_, moved)| moved).collect(),
+            originals,
+        )
+    }
+
+    /// Deletes the parts the runs wrote, as the migration of a destination of the earlier release
+    /// deletes the parts its commit records name. A run that follows recovers the last run of the
+    /// pointer before it starts, and must not need them.
+    fn delete_the_parts_of_the_runs(&mut self, seeded: &Seeded) {
+        let mut store = self.control();
+        for part in &seeded.run_parts {
+            assert!(
+                store
+                    .delete_object_generation(&part.path, part.generation, TIMEOUT)
+                    .expect("delete a part of the runs"),
+                "the part {} is gone already",
+                part.path
+            );
+        }
     }
 
     /// The destination as the migration leaves it: the pointer on a new generation naming the
@@ -666,6 +683,7 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         );
         assert_eq!(stream["parts_deleted"], seeded.old_parts.len(), "{report}");
         assert_eq!(stream["parts_kept"], 0, "{report}");
+        self.delete_the_parts_of_the_runs(&seeded);
         let generation = self.assert_migrated(&seeded);
 
         // The emulator refuses the generation the pointer had before the migration: a write that
@@ -823,6 +841,7 @@ impl<S: ProofStore + 'static> Proof<'_, S> {
         assert_eq!(stream.parts_deleted, seeded.old_parts.len() as u64);
         assert_eq!(stream.parts_kept, 0);
         record_version(&mut self.control(), &id, STEPS[0].to, TIMEOUT).expect("record the version");
+        self.delete_the_parts_of_the_runs(&seeded);
         let generation = self.assert_migrated(&seeded);
 
         // The binary finds the destination current and writes nothing.
