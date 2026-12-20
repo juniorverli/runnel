@@ -1444,7 +1444,7 @@ mod tests {
         ),
         (
             "runnel-enrich ledger release",
-            "The installation-wide ledger can release reservations still held by live runs. The operator verifies the invocation has stopped before releasing its reservations from a shell.",
+            "The installation-wide ledger can release reservations still held by live runs. The operator verifies the run has stopped before releasing its reservations from a shell.",
         ),
         (
             "runnel-enrich completions",

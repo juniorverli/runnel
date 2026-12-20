@@ -1,0 +1,46 @@
+{
+  "exit_code": 0,
+  "output": {
+    "repair_id": "r1",
+    "repair_status": "open",
+    "ran": true,
+    "run_id": "repair-r1-2",
+    "run_state": "succeeded",
+    "error_code": null,
+    "stopped_by": "window_limit",
+    "range": {
+      "from": "2026-01-01T00:00:00Z",
+      "to": "2026-01-31T00:00:00Z"
+    },
+    "dedup": "replace",
+    "step": "P10D",
+    "done_through": "2026-01-31T00:00:00Z",
+    "windows": {
+      "committed_this_run": 2,
+      "committed_total": 3,
+      "total": 4,
+      "remaining": 1
+    },
+    "rows": {
+      "written": 7,
+      "skipped_existing": 0,
+      "skipped_unchanged": 0,
+      "outside_range": 0,
+      "existing_without_key": 0,
+      "removed": 0
+    },
+    "checkpoint_outputs": [],
+    "run_record": null,
+    "publication_warnings": [],
+    "run_arguments": {
+      "pipeline": "pipelines/example items/pipeline.yaml",
+      "stream": "items",
+      "from": "2026-01-01T00:00:00Z",
+      "to": "2026-01-31T00:00:00Z",
+      "step": "P10D",
+      "allow_before_start_date": false,
+      "dedup": "replace"
+    },
+    "runs": 1
+  }
+}

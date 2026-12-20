@@ -1,0 +1,17 @@
+{
+  "exit_code": 0,
+  "output": {
+    "attempt": "6f1c2f0e-8f55-4d57-a3a4-2b7a0c3e9a10",
+    "source_pointer_generation": 7,
+    "observed_parents": 1,
+    "observed_items": 1,
+    "copied": 1,
+    "reused": 0,
+    "pending_items": 0,
+    "parent_gaps": 0,
+    "reserved_bytes": 1024,
+    "inventory_complete": true,
+    "provider_coverage_unverified": true,
+    "backup_complete": true
+  }
+}

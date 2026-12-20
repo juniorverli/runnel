@@ -1,0 +1,51 @@
+{
+  "exit_code": 0,
+  "output": {
+    "pointer_generation": 7,
+    "input_objects": 1,
+    "input_bytes": 2048,
+    "rows": 1,
+    "inventory_complete": true,
+    "provider_coverage_unverified": true,
+    "binary_files_copied": false,
+    "duplicate_parents": 0,
+    "parents": [
+      {
+        "parent_identity": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "provenance": {
+          "pointer_generation": 7,
+          "stream": "contacts",
+          "object_path": "data/contacts/part-0001.parquet",
+          "object_generation": 3,
+          "object_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "object_bytes": 2048,
+          "row": 0
+        },
+        "declared_count": 1,
+        "observed_count": 1,
+        "pending": [
+          "count_unverified"
+        ],
+        "items": [
+          {
+            "identity": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            "expected_bytes": 1024,
+            "observed_version_hash": null,
+            "version_binding": "unverified",
+            "provenance": {
+              "pointer_generation": 7,
+              "stream": "contacts",
+              "object_path": "data/contacts/part-0001.parquet",
+              "object_generation": 3,
+              "object_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+              "object_bytes": 2048,
+              "row": 0
+            },
+            "item_index": 0,
+            "pending": []
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+{
+  "exit_code": 0,
+  "output": {
+    "run_id": "fase1-bearer-6f1c",
+    "status": "succeeded",
+    "reused": false,
+    "run_record": "file:///work/pipelines/data/_runnel/control/runs/fase1-bearer/fase1-bearer-6f1c.json",
+    "outputs": [
+      {
+        "stream": "items",
+        "uri": "file:///work/pipelines/data/items/part-0001.parquet",
+        "generation": 1,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 1536,
+        "records": 25
+      }
+    ],
+    "bigquery_outputs": [],
+    "duckdb_outputs": [],
+    "error_code": null,
+    "idempotency_key": "nightly-1",
+    "windows_remaining": true,
+    "insecure_transport": true,
+    "destination_buffer_peak_bytes": 4096,
+    "memory_estimate": {
+      "limit_bytes": 268435456,
+      "peak_bytes": 65536
+    },
+    "source_schema_observations": {
+      "items": {
+        "examined": 25,
+        "matching": 25,
+        "mismatching": 0
+      }
+    },
+    "not_modified": [],
+    "progress": false,
+    "progress_streams": [
+      {
+        "stream": "items",
+        "reason": "no_new_data",
+        "hint": "The source returned nothing new."
+      }
+    ],
+    "empty_streams": [
+      "reports"
+    ],
+    "runs": 2,
+    "run_ids": [
+      "fase1-bearer-6f1c",
+      "fase1-bearer-6f1d"
+    ]
+  }
+}

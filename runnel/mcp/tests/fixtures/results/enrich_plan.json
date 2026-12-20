@@ -1,0 +1,107 @@
+{
+  "exit_code": 0,
+  "output": {
+    "pipeline": "herbarium-memos-enriched",
+    "items": 3,
+    "skipped": 1,
+    "skipped_reasons": {
+      "not_in_population": 0,
+      "too_old": 0,
+      "media_too_small": 0,
+      "media_too_large": 0,
+      "status": 0,
+      "no_file": 0,
+      "skip_list": 1,
+      "over_run_cap": 0
+    },
+    "calls": 6,
+    "cache_hits": 0,
+    "input_tokens": 3000,
+    "max_output_tokens": 49152,
+    "estimated_usd": 0.1241,
+    "count_token_calls": 0,
+    "estimated_tokens": 52152,
+    "max_tokens": 50000000,
+    "period": "day",
+    "over_max_tokens": false,
+    "max_items_per_run": 1000,
+    "input_items": 4,
+    "over_max_items_per_run": false,
+    "max_calls_per_run": null,
+    "over_max_calls_per_run": false,
+    "tables": [
+      {
+        "table": "memo_enrichment",
+        "items": 3,
+        "skipped": 1,
+        "skipped_reasons": {
+          "not_in_population": 0,
+          "too_old": 0,
+          "media_too_small": 0,
+          "media_too_large": 0,
+          "status": 0,
+          "no_file": 0,
+          "skip_list": 1,
+          "over_run_cap": 0
+        },
+        "items_skipped_too_large": 0,
+        "calls": 6,
+        "cache_hits": 0,
+        "operations": [
+          {
+            "operation": "transcript",
+            "model": "gemini-2.5-flash",
+            "cost": {
+              "model": "gemini-2.5-flash",
+              "model_overridden": false,
+              "mode": "online",
+              "online": {
+                "input_text_per_million": 0.3,
+                "input_audio_per_million": 1.0,
+                "output_per_million": 2.5
+              },
+              "batch": null,
+              "price_source": "enrich.herbarium-memos-enriched.model.pricing"
+            },
+            "calls": 3,
+            "cache_hits": 0,
+            "input_tokens": 1500,
+            "audio_tokens": 1200,
+            "max_output_tokens": 24576,
+            "usd": 0.0702,
+            "units": []
+          },
+          {
+            "operation": "summary",
+            "model": "gemini-2.5-flash",
+            "cost": {
+              "model": "gemini-2.5-flash",
+              "model_overridden": false,
+              "mode": "online",
+              "online": {
+                "input_text_per_million": 0.3,
+                "input_audio_per_million": 1.0,
+                "output_per_million": 2.5
+              },
+              "batch": null,
+              "price_source": "enrich.herbarium-memos-enriched.model.pricing"
+            },
+            "calls": 3,
+            "cache_hits": 0,
+            "input_tokens": 1500,
+            "audio_tokens": 0,
+            "max_output_tokens": 24576,
+            "usd": 0.0539,
+            "units": [
+              {
+                "field": "summary",
+                "cached": 0,
+                "missing": 3
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

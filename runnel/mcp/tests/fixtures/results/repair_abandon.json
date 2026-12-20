@@ -1,0 +1,14 @@
+{
+  "exit_code": 0,
+  "output": {
+    "repair_id": "r1",
+    "previous_status": "open",
+    "done_through": "2026-01-11T00:00:00Z",
+    "windows_committed": 1,
+    "rows_written": 5,
+    "superseded_deleted": 0,
+    "orphan_parts_deleted": 0,
+    "cleanup_failed": 0,
+    "run_id": null
+  }
+}

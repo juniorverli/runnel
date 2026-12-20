@@ -1,0 +1,46 @@
+{
+  "exit_code": 0,
+  "output": {
+    "streams": [
+      {
+        "name": "items",
+        "namespace": null,
+        "json_schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer"
+            },
+            "name": {
+              "type": "string"
+            }
+          }
+        },
+        "schema_is_dynamic": false,
+        "supported_sync_modes": [
+          "full_refresh",
+          "incremental"
+        ],
+        "source_mode": "full_refresh",
+        "primary_key": [
+          [
+            "id"
+          ]
+        ],
+        "cursor_field": "updated_at"
+      },
+      {
+        "name": "reports",
+        "namespace": "team",
+        "json_schema": null,
+        "schema_is_dynamic": true,
+        "supported_sync_modes": [
+          "full_refresh"
+        ],
+        "source_mode": null,
+        "primary_key": [],
+        "cursor_field": null
+      }
+    ]
+  }
+}

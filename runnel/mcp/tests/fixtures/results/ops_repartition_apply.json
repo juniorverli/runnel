@@ -1,0 +1,9 @@
+{
+  "exit_code": 0,
+  "output": {
+    "status": "succeeded",
+    "input_objects": 3,
+    "output_objects": 2,
+    "records": 75
+  }
+}

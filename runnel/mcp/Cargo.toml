@@ -37,6 +37,8 @@ prost = "0.14.6"
 opentelemetry-proto = { version = "0.33.0", default-features = false, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
 # The loopback source of the audit regression battery (runnel/cli/tests/audit_regression/source.rs).
 tiny_http.workspace = true
+# The output schemas of the tools are checked against real and recorded results.
+jsonschema.workspace = true
 
 [lints]
 workspace = true

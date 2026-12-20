@@ -1,0 +1,325 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "binary": "runnel-ops",
+    "version": "0.1.9",
+    "global_arguments": [
+      {
+        "long": "--log-level",
+        "value_name": "LEVEL",
+        "value_type": "string",
+        "required": false,
+        "repeatable": false,
+        "help": "Level of the structured events on stderr: `error`, `warn`, `info` (the default) or `debug`. Overrides `RUNNEL_LOG_LEVEL`"
+      },
+      {
+        "long": "--json",
+        "value_type": "boolean",
+        "required": false,
+        "repeatable": false,
+        "help": "Emit machine-readable JSON on stdout and errors on stderr"
+      },
+      {
+        "long": "--quiet",
+        "short": "-q",
+        "value_type": "boolean",
+        "required": false,
+        "repeatable": false,
+        "help": "Suppress non-error progress and info logs on stderr (mirrors `RUNNEL_QUIET=1`)"
+      }
+    ],
+    "commands": [
+      {
+        "path": [
+          "attachments",
+          "inventory"
+        ],
+        "about": "Inspect attachment metadata in one pinned committed stream; does not copy files",
+        "takes_documents": [
+          "pipeline:reads"
+        ],
+        "effect": "none",
+        "reaches": [
+          "destination"
+        ],
+        "arguments": [
+          {
+            "long": "--pipeline",
+            "value_name": "PIPELINE",
+            "value_type": "path",
+            "required": true,
+            "repeatable": false,
+            "help": "The Pipeline document. Its destination must be `gcs`: the bucket and the prefix are read from it, and any other type is refused before a client is built"
+          },
+          {
+            "long": "--stream",
+            "value_name": "STREAM",
+            "value_type": "string",
+            "required": true,
+            "repeatable": false,
+            "help": "The stream: its name, or `namespace/name` for a stream with a namespace"
+          },
+          {
+            "long": "--pointer-generation",
+            "value_name": "POINTER_GENERATION",
+            "value_type": "integer",
+            "required": true,
+            "repeatable": false,
+            "help": "Exact generation captured from the pipeline's commit pointer"
+          },
+          {
+            "long": "--descriptor",
+            "value_name": "DESCRIPTOR",
+            "value_type": "path",
+            "required": true,
+            "repeatable": false,
+            "help": "Local JSON attachment descriptor, containing paths and limits, never URLs"
+          },
+          {
+            "long": "--format",
+            "value_name": "FORMAT",
+            "value_type": "string",
+            "possible_values": [
+              "parquet",
+              "avro",
+              "csv",
+              "orc"
+            ],
+            "required": true,
+            "repeatable": false,
+            "help": "Physical format of the committed stream; checked against its identity"
+          },
+          {
+            "long": "--max-objects",
+            "value_name": "MAX_OBJECTS",
+            "value_type": "integer",
+            "default": "1024",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--max-object-bytes",
+            "value_name": "MAX_OBJECT_BYTES",
+            "value_type": "integer",
+            "default": "33554432",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--max-input-bytes",
+            "value_name": "MAX_INPUT_BYTES",
+            "value_type": "integer",
+            "default": "268435456",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--max-rows",
+            "value_name": "MAX_ROWS",
+            "value_type": "integer",
+            "default": "10000",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--memory-bytes",
+            "value_name": "MEMORY_BYTES",
+            "value_type": "integer",
+            "default": "134217728",
+            "required": false,
+            "repeatable": false,
+            "help": "Estimated total workspace, divided among decoding, inventory, retained summaries and output (not an RSS limit)"
+          },
+          {
+            "long": "--max-summary-bytes",
+            "value_name": "MAX_SUMMARY_BYTES",
+            "value_type": "integer",
+            "default": "16777216",
+            "required": false,
+            "repeatable": false,
+            "help": "Maximum serialized size of retained parent summaries"
+          },
+          {
+            "long": "--timeout-seconds",
+            "value_name": "TIMEOUT_SECONDS",
+            "value_type": "integer",
+            "default": "900",
+            "required": false,
+            "repeatable": false
+          }
+        ]
+      },
+      {
+        "path": [
+          "attachments",
+          "sync"
+        ],
+        "about": "Copy observed attachments from a pinned committed stream",
+        "takes_documents": [
+          "pipeline:reads"
+        ],
+        "effect": "writes_destination",
+        "reaches": [
+          "source",
+          "destination"
+        ],
+        "available": false,
+        "feature": "http",
+        "arguments": [
+          {
+            "long": "--pipeline",
+            "value_name": "PIPELINE",
+            "value_type": "path",
+            "required": true,
+            "repeatable": false,
+            "help": "The Pipeline document. Its destination must be `gcs`: the bucket and the prefix are read from it, and any other type is refused before a client is built"
+          },
+          {
+            "long": "--stream",
+            "value_name": "STREAM",
+            "value_type": "string",
+            "required": true,
+            "repeatable": false,
+            "help": "The stream: its name, or `namespace/name` for a stream with a namespace"
+          },
+          {
+            "long": "--pointer-generation",
+            "value_name": "POINTER_GENERATION",
+            "value_type": "integer",
+            "required": true,
+            "repeatable": false,
+            "help": "Exact generation captured from the pipeline's commit pointer"
+          },
+          {
+            "long": "--descriptor",
+            "value_name": "DESCRIPTOR",
+            "value_type": "path",
+            "required": true,
+            "repeatable": false,
+            "help": "Local JSON attachment descriptor, containing paths and limits, never URLs"
+          },
+          {
+            "long": "--format",
+            "value_name": "FORMAT",
+            "value_type": "string",
+            "possible_values": [
+              "parquet",
+              "avro",
+              "csv",
+              "orc"
+            ],
+            "required": true,
+            "repeatable": false,
+            "help": "Physical format of the committed stream; checked against its identity"
+          },
+          {
+            "long": "--max-objects",
+            "value_name": "MAX_OBJECTS",
+            "value_type": "integer",
+            "default": "1024",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--max-object-bytes",
+            "value_name": "MAX_OBJECT_BYTES",
+            "value_type": "integer",
+            "default": "33554432",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--max-input-bytes",
+            "value_name": "MAX_INPUT_BYTES",
+            "value_type": "integer",
+            "default": "268435456",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--max-rows",
+            "value_name": "MAX_ROWS",
+            "value_type": "integer",
+            "default": "10000",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--memory-bytes",
+            "value_name": "MEMORY_BYTES",
+            "value_type": "integer",
+            "default": "134217728",
+            "required": false,
+            "repeatable": false,
+            "help": "Estimated total workspace, divided among decoding, inventory, retained summaries and output (not an RSS limit)"
+          },
+          {
+            "long": "--max-summary-bytes",
+            "value_name": "MAX_SUMMARY_BYTES",
+            "value_type": "integer",
+            "default": "16777216",
+            "required": false,
+            "repeatable": false,
+            "help": "Maximum serialized size of retained parent summaries"
+          },
+          {
+            "long": "--timeout-seconds",
+            "value_name": "TIMEOUT_SECONDS",
+            "value_type": "integer",
+            "default": "900",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--target-bucket",
+            "value_name": "TARGET_BUCKET",
+            "value_type": "string",
+            "required": true,
+            "repeatable": false
+          },
+          {
+            "long": "--target-prefix",
+            "value_name": "TARGET_PREFIX",
+            "value_type": "string",
+            "required": true,
+            "repeatable": false
+          },
+          {
+            "long": "--allowed-origin",
+            "value_name": "ALLOWED_ORIGIN",
+            "value_type": "string",
+            "required": true,
+            "repeatable": true,
+            "help": "Independently reviewed HTTPS origin. Repeat for each permitted origin"
+          },
+          {
+            "long": "--max-attempts",
+            "value_name": "MAX_ATTEMPTS",
+            "value_type": "integer",
+            "default": "1000",
+            "required": false,
+            "repeatable": false
+          },
+          {
+            "long": "--max-transfer-bytes",
+            "value_name": "MAX_TRANSFER_BYTES",
+            "value_type": "integer",
+            "default": "1073741824",
+            "required": false,
+            "repeatable": false,
+            "help": "Reserve the full per-item limit for each attempted transfer, including failures"
+          },
+          {
+            "long": "--item-timeout-seconds",
+            "value_name": "ITEM_TIMEOUT_SECONDS",
+            "value_type": "integer",
+            "default": "120",
+            "required": false,
+            "repeatable": false
+          }
+        ]
+      }
+    ]
+  }
+}

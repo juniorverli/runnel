@@ -1,0 +1,12 @@
+{
+  "exit_code": 0,
+  "output": {
+    "status": "indexed",
+    "pointer_generation": 13,
+    "pointer_schema_version": 9,
+    "head_sequence": 3,
+    "covers_through_sequence": 3,
+    "segments_verified": 3,
+    "elapsed_ms": 21
+  }
+}

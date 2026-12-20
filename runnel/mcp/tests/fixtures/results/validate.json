@@ -1,0 +1,42 @@
+{
+  "exit_code": 0,
+  "output": {
+    "source_type": "api",
+    "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "source_semantic_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "pipeline_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "pipeline_semantic_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "destination_sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "destination_semantic_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "cursor_definition_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "selected_streams": 1,
+    "ignored_streams": {
+      "count": 1,
+      "streams": [
+        {
+          "kind": "stream",
+          "name": "reports",
+          "path": "/streams/2/retriever",
+          "code": "RNL-MANIFEST-UNSUPPORTED",
+          "cause": "unsupported_component"
+        }
+      ]
+    },
+    "insecure_transport": {
+      "insecure_http_hosts": [
+        "127.0.0.1:18081"
+      ],
+      "warning": "Plain HTTP is enabled for the listed hosts: credentials and data travel unencrypted, the identity of the server is not verified, and anyone on the network path can read or change them. Use it for a proof of concept, a test or a private network; production should use HTTPS."
+    },
+    "interval_warning": {
+      "interval_seconds": 30,
+      "deadline_seconds": 900,
+      "warning": "interval_seconds (30s) is shorter than the run deadline (900s); starts while a previous run is still active will be skipped."
+    },
+    "experimental_destination": {
+      "destination_type": "redshift",
+      "stability": "experimental",
+      "notice": "Destination redshift is experimental: its behaviour and settings may change before it is declared stable. Its page states what has been proven: docs/reference/destinations/redshift.md."
+    }
+  }
+}

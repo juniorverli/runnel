@@ -1,0 +1,16 @@
+{
+  "exit_code": 0,
+  "output": {
+    "run_id": "6f1c0a52-3d1e-5b86-9b0e-2f7d1d3a6c11",
+    "status": "succeeded",
+    "reused": false,
+    "run_record": "file:///work/pipelines/out/objects/c9d90d493fb277c1b2b771757ec2259a38e0ce6235cd04127b04790a77ce8139",
+    "outputs": [],
+    "bigquery_outputs": [],
+    "duckdb_outputs": [],
+    "error_code": null
+  },
+  "messages": [
+    "transform output item_count: committed by run 0b7c4e2a-52f1-4c8e-9a3d-8f0d6a1b2c33"
+  ]
+}

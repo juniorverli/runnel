@@ -1,0 +1,20 @@
+{
+  "exit_code": 0,
+  "output": {
+    "kind": "pipeline",
+    "selected_streams": 1,
+    "config": {
+      "page_size": 10
+    },
+    "secrets": [
+      "api_token"
+    ],
+    "quality": {
+      "items": [
+        {
+          "check": "not_null"
+        }
+      ]
+    }
+  }
+}

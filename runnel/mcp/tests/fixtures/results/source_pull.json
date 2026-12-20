@@ -1,0 +1,17 @@
+{
+  "exit_code": 0,
+  "output": {
+    "schema_version": 1,
+    "id": "items",
+    "version": "0.2.0",
+    "files": [
+      {
+        "path": "manifests/items/manifest.yaml",
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      }
+    ],
+    "replaced": true,
+    "previous_version": "0.1.0",
+    "unchanged": false
+  }
+}

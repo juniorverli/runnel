@@ -16,6 +16,9 @@ mod source;
 #[allow(dead_code)]
 #[path = "../../cli/tests/support/vocabulary.rs"]
 mod vocabulary;
+// A real result of each tool against its output schema, one file for each group of tools.
+#[path = "result_shapes/mod.rs"]
+mod result_shapes;
 
 use serde_json::{Value, json};
 use source::{BEARER_TOKEN, Fault, MockSource, URL_KEY};
@@ -3775,13 +3778,25 @@ fn output_schemas_are_listed_from_the_revision_that_defines_them() {
             .find(|tool| tool["name"] == name)
             .unwrap_or_else(|| panic!("{name} in {listed}"))
     };
+    // Every tool says what it returns when its command succeeds: the keys of the envelope are open,
+    // and the shape of a success is held to `exit_code` 0 (`explain`, which runs no command, has it
+    // in `properties`).
+    for tool in tools {
+        let schema = &tool["outputSchema"];
+        let shaped = if tool["name"] == "explain" {
+            schema["properties"]["output"]["required"].is_array()
+        } else {
+            schema["then"]["properties"].is_object() && schema["if"].is_object()
+        };
+        assert!(shaped, "{} has no result shape: {schema}", tool["name"]);
+    }
     for name in ["enrich_plan", "enrich_status"] {
         assert!(
-            by_name(name)["outputSchema"]["properties"]["output"].is_object(),
+            by_name(name)["outputSchema"]["then"]["properties"]["output"].is_object(),
             "{name}"
         );
     }
-    assert!(by_name("explain")["outputSchema"]["properties"]["output"].is_null());
+    assert!(by_name("explain")["outputSchema"]["properties"]["output"].is_object());
 
     // A client on an earlier revision gets the list it always got.
     let initialized = session.request(
