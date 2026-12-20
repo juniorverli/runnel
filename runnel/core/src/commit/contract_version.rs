@@ -155,6 +155,31 @@ pub fn require_current_contract(
     Ok(())
 }
 
+/// The check of [`require_current_contract`] without its write: refuse data of another version
+/// than [`CONTRACT_VERSION`], and record nothing, so a destination that holds nothing is left as
+/// it is. A derived run (Runnel Transform, Runnel Enrich) calls it for its stage and for each
+/// output pipeline `<stage>--<table>` before it reads, queries or calls a model, because the
+/// nested run of an output reaches its own check only after that work is done.
+///
+/// # Errors
+/// `RunFailure::Execution(MIGRATION_REQUIRED)` for data of an older version,
+/// `RunFailure::Execution("control_state_invalid")` for data of a newer one, and the store's
+/// errors.
+pub fn check_current_contract(
+    store: &mut (impl CommitControlPort + ?Sized),
+    pipeline_id: &str,
+    timeout: Duration,
+) -> Result<(), RunFailure> {
+    match read_data_version(store, pipeline_id, timeout)? {
+        DataVersion::New => Ok(()),
+        DataVersion::Version(version) if version == CONTRACT_VERSION => Ok(()),
+        DataVersion::Version(version) if version < CONTRACT_VERSION => {
+            Err(RunFailure::Execution(MIGRATION_REQUIRED))
+        }
+        DataVersion::Version(_) => Err(RunFailure::Execution("control_state_invalid")),
+    }
+}
+
 fn record_current_version(
     store: &mut (impl CommitControlPort + ?Sized),
     pipeline_id: &str,

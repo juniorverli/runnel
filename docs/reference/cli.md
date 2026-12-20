@@ -437,10 +437,10 @@ runnel-ops migrate --pipeline pipeline.yaml --json
 
 | Flag | Contract |
 |---|---|
-| `--pipeline PATH` | Required. Path to the Pipeline document. |
+| `--pipeline PATH` | Required. Path to the Pipeline document. A stage the document declares (`transform` for Runnel Transform, `enrich` for Runnel Enrich) is migrated with it: the stage's own pipeline `<stage>` and the output pipeline `<stage>--<table>` of each of its output tables. Give the file that declares the stage; there is no flag for a stage. |
 | `--dry-run` | Open the destination for reading, report what each stream would get, and write nothing: no part, no pointer, no version record, no rename. |
 | `--timeout-seconds N` | Deadline of each storage call, from `1` to `604800` (default: `3600`). |
-| `--json` | Print the report as one JSON object: `status`, `from_version`, `to_version`, `mode`, `steps` (one entry per version step with its streams) and `steps_remaining`. |
+| `--json` | Print the report as one JSON object: `status`, `from_version`, `to_version`, `mode`, `steps` (one entry per version step with its streams) and `steps_remaining` for the Pipeline's own destination, and `stages`, a list with one object of the same fields for each pipeline of each stage, with `tool` (`transform` or `enrich`), `stage`, `table` (`null` for the stage's own pipeline) and `pipeline_id`. A stage whose destination type no stage writes to has `status` `skipped` and its `code`. The list is empty when the document declares no stage. |
 
 Object stores (local, GCS, S3, Azure Blob) are migrated by rewriting each committed part with the
 column renamed under a new commit, publishing the pointer atomically, recording the version, and
@@ -452,11 +452,20 @@ run it again after a crash and it finishes what is left. `status` is `migrated`,
 version). See [Existing data](output-contract.md#existing-data) for each destination type and for
 the destinations that are refused with `RNL-CONTRACT-MIGRATION-UNSUPPORTED`.
 
+A stage keeps its state in the pipeline `<stage>` and writes each output table through the pipeline
+`<stage>--<table>`; the command reaches each of them from the document that declares the stage,
+migrates it as it migrates the Pipeline's own destination (an output holds the renamed column, so
+its parts are rewritten or its table renamed; the stage's own pipeline holds no rows, so only its
+version is recorded), lists each in the output, and takes the same lease. A stage that never ran, or
+an output it never wrote, is reported with `status` `new` and nothing is created. The command stops
+at the first pipeline it cannot migrate and names it (`pipeline_id` in the failure); what it moved
+before stays moved and the next run finds it current.
+
 | Exit code | Meaning |
 |---|---|
 | `0` | The destination is at the current version, or the dry run reported the plan. |
 | `1` | The migration stopped part-way (`migrate_failed`). Run it again to resume. |
-| `2` | Refused before any write: the pipeline is active (`pipeline_active`), the destination holds nothing (`pipeline_not_found`), the type is not migrated in place, or an identity record is missing. |
+| `2` | Refused before any write: the pipeline is active (`pipeline_active`), the destination holds nothing (`pipeline_not_found`), the type is not migrated in place, or an identity record is missing. A stage or an output that is active or lacks an identity record stops the command at that pipeline, after the ones before it. |
 
 A migration records the span `runnel-ops.migrate` with the child `runnel.migrate`; see
 [observability](../operations/observability.md).

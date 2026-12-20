@@ -265,6 +265,41 @@ fn a_destination_with_no_data_is_new_and_is_recorded_as_current() {
 }
 
 #[test]
+fn the_read_only_check_refuses_version_two_and_writes_nothing() {
+    let mut store = v2_destination(&[("part-1.parquet", b"one")]);
+    let before = snapshot(&mut store);
+    assert!(matches!(
+        check_current_contract(&mut store, PIPELINE, T),
+        Err(RunFailure::Execution(MIGRATION_REQUIRED))
+    ));
+    assert_eq!(snapshot(&mut store), before);
+}
+
+#[test]
+fn the_read_only_check_leaves_a_new_destination_new_and_accepts_the_current_one() {
+    let mut store = MemoryObjectStore::default();
+    check_current_contract(&mut store, PIPELINE, T).unwrap();
+    // Unlike `require_current_contract`, it records no version for a destination that holds nothing.
+    assert!(snapshot(&mut store).is_empty());
+    assert_eq!(
+        read_data_version(&mut store, PIPELINE, T).unwrap(),
+        DataVersion::New
+    );
+    record_version(&mut store, PIPELINE, CONTRACT_VERSION, T).unwrap();
+    check_current_contract(&mut store, PIPELINE, T).unwrap();
+}
+
+#[test]
+fn the_read_only_check_refuses_data_of_a_newer_version() {
+    let mut store = MemoryObjectStore::default();
+    record_version(&mut store, PIPELINE, CONTRACT_VERSION + 1, T).unwrap();
+    assert!(matches!(
+        check_current_contract(&mut store, PIPELINE, T),
+        Err(RunFailure::Execution("control_state_invalid"))
+    ));
+}
+
+#[test]
 fn data_of_a_newer_version_is_not_taken_for_current() {
     let mut store = MemoryObjectStore::default();
     record_version(&mut store, PIPELINE, CONTRACT_VERSION + 1, T).unwrap();

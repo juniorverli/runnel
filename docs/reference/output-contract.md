@@ -314,12 +314,16 @@ the same values under one old name.
 
 A destination that holds data of version 2 is refused, not continued. A run, a repair, a
 `runnel-enrich` run and a `runnel-transform` run against it stop before they write anything, with
-`RNL-CONTRACT-MIGRATION-REQUIRED`. Runnel never writes version 3 rows into a version 2 folder or
+`RNL-CONTRACT-MIGRATION-REQUIRED`. A `runnel-transform` or `runnel-enrich` run checks its stage and
+every output pipeline `<stage>--<table>` first, before it reads the origin, runs a query or calls a
+model, so no output commits and no model call is paid for before the refusal. Runnel never writes version 3 rows into a version 2 folder or
 table. A destination that holds nothing and records no version is new, and is created as version 3.
 
 ### Migrating a destination
 
-`runnel-ops migrate --pipeline <file>` moves a destination to the current version in place. One
+`runnel-ops migrate --pipeline <file>` moves a destination to the current version in place. When
+the document declares stages (`transform`, `enrich`), the same command moves them too: see
+[Stages](#stages). One
 command does it for every destination type that can be migrated. `--dry-run` reports what it would
 do and writes nothing, and `--json` prints the same report as one JSON object.
 
@@ -361,6 +365,22 @@ do and writes nothing, and `--json` prints the same report as one JSON object.
   Runnel reads those files by their column names, so neither a rewrite of the files nor a rename in
   the table keeps both readable. Publish the stream to a new table (a new pipeline id or a new table
   name), and drop the old table once its readers use `_runnel_record_json`.
+
+#### Stages
+
+A Runnel Transform or Runnel Enrich stage has a pipeline of its own, named by the stage id, and writes
+each output table through the pipeline `<stage>--<table>`. Release 0.1.7 left each of them in an
+object store or table like any other pipeline: the stage's pipeline holds the commit that advanced
+the origin cursor and no rows, and an output holds its rows with the control columns, so the retired
+`_runnel_data_json` among them. All of them read as version 2 and are refused. `runnel-ops migrate
+--pipeline <file>` over the document that declares the stage moves them in the same command and the
+same way as the Pipeline's own destination: the parts of an output are rewritten (a table is
+renamed), and for the stage's own pipeline, which holds no rows, the version is recorded. The report
+lists each pipeline under `stages`. A stage or output that never ran is reported as holding nothing
+and is not created. A stage whose destination type no stage writes to (a stage writes to an object
+store or a local directory, or reads a `view` or `files` source as it is) cannot have state and is
+reported as `skipped`. State under a stage id that the document no longer declares is not found: put
+the stage back in the document, run the command, and remove it afterwards.
 
 Runs that already finished keep their history entries: an entry that names a superseded part names
 the part that took its place. A pointer that has an archive of older history keeps the superseded

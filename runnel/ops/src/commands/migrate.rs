@@ -5,6 +5,13 @@
 //! commit with the renamed column; table destinations rename the column with their own
 //! `ALTER TABLE`. The version is recorded last, so a run that stopped halfway is finished by
 //! running the command again. With `--dry-run` nothing is written, renamed or deleted.
+//!
+//! The Pipeline file may also declare stages (`transform` for Runnel Transform, `enrich` for
+//! Runnel Enrich). A stage keeps its state in a pipeline of its own, `<stage>`, and writes each
+//! output table through the pipeline `<stage>--<table>`, so the command migrates those too (see
+//! [`super::migrate_stages`]): each is moved exactly as the Pipeline's own destination is, and a
+//! stage that never ran, or an output it never wrote, is reported as holding nothing.
+use super::migrate_stages::{self, Found, Target};
 use runnel_core::commit::{
     self, CommitControlPort, CommitError, DataVersion, MIGRATION_IDENTITY_UNAVAILABLE,
     MIGRATION_UNSUPPORTED, Step,
@@ -72,6 +79,16 @@ struct Report {
 }
 
 impl Report {
+    /// A pipeline that has nothing stored: no control state, so no version and no step.
+    fn nothing_stored() -> Self {
+        Self {
+            mode: "none",
+            from: None,
+            steps: Vec::new(),
+            steps_remaining: 0,
+        }
+    }
+
     /// `new`: the destination holds no data. `current`: it already had the current version.
     /// `planned`: a dry run. `migrated`: the steps were applied and each version recorded.
     fn status(&self, dry_run: bool) -> &'static str {
@@ -82,6 +99,35 @@ impl Report {
             Some(_) => "migrated",
         }
     }
+}
+
+/// What became of one pipeline of a stage: its own, or one of its output tables.
+struct StageReport {
+    target: Target,
+    report: Report,
+}
+
+impl StageReport {
+    fn label(&self) -> String {
+        match &self.target.table {
+            None => format!("Stage {} ({})", self.target.stage, self.target.tool.key()),
+            Some(table) => format!(
+                "Stage {} ({}), output {table}, pipeline {}",
+                self.target.stage,
+                self.target.tool.key(),
+                self.target.loaded.pipeline_id
+            ),
+        }
+    }
+}
+
+/// What the command did: the Pipeline's own report, then one report for each pipeline of its
+/// stages.
+struct Outcome {
+    pipeline: Report,
+    stages: Vec<StageReport>,
+    /// The stages that write to a destination no stage writes to: nothing of theirs can exist.
+    skipped: Vec<migrate_stages::Skipped>,
 }
 
 /// The stage names of the failure event and counter. A closed set.
@@ -157,16 +203,60 @@ pub(crate) fn migrate(args: MigrateArgs) -> ExitCode {
             );
         }
     };
+    // Every pipeline of every stage is found, and every document loads, before the first write.
+    let found = match migrate_stages::find(&args.pipeline, &loaded) {
+        Ok(found) => found,
+        Err(failure) => {
+            return finish(
+                args.json,
+                args.dry_run,
+                Err(Failure::refused(
+                    runnel_runtime::load::operator_configuration_refusal(&failure),
+                )),
+            );
+        }
+    };
     let operation = telemetry::Operation::start("runnel.migrate", &[]);
-    let result = run(&args, &loaded);
+    let result = run_all(&args, &loaded, found);
     let outcome = if result.is_ok() {
         "succeeded"
     } else {
         "failed"
     };
-    let mode = result.as_ref().map_or("none", |report| report.mode);
+    let mode = result.as_ref().map_or("none", |done| done.pipeline.mode);
     operation.finish_with(outcome, &[("mode", mode)]);
     finish(args.json, args.dry_run, result)
+}
+
+/// The Pipeline's own destination, then each pipeline of each stage in the order the file declares
+/// them. The first failure stops the command: what was migrated before it stays migrated, and
+/// running the command again finds those current and goes on.
+fn run_all(
+    args: &MigrateArgs,
+    loaded: &runnel_core::ValidatedConfiguration,
+    found: Found,
+) -> Result<Outcome, Failure> {
+    let pipeline = run(args, loaded)?;
+    let mut stages = Vec::with_capacity(found.targets.len());
+    for target in found.targets {
+        let report = match run(args, &target.loaded) {
+            Ok(report) => report,
+            // A stage that never ran, or an output it never wrote, has no control state yet.
+            Err(failure) if failure.value["code"] == "pipeline_not_found" => {
+                Report::nothing_stored()
+            }
+            Err(mut failure) => {
+                failure.value["pipeline_id"] = json!(target.loaded.pipeline_id);
+                return Err(failure);
+            }
+        };
+        stages.push(StageReport { target, report });
+    }
+    Ok(Outcome {
+        pipeline,
+        stages,
+        skipped: found.skipped,
+    })
 }
 
 fn run(
@@ -795,34 +885,66 @@ fn object_line(stream: &commit::StreamMigration, dry_run: bool) -> String {
     line
 }
 
-fn finish(json: bool, dry_run: bool, result: Result<Report, Failure>) -> ExitCode {
+/// The report of one pipeline as a JSON object.
+fn report_value(report: &Report, dry_run: bool) -> Value {
+    json!({
+        "status": report.status(dry_run),
+        "from_version": report.from,
+        "to_version": CONTRACT_VERSION,
+        "mode": report.mode,
+        "steps": report.steps.iter().map(|step| json!({
+            "from": step.from,
+            "to": step.to,
+            "streams": step.streams,
+        })).collect::<Vec<_>>(),
+        "steps_remaining": report.steps_remaining,
+    })
+}
+
+/// The document of `--json`: the Pipeline's own report, and under `stages` one object for each
+/// pipeline of a stage (the same fields, with `tool`, `stage`, `table` and `pipeline_id`).
+fn outcome_value(outcome: &Outcome, dry_run: bool) -> Value {
+    let mut value = report_value(&outcome.pipeline, dry_run);
+    let mut stages: Vec<Value> = outcome
+        .stages
+        .iter()
+        .map(|stage| {
+            let mut entry = report_value(&stage.report, dry_run);
+            entry["tool"] = json!(stage.target.tool.key());
+            entry["stage"] = json!(stage.target.stage);
+            entry["table"] = json!(stage.target.table);
+            entry["pipeline_id"] = json!(stage.target.loaded.pipeline_id);
+            entry
+        })
+        .collect();
+    stages.extend(outcome.skipped.iter().map(|skipped| {
+        json!({
+            "tool": skipped.tool.key(),
+            "stage": skipped.stage,
+            "status": "skipped",
+            "code": skipped.code,
+        })
+    }));
+    value["stages"] = Value::Array(stages);
+    value
+}
+
+fn finish(json: bool, dry_run: bool, result: Result<Outcome, Failure>) -> ExitCode {
     match result {
-        Ok(report) => {
-            let version = CONTRACT_VERSION;
+        Ok(outcome) => {
             if json {
-                println!(
-                    "{}",
-                    json!({
-                        "status": report.status(dry_run),
-                        "from_version": report.from,
-                        "to_version": version,
-                        "mode": report.mode,
-                        "steps": report.steps.iter().map(|step| json!({
-                            "from": step.from,
-                            "to": step.to,
-                            "streams": step.streams,
-                        })).collect::<Vec<_>>(),
-                        "steps_remaining": report.steps_remaining,
-                    })
-                );
+                println!("{}", outcome_value(&outcome, dry_run));
             } else {
-                print_report(&report);
+                print_outcome(&outcome);
             }
             ExitCode::from(EXIT_SUCCESS)
         }
         Err(failure) => {
             let code = failure.value["code"].as_str().unwrap_or("migrate_failed");
             eprintln!("Migration failed: {code}");
+            if let Some(pipeline_id) = failure.value["pipeline_id"].as_str() {
+                eprintln!("The pipeline that stopped it is {pipeline_id}.");
+            }
             if let Some(message) = failure.value["message"].as_str() {
                 eprintln!("{message}");
             }
@@ -835,6 +957,22 @@ fn finish(json: bool, dry_run: bool, result: Result<Report, Failure>) -> ExitCod
             }
             ExitCode::from(failure.exit)
         }
+    }
+}
+
+fn print_outcome(outcome: &Outcome) {
+    print_report(&outcome.pipeline);
+    for stage in &outcome.stages {
+        println!("{}:", stage.label());
+        print_report(&stage.report);
+    }
+    for skipped in &outcome.skipped {
+        println!(
+            "Stage {} ({}): skipped, its destination type is none a stage writes to ({}).",
+            skipped.stage,
+            skipped.tool.key(),
+            skipped.code
+        );
     }
 }
 

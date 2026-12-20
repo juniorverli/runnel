@@ -248,7 +248,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | Code | Meaning | Action |
 | --- | --- | --- |
 | `RNL-CONTRACT-MIGRATION-IDENTITY-UNAVAILABLE` | A stream of the destination holds data but its output identity or schema document is missing, so its parts cannot be migrated. | Restore the identity records of the stream or reset the stream, then run runnel-ops migrate --pipeline <file> again. |
-| `RNL-CONTRACT-MIGRATION-REQUIRED` | The destination holds data written under an older output contract version, so this run, repair or companion refuses before it writes. | Run runnel-ops migrate --pipeline <file>, which moves the destination to the current output contract version in place. |
+| `RNL-CONTRACT-MIGRATION-REQUIRED` | The destination holds data written under an older output contract version, so this run, repair or companion refuses before it writes. | Run runnel-ops migrate --pipeline <file>, which moves the destination to the current output contract version in place. For a stage of runnel-transform or runnel-enrich, give it the Pipeline file that declares the stage: it moves the stage and each of its outputs <stage>--<table> too. |
 | `RNL-CONTRACT-MIGRATION-UNSUPPORTED` | This destination type or publication cannot be moved to the current output contract version in place. | An Iceberg-published destination is not migrated in place: publish the stream to a new table, as the output says, or keep running the earlier release. |
 
 ## control

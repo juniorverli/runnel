@@ -243,6 +243,10 @@ transform:
   `append_deduped`. `outputs.<table>.schema` is the table's JSON schema. The stage's `output` holds placement
   (`prefix`, `table_prefix`, `raw_path`, `date_partitioning`, `events`) and the `schema_drift` policy of its tables (see
   [schema drift](../reference/schema-drift.md)); the Pipeline's own `output` applies to the extraction. `limits` is the stage's own.
+- **Upgrading from 0.1.7.** The stage's pipeline `<stage>` and each output pipeline `<stage>--<table>` hold data of
+  output contract version 2 and are refused with `RNL-CONTRACT-MIGRATION-REQUIRED` until `runnel-ops migrate
+  --pipeline <file>`, given the document that declares the stage, has moved them (see
+  [Stages](../reference/output-contract.md#stages)). The run checks every output before it reads or queries anything.
 - **The stage id names the state.** The pointer is `pipelines/<stage id>/commit-pointer.json`, in the control store
   of the destination. A stage id may not be the id of a Pipeline, of another stage or of an output of the bundle
   (`RNL-STAGE-ID-TAKEN`). Editing a stage does not change what identifies the extraction, and `runnel run` runs the

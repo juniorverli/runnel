@@ -1396,6 +1396,10 @@ the compiled tool catalog and carry neither tool arguments nor tool results.
 that ends with `outcome` and `mode` (`objects`, `tables`, `version_only` or `none`). Each refusal or failure is an
 event `runnel_migrate_failed` at ERROR level with `stage` and `code`, and a count of `runnel.migrate.failures`
 with the same `stage`. A dry run counts nothing but its failures.
+A migration of a document that declares stages is one operation: the one span and the same counters and event
+cover the Pipeline's own destination, each stage's pipeline and each output pipeline `<stage>--<table>`, and the
+`mode` of the span is the Pipeline's own. A failure names the pipeline that stopped it only in the command's output
+(`pipeline_id`), not in the event, whose fields stay closed.
 
 ```sh
 # Where migrations stopped, and why
