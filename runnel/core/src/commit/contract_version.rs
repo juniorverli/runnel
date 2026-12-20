@@ -814,6 +814,34 @@ pub struct ExternalMigration {
     pub pointer_generation: Option<u64>,
 }
 
+/// Refuse while a run holds the pipeline. `runnel-ops migrate` of a table destination calls it
+/// before it renames a column: the identities are moved only when no run holds the pipeline, and
+/// a rename made first would leave the tables under a run that is still writing.
+///
+/// # Errors
+/// `LeaseAlreadyHeld` while the pointer holds an active run, `InvalidPointer`, and the store's
+/// errors. A pipeline with no pointer holds no run.
+pub fn require_no_active_run(
+    store: &mut (impl CommitControlPort + ?Sized),
+    pipeline_id: &str,
+    timeout: Duration,
+) -> Result<(), CommitError> {
+    if !valid_segment(pipeline_id) {
+        return Err(CommitError::InvalidPipelineId);
+    }
+    let Some(observed) = store.read(&super::pointer_path(pipeline_id), timeout)? else {
+        return Ok(());
+    };
+    if !pointer_bytes_ok(observed.generation, observed.bytes.len()) {
+        return Err(CommitError::InvalidPointer);
+    }
+    let pointer = super::object_revision::decode_pointer_for_write(&observed.bytes, store)?;
+    if pointer.active_run.is_some() {
+        return Err(CommitError::LeaseAlreadyHeld);
+    }
+    Ok(())
+}
+
 /// Move the identity of every external table stream to the format identity of the current
 /// contract version: the typed columns are the same, so only the format changes. One swap of the
 /// pointer, refused while a run holds the pipeline. With `dry_run` nothing is written.

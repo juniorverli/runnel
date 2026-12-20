@@ -315,6 +315,11 @@ fn run(
                 timeout,
                 "tables",
                 |control, step| {
+                    // A run that holds the pipeline is refused before any table is touched: the
+                    // identities below are moved only when no run holds it, and columns renamed
+                    // first would be left under a run that is still writing them.
+                    commit::require_no_active_run(control, &loaded.pipeline_id, timeout)
+                        .map_err(|error| failed(stage::EXTERNAL, &error))?;
                     let tables = external_tables(control, &loaded.pipeline_id, timeout)?;
                     let renamed = runtime
                         .rename_contract_columns(ContractRenameRequest {
