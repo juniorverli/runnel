@@ -1,6 +1,10 @@
 //! The `runnel-enrich` binary: the enrichment tool. `runnel-enrich run` enriches what Runnel committed, `runnel-enrich plan`
 //! estimates a run, and `runnel-enrich validate` checks a pipeline's `enrich` stage offline.
 
+#[cfg(test)]
+#[path = "../tests/unit/command_telemetry.rs"]
+mod command_telemetry_tests;
+
 use runnel_runtime::exit::EXIT_NOT_STARTED;
 use std::process::ExitCode;
 
@@ -14,6 +18,7 @@ use runnel_enrich_cli::run::{RunArgs, run};
 use runnel_enrich_cli::status::{StatusArgs, status};
 use runnel_enrich_cli::taxonomy::{TaxonomyCommand, taxonomy};
 use runnel_enrich_cli::validate::{ValidateArgs, validate};
+use runnel_runtime::telemetry::{CommandTelemetry, observed};
 use runnel_runtime::{log, panic_hook};
 
 #[derive(Parser)]
@@ -209,6 +214,38 @@ const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation] = {
     ]
 };
 
+/// The telemetry of every visible leaf command of `runnel-enrich`, by its path, beside
+/// [`COMMAND_ANNOTATIONS`]. An observed command is the span `enrich.` and its path with dots and `_`
+/// for `-`; `run`, `plan` and `eval` keep the spans of their own, and `completions` and `help` only
+/// print. The table test checks that every visible leaf has exactly one entry.
+const COMMAND_TELEMETRY: &runnel_runtime::telemetry::CommandTable = &[
+    (&["run"], CommandTelemetry::Own),
+    (&["plan"], CommandTelemetry::Own),
+    (&["status"], observed("enrich.status")),
+    (
+        &["validate"],
+        CommandTelemetry::Observed {
+            operation: "enrich.validate",
+            start_failure_class: "validation",
+        },
+    ),
+    (&["describe"], observed("enrich.describe")),
+    (&["eval"], CommandTelemetry::Own),
+    (&["cache", "prune"], observed("enrich.cache.prune")),
+    (&["ledger", "release"], observed("enrich.ledger.release")),
+    (
+        &["taxonomy", "propose"],
+        observed("enrich.taxonomy.propose"),
+    ),
+    (
+        &["taxonomy", "approve"],
+        observed("enrich.taxonomy.approve"),
+    ),
+    (&["taxonomy", "drift"], observed("enrich.taxonomy.drift")),
+    (&["completions"], CommandTelemetry::Skipped),
+    (&["help"], CommandTelemetry::Skipped),
+];
+
 fn main() -> ExitCode {
     // Before any other effect, so a panic anywhere writes its `runnel_panic` line.
     panic_hook::install();
@@ -251,6 +288,27 @@ fn main() -> ExitCode {
         env!("CARGO_BIN_NAME"),
         env!("CARGO_PKG_VERSION"),
     );
+    // One span, count and finish event for each command that has none of its own.
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let telemetry = runnel_runtime::telemetry::telemetry_of(
+        COMMAND_TELEMETRY,
+        &runnel_runtime::telemetry::invoked_path(Cli::command(), &args),
+    );
+    if let Some(&CommandTelemetry::Observed {
+        operation,
+        start_failure_class,
+    }) = telemetry
+    {
+        return runnel_runtime::telemetry::observed_command(operation, start_failure_class, || {
+            dispatch(cli)
+        });
+    }
+    dispatch(cli)
+}
+
+/// The command, inside the span of the wrapper in [`main`] when `COMMAND_TELEMETRY` observes it.
+/// `run`, `plan` and `eval` open their own spans here.
+fn dispatch(cli: Cli) -> ExitCode {
     match cli.command {
         Command::Run(args) => runnel_runtime::telemetry::command("enrich.run", || run(&args)),
         Command::Plan(args) => runnel_runtime::telemetry::command("enrich.plan", || plan(&args)),

@@ -1,5 +1,8 @@
 //! The `runnel` binary: argument parsing, adapter composition, destination
 //! registration, and command dispatch. Each command lives in `commands`.
+#[cfg(test)]
+#[path = "../tests/unit/command_telemetry.rs"]
+mod command_telemetry_tests;
 mod commands;
 #[cfg(test)]
 #[path = "../tests/unit/tests.rs"]
@@ -444,6 +447,87 @@ pub(crate) const COMMAND_ANNOTATIONS: &[runnel_runtime::help::CommandAnnotation]
     ]
 };
 
+// How a command of `runnel` is covered by telemetry (`CommandTelemetry`) is shared with the
+// companion binaries: `runnel_runtime::telemetry`. The table below sits right beside
+// [`COMMAND_ANNOTATIONS`]; the drift test checks that every visible leaf has exactly one entry here.
+use runnel_runtime::telemetry::{CommandTelemetry, observed};
+
+/// The telemetry of every visible leaf command, by its path. An operation is `runnel.` and the
+/// path with dots, and `_` for `-`, so the span of `dry-run` is `runnel.dry_run`.
+pub(crate) const COMMAND_TELEMETRY: &[(&[&str], CommandTelemetry)] = &[
+    (&["source", "list"], observed("runnel.source.list")),
+    (&["source", "describe"], observed("runnel.source.describe")),
+    (&["source", "pull"], CommandTelemetry::Own),
+    (
+        &["destination", "list"],
+        observed("runnel.destination.list"),
+    ),
+    (
+        &["destination", "describe"],
+        observed("runnel.destination.describe"),
+    ),
+    (
+        &["destination", "check"],
+        observed("runnel.destination.check"),
+    ),
+    (&["pipeline", "add"], observed("runnel.pipeline.add")),
+    (&["pipeline", "list"], observed("runnel.pipeline.list")),
+    (&["pipeline", "create"], observed("runnel.pipeline.create")),
+    (&["inspect"], observed("runnel.inspect")),
+    (&["manifest", "create"], observed("runnel.manifest.create")),
+    (&["manifest", "import"], observed("runnel.manifest.import")),
+    (
+        &["manifest", "infer-schema"],
+        observed("runnel.manifest.infer_schema"),
+    ),
+    (
+        &["manifest", "detect-pagination"],
+        observed("runnel.manifest.detect_pagination"),
+    ),
+    (&["discover"], observed("runnel.discover")),
+    (&["dry-run"], observed("runnel.dry_run")),
+    (&["check"], observed("runnel.check")),
+    (&["read"], observed("runnel.read")),
+    (&["run"], CommandTelemetry::Own),
+    (&["repair", "plan"], observed("runnel.repair.plan")),
+    (&["repair", "run"], observed("runnel.repair.run")),
+    (&["repair", "list"], observed("runnel.repair.list")),
+    (&["repair", "abandon"], observed("runnel.repair.abandon")),
+    (&["explain"], CommandTelemetry::Skipped),
+    (&["completions"], CommandTelemetry::Skipped),
+    (&["status"], observed("runnel.status")),
+    (&["state", "show"], observed("runnel.state.show")),
+    (&["state", "reset"], observed("runnel.state.reset")),
+    (
+        &["iceberg", "maintain"],
+        observed("runnel.iceberg.maintain"),
+    ),
+    (&["serve"], CommandTelemetry::Own),
+    (
+        &["serve-token-digest"],
+        observed("runnel.serve_token_digest"),
+    ),
+    (
+        &["validate"],
+        CommandTelemetry::Observed {
+            operation: "runnel.validate",
+            start_failure_class: "validation",
+        },
+    ),
+    (&["help"], CommandTelemetry::Skipped),
+];
+
+/// The subcommand names the arguments select, outermost first, as Clap resolved them (an alias or
+/// a flag before the command does not change it). Empty when the arguments do not parse.
+fn invoked_path(args: &[std::ffi::OsString]) -> Vec<String> {
+    runnel_runtime::telemetry::invoked_path(Cli::command(), args)
+}
+
+/// The telemetry of the leaf command `path` names; `None` for a hidden stub (a command that moved).
+fn telemetry_of(path: &[String]) -> Option<&'static CommandTelemetry> {
+    runnel_runtime::telemetry::telemetry_of(COMMAND_TELEMETRY, path)
+}
+
 /// Register every destination adapter this binary compiles in with the core,
 /// and declare each adapter (source or destination) its Cargo features left
 /// out, so configuration and control state that select it fail naming the
@@ -614,19 +698,43 @@ fn main() -> ExitCode {
             level
         },
     );
-    let own_telemetry = match &cli.command {
-        Command::Repair(_) => true,
+    // The exporters start once per process: through the wrapper for a command it observes, through
+    // `source pull` for itself, and only as the log export otherwise (`run` and `serve` start
+    // their own providers beside it).
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let telemetry = telemetry_of(&invoked_path(&args));
+    // The archive writer's collection warnings go through the same level filter as every event.
+    runnel_core::commit::set_run_index_warning_sink(runnel_runtime::log::emit);
+    if let Some(&CommandTelemetry::Observed {
+        operation,
+        start_failure_class,
+    }) = telemetry
+    {
+        let _telemetry = runnel_runtime::telemetry::ProcessTelemetry::from_environment(
+            env!("CARGO_BIN_NAME"),
+            env!("CARGO_PKG_VERSION"),
+        );
+        return runnel_runtime::telemetry::observed_command(operation, start_failure_class, || {
+            dispatch(cli)
+        });
+    }
+    let starts_own_telemetry = match &cli.command {
         Command::Source(args) => args.starts_telemetry(),
         _ => false,
     };
-    let _logs = (!own_telemetry).then(|| {
+    let _logs = (!starts_own_telemetry).then(|| {
         runnel_runtime::telemetry::LogExport::from_environment(
             env!("CARGO_BIN_NAME"),
             env!("CARGO_PKG_VERSION"),
         )
     });
-    // The archive writer's collection warnings go through the same level filter as every event.
-    runnel_core::commit::set_run_index_warning_sink(runnel_runtime::log::emit);
+    dispatch(cli)
+}
+
+/// The command, after the logging level and the telemetry are settled. The early returns are the
+/// commands that need no adapter; the observed ones are inside the wrapper in [`main`], so their
+/// refusals are counted too.
+fn dispatch(cli: Cli) -> ExitCode {
     if let Command::Transform { args } = &cli.command {
         return commands::companion::moved(&commands::companion::TRANSFORM, args);
     }

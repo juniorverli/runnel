@@ -167,9 +167,16 @@ pub fn meter() -> Option<Meter> {
     PROVIDERS.get().map(|providers| providers.meter.clone())
 }
 
+thread_local! {
+    /// Whether the command running on this thread already counted its start failure, so the
+    /// wrapper [`observed_command`] does not count it a second time.
+    static START_FAILURE_COUNTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Counts one command that could not start (exit code `2`) by its closed class. Nothing without
 /// the feature or an exporter.
 pub fn record_start_failure(class: &'static str) {
+    START_FAILURE_COUNTED.with(|counted| counted.set(true));
     #[cfg(feature = "otel-otlp")]
     if let Some(providers) = PROVIDERS.get() {
         providers
@@ -185,6 +192,67 @@ pub fn command(name: &'static str, run: impl FnOnce() -> ExitCode) -> ExitCode {
     let operation = Operation::start(name, &[]);
     let status = run();
     operation.finish_exit(status);
+    status
+}
+
+/// The closed `code` of a command that ended with `status`, for the label of the command counter,
+/// the span attribute and the finish event: the documented exit code by name. `None` for a command
+/// that succeeded or was cancelled (a cancellation is an outcome, not a failure). A command that
+/// reports a more specific diagnostic code through [`Operation::finish_with`] keeps doing so.
+pub fn failure_code(status: ExitCode) -> Option<&'static str> {
+    if status == ExitCode::SUCCESS || status == ExitCode::from(crate::exit::EXIT_RUN_CANCELLED) {
+        return None;
+    }
+    let codes: [(u8, &'static str); 5] = [
+        (crate::exit::EXIT_FAILURE, "exit_failure"),
+        (crate::exit::EXIT_NOT_STARTED, "not_started"),
+        (crate::exit::EXIT_RUN_FAILED, "run_failed"),
+        (crate::exit::EXIT_USAGE, "usage"),
+        (crate::exit::EXIT_RETRY_LATER, "retry_later"),
+    ];
+    Some(
+        codes
+            .into_iter()
+            .find(|&(exit, _)| status == ExitCode::from(exit))
+            .map_or("exit_other", |(_, name)| name),
+    )
+}
+
+/// The outcome label of a command that ended with `status`.
+fn outcome_of(status: ExitCode) -> &'static str {
+    if status == ExitCode::SUCCESS {
+        "succeeded"
+    } else if status == ExitCode::from(crate::exit::EXIT_RUN_CANCELLED) {
+        "cancelled"
+    } else {
+        "failed"
+    }
+}
+
+/// One command of a process that already started [`ProcessTelemetry`]: the span `name`, one count
+/// of `{service}.commands` with `operation`, `outcome` and, when it failed, the closed `code` of
+/// [`failure_code`], and the `runnel_command_finished` event. A command that ends with exit code
+/// `2` is also counted once as a start failure of `start_failure_class` (one of
+/// `result::START_FAILURE_CLASSES`), unless it already counted one itself through
+/// [`record_start_failure`] or `result::start_failed`. Nothing is exported without an endpoint.
+///
+/// Wrap a command that has no span or counter of its own; a command that does (`run`, `serve`,
+/// `source pull`) is not wrapped, or it would be counted twice.
+pub fn observed_command(
+    name: &'static str,
+    start_failure_class: &'static str,
+    run: impl FnOnce() -> ExitCode,
+) -> ExitCode {
+    debug_assert!(crate::result::START_FAILURE_CLASSES.contains(&start_failure_class));
+    START_FAILURE_COUNTED.with(|counted| counted.set(false));
+    let operation = Operation::start(name, &[]);
+    let status = run();
+    if status == ExitCode::from(crate::exit::EXIT_NOT_STARTED)
+        && !START_FAILURE_COUNTED.with(std::cell::Cell::get)
+    {
+        record_start_failure(start_failure_class);
+    }
+    operation.finish_exit_coded(status);
     status
 }
 
@@ -242,17 +310,42 @@ impl Operation {
     }
 
     pub fn finish_exit(self, status: ExitCode) {
-        self.finish(if status == ExitCode::SUCCESS {
-            "succeeded"
-        } else if status == ExitCode::from(crate::exit::EXIT_RUN_CANCELLED) {
-            "cancelled"
-        } else {
-            "failed"
-        });
+        self.finish(outcome_of(status));
+    }
+
+    /// Like [`Self::finish_exit`], and a failure also carries its [`failure_code`] as the `code`
+    /// detail.
+    pub fn finish_exit_coded(self, status: ExitCode) {
+        match failure_code(status) {
+            Some(code) => self.finish_with(outcome_of(status), &[("code", code)]),
+            None => self.finish(outcome_of(status)),
+        }
     }
 
     pub fn finish(self, outcome: &'static str) {
         self.finish_with(outcome, &[]);
+    }
+
+    /// End the span of an operation nested in a command that is counted and reported once
+    /// elsewhere (`runnel-ops migrate` inside `runnel-ops.migrate`): the `outcome` and each closed
+    /// detail are attributes of the span, and an outcome other than `succeeded` is its Error status,
+    /// but nothing is counted and no finish event is written, or the one command would be counted
+    /// twice.
+    pub fn finish_span(self, outcome: &'static str, details: &[(&'static str, &'static str)]) {
+        #[cfg(not(feature = "otel-otlp"))]
+        let _ = (outcome, details);
+        #[cfg(feature = "otel-otlp")]
+        if let Some(context) = &self.context {
+            let span = context.span();
+            span.set_attribute(KeyValue::new("outcome", outcome));
+            for &(key, value) in details {
+                span.set_attribute(KeyValue::new(key, value));
+            }
+            if outcome != "succeeded" {
+                span.set_status(Status::error(outcome));
+            }
+            span.end();
+        }
     }
 
     /// Finish with closed `details` beside the outcome: each pair is a span attribute, a label of
@@ -284,20 +377,33 @@ impl Operation {
                 span.set_status(Status::error(outcome));
             }
             if crate::log::enabled("INFO") {
-                let mut event = serde_json::json!({
-                    "event": "runnel_command_finished",
-                    "severity": "INFO",
-                    "operation": self.name,
-                    "outcome": outcome,
-                });
-                for &(key, value) in details {
-                    event[key] = serde_json::json!(value);
-                }
-                export_event(&crate::log::format_event(&event));
+                export_event(&crate::log::format_event(&finished_event(
+                    self.name, outcome, details,
+                )));
             }
             span.end();
         }
     }
+}
+
+/// The `runnel_command_finished` event: the operation, the outcome and each closed detail as a
+/// top-level key.
+#[cfg(feature = "otel-otlp")]
+fn finished_event(
+    operation: &str,
+    outcome: &str,
+    details: &[(&'static str, &'static str)],
+) -> serde_json::Value {
+    let mut event = serde_json::json!({
+        "event": "runnel_command_finished",
+        "severity": "INFO",
+        "operation": operation,
+        "outcome": outcome,
+    });
+    for &(key, value) in details {
+        event[key] = serde_json::json!(value);
+    }
+    event
 }
 
 /// Pass trace context to one child process without changing the parent environment.

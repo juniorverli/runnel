@@ -7,6 +7,42 @@ use opentelemetry_sdk::{
     trace::InMemorySpanExporter,
 };
 
+/// The points of the counter `name` in the newest export: each one's labels and its value.
+fn counter_points(exporter: &InMemoryMetricExporter, name: &str) -> Vec<(Vec<KeyValue>, u64)> {
+    let batches = exporter.get_finished_metrics().unwrap();
+    let batch = batches.last().expect("an export happened");
+    batch
+        .scope_metrics()
+        .flat_map(|scope| scope.metrics())
+        .filter(|metric| metric.name() == name)
+        .flat_map(|metric| match metric.data() {
+            AggregatedMetrics::U64(MetricData::Sum(sum)) => sum
+                .data_points()
+                .map(|point| {
+                    (
+                        point.attributes().cloned().collect::<Vec<KeyValue>>(),
+                        point.value(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            _ => Vec::new(),
+        })
+        .collect()
+}
+
+/// The value of the series of `points` that carries every label of `labels`, and no other.
+fn series(points: &[(Vec<KeyValue>, u64)], labels: &[(&'static str, &'static str)]) -> Option<u64> {
+    points
+        .iter()
+        .find(|(have, _)| {
+            have.len() == labels.len()
+                && labels
+                    .iter()
+                    .all(|&(key, value)| have.contains(&KeyValue::new(key, value)))
+        })
+        .map(|(_, value)| *value)
+}
+
 #[test]
 fn command_count_and_trace_use_bounded_operation_labels() {
     let metric_exporter = InMemoryMetricExporter::default();
@@ -155,7 +191,221 @@ fn command_count_and_trace_use_bounded_operation_labels() {
         vec![(1, vec![KeyValue::new("class", "validation")])],
         "the start failure counter"
     );
+
+    // A command the CLI wraps: `validate` refused with exit code 2 and `state show` that succeeds.
+    // Each is one span, one count of `operation` and `outcome` (and the `code` of a failure), and
+    // the refusal is one start failure of the class the caller named.
+    let refused = super::observed_command("runnel.validate", "validation", || {
+        ExitCode::from(crate::exit::EXIT_NOT_STARTED)
+    });
+    assert_eq!(refused, ExitCode::from(crate::exit::EXIT_NOT_STARTED));
+    let shown = super::observed_command("runnel.state.show", "other", || ExitCode::SUCCESS);
+    assert_eq!(shown, ExitCode::SUCCESS);
+    // A command that has counted its own start failure is not counted a second time, and a
+    // command that fails after it started (exit code 1) is no start failure at all.
+    let own = super::observed_command("runnel.repair.run", "other", || {
+        super::record_start_failure("configuration");
+        ExitCode::from(crate::exit::EXIT_NOT_STARTED)
+    });
+    assert_eq!(own, ExitCode::from(crate::exit::EXIT_NOT_STARTED));
+    let negative = super::observed_command("runnel.status", "other", || {
+        ExitCode::from(crate::exit::EXIT_FAILURE)
+    });
+    assert_eq!(negative, ExitCode::from(crate::exit::EXIT_FAILURE));
+    metrics.force_flush().unwrap();
+
+    let commands = counter_points(&metric_exporter, "runnel-mcp.commands");
+    assert_eq!(
+        series(
+            &commands,
+            &[
+                ("operation", "runnel.validate"),
+                ("outcome", "failed"),
+                ("code", "not_started")
+            ]
+        ),
+        Some(1)
+    );
+    assert_eq!(
+        series(
+            &commands,
+            &[("operation", "runnel.state.show"), ("outcome", "succeeded")]
+        ),
+        Some(1),
+        "a success carries no code"
+    );
+    assert_eq!(
+        series(
+            &commands,
+            &[
+                ("operation", "runnel.repair.run"),
+                ("outcome", "failed"),
+                ("code", "not_started")
+            ]
+        ),
+        Some(1),
+        "a command is counted once"
+    );
+    assert_eq!(
+        series(
+            &commands,
+            &[
+                ("operation", "runnel.status"),
+                ("outcome", "failed"),
+                ("code", "exit_failure")
+            ]
+        ),
+        Some(1)
+    );
+    let started = counter_points(&metric_exporter, "runnel-mcp.start_failures");
+    // The `validation` class was counted once above, by the direct call of the first section.
+    assert_eq!(series(&started, &[("class", "validation")]), Some(2));
+    assert_eq!(
+        series(&started, &[("class", "configuration")]),
+        Some(1),
+        "the command's own count stands"
+    );
+    assert_eq!(
+        series(&started, &[("class", "other")]),
+        None,
+        "the wrapper does not count a second time, nor an exit code 1"
+    );
+
+    let spans = span_exporter.get_finished_spans().unwrap();
+    let validate = spans
+        .iter()
+        .find(|span| span.name == "runnel.validate")
+        .expect("the validate span");
+    assert_eq!(validate.status, Status::error("failed"));
+    assert!(
+        validate
+            .attributes
+            .contains(&KeyValue::new("outcome", "failed"))
+    );
+    assert!(
+        validate
+            .attributes
+            .contains(&KeyValue::new("code", "not_started"))
+    );
+    let state_show = spans
+        .iter()
+        .find(|span| span.name == "runnel.state.show")
+        .expect("the state show span");
+    assert_ne!(state_show.status, Status::error("failed"));
+    assert!(
+        state_show
+            .attributes
+            .contains(&KeyValue::new("outcome", "succeeded"))
+    );
+    assert!(
+        !state_show
+            .attributes
+            .iter()
+            .any(|attribute| attribute.key.as_str() == "code")
+    );
+    assert_eq!(
+        spans
+            .iter()
+            .filter(|span| span.name == "runnel.repair.run")
+            .count(),
+        1
+    );
+
+    // A span nested in a command that is counted once elsewhere (`runnel-ops migrate`): it keeps
+    // its outcome and detail as attributes and its Error status, and adds no count and no series.
+    let migrated = super::observed_command("runnel-ops.migrate", "other", || {
+        let nested = Operation::start("runnel.migrate", &[]);
+        nested.finish_span("failed", &[("mode", "tables")]);
+        ExitCode::from(crate::exit::EXIT_FAILURE)
+    });
+    assert_eq!(migrated, ExitCode::from(crate::exit::EXIT_FAILURE));
+    metrics.force_flush().unwrap();
+    let commands = counter_points(&metric_exporter, "runnel-mcp.commands");
+    assert_eq!(
+        series(
+            &commands,
+            &[
+                ("operation", "runnel-ops.migrate"),
+                ("outcome", "failed"),
+                ("code", "exit_failure")
+            ]
+        ),
+        Some(1),
+        "the command is counted once"
+    );
+    assert!(
+        commands
+            .iter()
+            .all(|(labels, _)| !labels.contains(&KeyValue::new("operation", "runnel.migrate"))),
+        "the nested span is not a series: {commands:?}"
+    );
+    let spans = span_exporter.get_finished_spans().unwrap();
+    let nested = spans
+        .iter()
+        .find(|span| span.name == "runnel.migrate")
+        .expect("the nested span");
+    assert_eq!(nested.status, Status::error("failed"));
+    assert!(nested.attributes.contains(&KeyValue::new("mode", "tables")));
+    assert!(
+        nested
+            .attributes
+            .contains(&KeyValue::new("outcome", "failed"))
+    );
+    let outer = spans
+        .iter()
+        .find(|span| span.name == "runnel-ops.migrate")
+        .expect("the command span");
+    assert_eq!(nested.parent_span_id, outer.span_context.span_id());
     metrics.shutdown().unwrap();
+}
+
+#[test]
+fn finish_event_names_the_operation_outcome_and_code() {
+    let failed = finished_event("runnel.validate", "failed", &[("code", "not_started")]);
+    assert_eq!(
+        failed,
+        serde_json::json!({
+            "event": "runnel_command_finished",
+            "severity": "INFO",
+            "operation": "runnel.validate",
+            "outcome": "failed",
+            "code": "not_started",
+        })
+    );
+    let succeeded = finished_event("runnel.state.show", "succeeded", &[]);
+    assert_eq!(succeeded["operation"], "runnel.state.show");
+    assert_eq!(succeeded["outcome"], "succeeded");
+    assert!(succeeded.get("code").is_none());
+}
+
+#[test]
+fn a_failure_code_is_a_documented_exit_code_by_name() {
+    use crate::exit::{
+        EXIT_FAILURE, EXIT_NOT_STARTED, EXIT_RETRY_LATER, EXIT_RUN_CANCELLED, EXIT_RUN_FAILED,
+        EXIT_USAGE,
+    };
+    assert_eq!(failure_code(ExitCode::SUCCESS), None);
+    assert_eq!(failure_code(ExitCode::from(EXIT_RUN_CANCELLED)), None);
+    assert_eq!(
+        failure_code(ExitCode::from(EXIT_FAILURE)),
+        Some("exit_failure")
+    );
+    assert_eq!(
+        failure_code(ExitCode::from(EXIT_NOT_STARTED)),
+        Some("not_started")
+    );
+    assert_eq!(
+        failure_code(ExitCode::from(EXIT_RUN_FAILED)),
+        Some("run_failed")
+    );
+    assert_eq!(failure_code(ExitCode::from(EXIT_USAGE)), Some("usage"));
+    assert_eq!(
+        failure_code(ExitCode::from(EXIT_RETRY_LATER)),
+        Some("retry_later")
+    );
+    assert_eq!(failure_code(ExitCode::from(9)), Some("exit_other"));
+    assert_eq!(outcome_of(ExitCode::from(EXIT_RUN_CANCELLED)), "cancelled");
+    assert_eq!(outcome_of(ExitCode::from(EXIT_NOT_STARTED)), "failed");
 }
 
 #[test]

@@ -309,6 +309,34 @@ impl Timeline {
     }
 }
 
+/// The request observer of a command that only the process telemetry covers (`read`, `dry-run`,
+/// `check` and `discover`; [`runnel_runtime::telemetry::observed_command`] started it): the same
+/// `runnel.http.*` series as a run reports, on the meter of that telemetry, scoped to `pipeline_id`
+/// (an empty id reports none). `None` without an exporter, so a command that no endpoint observes
+/// changes nothing. `run` does not use it: it starts its own [`Telemetry`].
+pub(crate) fn process_request_observer(
+    pipeline_id: &str,
+) -> Option<std::sync::Arc<dyn runnel_core::execution::RequestObserver>> {
+    #[cfg(feature = "otel-otlp")]
+    {
+        // One set of instruments for the process, built on the first command that asks.
+        static REQUESTS: std::sync::OnceLock<std::sync::Arc<request_metrics::RequestMetrics>> =
+            std::sync::OnceLock::new();
+        let meter = runnel_runtime::telemetry::meter()?;
+        let requests = REQUESTS
+            .get_or_init(|| std::sync::Arc::new(request_metrics::RequestMetrics::new(&meter)));
+        Some(std::sync::Arc::new(requests.scoped(pipeline_id))
+            as std::sync::Arc<
+                dyn runnel_core::execution::RequestObserver,
+            >)
+    }
+    #[cfg(not(feature = "otel-otlp"))]
+    {
+        let _ = pipeline_id;
+        None
+    }
+}
+
 pub(crate) struct Telemetry {
     #[cfg(feature = "otel")]
     active: Option<Active>,

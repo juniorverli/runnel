@@ -47,6 +47,11 @@ value that the manifest's `config_schema` marks secret shown as `[redacted]`) an
 Pipeline's secret references; with `--json` these are the `config` and `secrets` fields. A secret
 reference itself is never printed.
 
+With an OpenTelemetry endpoint set, every command above except `help`, `completions` and `explain` is one span
+`runnel.<command path>` (`runnel.dry_run`, `runnel.state.show`), one `runnel.commands` count with its `operation`,
+`outcome` and, for a failure, `code`, and one `runnel_command_finished` event; `run`, `serve` and `source pull`
+keep their own. `read`, `dry-run`, `check` and `discover` also export the `runnel.http.*` request metrics of the requests they send to a source. See [observability](../operations/observability.md#runnel-commands). Without an endpoint nothing starts.
+
 A command that earlier versions had under another path leaves a hidden stub: it exits 2 with
 `RNL-COMMAND-MOVED` and names the path above that replaces it.
 
@@ -391,6 +396,10 @@ shows the flags of `runnel-enrich taxonomy propose`.
 
 The `runnel-ops` binary provides `export`, `history`, `gc`, `repartition`, `migrate`, `attachments`,
 and `flat-parts`.
+
+With an OpenTelemetry endpoint set, every command of `runnel-ops`, `runnel-transform` and `runnel-enrich` except `help` and
+`completions` is one span, one count and one `runnel_command_finished` event, once: a command that failed carries its exit code by
+name as `code`. See [observability](../operations/observability.md#companion-commands) for each span name.
 
 ### runnel-ops export
 
