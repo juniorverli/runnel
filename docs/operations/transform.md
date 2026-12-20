@@ -737,7 +737,7 @@ nanoseconds without a zone, so write `arrow_cast(x, 'Timestamp(Microsecond, Some
 - Measured on the audit's workload (rows of 365 bytes, one projection that keeps every row and one aggregation into
   50 groups, both `append_deduped` to a local directory), with `runnel-transform run --pipeline` and no other flag or
   variable, on macOS: the peak resident memory is 127 MiB at 100 thousand rows and 128 to 138 MiB at 400 thousand,
-  and the peak heap stays between 30 and 40 MiB from 20 to 400 thousand rows (`transform/cli/tests/memory.rs`). One
+  and the peak heap stays between 30 and 40 MiB from 20 to 400 thousand rows (`transform/cli/tests/memory.rs`; in the debug build of that test on Linux it moves between 30 and 52 MiB from 35 to 280 thousand rows, with the size of the input and not with its growth, and the test holds the highest peak of the larger runs to 1.25 times the highest of the smaller ones). One
   million rows need about 1.5 GiB of spill, so they stop at the default limit and pass with
   `RUNNEL_DEDUP_SPILL_MAX_BYTES=4294967296`, at 128 MiB. A table is still at most 1,000,000 rows, new and committed
   together, the most `limits.max_records` accepts.
