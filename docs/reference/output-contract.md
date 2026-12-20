@@ -417,6 +417,51 @@ leaves `1000000003` unused for good, because an id that was given up is never ha
 table made under another contract version is refused with `RNL-ICEBERG-PUBLICATION-SCHEMA-CHANGE`
 rather than evolved, and `runnel-ops migrate` does not move an Iceberg-published destination. Publish the stream to a new table.
 
+## Transform and enrich outputs
+
+The output tables of a [Runnel Transform](../operations/transform.md) stage and of a
+[Runnel Enrich](../operations/enrich.md) stage are written by a nested run of the pipeline
+`<stage>--<table>`, through the same commit protocol and the same object writers as an extractor
+destination. This is what the contract guarantees for them today, and the test that holds each part.
+
+* **The six columns.** An output part carries `_runnel_record_json` and the five control columns
+  (`_runnel_raw_id`, `_runnel_extracted_at`, `_runnel_loaded_at`, `_runnel_generation_id`,
+  `_runnel_metadata_json`) under the names and logical types of
+  [the table above](#the-contract-in-one-table). The writer adds no other name under the prefix
+  `_runnel_`: the others in a part are the columns the output's own schema declares. Held, for a
+  Parquet destination, by
+  `transform_outputs_carry_the_six_control_columns_and_record_the_contract_version`
+  (`transform/cli/tests/transform_run.rs`) and
+  `enrich_outputs_carry_the_six_control_columns_and_record_the_contract_version`
+  (`enrich/cli/tests/stage_contract.rs`).
+* **The version record.** The stage's own pipeline and each output pipeline record the contract
+  version as an extractor destination does: `pipelines/<id>/output-contract/v<N>.json` in the control
+  store, and the `runnel.output_contract_version` key in the footer of a Parquet or Avro part. The
+  same two tests assert both.
+* **The refusal.** A stage run against a destination whose pipelines hold data under an older
+  version, or hold data and no version record, stops before it reads the input, calls a model or
+  writes anything, with `RNL-CONTRACT-MIGRATION-REQUIRED`, and the destination is left as it was.
+  Held by `transform_run_refuses_a_destination_on_contract_version_2_and_writes_nothing` and
+  `enrich_run_refuses_a_destination_on_contract_version_2_and_writes_nothing`. When only an output
+  pipeline is behind, the run starts and stops at that output's run, which commits no row to it
+  (`transform_run_commits_no_row_to_an_output_pipeline_on_contract_version_2`).
+* **Names beyond the contract.** The ten row columns of Runnel Enrich are `_runnel_enrich_status`,
+  `_runnel_enrich_errors_json`, `_runnel_enrich_model`, `_runnel_enrich_model_version`,
+  `_runnel_enrich_digest`, `_runnel_enrich_mode`, `_runnel_enrich_input_tokens`,
+  `_runnel_enrich_output_tokens`, `_runnel_enrich_cost_usd` and `_runnel_enrich_enriched_at`. They are
+  columns of the enrich output table's own schema, not columns of the contract, and no contract
+  version lists them. The date partition column `_runnel_partition_date` and the window labels
+  `_runnel_scope_interval_start` and `_runnel_scope_interval_end` are not contract columns either: a
+  transform stage's output table may not declare them (`RNL-TRANSFORM-RESERVED-COLUMN`). The golden file
+  `enrich/cli/tests/golden/stage_column_names.json` pins all thirteen names, and
+  `stage_column_names_golden` fails when one is added, renamed or dropped.
+
+What is not promised here: `runnel-ops migrate --pipeline <file>` moves the pipeline whose id the
+document carries. It does not read the stages of the document, so it does not name the output
+pipelines `<stage>--<table>`, and this page makes no promise that migrating the extraction moves the
+outputs of a stage. The row columns of Runnel Enrich have no type or nullability contract beyond
+the schema `runnel-enrich describe` prints.
+
 ## Destinations that do not conform
 
 Each destination type either conforms or is on `EXEMPT_DESTINATIONS` in the architecture test with

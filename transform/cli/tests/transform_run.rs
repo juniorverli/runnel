@@ -4747,4 +4747,270 @@ FROM pokemon"#;
         assert_eq!(code_ok, 0, "{}", console_ok.stderr);
         assert_eq!(publisher.keys().len(), 2);
     }
+
+    // ---- the output contract of the stage's outputs ---------------------------------------------------
+
+    use runnel_core::output_contract::{
+        COLUMN_PREFIX, CONTRACT_VERSION, CONTROL_COLUMNS, LogicalType, PAYLOAD,
+        VERSION_METADATA_KEY,
+    };
+
+    /// The pipelines `runnel-transform run` writes for `world`: the stage's own (the input run) and one
+    /// per output table.
+    fn stage_pipelines(world: &World) -> Vec<String> {
+        vec![
+            world.derived_id(),
+            world.output_id("pokemon_abilities"),
+            world.output_id("pokemon_primary_type"),
+        ]
+    }
+
+    /// What the control store says the data of `pipeline` was written under.
+    fn data_version(world: &World, pipeline: &str) -> commit::DataVersion {
+        commit::read_data_version(&mut world.store.clone(), pipeline, TIMEOUT)
+            .expect("the version is readable")
+    }
+
+    /// Makes the data of `pipelines` what the release before the version record left: the version
+    /// record is removed and the commit pointer, which holds the committed view, stays.
+    fn make_version_2(world: &World, pipelines: &[String]) {
+        let mut state = world.store.0.lock().unwrap();
+        for pipeline in pipelines {
+            let record = commit::output_contract_version_path(pipeline, CONTRACT_VERSION);
+            assert!(
+                state.objects.remove(&record).is_some(),
+                "the run recorded no contract version for {pipeline}"
+            );
+        }
+        drop(state);
+        for pipeline in pipelines {
+            assert_eq!(
+                data_version(world, pipeline),
+                commit::DataVersion::Version(2),
+                "{pipeline}"
+            );
+        }
+    }
+
+    /// Every object of the store with its generation and bytes.
+    fn snapshot(world: &World) -> BTreeMap<String, (u64, Vec<u8>)> {
+        world
+            .store
+            .0
+            .lock()
+            .unwrap()
+            .objects
+            .iter()
+            .map(|(path, object)| (path.clone(), (object.generation, object.bytes.clone())))
+            .collect()
+    }
+
+    /// The bytes of every part of one output table's committed view.
+    fn committed_parts(world: &World, table: &str) -> Vec<Vec<u8>> {
+        let mut store = world.store.clone();
+        let key = format!(r#"[null,"{table}"]"#);
+        let view = commit::resolve_stream_view(&mut store, &world.output_id(table), &key, TIMEOUT)
+            .unwrap()
+            .expect("the output table committed");
+        view.objects
+            .iter()
+            .map(|object| store.read_output(object, MAX_BYTES, TIMEOUT).unwrap())
+            .collect()
+    }
+
+    /// The columns of a Parquet part with their Arrow types, and the contract version its footer
+    /// records.
+    fn part_footer(bytes: &[u8]) -> (Vec<(String, arrow::datatypes::DataType)>, Option<String>) {
+        use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+        let path = std::env::temp_dir().join(format!(
+            "runnel-stage-contract-{}.parquet",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::write(&path, bytes).unwrap();
+        let builder =
+            ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&path).unwrap()).unwrap();
+        let columns = builder
+            .schema()
+            .fields()
+            .iter()
+            .map(|field| (field.name().clone(), field.data_type().clone()))
+            .collect();
+        let version = builder
+            .metadata()
+            .file_metadata()
+            .key_value_metadata()
+            .and_then(|values| {
+                values
+                    .iter()
+                    .find(|value| value.key == VERSION_METADATA_KEY)
+            })
+            .and_then(|value| value.value.clone());
+        std::fs::remove_file(&path).unwrap();
+        (columns, version)
+    }
+
+    #[test]
+    fn transform_run_refuses_a_destination_on_contract_version_2_and_writes_nothing() {
+        let world = transform_world("transform-v2");
+        let (code, first) = transform_run(&world, &transform_args(&world, Some("key-1"), true));
+        assert_eq!(code, 0, "{}", first.stderr);
+        let pipelines = stage_pipelines(&world);
+        for pipeline in &pipelines {
+            assert_eq!(
+                data_version(&world, pipeline),
+                commit::DataVersion::Version(CONTRACT_VERSION),
+                "{pipeline}"
+            );
+        }
+
+        // The destination as the release before the version record left it, with a window the next
+        // run would write.
+        make_version_2(&world, &pipelines);
+        publish_origin(&world, "origin-2", vec![venusaur()]);
+        let before = snapshot(&world);
+        let rows_before = table_rows(&world, "pokemon_abilities").len();
+
+        let (code, console) = transform_run(&world, &transform_args(&world, Some("key-2"), true));
+
+        assert_ne!(code, 0, "{}", console.stdout);
+        let failure = json_of(&console.stdout);
+        assert_eq!(failure["code"], commit::MIGRATION_REQUIRED, "{failure}");
+        assert!(
+            failure["hint"]
+                .as_str()
+                .is_some_and(|hint| hint.contains("runnel-ops migrate")),
+            "the refusal names the command: {failure}"
+        );
+        assert_eq!(snapshot(&world), before, "a refused run wrote");
+        assert_eq!(table_rows(&world, "pokemon_abilities").len(), rows_before);
+    }
+
+    #[test]
+    fn transform_run_commits_no_row_to_an_output_pipeline_on_contract_version_2() {
+        let world = transform_world("transform-v2-outputs");
+        let (code, first) = transform_run(&world, &transform_args(&world, Some("key-1"), true));
+        assert_eq!(code, 0, "{}", first.stderr);
+
+        // Only the outputs are behind: the stage's own pipeline is current, so the run starts, reads
+        // the new window and stops at the first output run, whose refusal names the code on standard
+        // error (`transform output <table>: run <id> did not start: <code>`).
+        let outputs = [
+            world.output_id("pokemon_abilities"),
+            world.output_id("pokemon_primary_type"),
+        ];
+        make_version_2(&world, &outputs);
+        assert_eq!(
+            data_version(&world, &world.derived_id()),
+            commit::DataVersion::Version(CONTRACT_VERSION)
+        );
+        publish_origin(&world, "origin-2", vec![venusaur()]);
+        let before = snapshot(&world);
+        let abilities = table_rows(&world, "pokemon_abilities");
+        let primary_types = table_rows(&world, "pokemon_primary_type");
+
+        let (code, console) = transform_run(&world, &transform_args(&world, Some("key-2"), true));
+
+        assert_ne!(code, 0, "{}", console.stdout);
+        let result = json_of(&console.stdout);
+        assert_eq!(result["status"], "failed", "{result}");
+        assert_eq!(table_rows(&world, "pokemon_abilities"), abilities);
+        assert_eq!(table_rows(&world, "pokemon_primary_type"), primary_types);
+        let own = format!("{}--", world.derived_id());
+        let written: Vec<_> = snapshot(&world)
+            .into_iter()
+            .filter(|(path, value)| path.contains(&own) && before.get(path) != Some(value))
+            .map(|(path, _)| path)
+            .collect();
+        assert!(written.is_empty(), "a refused output run wrote {written:?}");
+        // Still version 2: the refusal records nothing either.
+        for output in &outputs {
+            assert_eq!(
+                data_version(&world, output),
+                commit::DataVersion::Version(2),
+                "{output}"
+            );
+        }
+    }
+
+    #[test]
+    fn transform_outputs_carry_the_six_control_columns_and_record_the_contract_version() {
+        use arrow::datatypes::{DataType, TimeUnit};
+        let world = transform_world("transform-columns");
+        let (code, console) = transform_run(&world, &transform_args(&world, Some("key-1"), true));
+        assert_eq!(code, 0, "{}", console.stderr);
+
+        // The stage's own pipeline and every output pipeline record the version, as an extractor
+        // destination does.
+        for pipeline in stage_pipelines(&world) {
+            assert_eq!(
+                data_version(&world, &pipeline),
+                commit::DataVersion::Version(CONTRACT_VERSION),
+                "{pipeline}"
+            );
+            assert!(
+                world.store.0.lock().unwrap().objects.contains_key(
+                    &commit::output_contract_version_path(&pipeline, CONTRACT_VERSION)
+                ),
+                "no version record for {pipeline}"
+            );
+        }
+
+        let mut contract = CONTROL_COLUMNS.to_vec();
+        contract.push(PAYLOAD);
+        let mut contract_names: Vec<&str> = contract.iter().map(|column| column.name).collect();
+        contract_names.sort_unstable();
+        assert_eq!(contract_names.len(), 6, "the contract has six columns");
+        for (table, declared) in [
+            (
+                "pokemon_abilities",
+                &["pokemon_id", "ability_name", "is_hidden"][..],
+            ),
+            ("pokemon_primary_type", &["pokemon_id", "primary_type"][..]),
+        ] {
+            let parts = committed_parts(&world, table);
+            assert!(!parts.is_empty(), "{table} has no part");
+            for part in parts {
+                let (columns, version) = part_footer(&part);
+                assert_eq!(
+                    version.as_deref(),
+                    Some(CONTRACT_VERSION.to_string().as_str()),
+                    "{table}: the part's footer records the contract version"
+                );
+                let type_of = |name: &str| {
+                    columns
+                        .iter()
+                        .find(|(column, _)| column == name)
+                        .map(|(_, data_type)| data_type)
+                        .unwrap_or_else(|| panic!("{table} has no column {name}: {columns:?}"))
+                };
+                for column in &contract {
+                    let found = type_of(column.name);
+                    let as_contract = match column.logical_type {
+                        LogicalType::Text | LogicalType::Json => matches!(found, DataType::Utf8),
+                        LogicalType::Timestamp => {
+                            matches!(found, DataType::Timestamp(TimeUnit::Microsecond, _))
+                        }
+                        LogicalType::Integer => matches!(found, DataType::Int64),
+                    };
+                    assert!(
+                        as_contract,
+                        "{table}: {} is {found:?}, the contract says {}",
+                        column.name,
+                        column.logical_type.as_str()
+                    );
+                }
+                for name in declared {
+                    type_of(*name);
+                }
+                // The writer adds these six under the prefix and no other.
+                let mut prefixed: Vec<&str> = columns
+                    .iter()
+                    .map(|(name, _)| name.as_str())
+                    .filter(|name| name.starts_with(COLUMN_PREFIX))
+                    .collect();
+                prefixed.sort_unstable();
+                assert_eq!(prefixed, contract_names, "{table}");
+            }
+        }
+    }
 }
