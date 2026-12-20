@@ -40,6 +40,18 @@ postgres-destination = ["dep:runnel-postgres", "runnel-postgres/destination", "r
 mysql = ["dep:runnel-mysql", "runnel-destinations/mysql"]
 # The SQL Server destination control store for `history`.
 mssql = ["dep:runnel-mssql", "runnel-destinations/mssql"]
+# The ClickHouse table destination, so `migrate` can rename its payload column.
+clickhouse = ["runnel-destinations/clickhouse"]
+# The Snowflake table destination: its control store for `history`, and the column rename of `migrate`.
+snowflake = ["runnel-destinations/snowflake"]
+# The Amazon Redshift table destination (it stages through S3): its control store and the rename of `migrate`.
+redshift = ["s3", "runnel-destinations/redshift"]
+# The Google Sheets destination: `migrate` renames the header cell of the payload column.
+sheets = ["secrets", "runnel-destinations/sheets"]
+# The Google Cloud Pub/Sub destination: `migrate` records the output contract version.
+pubsub = ["secrets", "runnel-destinations/pubsub"]
+# The Kafka-compatible topic destination: `migrate` records the output contract version.
+kafka = ["runnel-destinations/kafka"]
 # The HTTPS source fetch that `attachments sync` needs with `gcs`.
 http = ["dep:runnel-http"]
 

@@ -296,6 +296,7 @@ that was declared not compiled is rejected. The code and message are built in
 - `local` (default): local directory cleanup through `gc --files`.
 - `http` (with `gcs`, on Unix): the HTTPS source fetch that `attachments sync` needs.
 - `duckdb`: the local DuckDB control store that `history audit --pipeline` reads and `history index --pipeline` writes for DuckDB Pipelines. A build without this feature refuses a DuckDB Pipeline with `RNL-TYPE-NOT-COMPILED`.
+- `s3`, `azure`, `bigquery`, `databricks`, `postgres-destination`, `mysql`, `mssql`, `clickhouse`, `snowflake`, `redshift`, `sheets`, `pubsub` and `kafka`: the destination of that type, so `history` reads its control store and `migrate` moves it to the current output contract version. `runnel-ops` loads the Pipeline through the same registry as `runnel`, so a destination type whose feature is left out is refused with `RNL-TYPE-NOT-COMPILED`; the default build (`gcs,local,otel-otlp`) migrates only the local directory and GCS. Build the image with the features of the destination types you run, for example `RUNNEL_OPS_FEATURES=gcs,local,bigquery,snowflake`.
 
 ```sh
 cargo build --locked --release -p runnel-ops
