@@ -334,3 +334,100 @@ fn a_start_failure_still_prints_its_code_and_exits_with_two() {
         console.stderr
     );
 }
+
+/// The two lines a registered code adds under it on standard error.
+fn hint_text(code: &str) -> String {
+    let action =
+        runnel_core::diagnostic_registry::hint(code).expect("a registered code with an action");
+    format!("Action: {action}\nRun `runnel explain {code}` for what this code means.\n")
+}
+
+#[test]
+fn a_start_failure_shows_the_registry_action_and_the_explain_command_under_its_code() {
+    let code = "RNL-RUN-MAX-RUNS-INVALID";
+    let mut console = Collect::default();
+    assert_eq!(start_failed(&mut console, false, None, None, code, None), 2);
+    assert_eq!(console.stderr, format!("{code}\n{}", hint_text(code)));
+    assert!(console.stdout.is_empty(), "{}", console.stdout);
+
+    // With the key and the run named, the lines stay under the code, before the key.
+    let mut console = Collect::default();
+    start_failed(
+        &mut console,
+        false,
+        Some("run-1"),
+        Some("key-1"),
+        code,
+        None,
+    );
+    assert_eq!(
+        console.stderr,
+        format!(
+            "Run run-1: {code}\n{}Idempotency key: key-1\n",
+            hint_text(code)
+        )
+    );
+}
+
+#[test]
+fn the_json_object_of_a_failure_does_not_carry_the_text_lines() {
+    let code = "RNL-RUN-MAX-RUNS-INVALID";
+    let mut console = Collect::default();
+    start_failed(&mut console, true, None, None, code, None);
+    // Standard output holds the one object, as before: the registry action is its `hint`.
+    assert_eq!(
+        console.stdout,
+        format!("{}\n", run_error_value(None, None, code, None, None))
+    );
+    assert!(!console.stdout.contains("explain"), "{}", console.stdout);
+    assert!(!console.stdout.contains("Action:"), "{}", console.stdout);
+    // Standard error holds the same text lines as without `--json`.
+    assert_eq!(console.stderr, format!("{code}\n{}", hint_text(code)));
+}
+
+#[test]
+fn a_code_that_is_not_registered_adds_no_line() {
+    let mut console = Collect::default();
+    start_failed(&mut console, false, None, None, "deadline_invalid", None);
+    assert_eq!(console.stderr, "deadline_invalid\n");
+}
+
+#[test]
+fn a_commit_failure_keeps_its_own_sentence_and_adds_only_the_explain_command() {
+    let code = "RNL-COMMIT-OUTCOME-UNKNOWN";
+    let mut console = Collect::default();
+    print_run_error(&mut console, false, None, None, code, None);
+    assert_eq!(
+        console.stderr,
+        format!(
+            "{code}\nThe commit outcome is unknown. Run again with the same idempotency key to converge.\nRun `runnel explain {code}` for what this code means.\n"
+        )
+    );
+}
+
+#[test]
+fn the_diagnostics_of_a_failure_carry_the_action_of_each_code() {
+    let failure = ValidationFailure(vec![runnel_core::diagnostic(
+        "RNL-FILE-READ",
+        "pipeline",
+        "",
+        "Document file could not be read.",
+    )]);
+    let mut console = Collect::default();
+    print_run_error(
+        &mut console,
+        false,
+        None,
+        None,
+        "configuration_invalid",
+        Some(failure),
+    );
+    let action = runnel_core::diagnostic_registry::hint("RNL-FILE-READ").unwrap();
+    let hint = runnel_core::diagnostic_registry::hint("configuration_invalid").unwrap();
+    assert_eq!(
+        console.stderr,
+        format!(
+            "configuration_invalid\nAction: {hint}\nRun `runnel explain configuration_invalid` for what this code means.\nRNL-FILE-READ [pipeline] Document file could not be read.\n  Action: {action}\nRun `runnel explain RNL-FILE-READ` for what this code means.\n"
+        )
+    );
+}

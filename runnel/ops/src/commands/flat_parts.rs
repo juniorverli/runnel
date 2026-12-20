@@ -38,7 +38,7 @@ fn fail(json: bool, code: &str) -> Exit {
     if json {
         println!("{}", with_hint(serde_json::json!({ "code": code })));
     } else {
-        eprintln!("Flat parts publication failed: {code}");
+        super::eprint_failure(format!("Flat parts publication failed: {code}"), code, &[]);
     }
     Exit::code(EXIT_NOT_STARTED)
 }
@@ -64,10 +64,11 @@ fn fail_with_diagnostics(json: bool, code: &str, diagnostics: &[runnel_core::Dia
             with_hint(serde_json::json!({ "code": code, "diagnostics": listed }))
         );
     } else {
-        eprintln!("Flat parts publication failed: {code}");
-        for diagnostic in diagnostics {
-            eprintln!("{}", diagnostic.line());
-        }
+        super::eprint_failure(
+            format!("Flat parts publication failed: {code}"),
+            code,
+            diagnostics,
+        );
     }
     Exit::code(EXIT_NOT_STARTED)
 }

@@ -40,6 +40,19 @@ path. Every command below takes the global `--json`.
 The bundle is the directory `--dir` names, default the current directory, with `manifests/` and
 `pipelines/` as its children.
 
+## runnel explain
+
+`runnel explain <code>` prints what a diagnostic code means and what to do about it: the code, its
+meaning, and `Action:` with the next step. It works offline and takes every code that
+[diagnostics](diagnostics.md) lists, whichever of the four binaries (`runnel`, `runnel-transform`,
+`runnel-enrich` and `runnel-ops`) prints it. It has no `--json`. A code that is not registered exits 2
+with `Unknown diagnostic code`.
+
+A text error on standard error names the command. Under each code it shows `Action:` with the same next
+step, and its last line is ``Run `runnel explain <code>` for what this code means.`` (with a placeholder
+when the error holds more than one code). A code that is not registered gets neither line. The JSON forms
+do not carry these lines: a JSON error keeps its fields, and its `hint` is the same next step.
+
 `runnel inspect --file <path>` prints what a manifest, a Pipeline or a run record holds, offline. For a
 Pipeline it prints the number of selected streams, the config as the source manifest's
 `config_normalization` leaves it (the normalized form that the checks and the run read, with every

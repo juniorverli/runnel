@@ -29,6 +29,12 @@ use std::time::Duration;
 /// output contract version.
 pub const MIGRATION_REQUIRED: &str = "RNL-CONTRACT-MIGRATION-REQUIRED";
 
+/// The code a run, a repair or a companion reports when the destination holds data of a newer
+/// output contract version than this build writes. Nothing is written and nothing is migrated: the
+/// hint says to upgrade this binary to the release that wrote the destination. Releases 0.1.8 and
+/// 0.1.9 refuse such data as `control_state_invalid`, which carries no such hint.
+pub const VERSION_NEWER: &str = "RNL-CONTRACT-VERSION-NEWER";
+
 /// The code of a migration of a destination type that holds rows or files Runnel cannot move to
 /// the current contract version.
 pub const MIGRATION_UNSUPPORTED: &str = "RNL-CONTRACT-MIGRATION-UNSUPPORTED";
@@ -136,8 +142,7 @@ pub fn read_data_version(
 ///
 /// # Errors
 /// `RunFailure::Execution(MIGRATION_REQUIRED)` for data of an older version,
-/// `RunFailure::Execution("control_state_invalid")` for data of a newer one, and the store's
-/// errors.
+/// `RunFailure::Execution(VERSION_NEWER)` for data of a newer one, and the store's errors.
 pub fn require_current_contract(
     store: &mut (impl CommitControlPort + ?Sized),
     pipeline_id: &str,
@@ -150,7 +155,7 @@ pub fn require_current_contract(
             let _ = version;
             return Err(RunFailure::Execution(MIGRATION_REQUIRED));
         }
-        DataVersion::Version(_) => return Err(RunFailure::Execution("control_state_invalid")),
+        DataVersion::Version(_) => return Err(RunFailure::Execution(VERSION_NEWER)),
     }
     record_current_version(store, pipeline_id, timeout)?;
     Ok(())
@@ -164,8 +169,7 @@ pub fn require_current_contract(
 ///
 /// # Errors
 /// `RunFailure::Execution(MIGRATION_REQUIRED)` for data of an older version,
-/// `RunFailure::Execution("control_state_invalid")` for data of a newer one, and the store's
-/// errors.
+/// `RunFailure::Execution(VERSION_NEWER)` for data of a newer one, and the store's errors.
 pub fn check_current_contract(
     store: &mut (impl CommitControlPort + ?Sized),
     pipeline_id: &str,
@@ -177,7 +181,7 @@ pub fn check_current_contract(
         DataVersion::Version(version) if version < CONTRACT_VERSION => {
             Err(RunFailure::Execution(MIGRATION_REQUIRED))
         }
-        DataVersion::Version(_) => Err(RunFailure::Execution("control_state_invalid")),
+        DataVersion::Version(_) => Err(RunFailure::Execution(VERSION_NEWER)),
     }
 }
 

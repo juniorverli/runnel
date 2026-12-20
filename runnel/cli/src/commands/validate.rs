@@ -190,7 +190,7 @@ pub(crate) fn validate(pipeline: Option<&Path>, json: bool) -> ExitCode {
                     serde_json::to_string(&failure.0).expect("diagnostics serialize")
                 );
             } else {
-                eprint!("{failure}");
+                eprint!("{}", failure.stderr_text());
             }
             ExitCode::from(EXIT_NOT_STARTED)
         }
@@ -251,7 +251,7 @@ pub(crate) fn validate_serve_project(path: &Path, json: bool) -> ExitCode {
                     serde_json::to_string(&failure.0).expect("diagnostics serialize")
                 );
             } else {
-                eprint!("{failure}");
+                eprint!("{}", failure.stderr_text());
             }
             return ExitCode::from(EXIT_NOT_STARTED);
         }

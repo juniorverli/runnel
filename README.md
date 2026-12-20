@@ -63,6 +63,8 @@ runnel run --pipeline pipelines/pokeapi-local/pipeline.yaml
 
 Look for `Pipeline is valid (1 selected stream(s)).` in step 2 and `Run <id>: succeeded` in step 4.
 
+When a command stops with a diagnostic code, the text on standard error shows the next step under the code and ends with `Run runnel explain <code> for what this code means.` `runnel explain <code>` works offline and prints what the code means and what to do about it.
+
 The [local store](docs/operations/run-locally.md) at `pipelines/pokeapi-local/data` holds Parquet objects, state and run history. Use `runnel-ops` to read the committed data.
 
 ```sh

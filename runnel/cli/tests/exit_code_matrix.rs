@@ -21,7 +21,7 @@ fn rows() -> Vec<Row> {
             args: &["validate"],
             code: 2,
             stdout: "",
-            stderr: "RNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n",
+            stderr: "RNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n  Action: Add --pipeline <file> with the path of the Pipeline document.\nRun `runnel explain RNL-CLI-PIPELINE-REQUIRED` for what this code means.\n",
         },
         Row {
             args: &["validate", "--json"],
@@ -33,7 +33,7 @@ fn rows() -> Vec<Row> {
             args: &["validate", "--pipeline", "missing.yaml"],
             code: 2,
             stdout: "",
-            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n",
+            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n  Action: Check that the file exists, that the path is right and that this process may read it.\nRun `runnel explain RNL-FILE-READ` for what this code means.\n",
         },
         Row {
             args: &["validate", "--pipeline", "missing.yaml", "--json"],
@@ -51,7 +51,7 @@ fn rows() -> Vec<Row> {
             args: &["discover", "--pipeline", "missing.yaml"],
             code: 2,
             stdout: "",
-            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n\n",
+            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n  Action: Check that the file exists, that the path is right and that this process may read it.\nRun `runnel explain RNL-FILE-READ` for what this code means.\n",
         },
         Row {
             args: &["dry-run", "--pipeline", "missing.yaml", "--json"],
@@ -69,7 +69,7 @@ fn rows() -> Vec<Row> {
             args: &["read", "--pipeline", "missing.yaml"],
             code: 2,
             stdout: "",
-            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n\n",
+            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n  Action: Check that the file exists, that the path is right and that this process may read it.\nRun `runnel explain RNL-FILE-READ` for what this code means.\n",
         },
         Row {
             args: &[
@@ -159,19 +159,19 @@ fn rows() -> Vec<Row> {
             args: &["run"],
             code: 2,
             stdout: "",
-            stderr: "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n",
+            stderr: "configuration_invalid\nAction: Run runnel validate against the same pipeline and fix the diagnostics.\nRun `runnel explain configuration_invalid` for what this code means.\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n  Action: Add --pipeline <file> with the path of the Pipeline document.\nRun `runnel explain RNL-CLI-PIPELINE-REQUIRED` for what this code means.\n",
         },
         Row {
             args: &["run", "--json"],
             code: 2,
             stdout: "{\"code\":\"configuration_invalid\",\"diagnostics\":[{\"code\":\"RNL-CLI-PIPELINE-REQUIRED\",\"document\":\"pipeline\",\"message\":\"Provide --pipeline.\",\"path\":\"\"}],\"hint\":\"Run runnel validate against the same pipeline and fix the diagnostics.\",\"retry_class\":\"input\",\"retryable\":false}\n",
-            stderr: "configuration_invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n",
+            stderr: "configuration_invalid\nAction: Run runnel validate against the same pipeline and fix the diagnostics.\nRun `runnel explain configuration_invalid` for what this code means.\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n  Action: Add --pipeline <file> with the path of the Pipeline document.\nRun `runnel explain RNL-CLI-PIPELINE-REQUIRED` for what this code means.\n",
         },
         Row {
             args: &["serve"],
             code: 2,
             stdout: "",
-            stderr: "runnel serve configuration is invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n",
+            stderr: "runnel serve configuration is invalid\nRNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n  Action: Add --pipeline <file> with the path of the Pipeline document.\nRun `runnel explain RNL-CLI-PIPELINE-REQUIRED` for what this code means.\n",
         },
         Row {
             args: &["destination", "spec", "--type", "nope"],
@@ -183,7 +183,7 @@ fn rows() -> Vec<Row> {
             args: &["destination", "check", "--pipeline", "missing.yaml"],
             code: 2,
             stdout: "",
-            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n",
+            stderr: "RNL-FILE-READ [pipeline] Document file could not be read.\n  Action: Check that the file exists, that the path is right and that this process may read it.\nRun `runnel explain RNL-FILE-READ` for what this code means.\n",
         },
         Row {
             args: &["destination", "check", "--destination", "missing.yaml"],
@@ -202,7 +202,7 @@ fn rows() -> Vec<Row> {
             ],
             code: 2,
             stdout: "",
-            stderr: "RNL-DESTINATION-CHECK-DEADLINE\n",
+            stderr: "RNL-DESTINATION-CHECK-DEADLINE\n  Action: Pass a --timeout-seconds value above zero.\nRun `runnel explain RNL-DESTINATION-CHECK-DEADLINE` for what this code means.\n",
         },
         Row {
             args: &[
@@ -223,7 +223,7 @@ fn rows() -> Vec<Row> {
             args: &["read"],
             code: 2,
             stdout: "",
-            stderr: "RNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n\n",
+            stderr: "RNL-CLI-PIPELINE-REQUIRED [pipeline] Provide --pipeline.\n  Action: Add --pipeline <file> with the path of the Pipeline document.\nRun `runnel explain RNL-CLI-PIPELINE-REQUIRED` for what this code means.\n",
         },
         Row {
             args: &["discover", "--pipeline", "missing.yaml", "--json"],
@@ -287,7 +287,7 @@ fn input_rows() -> Vec<InputRow> {
             env: &[],
             code: 2,
             stdout: "",
-            stderr: "RNL-RUN-IDEMPOTENCY-KEY-INVALID\n",
+            stderr: "RNL-RUN-IDEMPOTENCY-KEY-INVALID\nAction: Pass a key in that form, or leave it out to have one generated.\nRun `runnel explain RNL-RUN-IDEMPOTENCY-KEY-INVALID` for what this code means.\n",
         },
         InputRow {
             args: &[
@@ -307,7 +307,7 @@ fn input_rows() -> Vec<InputRow> {
             env: &[],
             code: 2,
             stdout: "{\"code\":\"RNL-RUN-MAX-RUNS-INVALID\",\"hint\":\"Pass a --max-runs from 1 to 1000.\",\"retry_class\":\"unknown\",\"retryable\":true}\n",
-            stderr: "RNL-RUN-MAX-RUNS-INVALID\n",
+            stderr: "RNL-RUN-MAX-RUNS-INVALID\nAction: Pass a --max-runs from 1 to 1000.\nRun `runnel explain RNL-RUN-MAX-RUNS-INVALID` for what this code means.\n",
         },
         InputRow {
             args: &[
@@ -328,7 +328,7 @@ fn input_rows() -> Vec<InputRow> {
             )],
             code: 2,
             stdout: "",
-            stderr: "RNL-RUN-PIPELINE-CONFIG-MISMATCH\n",
+            stderr: "RNL-RUN-PIPELINE-CONFIG-MISMATCH\nAction: Deploy the Pipeline document the pin names, or set the pin to the SHA-256 that validate prints for the document.\nRun `runnel explain RNL-RUN-PIPELINE-CONFIG-MISMATCH` for what this code means.\n",
         },
         InputRow {
             args: &[
@@ -471,7 +471,7 @@ fn file_rows() -> Vec<FileRow> {
             files: &TRIO,
             code: 2,
             stdout: "",
-            stderr: "RNL-RUN-BUDGET\n",
+            stderr: "RNL-RUN-BUDGET\n  Action: Raise the limit the message names, such as the memory limit, or reduce the page size or the work of the run, then run again.\nRun `runnel explain RNL-RUN-BUDGET` for what this code means.\n",
         },
         FileRow {
             args: &[

@@ -658,7 +658,7 @@ fn recover_before_run_guarded_with_history(
     // written to. The version of a new destination is recorded only once recovery has accepted
     // the control store, so a store this run may not use is left exactly as it was.
     use super::contract_version::{
-        DataVersion, MIGRATION_REQUIRED, read_data_version, record_version,
+        DataVersion, MIGRATION_REQUIRED, VERSION_NEWER, read_data_version, record_version,
     };
     use crate::output_contract::CONTRACT_VERSION;
     let timeout = Duration::from_secs(10);
@@ -668,7 +668,7 @@ fn recover_before_run_guarded_with_history(
         DataVersion::Version(version) if version < CONTRACT_VERSION => {
             return Err(RunFailure::Execution(MIGRATION_REQUIRED));
         }
-        DataVersion::Version(_) => return Err(RunFailure::Execution("control_state_invalid")),
+        DataVersion::Version(_) => return Err(RunFailure::Execution(VERSION_NEWER)),
     };
     match super::recovery::recover_expired_run_guarded_with_history(
         store,

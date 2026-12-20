@@ -227,6 +227,7 @@ fn outcome(called: &Called) -> Value {
     let reply = match called {
         Called::Cancelled => return json!({"status": "cancelled"}),
         Called::Unknown => return json!({"status": "unknown_tool"}),
+        Called::Invalid(_) => return json!({"status": "invalid_params"}),
         Called::Reply(reply) => reply,
     };
     let mut codes: Vec<&str> = reply.body["diagnostics"]

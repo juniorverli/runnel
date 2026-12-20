@@ -87,10 +87,11 @@ fn emit_error(
     } else if json && args.jsonl {
         eprintln!("{}", with_hint(payload));
     } else {
-        eprintln!("Export failed: {code}");
-        if let Some(message) = message {
-            eprintln!("{message}");
-        }
+        let first = match message {
+            Some(message) => format!("Export failed: {code}\n{message}"),
+            None => format!("Export failed: {code}"),
+        };
+        super::eprint_failure(first, code, &[]);
     }
     Exit::code(exit_code)
 }
@@ -122,10 +123,7 @@ fn fail_with_diagnostics(
             println!("{payload}");
         }
     } else {
-        eprintln!("Export failed: {code}");
-        for diagnostic in diagnostics {
-            eprintln!("{}", diagnostic.line());
-        }
+        super::eprint_failure(format!("Export failed: {code}"), code, diagnostics);
     }
     Exit::code(EXIT_NOT_STARTED)
 }
