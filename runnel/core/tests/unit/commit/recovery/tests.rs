@@ -701,6 +701,53 @@ fn recovery_before_a_run_reuses_the_manifest_of_a_run_whose_part_a_migration_rew
 }
 
 #[test]
+fn a_manifest_is_rebuilt_for_a_run_whose_part_a_migration_moved() {
+    let timeout = std::time::Duration::from_secs(1);
+    let mut store = committed_seed_with_manifest(timeout);
+    let stored = store.objects["runs/conn/seed.json"].clone();
+    let pointer: CommitPointer =
+        serde_json::from_slice(&store.objects["pipelines/conn/commit-pointer.json"].bytes).unwrap();
+    let old = pointer
+        .history
+        .iter()
+        .find_map(|entry| entry.objects.first().cloned())
+        .expect("the seed run is in the history");
+    let new = ObjectRef {
+        path: "staging/conn/seed/attempt/contract-3-part.avro".to_owned(),
+        generation: old.generation + 100,
+        sha256: "c".repeat(64),
+        bytes: old.bytes + 7,
+        records: old.records,
+    };
+    replace_the_part_in_the_history(&mut store, &new.path);
+    let identity = identity("schema", "avro");
+    crate::commit::moved_parts::write_moved_part(
+        &mut store,
+        &crate::commit::MovedPart::new_record(
+            "conn",
+            3,
+            "items",
+            &old,
+            &new,
+            (&identity, &identity),
+        ),
+        timeout,
+    )
+    .unwrap();
+    store.missing_outputs.insert(old.path.clone());
+    // A retry of the run id rebuilds the manifest from the record, which names the part the
+    // migration deleted: the part that took its place is the one verified.
+    let rebuilt = materialize_run_manifest(&mut store, "conn", "seed", timeout).unwrap();
+    assert_eq!(serde_json::to_vec(&rebuilt).unwrap(), stored.bytes);
+    assert_eq!(store.objects["runs/conn/seed.json"], stored);
+    // Without the record of the move the part is lost, and the rebuild says so.
+    store
+        .objects
+        .retain(|path, _| !path.starts_with("pipelines/conn/contract-moved-v3/"));
+    assert!(materialize_run_manifest(&mut store, "conn", "seed", timeout).is_err());
+}
+
+#[test]
 fn recovery_before_a_run_still_rebuilds_when_a_part_differs_and_no_migration_wrote_it() {
     let timeout = std::time::Duration::from_secs(1);
     let mut store = committed_seed_with_manifest(timeout);

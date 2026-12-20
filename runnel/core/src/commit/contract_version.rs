@@ -14,6 +14,7 @@
 //! ([`STEPS`]). Nothing written under an older version is lost: object parts are rewritten under a
 //! new commit and the superseded parts are deleted only after the new pointer is published, and a
 //! table is changed with the destination's own `ALTER TABLE ... RENAME COLUMN`.
+use super::moved_parts::{MovedPart, write_moved_part};
 use super::{
     CasResult, CommitControlPort, CommitError, CommitPointer, MAX_POINTER_BYTES, ObjectRef,
     RunFailure, archive, pointer_bytes_ok, valid_segment,
@@ -428,14 +429,29 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
                     return Err(CommitError::InvalidPreparedOutput);
                 }
                 let new_path = migrated_part_path(&old.path, step.to);
-                new_objects.push(write_part(
+                let new_part = write_part(
                     store,
                     objects_port,
                     new_path,
                     rewritten,
                     old.records,
                     timeout,
-                )?);
+                )?;
+                // Written for good before the pointer is published: the records written before
+                // the migration name the old part, which is deleted, and find the new one here.
+                write_moved_part(
+                    store,
+                    &MovedPart::new_record(
+                        pipeline_id,
+                        step.to,
+                        &stream,
+                        old,
+                        &new_part,
+                        (&view.identity, &new_identity),
+                    ),
+                    timeout,
+                )?;
+                new_objects.push(new_part);
                 entry.parts_rewritten += 1;
             }
             super::record_output_schema(store, pipeline_id, &new_identity, &new_document, timeout)?;
