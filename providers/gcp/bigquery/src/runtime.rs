@@ -84,7 +84,7 @@ impl DestinationRuntime for BigQueryRuntime {
         &self,
         request: runnel_core::destinations::ContractRenameRequest<'_>,
     ) -> Result<Vec<runnel_core::destinations::TableRename>, &'static str> {
-        let mut client = crate::BigQueryRestClient::default();
+        let mut client: crate::BigQueryRestClient = crate::BigQueryRestClient::default();
         crate::contract_migration::rename_columns(
             &mut client,
             request.tables,
