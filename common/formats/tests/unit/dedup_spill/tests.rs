@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    AvroRecordSink, BatchLimits, CsvRecordSink, NoopDeduplicationProgress, OrcRecordSink,
-    ParquetRecordSink,
+    AvroRecordSink, BatchLimits, CsvRecordSink, JsonlRecordSink, NoopDeduplicationProgress,
+    OrcRecordSink, ParquetRecordSink,
 };
 use runnel_core::dedup::CursorType;
 use runnel_core::execution::{ObjectPort, RecordSink};
@@ -479,6 +479,20 @@ fn committed_object(format: DestinationFormat, schema: &Value, rows: &[Value]) -
             sink.page(0, rows).unwrap();
             sink.finish().unwrap();
         }
+        DestinationFormat::Jsonl => {
+            let mut sink = JsonlRecordSink::new(
+                store.clone(),
+                names.0,
+                names.1,
+                names.2,
+                names.3,
+                schema,
+                limits,
+            )
+            .unwrap();
+            sink.page(0, rows).unwrap();
+            sink.finish().unwrap();
+        }
     }
     let mut objects = store.0.lock().unwrap().clone();
     assert_eq!(objects.len(), 1, "one committed object for one page");
@@ -503,6 +517,7 @@ fn a_committed_object_spills_and_merges_the_same_winners_in_every_format() {
         DestinationFormat::Parquet,
         DestinationFormat::Csv,
         DestinationFormat::Orc,
+        DestinationFormat::Jsonl,
     ] {
         let object = committed_object(format, &schema, &rows);
         let root = scratch_root();

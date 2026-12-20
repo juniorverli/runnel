@@ -175,6 +175,7 @@ fn mixed_modes_share_one_store_and_route_only_the_deduplicated_stream_by_date() 
             let rows = match format {
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), 10).unwrap(),
                 DestinationFormat::Parquet => {
                     decode_parquet_records(bytes, bytes.len(), 10).unwrap()
@@ -551,6 +552,7 @@ fn many_small_streams_keep_aggregate_buffers_bounded_and_finish_exactly() {
             let decoded = match format {
                 DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+                DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
                 DestinationFormat::Avro => decode_avro_records(bytes, bytes.len(), 10).unwrap(),
                 DestinationFormat::Parquet => {
                     decode_parquet_records(bytes, bytes.len(), 10).unwrap()

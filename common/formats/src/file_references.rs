@@ -430,6 +430,70 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_jsonl_column_is_read_as_a_string_and_a_null_is_skipped() {
+        let file = b"{\"id\":1,\"_runnel_file_path\":\"gs://b/a\",\"_runnel_record_json\":\"{}\"}\n\
+            {\"id\":2,\"_runnel_file_path\":null,\"_runnel_record_json\":\"{}\"}\n\
+            {\"id\":3,\"_runnel_file_path\":\"\",\"_runnel_record_json\":\"{}\"}\n\
+            {\"id\":4,\"_runnel_file_path\":\"gs://b/q\\\"uote, \\u00e9\",\"_runnel_record_json\":\"{}\"}\n";
+        assert_eq!(
+            string_column_values("part-00000.jsonl", file, COLUMN).unwrap(),
+            ["gs://b/a", "", "gs://b/q\"uote, \u{e9}"]
+        );
+        assert_eq!(
+            string_column_values("part-00000.jsonl", file, "absent").unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn a_jsonl_column_that_is_not_a_string_is_not_text() {
+        for file in [
+            &b"{\"_runnel_file_path\":7}\n"[..],
+            b"{\"_runnel_file_path\":true}\n",
+            b"{\"_runnel_file_path\":[\"a\"]}\n",
+        ] {
+            assert_eq!(
+                string_column_values("part-00000.jsonl", file, COLUMN),
+                Err(ColumnError::NotText),
+                "{}",
+                String::from_utf8_lossy(file)
+            );
+        }
+    }
+
+    #[test]
+    fn a_damaged_jsonl_part_is_an_error_even_when_the_column_is_absent() {
+        let missing_line_feed = b"{\"id\":1,\"_runnel_file_path\":\"gs://b/a\"}";
+        let open_string = b"{\"id\":1,\"_runnel_file_path\":\"gs://b/a}\n";
+        let blank_line = b"{\"id\":1}\n\n{\"id\":2}\n";
+        let carriage_return = b"{\"id\":1}\r\n";
+        let byte_order_mark = b"\xEF\xBB\xBF{\"id\":1}\n";
+        let repeated_key = b"{\"_runnel_file_path\":\"a\",\"_runnel_file_path\":\"b\"}\n";
+        let not_an_object = b"[1]\n";
+        let damaged_without_the_column = b"{\"id\":1}\n{\"id\":2\n";
+        for (name, file) in [
+            ("missing line feed", &missing_line_feed[..]),
+            ("open string", &open_string[..]),
+            ("blank line", &blank_line[..]),
+            ("carriage return", &carriage_return[..]),
+            ("byte order mark", &byte_order_mark[..]),
+            ("repeated key", &repeated_key[..]),
+            ("not an object", &not_an_object[..]),
+            (
+                "damaged without the column",
+                &damaged_without_the_column[..],
+            ),
+            ("empty file", b""),
+        ] {
+            assert_eq!(
+                string_column_values("part-00000.jsonl", file, COLUMN),
+                Err(ColumnError::Unreadable),
+                "{name}"
+            );
+        }
+    }
+
     /// An ORC part written by the format itself: an integer `id`, the string `COLUMN` when
     /// `with_column` is set, and the payload column every Runnel part carries.
     fn orc_file(paths: Vec<Option<&str>>, with_column: bool) -> Vec<u8> {

@@ -816,6 +816,59 @@ fn an_orc_destination_runs_twice_through_the_binary() {
     assert_eq!(names, ["alpha", "alpha-renamed", "beta", "gamma"]);
 }
 
+/// The binary writes a JSON Lines raw destination twice. The second run reads from the first run's cursor
+/// and appends its rows, and the committed view reads back as JSON Lines.
+#[test]
+fn a_jsonl_destination_runs_twice_through_the_binary() {
+    let workspace = Workspace::new("jsonl-flow");
+    let api = Api::start(vec![
+        row(1, "alpha", "2026-01-01T00:00:00Z"),
+        row(2, "beta", "2026-01-02T00:00:00Z"),
+    ]);
+    workspace.write("raw-source.yaml", &api_source(api.port));
+    workspace.write(
+        "raw-pipeline.yaml",
+        &format!(
+            "id: raw-items\nnetwork:\n  insecure_http_hosts: [\"127.0.0.1:{}\"]\nstreams:\n  - name: items\n    sync_mode: incremental\n",
+            api.port
+        ),
+    );
+    workspace.write(
+        "raw-destination.yaml",
+        &format!(
+            "type: local\npath: {}\nformat: jsonl\nwrite_mode: append\nschema: {ITEM_SCHEMA}\n",
+            workspace.raw().display()
+        ),
+    );
+
+    // 1. The first run writes both rows as JSON Lines.
+    let first = succeeded(&runnel_run(&workspace, "jsonl-1"));
+    assert_eq!(record_count(&first), 2, "{first}");
+
+    // 2. The API changes: row 1 is renamed and row 3 is new. The next run reads from the cursor.
+    {
+        let mut rows = api.rows.lock().unwrap();
+        rows[0] = row(1, "alpha-renamed", "2026-01-03T00:00:00Z");
+        rows.push(row(3, "gamma", "2026-01-04T00:00:00Z"));
+    }
+    let second = succeeded(&runnel_run(&workspace, "jsonl-2"));
+    assert_eq!(second["reused"], false);
+    assert_eq!(record_count(&second), 2, "{second}");
+
+    // 3. Append keeps the rows of both runs, and the committed view reads them back as JSON Lines.
+    let mut names: Vec<String> = view_rows(
+        &workspace.raw(),
+        "raw-items",
+        "items",
+        DestinationFormat::Jsonl,
+    )
+    .iter()
+    .map(|row| row["name"].as_str().unwrap().to_owned())
+    .collect();
+    names.sort();
+    assert_eq!(names, ["alpha", "alpha-renamed", "beta", "gamma"]);
+}
+
 fn without_epoch(pointer: &Value) -> Value {
     let mut copy = pointer.clone();
     if let Some(object) = copy.as_object_mut() {

@@ -265,6 +265,30 @@ fn csv_with_a_quoted_header_name_is_renamed() {
     assert_eq!(file, format!("id,{PAYLOAD_COLUMN}\r\n1,x\r\n").into_bytes());
 }
 
+/// Four lines in the writer's dialect. The third value names the retired column as text, which a
+/// rename must leave alone: it renames keys, never values.
+fn jsonl_file(payload: &str) -> Vec<u8> {
+    format!(
+        "{{\"id\":1,\"{payload}\":\"a,b\"}}\n{{\"id\":2,\"{payload}\":\"line\\nbreak \\\"q\\\" \\u0001\"}}\n{{\"id\":3,\"{payload}\":\"{RETIRED_PAYLOAD_COLUMN}\"}}\n{{\"id\":4,\"{payload}\":null}}\n"
+    )
+    .into_bytes()
+}
+
+#[test]
+fn jsonl_renames_the_keys_only_and_counts_rows() {
+    let source = jsonl_file(RETIRED_PAYLOAD_COLUMN);
+    let (file, rows) = rename_columns(
+        "j/part-1.jsonl",
+        &source,
+        RENAMES,
+        CONTRACT_VERSION,
+        Compression::None,
+    )
+    .unwrap();
+    assert_eq!(rows, 4);
+    assert_eq!(file, jsonl_file(PAYLOAD_COLUMN));
+}
+
 fn orc_file(payload: &str) -> Vec<u8> {
     let buffer = OrcBuffer::default();
     let mut writer = ArrowWriterBuilder::new(buffer.clone(), arrow_schema_of(payload))
@@ -306,6 +330,7 @@ fn a_part_rewritten_twice_is_the_same_bytes_in_every_format() {
         ),
         ("a/part-1.avro", avro_file(RETIRED_PAYLOAD_COLUMN)),
         ("c/part-1.csv", csv_file(RETIRED_PAYLOAD_COLUMN)),
+        ("j/part-1.jsonl", jsonl_file(RETIRED_PAYLOAD_COLUMN)),
         ("o/part-1.orc", orc_file(RETIRED_PAYLOAD_COLUMN)),
     ];
     for (path, source) in &sources {
@@ -404,6 +429,16 @@ fn a_file_without_the_contract_column_is_refused() {
     let other = parquet_file("other", Some("2"));
     assert!(matches!(
         rename_columns(
+            "j.jsonl",
+            &jsonl_file("other"),
+            RENAMES,
+            CONTRACT_VERSION,
+            Compression::None
+        ),
+        Err(ExecutionError::Unsupported)
+    ));
+    assert!(matches!(
+        rename_columns(
             "p.parquet",
             &other,
             RENAMES,
@@ -415,10 +450,68 @@ fn a_file_without_the_contract_column_is_refused() {
 }
 
 #[test]
+fn a_jsonl_part_that_is_already_renamed_passes_through_unchanged() {
+    let source = jsonl_file(PAYLOAD_COLUMN);
+    let (file, rows) = rename_columns(
+        "j.jsonl",
+        &source,
+        RENAMES,
+        CONTRACT_VERSION,
+        Compression::None,
+    )
+    .unwrap();
+    assert_eq!(rows, 4);
+    assert_eq!(file, source);
+}
+
+#[test]
+fn a_jsonl_part_keeps_the_order_of_its_keys_and_every_other_byte() {
+    let source = format!(
+        "{{\"b\":1.50,\"{RETIRED_PAYLOAD_COLUMN}\":\"{{\\\"k\\\":1}}\",\"a\":12345678901234567890}}\n"
+    )
+    .into_bytes();
+    let (file, rows) = rename_columns(
+        "j.jsonl",
+        &source,
+        RENAMES,
+        CONTRACT_VERSION,
+        Compression::None,
+    )
+    .unwrap();
+    assert_eq!(rows, 1);
+    assert_eq!(
+        file,
+        format!(
+            "{{\"b\":1.50,\"{PAYLOAD_COLUMN}\":\"{{\\\"k\\\":1}}\",\"a\":12345678901234567890}}\n"
+        )
+        .into_bytes()
+    );
+}
+
+#[test]
+fn a_jsonl_part_without_rows_or_without_a_line_feed_is_an_error() {
+    for source in [
+        b"".to_vec(),
+        format!("{{\"{RETIRED_PAYLOAD_COLUMN}\":null}}").into_bytes(),
+    ] {
+        assert!(
+            rename_columns(
+                "j.jsonl",
+                &source,
+                RENAMES,
+                CONTRACT_VERSION,
+                Compression::None
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn a_file_of_another_format_is_refused() {
     assert!(matches!(
         rename_columns(
-            "part.jsonl",
+            "part.json",
             b"{}",
             RENAMES,
             CONTRACT_VERSION,
@@ -430,7 +523,7 @@ fn a_file_of_another_format_is_refused() {
 
 #[test]
 fn a_damaged_file_is_an_error_not_a_panic() {
-    for path in ["p.parquet", "a.avro", "c.csv", "o.orc"] {
+    for path in ["p.parquet", "a.avro", "c.csv", "o.orc", "j.jsonl"] {
         assert!(
             rename_columns(
                 path,

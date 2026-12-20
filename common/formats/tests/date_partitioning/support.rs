@@ -470,6 +470,7 @@ pub fn decode(format: DestinationFormat, bytes: &[u8]) -> Vec<Value> {
     match format {
         DestinationFormat::Csv => unreachable!("this test covers Avro and Parquet only"),
         DestinationFormat::Orc => unreachable!("this test covers Avro and Parquet only"),
+        DestinationFormat::Jsonl => unreachable!("this test covers Avro and Parquet only"),
         DestinationFormat::Avro => runnel_formats::decode_avro_records(bytes, MAX_BYTES, MAX_ROWS),
         DestinationFormat::Parquet => {
             runnel_formats::decode_parquet_records(bytes, MAX_BYTES, MAX_ROWS)

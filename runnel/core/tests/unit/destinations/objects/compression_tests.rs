@@ -40,7 +40,7 @@ fn refused_paths(format: &str, options: Value) -> Vec<String> {
 
 #[test]
 fn compression_validation() {
-    let cases: [(&str, Value, Option<&str>); 54] = [
+    let cases: [(&str, Value, Option<&str>); 63] = [
         ("avro", json!({}), None),
         ("avro", json!({"compression": "snappy"}), None),
         ("avro", json!({"compression": "none"}), None),
@@ -210,6 +210,39 @@ fn compression_validation() {
             json!({"compression": "none", "compression_level": 3}),
             Some("/compression_level"),
         ),
+        ("jsonl", json!({}), None),
+        ("jsonl", json!({"compression": "none"}), None),
+        (
+            "jsonl",
+            json!({"compression": "snappy"}),
+            Some("/compression"),
+        ),
+        (
+            "jsonl",
+            json!({"compression": "zstd"}),
+            Some("/compression"),
+        ),
+        (
+            "jsonl",
+            json!({"compression": "gzip"}),
+            Some("/compression"),
+        ),
+        ("jsonl", json!({"compression": "lz4"}), Some("/compression")),
+        (
+            "jsonl",
+            json!({"compression": "deflate"}),
+            Some("/compression"),
+        ),
+        (
+            "jsonl",
+            json!({"compression_level": 3}),
+            Some("/compression_level"),
+        ),
+        (
+            "jsonl",
+            json!({"compression": "none", "compression_level": 3}),
+            Some("/compression_level"),
+        ),
         ("orc", json!({}), None),
         ("orc", json!({"compression": "snappy"}), None),
         ("orc", json!({"compression": "zstd"}), None),
@@ -275,6 +308,11 @@ fn compression_validation() {
         execution::Compression::None
     );
     assert_eq!(mapped("csv", json!({})), execution::Compression::Default);
+    assert_eq!(mapped("jsonl", json!({})), execution::Compression::Default);
+    assert_eq!(
+        mapped("jsonl", json!({"compression": "none"})),
+        execution::Compression::None
+    );
     assert_eq!(mapped("orc", json!({})), execution::Compression::Default);
     assert_eq!(
         mapped("orc", json!({"compression": "snappy"})),
@@ -315,6 +353,9 @@ fn specification_lists_the_codec_enums_per_format() {
     assert!(validator.is_valid(&document("csv", json!({"compression": "none"}))));
     assert!(!validator.is_valid(&document("csv", json!({"compression": "snappy"}))));
     assert!(!validator.is_valid(&document("csv", json!({"compression": "gzip"}))));
+    assert!(validator.is_valid(&document("jsonl", json!({"compression": "none"}))));
+    assert!(!validator.is_valid(&document("jsonl", json!({"compression": "snappy"}))));
+    assert!(!validator.is_valid(&document("jsonl", json!({"compression": "gzip"}))));
     assert!(validator.is_valid(&document("orc", json!({"compression": "zstd"}))));
     assert!(validator.is_valid(&document("orc", json!({"compression": "lz4"}))));
     assert!(!validator.is_valid(&document("orc", json!({"compression": "gzip"}))));

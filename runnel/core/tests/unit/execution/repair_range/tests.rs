@@ -71,6 +71,7 @@ fn plan_for(source: &Value, pipeline: &Value, destination: DestinationConfig) ->
             DestinationFormat::Parquet => "parquet",
             DestinationFormat::Csv => "csv",
             DestinationFormat::Orc => "orc",
+            DestinationFormat::Jsonl => "jsonl",
         },
     )
     .unwrap();

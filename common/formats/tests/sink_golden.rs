@@ -1,10 +1,11 @@
-//! Golden pins for the Avro and Parquet part sinks, through the public API only: the staged
+//! Golden pins for the Avro, Parquet, CSV, ORC and JSON Lines part sinks, through the public API only: the staged
 //! objects of one fixed scenario, their stored bytes, their decoded records, the Avro header and
 //! the buffer metrics. The literals were recorded before the sinks shared one generic core.
 use runnel_core::execution::{ExecutionError, ObjectPort, RecordSink};
 use runnel_formats::{
-    AvroRecordSink, BatchLimits, CompleteOutput, CsvRecordSink, OrcRecordSink, ParquetRecordSink,
-    decode_avro_records, decode_csv_records, decode_orc_records, decode_parquet_records,
+    AvroRecordSink, BatchLimits, CompleteOutput, CsvRecordSink, JsonlRecordSink, OrcRecordSink,
+    ParquetRecordSink, decode_avro_records, decode_csv_records, decode_jsonl_records,
+    decode_orc_records, decode_parquet_records,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -422,6 +423,25 @@ fn orc_run() -> Run {
     Run { output, stored }
 }
 
+fn jsonl_run() -> Run {
+    let store = MemoryStore::default();
+    let inspect = store.clone();
+    let mut sink = JsonlRecordSink::new(
+        store,
+        "base".into(),
+        "pipeline".into(),
+        "run".into(),
+        "attempt".into(),
+        &schema(),
+        limits(),
+    )
+    .unwrap();
+    write_pages(&mut sink);
+    let output = sink.finish().unwrap();
+    let stored = inspect.0.lock().unwrap().clone();
+    Run { output, stored }
+}
+
 /// The stored size and SHA-256 of each CSV object of the scenario, in staging order.
 const CSV_BYTES: [usize; 3] = [110, 105, 95];
 const CSV_SHA256: [&str; 3] = [
@@ -525,6 +545,70 @@ fn orc_sink_output_is_pinned_and_reads_back_as_the_parquet_decode_gives_it() {
     }
     assert_eq!(
         orc_run().stored,
+        run.stored,
+        "the same input gives the same bytes"
+    );
+}
+
+/// The stored size and SHA-256 of each JSON Lines object of the scenario, in staging order.
+const JSONL_BYTES: [usize; 3] = [184, 179, 109];
+const JSONL_SHA256: [&str; 3] = [
+    "2fd04a776afd4c92683fa53cf0373df54ecad464a04c6ae9d6e21573d7ef7e3a",
+    "656187de30a3f73f10c81e959c1be25ba23f461c90605e5608f948087641c06e",
+    "e1cb620013cbb39017bbc00ec6cabd16506c99fe0d1f47bb998c25e3789d71d5",
+];
+
+/// The text of each JSON Lines object: one object per line, the declared columns in byte order, then
+/// the payload column as a string, every line ended by a line feed alone.
+const JSONL_TEXT: [&str; 3] = [
+    "{\"active\":true,\"id\":1,\"name\":\"Ada\",\"stamp\":\"2024-01-02T03:04:05Z\",\"_runnel_record_json\":\"{\\\"extra\\\":1}\"}\n{\"active\":false,\"id\":2,\"name\":\"Grace\",\"stamp\":null,\"_runnel_record_json\":\"{}\"}\n",
+    "{\"active\":true,\"id\":3,\"name\":\"Linus\",\"stamp\":\"2024-02-03T04:05:06Z\",\"_runnel_record_json\":\"{\\\"n\\\":3}\"}\n{\"active\":true,\"id\":4,\"name\":\"Ken\",\"stamp\":null,\"_runnel_record_json\":\"{}\"}\n",
+    "{\"active\":false,\"id\":10,\"name\":\"Edsger\",\"stamp\":\"2024-03-04T05:06:07Z\",\"_runnel_record_json\":\"{\\\"x\\\":true}\"}\n",
+];
+
+#[test]
+fn jsonl_sink_output_is_pinned_and_reads_back_as_the_parquet_decode_gives_it() {
+    let run = jsonl_run();
+    assert_eq!(layout(&run.output), expected_layout("jsonl"));
+    let expected = expected_records();
+    assert_eq!(run.stored.len(), expected.len());
+    let bytes: Vec<usize> = run
+        .output
+        .objects
+        .iter()
+        .map(|object| object.bytes)
+        .collect();
+    assert_eq!(bytes, JSONL_BYTES, "the JSON Lines object lengths");
+    let digests: Vec<String> = run
+        .stored
+        .iter()
+        .map(|(_, stored)| sha256_hex(stored))
+        .collect();
+    assert_eq!(digests, JSONL_SHA256, "the JSON Lines object digests");
+    for (index, ((object, (path, stored)), records)) in run
+        .output
+        .objects
+        .iter()
+        .zip(&run.stored)
+        .zip(expected)
+        .enumerate()
+    {
+        assert_eq!(&object.path, path);
+        assert_eq!(object.bytes, JSONL_BYTES[index], "{path}");
+        assert_eq!(sha256_hex(stored), JSONL_SHA256[index], "{path}");
+        assert_eq!(object.sha256, JSONL_SHA256[index], "{path}");
+        assert_eq!(
+            std::str::from_utf8(stored).unwrap(),
+            JSONL_TEXT[index],
+            "{path}"
+        );
+        assert_eq!(
+            decode_jsonl_records(stored, &schema(), stored.len(), 10).unwrap(),
+            records
+        );
+    }
+    assert_eq!(
+        jsonl_run().stored,
         run.stored,
         "the same input gives the same bytes"
     );
