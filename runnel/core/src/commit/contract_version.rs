@@ -893,7 +893,7 @@ fn rename_names(value: &mut Value, renames: &[(&str, &str)]) {
 /// Move the identity of every external table stream to the identity of the current contract
 /// version. The format always moves: the typed columns are the same, so only the format changes.
 /// The schema identity moves only for a destination whose identity hashes the control columns too
-/// (BigQuery's does: its identity is the hash of the output schema, which holds the payload
+/// (a table destination whose identity is the hash of the output schema, which holds the payload
 /// column), and only when the recorded schema document of the stream's identity, with the names of
 /// `renames` replaced, hashes to the current schema identity. Any other difference leaves the
 /// schema identity as it was, and the commit protocol's own evolution check decides. The renamed
