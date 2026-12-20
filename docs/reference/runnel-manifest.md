@@ -942,6 +942,163 @@ streams:
   See [build features](../operations/build-features.md). The shipped
   [`gtfs-realtime` source](sources/gtfs-realtime.md) is one use.
 
+### The `xml` decoder, namespaces and SOAP responses
+
+`decoder: xml` reads a response body as one XML document and turns it into the JSON that
+`records_path` selects from. An element becomes an object key; an attribute becomes `@name`; the
+text of an element that also has attributes or children becomes `#text`; an element with only text
+is that text, as a string, and an empty element is `null`; an element that repeats under one parent
+becomes an array (one occurrence is not an array). Every value is a string: the stream's `schema`
+gives the column types.
+
+`namespaces` says what to do with a namespace prefix or declaration. Write the object form to set
+it; the string `decoder: xml` is `{type: xml, namespaces: refuse}`.
+
+| `namespaces` | A prefixed name (`s:Body`) or an `xmlns` attribute | The record `<t:Item t:id="1" xmlns:t="urn:x"/>` |
+|---|---|---|
+| `refuse` (the default) | Refuses the body: `RNL-EXECUTION-RESPONSE` for a prefixed name or an `xmlns:prefix` attribute, `RNL-EXECUTION-UNSUPPORTED` for a default `xmlns` attribute. | not read |
+| `strip` | Drops the prefix from every element and attribute name, and does not read `xmlns` and `xmlns:prefix` attributes. It does not check that a prefix is declared. | `Item` with `{"@id": "1"}` |
+| `keep` | Keeps every name as written, and reads the declarations as the attributes `@xmlns` and `@xmlns:prefix`. | `t:Item` with `{"@xmlns:t": "urn:x", "@t:id": "1"}` |
+
+A manifest without `namespaces` behaves as it did before the field existed.
+
+**A collision after `strip` is refused, never merged.** When dropping prefixes makes two names
+equal, the body fails with `RNL-EXECUTION-XML-NAME-COLLISION` (the hint names `namespaces: keep`).
+Two cases: two attributes of one element (`a:id` and `b:id`, or `a:id` and `id`), and two child
+elements of one parent that are written differently (`a:item` beside `b:item`, or beside `item`).
+Names are compared as written, so two prefixes bound to the same namespace still collide. The same
+element written the same way again and again (`a:item`, `a:item`) is a repeated element, an array,
+not a collision. Under `keep` the names differ and nothing collides.
+
+Whatever the mode, a document type declaration (`<!DOCTYPE ...>`) is refused with
+`RNL-EXECUTION-UNSUPPORTED`, and so is an entity other than `&amp;`, `&lt;`, `&gt;`, `&quot;`,
+`&apos;` and numeric character references. The body is read whole (it is not streamed), nested at
+most 256 elements deep, and charged to the run's memory budget.
+
+**Recipe: read a SOAP response.** A SOAP call is a `POST` with an XML envelope as the body. A string
+`body` is sent as written, so the manifest names the `Content-Type` and the action header itself.
+The response envelope wraps the records in a body element; `namespaces: strip` removes the
+prefixes, and `records_path` walks into the body:
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: envelope-example
+version: 0.1.0
+base_url: https://api.example.com/service/
+auth:
+  type: none
+streams:
+  - name: items
+    path: items
+    method: POST
+    headers:
+      Content-Type: text/xml; charset=utf-8
+      SOAPAction: '"urn:example:ListItems"'
+    body: |
+      <?xml version="1.0" encoding="utf-8"?>
+      <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+        <s:Body>
+          <ListItems xmlns="urn:example:items"/>
+        </s:Body>
+      </s:Envelope>
+    decoder:
+      type: xml
+      namespaces: strip
+    records_path: [Envelope, Body, ListItemsResponse, Item]
+    transformations:
+      keys:
+        replace: {old: "@", new: ""}
+    primary_key: [id]
+    schema:
+      type: object
+      properties:
+        id: { type: string }
+        Name: { type: string }
+```
+
+For this response, `records_path` selects the two `Item` elements, `{"@id": "1", "Name": "first"}`
+and `{"@id": "2", "Name": "second"}`, and `keys.replace` turns `@id` into `id`:
+
+```xml
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+  <s:Body>
+    <ListItemsResponse xmlns="urn:example:items">
+      <Item id="1"><Name>first</Name></Item>
+      <Item id="2"><Name>second</Name></Item>
+    </ListItemsResponse>
+  </s:Body>
+</s:Envelope>
+```
+
+- One `Item` is one record, and none is an empty page. A step of `records_path` into a repeated
+  element must be an index (`[..., Item, 0]`), because a repeated element is an array.
+- An element that has an attribute `id` and a child `id` meet after `keys.replace` removes the `@`;
+  that transformation refuses the record (`RNL-EXECUTION-CONFIGURATION`). Replace `@` with a text
+  such as `attr_` instead, so the attribute becomes `attr_id`.
+- A SOAP fault answered with an HTTP error status is an HTTP error like any other (retry rules
+  apply). A fault in a `200` answer is not looked for: `records_path` finds nothing and the page is
+  empty.
+- The request is the manifest's own text: Runnel does not read a WSDL or build envelopes.
+- `job.response_decoder: xml` and `job.download.decoder: xml` take the string form only, so they
+  read `refuse`; `xml` inside `gzip` is not offered, and `zip` refuses an XML body.
+
+### JSON-RPC 2.0
+
+A stream whose `body` is a JSON object with `jsonrpc: "2.0"` is a JSON-RPC 2.0 call. There is no
+other switch. Runnel reads the body this way:
+
+```yaml
+api_version: runnel/v1
+kind: manifest
+id: rpc-example
+version: 0.1.0
+base_url: https://api.example.com/
+auth:
+  type: none
+streams:
+  - name: items
+    path: rpc
+    method: POST
+    body:
+      jsonrpc: "2.0"
+      method: listItems
+      params:
+        limit: 100
+      id: 1
+    records_path: [result, items]
+    primary_key: [id]
+    schema:
+      type: object
+      properties:
+        id: { type: string }
+```
+
+- The body needs `method` (a string) and `id` (a string or a number). One without them, a body that
+  is not a JSON object, or a decoder other than the default JSON one is refused when the Pipeline
+  loads. The id is fixed in the manifest; a retry sends the same body and the same id.
+- The answer must be a JSON object with `jsonrpc: "2.0"`, the same `id`, a `result`, and no `error`
+  (or `error: null`). Anything else stops the run with `RNL-EXECUTION-RESPONSE` and no record is
+  written; the `error` object of the answer is not copied into the diagnostic. `records_path` then
+  selects the records from the whole answer, so it starts with `result`.
+- Not supported: batch calls (an array of calls), notifications (a call without an `id`),
+  JSON-RPC over a WebSocket or another transport, `query_properties` chunking, and a Pipeline's
+  `resume_full_refresh` for the stream.
+- Tested: the envelope and `result` selection, an error answer, an `id` that does not match, and a
+  retry that keeps the id (`runnel/core/tests/unit/execution/tests.rs`), and that `runnel validate`
+  accepts the manifest (`runnel/cli/tests/validate.rs`). Pagination of a JSON-RPC stream has no test.
+
+### Protocol limits
+
+- **HTTP/1.1.** Requests to a source go over HTTP/1.1. The HTTP client is built without its HTTP/2
+  feature, so a server that offers HTTP/2 is still spoken to in HTTP/1.1. HTTP/2 is used only by the
+  [gRPC streaming source](streaming-grpc.md). A server that accepts only HTTP/2 is not supported.
+- **Methods.** `GET` and `POST`. There is no `PUT`, `PATCH`, `DELETE` or `HEAD` request.
+- **XML.** The rules above: one document read whole, no document type declaration, no entity beyond
+  the five predefined ones, nesting at most 256 deep, and no XML Schema or WSDL import. XML-RPC
+  answers decode (they have no namespaces), but the `value/struct/member` shape is not flattened
+  into fields.
+
 ### Conditional requests
 
 A stream that pulls a snapshot the publisher replaces can ask the server for the response only when

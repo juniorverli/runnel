@@ -1556,6 +1556,19 @@
                 "type": { "const": "zip" },
                 "decoder": { "$ref": "#/$defs/parser" }
               }
+            },
+            {
+              "description": "An XML response with a choice for namespaces. The string form xml is this object with namespaces: refuse.",
+              "type": "object",
+              "required": ["type"],
+              "additionalProperties": false,
+              "properties": {
+                "type": { "const": "xml" },
+                "namespaces": {
+                  "description": "What a namespace prefix or declaration does. refuse (the default) refuses the body. strip drops the prefix from every element and attribute name and does not read xmlns and xmlns:prefix attributes; two names that become equal refuse the body (RNL-EXECUTION-XML-NAME-COLLISION). keep keeps names as written, with the declarations as the attributes @xmlns and @xmlns:prefix.",
+                  "enum": ["refuse", "strip", "keep"]
+                }
+              }
             }
           ]
         },

@@ -1195,6 +1195,22 @@ fn cases() -> BTreeMap<String, Value> {
             stream(json!({"decoder": "iterable"})),
         ),
         (
+            format!("{STREAM}/decoder/oneOf/3/properties/namespaces"),
+            stream(json!({"decoder": {"type": "xml", "namespaces": "strip"}})),
+        ),
+        (
+            format!("{STREAM}/decoder/oneOf/3/properties/namespaces=refuse"),
+            stream(json!({"decoder": {"type": "xml", "namespaces": "refuse"}})),
+        ),
+        (
+            format!("{STREAM}/decoder/oneOf/3/properties/namespaces=strip"),
+            stream(json!({"decoder": {"type": "xml", "namespaces": "strip"}})),
+        ),
+        (
+            format!("{STREAM}/decoder/oneOf/3/properties/namespaces=keep"),
+            stream(json!({"decoder": {"type": "xml", "namespaces": "keep"}})),
+        ),
+        (
             "/$defs/parser/oneOf/2/properties/delimiter".to_owned(),
             stream(json!({"decoder": {"type": "csv", "delimiter": ";"}})),
         ),

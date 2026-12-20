@@ -23,16 +23,19 @@ mod protobuf_tests;
 #[path = "../../tests/unit/execution/decode/selection_tests.rs"]
 mod selection_tests;
 mod xml;
+#[cfg(test)]
+#[path = "../../tests/unit/execution/decode/xml_tests.rs"]
+mod xml_tests;
 
 use csv::{CsvRows, csv_record, decode_csv, validate_csv_headers};
-use xml::decode_xml;
+use xml::{XmlNamespaces, decode_xml};
 
 #[derive(Clone)]
 pub(super) enum Decoder {
     Json,
     JsonLines,
     JsonItems(Vec<String>),
-    Xml,
+    Xml(XmlNamespaces),
     Iterable,
     Csv {
         delimiter: u8,
@@ -55,7 +58,7 @@ impl Decoder {
         match self {
             Self::JsonLines | Self::JsonItems(_) | Self::Iterable | Self::Csv { .. } => true,
             Self::Gzip(inner) | Self::Zip(inner) => inner.streaming(),
-            Self::Json | Self::Xml | Self::Protobuf { .. } => false,
+            Self::Json | Self::Xml(_) | Self::Protobuf { .. } => false,
         }
     }
 
@@ -66,7 +69,7 @@ impl Decoder {
         match self {
             Self::JsonLines | Self::JsonItems(_) | Self::Iterable | Self::Csv { .. } => true,
             Self::Gzip(inner) => inner.incremental(),
-            Self::Json | Self::Xml | Self::Protobuf { .. } | Self::Zip(_) => false,
+            Self::Json | Self::Xml(_) | Self::Protobuf { .. } | Self::Zip(_) => false,
         }
     }
 
@@ -158,8 +161,8 @@ impl Decoder {
             )
             .map(Value::Array)
             .map_err(items_error),
-            Self::Xml => {
-                let value = decode_xml(body)?;
+            Self::Xml(namespaces) => {
+                let value = decode_xml(body, *namespaces)?;
                 guard.charge_value(&value)?;
                 Ok(value)
             }
@@ -432,7 +435,7 @@ impl Decoder {
                 )
                 .map_err(items_error)
             }
-            Self::Xml | Self::Protobuf { .. } | Self::Zip(_) => Err(ExecutionError::Unsupported),
+            Self::Xml(_) | Self::Protobuf { .. } | Self::Zip(_) => Err(ExecutionError::Unsupported),
         }
     }
 }
@@ -697,7 +700,15 @@ pub(super) fn json_decoder(v: &Value) -> Result<Decoder> {
         }
         "XmlDecode" => {
             fields_of(decoder, "XmlDecode")?;
-            Ok(Decoder::Xml)
+            // An absent `namespaces` is `refuse`, what the decoder did before the field.
+            let namespaces = match decoder.get("namespaces") {
+                None => XmlNamespaces::Refuse,
+                Some(word) => word
+                    .as_str()
+                    .and_then(XmlNamespaces::parse)
+                    .ok_or(ExecutionError::Configuration)?,
+            };
+            Ok(Decoder::Xml(namespaces))
         }
         "IterableDecode" => {
             fields_of(decoder, "IterableDecode")?;
@@ -790,7 +801,8 @@ pub(super) fn json_decoder(v: &Value) -> Result<Decoder> {
         "ZipfileDecode" => {
             fields_of(decoder, "ZipfileDecode")?;
             let inner = json_decoder(decoder)?;
-            if matches!(inner, Decoder::Zip(_)) || matches!(inner, Decoder::Xml | Decoder::Iterable)
+            if matches!(inner, Decoder::Zip(_))
+                || matches!(inner, Decoder::Xml(_) | Decoder::Iterable)
             {
                 return Err(ExecutionError::Unsupported);
             }
