@@ -85,3 +85,91 @@ fn configured_receiver_gets_all_three_signals() {
 fn no_endpoint_starts_no_export() {
     exercise(None);
 }
+
+/// One `runnel` command with the receiver as its endpoint, in an empty folder.
+fn run_command(receiver: &otlp::Receiver, name: &str, args: &[&str]) -> std::process::Output {
+    let directory =
+        Project(std::env::temp_dir().join(format!("runnel-otlp-{name}-{}", std::process::id())));
+    std::fs::create_dir_all(&directory.0).unwrap();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_runnel"));
+    otlp::clean_environment(&mut command);
+    command
+        .current_dir(&directory.0)
+        .args(args)
+        .env("OTEL_EXPORTER_OTLP_ENDPOINT", receiver.endpoint());
+    otlp::run(&mut command, b"")
+}
+
+#[test]
+fn a_failing_validate_exports_its_span_count_start_failure_and_event() {
+    let receiver = otlp::Receiver::start();
+    let output = run_command(
+        &receiver,
+        "validate",
+        &["validate", "--pipeline", "missing.yaml"],
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        receiver
+            .span_names("runnel")
+            .contains(&"runnel.validate".to_owned())
+    );
+    let counted =
+        |label: (&str, &str)| receiver.metric_total("runnel", "runnel.commands", Some(label));
+    assert_eq!(counted(("operation", "runnel.validate")), 1);
+    assert_eq!(counted(("code", "not_started")), 1);
+    assert_eq!(counted(("outcome", "failed")), 1);
+    assert_eq!(
+        receiver.metric_total(
+            "runnel",
+            "runnel.start_failures",
+            Some(("class", "validation"))
+        ),
+        1
+    );
+    let finished = receiver
+        .log_events()
+        .into_iter()
+        .find(|event| event["operation"] == "runnel.validate")
+        .expect("the finish event reached the collector");
+    assert_eq!(finished["outcome"], "failed");
+    assert_eq!(finished["code"], "not_started");
+}
+
+#[test]
+fn a_succeeding_command_exports_one_count_and_no_start_failure() {
+    let receiver = otlp::Receiver::start();
+    let output = run_command(&receiver, "source-list", &["source", "list", "--dir", "."]);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        receiver
+            .span_names("runnel")
+            .contains(&"runnel.source.list".to_owned())
+    );
+    assert_eq!(
+        receiver.metric_total(
+            "runnel",
+            "runnel.commands",
+            Some(("operation", "runnel.source.list"))
+        ),
+        1
+    );
+    assert_eq!(
+        receiver.metric_total("runnel", "runnel.commands", Some(("outcome", "failed"))),
+        0
+    );
+    assert_eq!(
+        receiver.metric_total("runnel", "runnel.start_failures", None),
+        0
+    );
+}

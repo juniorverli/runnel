@@ -215,9 +215,9 @@ filter:
 jq -R -c 'fromjson? | select(.event == "runnel_maintenance_pass") | {pipeline_id, stopped_by, failed: [.collectors[]? | select(.outcome != "completed") | {collector, outcome, reason}]} | select(.failed | length > 0)' service.log
 ```
 
-Instrumented companion commands and tool calls also send an INFO completion record named
+Instrumented `runnel` and companion commands and tool calls also send an INFO completion record named
 `runnel_command_finished` to OTLP when INFO passes the process level. It holds the bounded
-`operation` and `outcome` fields (and, for `runnel-mcp`, `tool.name` and `refusal.code`), alongside the envelope fields `event`, `message`,
+`operation` and `outcome` fields (and `code` for a failed `runnel` command; for `runnel-mcp`, `tool.name` and `refusal.code`), alongside the envelope fields `event`, `message`,
 `level`, `severity`, `trace_id` and `span_id`. Human-readable stderr and command results
 remain on their existing channels.
 
@@ -399,7 +399,7 @@ In a `--max-runs` chain later runs reuse the configuration, so their `runnel.loa
 | `runnel.file.seal` | `runnel.run` | recording the digest of an uploaded file | `reason` on failure. Status is Error when the seal fails. |
 | `runnel.publish` | `runnel.run` | post-commit publication when selected | none |
 | `runnel.streaming.batch` | `runnel.run` | collect one streaming batch | none |
-| `runnel.repair.plan`, `runnel.repair.run` | none | one repair command | `outcome` |
+| `runnel.<command path>` (the [command table](#runnel-commands) lists each name) | none | one `runnel` command that has no span of its own | `outcome` (`succeeded`, `failed`, `cancelled`), and `code` when it failed |
 | `runnel.source.pull` | none | one `runnel source pull` command | `outcome` (`succeeded`, `failed`) |
 | `runnel.repair.window` | `runnel.repair.run` | read a repair window and commit its progress when due | none |
 | `runnel.repair.partition` | `runnel.repair.run` | read one partition of one window of a repair of a stream with partitions (Status is Error when the read fails) | none |
@@ -500,7 +500,7 @@ Meter `runnel`.
 | `runnel.telemetry.export.failures` | counter | `{export}` | `signal` (`traces`, `metrics`, `logs`), `reason` (`timeout`, `already_shutdown`, `other`) |
 | `runnel.telemetry.export.items_lost` | counter | `{item}` | `signal` (spans or log records in the batches of failed exports; a metrics export has no count) |
 | `runnel.telemetry.queue.dropped` | counter | `{item}` | `signal` (`logs` or `traces`; log records or spans the export queue dropped, a lower bound until the queue drains) |
-| `runnel.commands` | counter | `{command}` | `operation` (`runnel.repair.plan`, `runnel.repair.run`, `runnel.source.pull`), `outcome`, and for a failed `runnel.source.pull` also `code` (the `RNL-SOURCE-PULL-*` code, a closed set) |
+| `runnel.commands` | counter | `{command}` | `operation` (every name of the [command table](#runnel-commands), and `runnel.source.pull`), `outcome`, and for a failed command also `code`: the `RNL-SOURCE-PULL-*` code (a closed set) for `runnel.source.pull`, the exit code by name for every other command (`exit_failure` for 1, `not_started` for 2, `run_failed` for 3, `usage` for 64, `retry_later` for 75, `exit_other`); a cancelled command (exit code 4) has no `code` |
 | `runnel.repair.windows` | counter | `{window}` | `pipeline_id` |
 | `runnel.repair.rows` | counter | `{row}` | `pipeline_id` |
 | `runnel.repair.rows_removed` | counter | `{row}` | `pipeline_id` (the rows of the period that a `--dedup replace` commit removed from the view) |
@@ -1349,6 +1349,31 @@ jq -R -c 'fromjson? | select(.event == "runnel_step_failed") | {component, step,
 # Cleanups that failed and were swallowed
 jq -R -c 'fromjson? | select(.event == "runnel_destination_cleanup_failed") | {component, step, reason}' run.log
 ```
+
+### `runnel` commands
+
+One wrapper at the dispatch of `runnel` (`runnel/cli/src/main.rs`, table `COMMAND_TELEMETRY`) observes every command that has no span of its own. It starts the shared OpenTelemetry providers once (the same `ProcessTelemetry` as `runnel source pull`; with no OTLP endpoint nothing starts and the command costs nothing), and for the command:
+
+- the span `runnel.<command path>`, with the path as Clap resolves it, `.` between the words and `_` for `-` (`runnel dry-run` is `runnel.dry_run`); its Status is Error when the command fails, and `outcome` (and `code` for a failure) are attributes;
+- one `runnel.commands` count with `operation`, `outcome` and, for a failure, `code` (see the metrics table below);
+- the `runnel_command_finished` event with the same `operation`, `outcome` and `code`;
+- for a command that ends with exit code 2 (refused before it started), one `runnel.start_failures` count by class: `validation` for `runnel validate`, `other` for the rest. A command that already counts its own refusal by a more exact class (for example `repair run`) is not counted a second time.
+
+The commands that reach a network or a destination run inside the span, so the structured events they write carry its `trace_id` and `span_id`.
+
+| Span (`operation`) | Command |
+|---|---|
+| `runnel.destination.list`, `runnel.destination.describe`, `runnel.destination.check` | `runnel destination list`, `describe`, `check` |
+| `runnel.source.list`, `runnel.source.describe` | `runnel source list`, `describe` |
+| `runnel.pipeline.list`, `runnel.pipeline.create`, `runnel.pipeline.add` | `runnel pipeline list`, `create`, `add` |
+| `runnel.manifest.create`, `runnel.manifest.import`, `runnel.manifest.infer_schema`, `runnel.manifest.detect_pagination` | `runnel manifest create`, `import`, `infer-schema`, `detect-pagination` |
+| `runnel.inspect`, `runnel.discover`, `runnel.dry_run`, `runnel.check`, `runnel.read`, `runnel.status`, `runnel.validate` | the command of that name (`dry-run` is `dry_run`) |
+| `runnel.repair.plan`, `runnel.repair.run`, `runnel.repair.list`, `runnel.repair.abandon` | `runnel repair plan`, `run`, `list`, `abandon` |
+| `runnel.state.show`, `runnel.state.reset` | `runnel state show`, `reset` |
+| `runnel.iceberg.maintain` | `runnel iceberg maintain` |
+| `runnel.serve_token_digest` | `runnel serve-token-digest` |
+
+Not in the wrapper, so never counted twice: `runnel run` (its own run telemetry, above), `runnel serve` (its own telemetry with a maintenance block), `runnel source pull` (its own span, count and `runnel_source_pull_failed` event, below), and `help`, `completions` and `explain`, which only print. The hidden stubs of commands that moved (`history`, `gc`, `repartition`, `attachments`, `transform`, `enrich`) only refuse and are not spans. The `runnel.http.*` request metrics of the commands that call a source are not exported by this wrapper; only `run` records them.
 
 ### Source pull events
 
