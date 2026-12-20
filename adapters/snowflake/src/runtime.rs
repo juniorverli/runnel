@@ -194,6 +194,14 @@ impl DestinationRuntime for SnowflakeRuntime {
             .repair_columns_supported(dedup, cursor_field, primary_key)
     }
 
+    fn repair_cursor_column(
+        &self,
+        loaded: &runnel_core::ValidatedConfiguration,
+        cursor_field: &str,
+    ) -> Option<runnel_core::destinations::RepairCursorColumn> {
+        Config::from_loaded(loaded)?.repair_cursor_column(cursor_field)
+    }
+
     fn repair_table_counts(
         &self,
         request: RepairCountRequest<'_>,

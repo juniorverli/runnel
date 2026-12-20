@@ -13,7 +13,7 @@
 | Formats | `avro`, `parquet` |
 | How a commit becomes visible | Pointer. A compare-and-set of the commit pointer sends the blob ETag in `If-Match`; a create uses `If-None-Match: *`. |
 | Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`, `apply`. See [schema drift](../schema-drift.md). |
-| `runnel repair` | Yes, through the commit pointer. `--dedup` values: `none`, `skip_existing`, `when_changed`. See [repair](../repair.md#evidence-per-destination). |
+| `runnel repair` | Yes, through the commit pointer. `--dedup` values: `replace`, `skip_existing`, `when_changed`. Proven end to end in the `repair-emulators` job of the Gate, against the floci-az emulator; not run against Azure Blob Storage. See [repair](../repair.md#evidence-per-destination). |
 | Quality-check results stored | Yes. Results are stored with the commit. |
 | Operations | `status`: yes. `state reset`: yes. `gc` (`runnel-ops gc`): no. `repartition` (`runnel-ops repartition`): no. |
 | Required settings | `container`, `format`, `account` |

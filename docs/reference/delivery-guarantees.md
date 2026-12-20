@@ -3,9 +3,11 @@
 This page states what Runnel guarantees about the data it delivers, and what it
 does not. Where a statement names a test, that test checks it. A statement that
 names no test is read from the code and has no dedicated test.
-[Known gaps](#known-gaps) lists the untested cases that matter most, and
-[Limits of this release](#limits-of-this-release) lists the behaviour you can
-meet and what to do about it.
+[Write modes: one contract](#write-modes-one-contract) states what `append`,
+`overwrite`, `append_deduped` and `overwrite_deduped` promise on any destination,
+and where a destination does less. [Known gaps](#known-gaps) lists the untested
+cases that matter most, and [Limits of this release](#limits-of-this-release)
+lists the behaviour you can meet and what to do about it.
 
 ## What a commit makes visible
 
@@ -33,6 +35,195 @@ DDL at once, so a run that fails can leave an empty table or a nullable column i
 overwrite cannot change a column's type or switch a table between keyed and unkeyed modes; it is
 refused with a diagnostic. See the [MySQL publication and recovery
 steps](destinations/mysql.md#what-a-commit-makes-visible).
+
+## Write modes: one contract
+
+This section is the one place that states what a write mode promises, on any destination. A destination page
+says how its type does it; where a destination does less than the promise, the divergence is named in
+[Divergences](#divergences-from-the-single-contract) and nowhere else. Tests keep the matrix, the destination index,
+the [schema drift table](schema-drift.md#support-by-destination) and the table of
+[what a commit makes visible](#what-a-commit-makes-visible) equal to the manifests under
+`destinations/` and to what each type declares in code (`runnel/cli/tests/type_pages.rs`,
+`runnel/core/tests/destination_manifests.rs`).
+
+A write mode says what a run leaves in the destination for a stream. There are four: `append`, `overwrite`,
+`append_deduped` and `overwrite_deduped`. They pair with the sync mode of the stream. The pairs a destination can
+accept are full refresh with `append`, `overwrite` or `overwrite_deduped`, and incremental with `append` or
+`append_deduped`. Every other pair (full refresh with `append_deduped`, incremental with `overwrite` or
+`overwrite_deduped`) is refused by `runnel validate` with `RNL-SYNC-DESTINATION-INCOMPATIBLE`, on every destination,
+before a source is read. A destination accepts a subset of these pairs; the
+[destination index](destinations/README.md) lists the pairs of each type.
+
+### What every write mode promises
+
+These promises hold on every destination, except where a row of the [divergence table](#divergences-from-the-single-contract)
+says otherwise.
+
+- **Control columns.** Every row carries the control columns of the [output contract](output-contract.md), with the
+  values it defines. The mode changes which rows are kept, never which columns they have.
+- **One commit.** A run publishes its rows and its state together, in one commit. A reader sees the view as it was
+  before the run or as the run made it. Where the commit is made (a pointer, a transaction) differs by type; the
+  table [What a commit makes visible](#what-a-commit-makes-visible) says how each type does it, and the matrix below
+  gives the class.
+- **Rerun.** A run has a run key. Running the run again after its commit landed, including after the acknowledgement
+  of the commit was lost, adds no row a second time: the next attempt reads the run record and settles the outcome
+  (see [A commit whose outcome is unknown](#a-commit-whose-outcome-is-unknown)).
+- **Crash.** A run that stops before its commit leaves the previous view and the previous state in place. What it had
+  staged (objects, staging tables) is not visible and is removed later.
+- **Empty source.** A full-refresh run of `overwrite` or `overwrite_deduped` whose stream returns no row is refused
+  with `empty_overwrite_rejected` (`RNL-EXECUTION-EMPTY-OVERWRITE-REJECTED`), and the previous data stay. Where
+  `reject_empty_overwrite` is a setting, `false` lets an empty run replace the data with nothing. The append modes add
+  no row for an empty run.
+- **Schema drift.** The `schema_drift` policy of the Pipeline is read against the manifest of the destination type.
+  `runnel validate` refuses a value the type cannot honour with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`. A change the
+  policy refuses stops the run before the first write of the view, and the state does not move
+  ([Schema drift](schema-drift.md#what-a-refusal-does)). The table of values per destination is in
+  [Schema drift](schema-drift.md#support-by-destination).
+
+### What each write mode promises
+
+- **`append`** (full refresh or incremental). The rows of the run are added after the rows already there. Nothing is
+  deleted. Rows a `lookback_window` reads again stay as repeats (see [Delivery is at-least-once](#delivery-is-at-least-once)).
+- **`overwrite`** (full refresh only). After the commit the view holds the rows of this run and no row of an earlier
+  run. A reader never sees a mixture of the two (the divergences below name the types that cannot promise it for every
+  stream).
+- **`append_deduped`** (incremental only). The view keeps one row per primary key. The winner of each key in the run
+  replaces the committed row, or is added when the key is new.
+- **`overwrite_deduped`** (full refresh only). As `overwrite`, with one row per primary key.
+
+For both deduplicating modes the key and the winner follow one rule:
+
+- **Key.** The stream declares a primary key. A record with a null or missing value for a key path fails the run with
+  `RNL-DEDUP-PRIMARY-KEY-MISSING` and nothing of the run is written.
+- **Winner.** The highest typed cursor wins, when the stream declares a cursor (a null or missing cursor ranks below
+  every present value). On a tie, a row of the current run wins over a committed row, and then the later extraction
+  position wins. A stream without a cursor starts at the second step: the last record of the run wins. The cursor
+  must be a typed destination column, or the run is refused before any source request
+  (`RNL-DEDUP-CURSOR-*`). The full rule is in the
+  [deduplication contract](../compatibility/destination-output-contract.md#deduplication-contract).
+
+### The matrix
+
+One row per destination type, one column per write mode. `supported` means the type declares the mode in its manifest and
+the destination is stable. `experimental` means the type declares the mode and the destination is experimental, so
+nothing has run it against a real service or an emulator (see the [destination index](destinations/README.md)). `refused (CODE)` means the
+type does not declare the mode, and the document is refused before any write with `CODE`. A cell says whether the mode
+is accepted at all; the pair of sync mode and write mode narrows it, and the index lists the pairs.
+
+<!-- write-modes:begin -->
+| Destination | `append` | `overwrite` | `append_deduped` | `overwrite_deduped` |
+|---|---|---|---|---|
+| [`local`](destinations/local.md) | supported | supported | supported | supported |
+| [`gcs`](destinations/gcs.md) | supported | supported | supported | supported |
+| [`s3`](destinations/s3.md) | supported | supported | supported | supported |
+| [`azure_blob`](destinations/azure_blob.md) | supported | supported | supported | supported |
+| [`iceberg`](destinations/iceberg.md) | experimental | experimental | experimental | experimental |
+| [`duckdb`](destinations/duckdb.md) | supported | supported | supported | supported |
+| [`postgres`](destinations/postgres.md) | supported | supported | supported | supported |
+| [`mysql`](destinations/mysql.md) | supported | supported | supported | supported |
+| [`mssql`](destinations/mssql.md) | supported | supported | supported | supported |
+| [`bigquery`](destinations/bigquery.md) | supported | supported | supported | supported |
+| [`databricks`](destinations/databricks.md) | experimental | experimental | experimental | experimental |
+| [`clickhouse`](destinations/clickhouse.md) | experimental | experimental | refused (RNL-CLICKHOUSE-DESTINATION-INVALID) | experimental |
+| [`snowflake`](destinations/snowflake.md) | experimental | experimental | refused (RNL-SNOWFLAKE-CONFIG) | refused (RNL-SNOWFLAKE-CONFIG) |
+| [`redshift`](destinations/redshift.md) | experimental | experimental | refused (RNL-REDSHIFT-CONFIG) | refused (RNL-REDSHIFT-CONFIG) |
+| [`sheets`](destinations/sheets.md) | experimental | experimental | refused (RNL-SHEETS-DESTINATION-INVALID) | refused (RNL-SHEETS-DESTINATION-INVALID) |
+| [`pubsub`](destinations/pubsub.md) | experimental | refused (RNL-PUBSUB-DESTINATION-INVALID) | refused (RNL-PUBSUB-DESTINATION-INVALID) | refused (RNL-PUBSUB-DESTINATION-INVALID) |
+| [`kafka`](destinations/kafka.md) | experimental | refused (RNL-KAFKA-DESTINATION-INVALID) | refused (RNL-KAFKA-DESTINATION-INVALID) | refused (RNL-KAFKA-DESTINATION-INVALID) |
+| [`devnull`](destinations/devnull.md) | supported | supported | refused (RNL-SYNC-DESTINATION-INCOMPATIBLE) | supported |
+<!-- write-modes:end -->
+
+Reading the cells:
+
+- `iceberg` is an option of `gcs`, `s3` and `azure_blob` (`table: iceberg`), has no manifest of its own and is
+  experimental: it takes the four modes of its host, `append_deduped` only with `compact_every_runs` 1
+  (`RNL-DESTINATION-ICEBERG-COMPACTION-INVALID`), and it needs `write_mode` named
+  (`RNL-DESTINATION-ICEBERG-WRITE-MODE-INVALID`).
+- `devnull` stores nothing: `supported` there means it accepts the mode and discards the rows. It takes full refresh
+  only.
+- `sheets`, `pubsub` and `kafka` run incremental streams only with a `control` location; without one they run full
+  refresh only (`RNL-SYNC-DESTINATION-INCOMPATIBLE` at `/control`). ClickHouse takes an incremental stream with
+  `append` only.
+- A refused cell is refused by the type's own check of the document, with the type's own code, at `/write_mode`. Six of
+  the seven types with a refused cell answer with the code of their own configuration error
+  ([W1](#divergences-from-the-single-contract)); `devnull` answers with the pair code, once for each selected stream.
+  A test pins today's code of each cell, so a change is visible.
+
+### Commit class and defaults
+
+<!-- write-mode-classes:begin -->
+| Destination | Commit boundary | When `write_mode` is omitted | Divergences |
+|---|---|---|---|
+| `local` | pointer | refused (RNL-DESTINATION-WRITE-MODE-INVALID) | W2, W3, W4, W6 |
+| `gcs` | pointer | refused (RNL-DESTINATION-WRITE-MODE-INVALID) | W2, W3, W4, W6 |
+| `s3` | pointer | refused (RNL-DESTINATION-WRITE-MODE-INVALID) | W2, W3, W4, W6 |
+| `azure_blob` | pointer | refused (RNL-DESTINATION-WRITE-MODE-INVALID) | W2, W3, W4, W6 |
+| `iceberg` | pointer, then snapshot | as the destination | W2, W6 |
+| `duckdb` | transaction, then pointer | overwrite | W3, W4, W5, W7 |
+| `postgres` | transaction | overwrite | W3, W4, W5 |
+| `mysql` | transaction | overwrite | W3, W4, W5, W7 |
+| `mssql` | transaction | overwrite | W3, W4, W5, W10 |
+| `bigquery` | job, then control state | refused (RNL-BIGQUERY-DESTINATION-INVALID) | W2, W3, W4, W6, W7, W10 |
+| `databricks` | statement or steps | refused (RNL-DESTINATION-WRITE-MODE-INVALID) | W2, W3, W4, W5, W7, W10 |
+| `clickhouse` | table swap, then markers | overwrite | W1, W3, W4, W5, W6, W7, W9, W10, W11 |
+| `snowflake` | transaction | overwrite | W1, W3, W10 |
+| `redshift` | transaction | overwrite | W1, W3, W10 |
+| `sheets` | request | append | W1, W3, W7, W8, W9, W10, W11 |
+| `pubsub` | request | append | W1, W7, W8, W9, W10, W11 |
+| `kafka` | request | append | W1, W7, W8, W9, W10, W11 |
+| `devnull` | none | append | W1, W7, W9, W10, W11 |
+<!-- write-mode-classes:end -->
+
+The commit boundary is the class of [What a commit makes visible](#what-a-commit-makes-visible): `pointer` is a
+compare-and-set of the commit pointer over verified objects, `transaction` is one database transaction that
+includes the pointer and the run record. A type that has a `repair` block in its manifest names the same word there
+(`repair.commit`), and a test compares the two.
+
+### Divergences from the single contract
+
+Each row is a cell of the matrix that does not meet the promise above in full, stated as the code and the destination
+pages have it today. None of them is hidden by the matrix: `supported` and `experimental` mean the mode is accepted,
+not that every promise holds the same way.
+
+<!-- write-mode-divergences:begin -->
+| Label | What differs | Where |
+|---|---|---|
+| W1 | An absent mode is refused with the code of the type's own configuration error, at `/write_mode`: a different code on each of six types, and the pair code on `devnull`. `runnel pipeline create` refuses it with one code for every type (`RNL-VALUE-INVALID`), from the manifest. The core has a code for the case (`RNL-DESTINATION-WRITE-MODE-UNSUPPORTED`), which `runnel validate` does not reach for a Pipeline that selects a stream, because the type's own check refuses first. | `clickhouse`, `snowflake`, `redshift`, `sheets`, `pubsub`, `kafka`, `devnull` |
+| W2 | `write_mode` has no default: a document that omits it is refused (the column above gives the code). On the other types an omitted mode is the one the column names. The Databricks page describes a default by sync mode that `runnel validate` does not reach, because the type declares no default. | `local`, `gcs`, `s3`, `azure_blob`, `iceberg`, `bigquery`, `databricks` |
+| W3 | `reject_empty_overwrite` is a setting (default `true`) on `local`, `gcs`, `s3`, `azure_blob`, `duckdb`, `postgres`, `mysql`, `mssql`, `bigquery` and `databricks`. On ClickHouse it is accepted only as `true`, and on Snowflake, Redshift and Sheets the refusal is always on and no setting exists. | `local`, `gcs`, `s3`, `azure_blob`, `duckdb`, `postgres`, `mysql`, `mssql`, `bigquery`, `databricks`, `clickhouse`, `snowflake`, `redshift`, `sheets` |
+| W4 | The shape of the primary key differs. Object stores take an ordered key of several paths. PostgreSQL takes one top-level column that is not `jsonb`. MySQL serialises the key into at most 2,048 bytes; a composite key is accepted by the code and no test covers it. SQL Server takes paths that are declared top-level scalar fields. BigQuery takes at most three keys. Databricks takes exactly one path of a type that compares exactly. ClickHouse orders the table by the key. The DuckDB page states no shape. | `local`, `gcs`, `s3`, `azure_blob`, `duckdb`, `postgres`, `mysql`, `mssql`, `bigquery`, `databricks`, `clickhouse` |
+| W5 | The winner rule is owned by `runnel_core::dedup`, and object stores and BigQuery apply it from the shared code over the shared fixture `runnel/core/tests/fixtures/dedup/winner-parity.json` (the core, the object formats and BigQuery are its only test inputs). DuckDB applies the shared order and has no test over the fixture. PostgreSQL, MySQL, SQL Server and Databricks restate the rule in their own SQL (`cursor DESC`, then the later position, nulls last) with no test over the fixture. ClickHouse gives every row of a run the same run version and lets `ReplacingMergeTree` pick one row per key, so the cursor does not take part in its ranking. | `duckdb`, `postgres`, `mysql`, `mssql`, `databricks`, `clickhouse` |
+| W6 | One row per key in the view a reader sees is not uniform. `compact_every_runs` above 1 on an object store leaves a key once per run until the next merge (Iceberg forces 1). BigQuery in an incremental run replaces only the keys it read, so a table has one row per key only if it had before. ClickHouse `overwrite_deduped` can show two rows of a key until background merges finish. | `local`, `gcs`, `s3`, `azure_blob`, `iceberg`, `bigquery`, `clickhouse` |
+| W7 | The commit is not one atomic unit. DuckDB writes the rows, the state and the run record in one transaction and moves the pointer to it in a separate step. BigQuery publishes its control state after the job succeeded and can recover the job by its identifier. Databricks in `separate` mode runs one journaled statement per stream and a reader can see a partial publication. MySQL commits table creation and added columns before the row transaction. ClickHouse swaps each table on its own and keeps no transaction across streams, and an `append` whose insert spans more than one block is not atomic. Sheets appends one request per tab, and Pub/Sub and Kafka send their batches as separate requests, so a run is not one unit there. `devnull` stores nothing, so it has no commit and no view. | `duckdb`, `mysql`, `bigquery`, `databricks`, `clickhouse`, `sheets`, `pubsub`, `kafka`, `devnull` |
+| W8 | A retried run delivers its rows again: Sheets append, Pub/Sub and Kafka are at-least-once, also with a `control` location, and ask the reader to drop repeats by `_runnel_raw_id`. | `sheets`, `pubsub`, `kafka` |
+| W9 | The control columns `_runnel_generation_id` and `_runnel_loaded_at` come from the run clock (ClickHouse from its control table), so a retry gets another value, and the output contract version is recorded only where a control store exists. `devnull` writes no rows, so no column. See [Destinations without a commit pointer](output-contract.md#destinations-without-a-commit-pointer). | `clickhouse`, `sheets`, `pubsub`, `kafka`, `devnull` |
+| W10 | The schema drift policy or its proof is weaker than on the other types. SQL Server is labelled stable and has no hosted job that runs its run-level suite or a drift scenario. BigQuery, Snowflake, Redshift and ClickHouse are proven against statement-recording fakes, Databricks against its planner only. ClickHouse, Sheets, Pub/Sub, Kafka and `devnull` honour no policy value, and Redshift refuses every change. Snowflake creates its transient staging table before the drift check, so a refused run can leave a `runnel_stage_*` table behind. See [Schema drift](schema-drift.md#proof-and-what-is-not-proven). | `mssql`, `bigquery`, `databricks`, `clickhouse`, `snowflake`, `redshift`, `sheets`, `pubsub`, `kafka`, `devnull` |
+| W11 | The type accepts fewer pairs than the standard five. `devnull` takes full refresh only; ClickHouse takes incremental with `append` only; Sheets, Pub/Sub and Kafka take incremental only with a `control` location. | `clickhouse`, `sheets`, `pubsub`, `kafka`, `devnull` |
+<!-- write-mode-divergences:end -->
+
+### Refusal before any write
+
+Every refusal in the matrix happens while the document is validated, offline: no source is read, no credential is
+resolved and no destination is contacted. The codes of a mode a type does not accept today:
+
+<!-- write-mode-refusals:begin -->
+| Destination | Modes not accepted | Code | Where |
+|---|---|---|---|
+| `clickhouse` | `append_deduped` | `RNL-CLICKHOUSE-DESTINATION-INVALID` | `/write_mode` |
+| `snowflake` | `append_deduped`, `overwrite_deduped` | `RNL-SNOWFLAKE-CONFIG` | `/write_mode` |
+| `redshift` | `append_deduped`, `overwrite_deduped` | `RNL-REDSHIFT-CONFIG` | `/write_mode` |
+| `sheets` | `append_deduped`, `overwrite_deduped` | `RNL-SHEETS-DESTINATION-INVALID` | `/write_mode` |
+| `pubsub` | `overwrite`, `append_deduped`, `overwrite_deduped` | `RNL-PUBSUB-DESTINATION-INVALID` | `/write_mode` |
+| `kafka` | `overwrite`, `append_deduped`, `overwrite_deduped` | `RNL-KAFKA-DESTINATION-INVALID` | `/write_mode` |
+| `devnull` | `append_deduped` | `RNL-SYNC-DESTINATION-INCOMPATIBLE` | `/write_mode`, once per selected stream |
+<!-- write-mode-refusals:end -->
+
+Two checks read the write modes. `runnel pipeline create --write-mode` reads the `write_modes` list of the manifest of the
+destination type and refuses a mode outside it with `RNL-VALUE-INVALID` at `/output/write_mode`, before it writes a file;
+the same code for every type. `runnel validate` and `runnel run` do not read that list: they use the type's own check, which
+gives the code in the table above. A pair outside the standard five, or outside the pairs of a type, is refused with
+`RNL-SYNC-DESTINATION-INCOMPATIBLE` on every type. Seven codes for one situation in `runnel validate` is a known gap; they
+are existing codes and stay as they are until the owner decides on one.
 
 ## Where the commit control records live
 

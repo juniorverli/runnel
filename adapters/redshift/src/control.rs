@@ -130,6 +130,16 @@ impl RedshiftDestinationConfig {
         crate::repair::columns_supported(&columns, dedup, cursor_field, primary_key)
     }
 
+    /// The cursor column as a repair's window bounds meet it, `None` when it is not a declared date
+    /// or timestamp.
+    pub(crate) fn repair_cursor_column(
+        &self,
+        cursor_field: &str,
+    ) -> Option<runnel_core::destinations::RepairCursorColumn> {
+        let columns = crate::columns::project_columns(&self.record_schema).ok()?;
+        crate::repair::cursor_column(&columns, cursor_field)
+    }
+
     /// Where the Data API statements go: the cluster or the workgroup.
     pub(crate) fn api_config(&self) -> Option<DataApiConfig> {
         let target = if let Some(cluster) = &self.cluster_identifier {

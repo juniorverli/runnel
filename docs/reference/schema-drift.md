@@ -105,7 +105,7 @@ streams:
 | breaking | none | refused | Always refused. No key allows it. |
 | undeclared | `ignore`, `warn`, `refuse` | `ignore` | What the run does about a field the records carry that the schema does not declare. Not a class of change: it judges the records the source sent (see [Undeclared fields](#undeclared-fields)). |
 
-`runnel validate` checks the values, and refuses a value the destination cannot honour with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`. It checks only keys you wrote: the defaults are never a validation error. The defaults above are the engine's. For a destination whose manifest does not list a default value, the default is the nearest value it lists: SQL Server, BigQuery and Redshift list only `removal: refuse`, so an unwritten `removal` means `refuse` there, and a class a destination lists no value for (ClickHouse) is refused. A change that the destination's own layout check refuses first (Redshift, ClickHouse, SQL Server) ends with that destination's code, not a drift code. A value outside the vocabulary is `RNL-SCHEMA-DRIFT-POLICY-INVALID`. `undeclared` is decided in the core, so no destination manifest lists it: `runnel validate` accepts `ignore` everywhere and `warn` or `refuse` for a destination that writes typed columns, and refuses them for `sheets`, `pubsub` and `devnull` with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`.
+`runnel validate` checks the values, and refuses a value the destination cannot honour with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`. It checks only keys you wrote: the defaults are never a validation error. The defaults above are the engine's. For a destination whose manifest does not list a default value, the default is the nearest value it lists: SQL Server, BigQuery and Redshift list only `removal: refuse`, so an unwritten `removal` means `refuse` there, and a class a destination lists no value for (ClickHouse) is refused. A change that the destination's own layout check refuses first (Redshift, ClickHouse, SQL Server) ends with that destination's code, not a drift code. A value outside the vocabulary is `RNL-SCHEMA-DRIFT-POLICY-INVALID`. `undeclared` is decided in the core, so no destination manifest lists it: `runnel validate` accepts `ignore` everywhere and `warn` or `refuse` for a destination that writes typed columns, and refuses them for `sheets`, `pubsub`, `kafka` and `devnull` with `RNL-SCHEMA-DRIFT-POLICY-UNSUPPORTED`.
 
 ## Undeclared fields
 
@@ -178,6 +178,7 @@ A destination that has no column type for a kind stores the field as text: a `ti
 | --- | --- |
 | `sheets` | A sheet is a grid of cells. The declared properties are written as cells, and the sheet has no column types to change. |
 | `pubsub` | A message carries the record as JSON text. There is no table. |
+| `kafka` | A message carries the record as JSON text. There is no table. |
 | `devnull` | It writes no record. |
 
 A policy key on these destinations is refused by `runnel validate`, and a run does not compare the schema of their streams at all: no drift decision stands in front of the destination's own rules. A tab of a sheet has a header rule of its own that a new column can break, with the destination's own diagnostic.
@@ -196,7 +197,7 @@ A policy key on these destinations is refused by `runnel validate`, and a run do
 | `mssql`, `bigquery` | `apply`, `refuse` | `refuse` | `refuse` | Not implemented. A removed column is a layout mismatch, or cannot take nulls. |
 | `redshift` | `refuse` | `refuse` | `refuse` | Not implemented. The destination sends no `ALTER`: a table whose columns differ from the declared ones ends with `RNL-REDSHIFT-DESTINATION-LAYOUT-MISMATCH`, whatever the policy. Only a required field that became optional, or a change between kinds stored in the same `VARCHAR(65535)` column, reaches the drift check. |
 | `clickhouse` | none | none | none | The adapter adds no column and keeps its own layout check: any change of the declared columns ends with `append_layout_mismatch`, after the source was read and before anything is staged. The drift check does not take part. |
-| `sheets`, `pubsub`, `devnull` | none | none | none | No typed columns. |
+| `sheets`, `pubsub`, `kafka`, `devnull` | none | none | none | No typed columns. |
 
 ### MySQL and DuckDB
 
@@ -231,7 +232,7 @@ What each destination's tests show, and what they cannot.
 | Destination | Proof | Where |
 | --- | --- | --- |
 | `gcs`, `s3`, `azure_blob` | Every class through the `runnel` binary against the floci emulators. A refused run leaves the commit pointer's stream views and cursor states unchanged and sends the source no request. An applied run is read back: the new part holds the new column as null, a dropped field reads null, a widened id is stored as a number while the old parts keep their integers. | `drift::gcs`, `drift::s3`, `drift::azure` in `runnel/cli/tests/object_store_emulators.rs`, run by `dev/scripts/test-*-emulator.sh` |
-| `local` | The policies of the classes, decided in the core before the run writes. No test runs the binary against a directory. | `runnel/core/tests/unit/schema_drift/tests.rs` |
+| `local` | Every class through the `runnel` binary against a directory, with a scripted fake API: an additive change applied and refused, a stream policy over the pipeline policy, a removal, a widening, a breaking change, a primary key change and a cursor change. A refused run leaves the commit pointer unchanged and sends the source no request. The policies of the classes are also unit-tested in the core. | `runnel/cli/tests/schema_drift_local.rs`, `runnel/core/tests/unit/schema_drift/tests.rs` |
 | `postgres`, `mysql` | Every class the destination lists, against a throwaway server. The `ALTER` statements run for real and the columns are read back from `information_schema`. The MySQL widening tests are in the suite that the hosted Gate's `mysql` job and the full sweep run against a `mysql:8.4` service container. This page records no result of a run, so treat the widening of MySQL as unverified until a run of that job shows it. | `adapters/postgres/tests/destination_db.rs`, `adapters/mysql/tests/destination.rs` (ignored by default; they need a disposable server) |
 | `duckdb` | Every class the destination lists, against a database file. A removed column is kept with nulls. The widening tests are in the DuckDB suite that the hosted Gate builds against the pinned DuckDB library. This page records no result of a run, so treat the widening of DuckDB as unverified until a run of the Gate shows it. | `adapters/duckdb/tests/run.rs` |
 | `snowflake`, `redshift`, `clickhouse`, `bigquery` | Run-level tests against statement-recording fakes. A fake records the text it receives and runs none of it. | The adapter's `tests` folder |

@@ -240,6 +240,16 @@ impl Config {
         crate::repair::columns_supported(&columns, dedup, cursor_field, primary_key)
     }
 
+    /// The cursor column as a repair's window bounds meet it, `None` when it is not a declared date
+    /// or timestamp.
+    pub(crate) fn repair_cursor_column(
+        &self,
+        cursor_field: &str,
+    ) -> Option<runnel_core::destinations::RepairCursorColumn> {
+        let columns = crate::columns::columns(&self.schema).ok()?;
+        crate::repair::cursor_column(&columns, cursor_field)
+    }
+
     pub(crate) fn from_loaded(loaded: &ValidatedConfiguration) -> Option<&Self> {
         loaded
             .external_destination

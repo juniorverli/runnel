@@ -1649,6 +1649,7 @@ mod mssql_server {
     pub struct Mssql {
         port: u16,
         database: String,
+        held: Option<Admin>,
     }
 
     impl Mssql {
@@ -1656,12 +1657,30 @@ mod mssql_server {
             let port = port();
             let database = format!("repair_{}", uuid::Uuid::new_v4().simple());
             admin(port, None).run(&format!("CREATE DATABASE [{database}]"));
-            Self { port, database }
+            Self {
+                port,
+                database,
+                held: None,
+            }
+        }
+
+        /// The sessions of this database whose request waits on a lock another session holds: with
+        /// the day locked, the repair window's `DELETE` is the one.
+        fn waiting_sessions(&self) -> Vec<String> {
+            admin(self.port, None)
+                .texts(&format!(
+                    "SELECT CAST(r.session_id AS varchar(10)) FROM sys.dm_exec_requests AS r WHERE r.blocking_session_id <> 0 AND r.database_id = DB_ID(N'{}')",
+                    self.database
+                ))
+                .into_iter()
+                .map(|row| row[0].clone())
+                .collect()
         }
     }
 
     impl Drop for Mssql {
         fn drop(&mut self) {
+            self.release_lock();
             admin(self.port, None).run(&format!(
                 "ALTER DATABASE [{0}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE IF EXISTS [{0}]",
                 self.database
@@ -1700,6 +1719,38 @@ mod mssql_server {
         fn label(&self) -> &'static str {
             "mssql"
         }
+
+        fn lock_day(&mut self, n: u32) -> bool {
+            let mut session = admin(self.port, Some(&self.database));
+            session.run("BEGIN TRANSACTION");
+            // An update lock on the day's rows, held until the transaction ends: the window's
+            // DELETE needs the same rows and waits.
+            session.texts(&format!(
+                "SELECT CAST(id AS varchar(30)) FROM dbo.runnel_events WITH (UPDLOCK, ROWLOCK) WHERE CONVERT(varchar(10), occurred_at, 23) = '{}'",
+                day(n)
+            ));
+            self.held = Some(session);
+            true
+        }
+
+        fn release_lock(&mut self) {
+            if let Some(mut session) = self.held.take() {
+                session.run("ROLLBACK");
+            }
+        }
+
+        fn window_blocked(&mut self) -> bool {
+            !self.waiting_sessions().is_empty()
+        }
+
+        fn kill_blocked(&mut self) -> bool {
+            let ids = self.waiting_sessions();
+            let mut session = admin(self.port, None);
+            for id in &ids {
+                session.run(&format!("KILL {id}"));
+            }
+            !ids.is_empty()
+        }
     }
 }
 
@@ -1710,19 +1761,20 @@ fn mssql_repair_replaces_a_day_converges_and_is_fenced() {
     run_scenario(&mut mssql_server::Mssql::new());
 }
 
-// ---- Bounds a column cannot hold, quality checks and key-only plans (DuckDB) ----
+#[cfg(feature = "mssql")]
+#[test]
+#[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
+fn mssql_repair_abandon_and_a_lost_connection_leave_a_state_a_rerun_converges() {
+    run_recovery_scenario(&mut mssql_server::Mssql::new());
+}
+
+// ---- Bounds a column cannot hold, quality checks and key-only plans (every table destination) ----
 
 /// The text a refused command printed, whichever stream it used.
-#[cfg(any(
-    feature = "duckdb",
-    feature = "postgres-destination",
-    feature = "mysql"
-))]
 fn printed(result: &(Option<i32>, Value, String)) -> String {
     format!("{} {}", result.1, result.2)
 }
 
-#[cfg(feature = "duckdb")]
 fn edit_pipeline(ws: &Workspace, from: &str, to: &str) {
     let path = ws.dir.join("pipelines/table-repair/pipeline.yaml");
     let text = fs::read_to_string(&path).expect("read pipeline");
@@ -1750,14 +1802,16 @@ fn mysql_repair_refuses_bounds_a_date_column_cannot_hold_and_deletes_nothing() {
     run_bounds_scenario(&mut mysql_server::Mysql::new());
 }
 
+#[cfg(feature = "mssql")]
+#[test]
+#[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
+fn mssql_repair_refuses_bounds_a_date_column_cannot_hold_and_deletes_nothing() {
+    run_bounds_scenario(&mut mssql_server::Mssql::new());
+}
+
 /// A DATE cursor column and bounds at noon: plan and run refuse before a claim, a request or a
 /// statement, and the row before the range is still there; midnight bounds and a key-only repair
 /// are accepted.
-#[cfg(any(
-    feature = "duckdb",
-    feature = "postgres-destination",
-    feature = "mysql"
-))]
 fn run_bounds_scenario(db: &mut dyn Db) {
     let api = MockApi::start(initial_rows());
     let ws = Workspace::with_variant(db, &api, Variant::SECONDS_OVER_DATES);
@@ -1817,12 +1871,11 @@ fn run_bounds_scenario(db: &mut dyn Db) {
     assert_eq!(code, Some(0), "skip_existing at noon: {keyed} {err}");
 }
 
-#[cfg(feature = "duckdb")]
-#[test]
-fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
-    let mut db = DuckDb::new();
+/// A window that fails the stream's quality check commits nothing and leaves the repair where it
+/// was; with the check relaxed the same repair resumes and completes.
+fn run_quality_scenario(db: &mut dyn Db) {
     let api = MockApi::start(initial_rows());
-    let ws = Workspace::new(&db, &api);
+    let ws = Workspace::new(db, &api);
     let (code, live, err) = ws.live();
     assert_eq!(code, Some(0), "live run: {live} {err}");
     let seeded = db.rows();
@@ -1860,7 +1913,7 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
         printed(&failed)
     );
     assert_eq!(db.rows(), before, "a failed window changes no row");
-    let after = pointer_of(&mut db)["repairs"].clone();
+    let after = pointer_of(db)["repairs"].clone();
     let progress_of = |repairs: &Value, from: &str| -> Vec<String> {
         repairs["entries"]
             .as_object()
@@ -1892,12 +1945,11 @@ fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
     }
 }
 
-#[cfg(feature = "duckdb")]
-#[test]
-fn duckdb_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
-    let mut db = DuckDb::new();
+/// A plan that compares keys counts a table whose cursor column cannot be grouped by day: the
+/// total, no days, and a warning; `replace` still needs a date or a timestamp.
+fn run_key_only_plan_scenario(db: &mut dyn Db) {
     let api = MockApi::start(initial_rows());
-    let ws = Workspace::new(&db, &api);
+    let ws = Workspace::new(db, &api);
     // The cursor is stored as plain text: it cannot be counted by day or used to replace rows.
     edit_pipeline(
         &ws,
@@ -1944,6 +1996,60 @@ fn duckdb_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
     assert_eq!(code, Some(2), "{refused} {err}");
     assert!(err.contains("RNL-REPAIR-CURSOR-COLUMN-TYPE"), "{err}");
     assert_eq!(api.requests(), requests, "a plan sends no request");
+}
+
+#[cfg(feature = "duckdb")]
+#[test]
+fn duckdb_repair_runs_the_quality_checks_before_the_window_transaction() {
+    run_quality_scenario(&mut DuckDb::new());
+}
+
+#[cfg(feature = "postgres-destination")]
+#[test]
+#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+fn postgres_repair_runs_the_quality_checks_before_the_window_transaction() {
+    run_quality_scenario(&mut postgres_server::Postgres::new());
+}
+
+#[cfg(feature = "mysql")]
+#[test]
+#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+fn mysql_repair_runs_the_quality_checks_before_the_window_transaction() {
+    run_quality_scenario(&mut mysql_server::Mysql::new());
+}
+
+#[cfg(feature = "mssql")]
+#[test]
+#[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
+fn mssql_repair_runs_the_quality_checks_before_the_window_transaction() {
+    run_quality_scenario(&mut mssql_server::Mssql::new());
+}
+
+#[cfg(feature = "duckdb")]
+#[test]
+fn duckdb_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
+    run_key_only_plan_scenario(&mut DuckDb::new());
+}
+
+#[cfg(feature = "postgres-destination")]
+#[test]
+#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+fn postgres_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
+    run_key_only_plan_scenario(&mut postgres_server::Postgres::new());
+}
+
+#[cfg(feature = "mysql")]
+#[test]
+#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+fn mysql_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
+    run_key_only_plan_scenario(&mut mysql_server::Mysql::new());
+}
+
+#[cfg(feature = "mssql")]
+#[test]
+#[ignore = "needs a disposable loopback SQL Server: RUNNEL_TEST_MSSQL_DISPOSABLE=1, RUNNEL_TEST_MSSQL_PORT and RUNNEL_TEST_MSSQL_PASSWORD"]
+fn mssql_key_only_plan_counts_a_table_whose_cursor_is_not_countable() {
+    run_key_only_plan_scenario(&mut mssql_server::Mssql::new());
 }
 
 #[cfg(feature = "duckdb")]

@@ -11,7 +11,7 @@ One term for each concept. This page is a review rule: a change to a schema, a c
 | **type** | The variety of a source (`api`, `postgres`, `mysql`, `files`, `view` and the others of the [source types](sources/README.md)) or of a destination (`gcs`, `local`, `bigquery`, `sheets` and the others of the [destination types](destinations/README.md)). | adapter, family, connector |
 | **stream** | A collection of records of one shape that a source offers. | stream descriptor |
 | **sync mode** | How a stream is read: `full_refresh` or `incremental`. | source mode |
-| **write mode** | How a stream is written: `append`, `overwrite`, `append_deduped` or `overwrite_deduped`. | destination sync mode |
+| **write mode** | How a stream is written: `append`, `overwrite`, `append_deduped` or `overwrite_deduped`. What each promises on any destination is stated once, in [Write modes: one contract](delivery-guarantees.md#write-modes-one-contract). | destination sync mode |
 | **cursor field** | The record field that orders an incremental read. | |
 | **state** | The saved position of each stream of a pipeline. | cursor state, cursor checkpoint; checkpoint as a synonym of state |
 | **commit** | The atomic publication of what a run read, together with the state. The file that holds it is the commit pointer, a name used only where the storage layout is documented. | |

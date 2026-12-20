@@ -2,8 +2,12 @@
 
 > **Status:** `runnel repair` is stable on `gcs` (`staging` and `flat_parts`), `s3`, `azure_blob`, `local`, `duckdb`,
 > `postgres`, `mysql` and `mssql`: each has an end-to-end proof, listed in [Evidence per destination](#evidence-per-destination),
-> that the Gate runs on every pull request against a real server or an official emulator. It is **experimental** on
-> `snowflake` and `redshift`, which only in-repository fakes have exercised.
+> that the Gate runs on every pull request against a real server or an official emulator (never against a managed
+> cloud service). It is **experimental** on `snowflake` and `redshift`, which only in-repository fakes have
+> exercised, and on `table: iceberg`, which no repair test uses. `bigquery`, `databricks`, `clickhouse`, `kafka`,
+> `pubsub`, `sheets` and `devnull` refuse it with `RNL-REPAIR-DESTINATION-UNSUPPORTED`. The table in
+> [Support by destination and operation](#support-by-destination-and-operation) lists all of it, and a test keeps it equal to what the
+> destination manifests declare.
 
 Status: `plan` (`--count metadata|data|source`), `run` (`--dedup replace|skip_existing|when_changed` for `write_mode: append`; none for `write_mode: append_deduped`, which merges by the stream's own rule), `list`, `abandon`, and their MCP tools (`repair_plan`, `repair_run`, `repair_list`, `repair_abandon`) are implemented for object-store destinations and for the table destinations listed in [Repair on table destinations](#repair-on-table-destinations), with the limits in [Limits of this release](#limits-of-this-release). The state the commands keep is specified in [Repair state contract](repair-state.md), and the design and its reasons in [the repair design note](../architecture/repair-design-2026-12-05.md).
 
@@ -21,6 +25,56 @@ it:
 - rows arrived late, after the live cursor had passed their period.
 
 A repair never resets the live cursor, never runs the pipeline from zero, and never changes a document.
+
+## Support by destination and operation
+
+The repair has four commands, `plan`, `run`, `list` and `abandon` (and the MCP tools `repair_plan`, `repair_run`,
+`repair_list` and `repair_abandon`). A repair that stopped is resumed by running the same `run` again, which
+continues at the first window that is not committed; there is no separate command. A destination declares its repair
+once, in the `repair` block of its manifest and in its runtime, so every command takes part together or is refused
+together: no destination plans a repair that it cannot run.
+
+| Destination | plan | run | resume | list | abandon | Proof job |
+| --- | --- | --- | --- | --- | --- | --- |
+| `local` | supported | supported | supported | supported | supported | `repair-emulators` |
+| `gcs` | supported | supported | supported | supported | supported | `repair-emulators` |
+| `s3` | supported | supported | supported | supported | supported | `repair-emulators` |
+| `azure_blob` | supported | supported | supported | supported | supported | `repair-emulators` |
+| `duckdb` | supported | supported | supported | supported | supported | `gate` |
+| `postgres` | supported | supported | supported | supported | supported | `postgres` |
+| `mysql` | supported | supported | supported | supported | supported | `mysql` |
+| `mssql` | supported | supported | supported | supported | supported | `mssql` |
+| `snowflake` | experimental (unproven) | experimental (unproven) | experimental (unproven) | experimental (unproven) | experimental (unproven) | none |
+| `redshift` | experimental (unproven) | experimental (unproven) | experimental (unproven) | experimental (unproven) | experimental (unproven) | none |
+| `iceberg` (`table: iceberg` on `gcs`, `s3` or `azure_blob`) | experimental (unproven) | experimental (unproven) | experimental (unproven) | experimental (unproven) | experimental (unproven) | none |
+| `bigquery` | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | none |
+| `databricks` | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | none |
+| `clickhouse` | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | none |
+| `kafka` | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | none |
+| `pubsub` | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | none |
+| `sheets` | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | none |
+| `devnull` | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | refused (RNL-REPAIR-DESTINATION-UNSUPPORTED) | none |
+
+- **supported**: the destination's manifest declares a repair, its stability is `stable`, and a test that runs the
+  repair end to end through the `runnel` binary runs in the Gate job of the last column on every pull request
+  ([the cases](#evidence-per-destination)). The proof ran against a directory, an official emulator or a
+  disposable server; no managed cloud service has run it.
+- **experimental (unproven)**: the repair is declared or reachable, and nothing has run it against a service or an
+  emulator. `snowflake` and `redshift` have unit tests of the statements they send and of the type and unit of the
+  cursor column (`adapters/snowflake/src/repair.rs`, `adapters/redshift/src/repair.rs`, run by `gate`) and a
+  manifest-level test that they declare a repair; there is no resume, `abandon` or telemetry test, and the refusal
+  of an unrepresentable bound is not tested through the binary. `table: iceberg` takes the repair of the object
+  store it sits on: the repair code does not look at the table format, no repair test uses it, and whether a
+  repair publishes an Iceberg snapshot for its windows is untested.
+- **refused (code)**: the command ends before any read or write with that diagnostic and names the destination
+  type. `bigquery` and `databricks` publish a run by load jobs or staged files and a statement per stream, and have no
+  repair window for that path; `clickhouse` keeps no commit pointer to record a repair's progress in; `kafka`,
+  `pubsub`, `sheets` and `devnull` keep no table of rows that a range could be replaced in. `devnull` is also
+  refused end to end through the binary (`runnel/cli/tests/audit_regression/repair.rs`).
+- On `gcs`, the `staging` layout has every case of the proof and the `flat_parts` layout has cases 1, 5, 8 and 9 (the
+  rest share the commit path). On `duckdb`, `postgres`, `mysql` and `mssql`, four more scenarios run beside the eight
+  cases: abandon and a lost connection or a killed process around a window, a bound a `DATE` column cannot hold, the
+  quality checks of a window, and a plan of a table whose cursor column is text.
 
 ## Terms
 
@@ -512,8 +566,9 @@ What a window does to the table, in the transaction that also records the window
   lease is claimed, a request is sent or a statement is run. A bound the column cannot hold is refused with
   `RNL-REPAIR-BOUND-UNREPRESENTABLE`, which names the cursor field, the column type and the bound. Nothing of the
   table changes. Use a range whose bounds fall on the column's unit, or `--dedup skip_existing` or `when_changed`,
-  which compare keys and delete nothing by period. The check covers `duckdb`, `postgres`, `mysql` and `mssql`;
-  `snowflake` and `redshift` do not run it.
+  which compare keys and delete nothing by period. The check runs on `duckdb`, `postgres`, `mysql`, `mssql`,
+  `snowflake` and `redshift`; the proof through the binary covers the first four, and on `snowflake` and `redshift`
+  only the type and unit of the column are unit-tested.
 - The quality checks of the pipeline's stream run on a window's rows before its transaction begins, as they do
   on the object stores. A window that fails a check ends the run with `RNL-QUALITY-CHECK-FAILED`, commits nothing
   and leaves the table and the repair's progress as they were.
@@ -695,13 +750,13 @@ against a loopback source whose rows the test changes between runs:
 | `gcs`, `flat_parts` layout | the floci-gcp 0.14.0 emulator | the same file, `gcs_emulator_repair_flat_parts_proof`: cells 1, 5, 8 and 9, and the raw parts after a replace | `repair-emulators` | stable |
 | `s3` | the floci 2.6.0 emulator | the same file, `s3_emulator_repair_proof::cell_1` to `cell_8`, and `s3_emulator_repair_replace_crash_before_delete` | `repair-emulators` | stable |
 | `azure_blob` | the floci-az 0.18.0 emulator | the same file, `azure_blob_emulator_repair_proof::cell_1` to `cell_8`, and `azure_blob_emulator_repair_replace_crash_before_delete` | `repair-emulators` | stable |
-| `local` | a directory | the same file, `local_repair_proof::cell_1` to `cell_9` | `gate` | stable |
+| `local` | a directory | the same file, `local_repair_proof::cell_1` to `cell_9` (ignored in `gate`, run with `--include-ignored` by the job); `runnel/cli/tests/audit_regression/repair.rs` also repairs a directory, in `gate` | `repair-emulators` | stable |
 | `duckdb` | a DuckDB file | `runnel/cli/tests/table_repair.rs`, `duckdb_repair_proof::cell_1` to `cell_8` | `gate` | stable |
 | `postgres` | a PostgreSQL 17 container | the same file, `postgres_repair_proof::cell_1` to `cell_8` | `postgres` | stable |
 | `mysql` | a MySQL 8.4 container | the same file, `mysql_repair_proof::cell_1` to `cell_8` | `mysql` | stable |
 | `mssql` | a SQL Server 2022 container | the same file, `mssql_repair_proof::cell_1` to `cell_8` | `mssql` | stable |
-| `snowflake` | in-repository fakes only | the unit tests of `adapters/snowflake/src/repair.rs` | `gate` | experimental |
-| `redshift` | in-repository fakes only | the unit tests of `adapters/redshift/src/repair.rs` | `gate` | experimental |
+| `snowflake` | in-repository fakes only | the unit tests of `adapters/snowflake/src/repair.rs` (statements, the composition of a window and the unit of the cursor column; no resume, `abandon` or telemetry test) | `gate` | experimental |
+| `redshift` | in-repository fakes only | the unit tests of `adapters/redshift/src/repair.rs` (the same) | `gate` | experimental |
 
 The emulators are third-party implementations: a pass shows that the repair works over each store's protocol against a
 server Runnel did not write, and says nothing about the cloud services. The `flat_parts` layout shares the commit path
@@ -711,7 +766,7 @@ defined in `.github/workflows/gate.yml`.
 ## Limits of this release
 
 - One stream per command.
-- Supported destinations: object-store destinations that commit through a commit pointer (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, and `azure_blob`), the table destinations `duckdb`, `postgres`, `mysql` and `mssql`, and, experimental, `snowflake` and `redshift`. Every other destination refuses at preflight with `RNL-REPAIR-DESTINATION-UNSUPPORTED` naming its destination type.
+- Supported destinations: object-store destinations that commit through a commit pointer (`gcs` in both `staging` and `flat_parts` layouts, `local`, `s3`, and `azure_blob`), the table destinations `duckdb`, `postgres`, `mysql` and `mssql`, and, experimental, `snowflake` and `redshift`; `table: iceberg` on an object store is experimental too (no repair test uses it). Every other destination refuses at preflight with `RNL-REPAIR-DESTINATION-UNSUPPORTED` naming its destination type; the [support table](#support-by-destination-and-operation) lists them.
 - `write_mode: append`, and `append_deduped` on the destinations that repair `append` and list it as a write mode, with no `--dedup` (`overwrite` and `overwrite_deduped` are not repaired in this release).
 - Datetime cursors only. The API takes both window bounds, or `--client-side-range` reads each partition to the present.
 - A stream with partitions: the partitions the live run has read, in the order of their keys, through every window; the limits of a window count all of its partitions.
