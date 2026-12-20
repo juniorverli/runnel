@@ -5,7 +5,7 @@ use crate::commit::{
     record_output_schema,
 };
 use crate::digest::sha256_hex;
-use crate::execution::ObjectPort;
+use crate::execution::{ExecutionError, ObjectPort};
 use crate::mapping::schema_document_identity;
 use serde_json::json;
 
@@ -662,4 +662,44 @@ fn the_history_of_a_migrated_view_names_the_parts_that_took_the_place_of_the_old
     // The part the history names is there to be read.
     let part = &after.history[0].objects[0];
     assert_eq!(store.read_output(part, 1 << 20, T).unwrap(), b"v3:one");
+}
+
+/// A store with a fault its upload does not notice: it reports success and keeps other bytes.
+struct SilentlyAltering(MemoryObjectStore);
+
+impl ObjectPort for SilentlyAltering {
+    fn put(
+        &mut self,
+        path: &str,
+        mut data: Vec<u8>,
+        timeout: Duration,
+    ) -> Result<u64, ExecutionError> {
+        data.push(b'!');
+        self.0.put(path, data, timeout)
+    }
+}
+
+#[test]
+fn a_part_the_store_altered_silently_stops_the_migration_before_anything_is_deleted() {
+    let mut store = v2_destination(&[("part-1.parquet", b"one"), ("part-2.parquet", b"two")]);
+    let before = snapshot(&mut store);
+    let pointer = read_pointer(&mut store);
+    let mut objects = SilentlyAltering(store.clone());
+    let outcome = migrate_object_streams(
+        &mut store,
+        &mut objects,
+        PIPELINE,
+        step(),
+        &mut prefix_rewrite,
+        false,
+        T,
+    );
+    assert_eq!(outcome.unwrap_err(), CommitError::InvalidPreparedOutput);
+    assert_eq!(read_pointer(&mut store), pointer);
+    for old in &pointer.streams["items"].objects {
+        store.verify_output(old, T).unwrap();
+    }
+    // Only what the failed attempt wrote is new; every old part is as it was.
+    let after = snapshot(&mut store);
+    assert!(before.iter().all(|entry| after.contains(entry)));
 }

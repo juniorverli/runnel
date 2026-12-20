@@ -737,7 +737,8 @@ pub fn settle_superseded_parts(
 }
 
 /// Write `data` at `path` and return its reference. A part already there (an earlier attempt that
-/// stopped before the swap) is verified against the bytes and reused.
+/// stopped before the swap) is reused. The part is read back and verified against the bytes either
+/// way, before anything is deleted.
 fn write_part<S: CommitControlPort, O: crate::execution::ObjectPort>(
     store: &mut S,
     objects_port: &mut O,
@@ -748,32 +749,30 @@ fn write_part<S: CommitControlPort, O: crate::execution::ObjectPort>(
 ) -> Result<ObjectRef, CommitError> {
     let bytes = data.len() as u64;
     let sha256 = crate::digest::sha256_hex(&data);
-    match objects_port.put(&path, data, timeout) {
-        Ok(generation) if generation > 0 => Ok(ObjectRef {
-            path,
-            generation,
-            sha256,
-            bytes,
-            records,
-        }),
-        Ok(_) => Err(CommitError::StoreFailure),
+    let generation = match objects_port.put(&path, data, timeout) {
+        Ok(generation) if generation > 0 => generation,
+        Ok(_) => return Err(CommitError::StoreFailure),
         Err(_) => {
-            let listed = store.list_objects(&path, 8, timeout)?;
-            let existing = listed
+            store
+                .list_objects(&path, 8, timeout)?
                 .into_iter()
                 .find(|object| object.path == path && object.generation > 0)
-                .ok_or(CommitError::StoreFailure)?;
-            let reference = ObjectRef {
-                path,
-                generation: existing.generation,
-                sha256,
-                bytes,
-                records,
-            };
-            store.verify_output(&reference, timeout)?;
-            Ok(reference)
+                .ok_or(CommitError::StoreFailure)?
+                .generation
         }
-    }
+    };
+    let reference = ObjectRef {
+        path,
+        generation,
+        sha256,
+        bytes,
+        records,
+    };
+    // The old part is deleted once the pointer names this one, and no store's `put` hands back what
+    // it stored: the part is read back and hashed, so that bytes a store altered, or lost, silently
+    // are found while the old part is still there.
+    store.verify_output(&reference, timeout)?;
+    Ok(reference)
 }
 
 /// The recorded output schema document of `schema_identity`, read without checking that it hashes
