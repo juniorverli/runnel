@@ -52,7 +52,7 @@ The `test` step includes `repository_hygiene`, which fails on a tracked file tha
 a real account, a project number, a home directory or a private address. See [Placeholders](#placeholders).
 It also includes `workflow_policy`, which fails when a workflow names a path filter, a package or a script that does not exist.
 
-The `test` step also runs the fast profile of the audit regression battery (`runnel/cli/tests/audit_regression.rs`): the `runnel` binary against a loopback source and a fake Cloud Storage, with no network. The scenarios that wait for a 90 s lease to expire are the full profile, about four minutes, and run only when named:
+The `test` step also runs the fast profile of the audit regression battery (`runnel/cli/tests/audit_regression.rs`): the `runnel` binary against a loopback source and a fake Cloud Storage, with no network. The scenarios that wait for a 90 s lease to expire are the full profile, about four minutes, and run only when named; so do the two streaming tests that kill a run between staging and commit (`streaming_source_run`, `-- --ignored full_a_kill`). The `full-profile` job of the release sweep runs both:
 
 ```sh
 dev/scripts/gate.sh battery
@@ -70,17 +70,26 @@ Run these when your change touches them:
   See [build features](docs/operations/build-features.md#feature-groups).
 - `cargo audit`, with `cargo-audit` 0.23.0: see [supply-chain checks](docs/operations/supply-chain.md).
 
-The PostgreSQL container gate and the Linux memory gate run only in
-GitHub Actions, in `.github/workflows/gate.yml` and `memory-gate.yml`.
+The PostgreSQL, MySQL and SQL Server container gates and the Linux memory gate run only in
+GitHub Actions, in `.github/workflows/gate.yml` and `memory-gate.yml`. Each container job runs the
+destination suite of its server through `dev/scripts/test-{postgres,mysql,mssql}-local.sh --external` and
+then its repair proof, and fails unless the number of tests it ran is the number written in the workflow
+(`dev/scripts/count-executed-tests.sh`).
 The Gate workflow reports the checks `gate`, `feature-matrix` (one check that joins the parallel
-`feature-group` jobs), `postgres`, `mysql`, `mssql` and `repair-emulators` (the last two are the repair
-proof of SQL Server and of the object stores, see
+`feature-group` jobs), `postgres`, `mysql`, `mssql` and `repair-emulators` (the last two run the
+SQL Server suite and its repair proof, and the repair proof of the object stores, see
 [repair](docs/reference/repair.md#evidence-per-destination)); `gcs-emulator` reports and does not gate yet. A release
 tag is accepted only when those six checks succeeded for the tagged commit, see
 [Release](docs/operations/release.md).
 The release sweep (every package with all features, the database and emulator suites, the memory gate)
 is the workflow `.github/workflows/full-sweep.yml`, started by hand from the Actions tab. See
 [Release sweep](docs/operations/release-sweep.md).
+A published version of a source manifest never changes: the test `the_published_entries_of_the_base_index_are_unchanged`
+(`runnel/core/tests/shipped_sources.rs`) compares `sources/index.json` with the one of `origin/main`. A hosted
+checkout has no `origin/main`, so the jobs that run the workspace tests run `dev/scripts/fetch-sources-index-base.sh`
+first, and with `CI` set the test fails when it cannot read the base instead of passing. Locally it passes with a
+note when there is no `origin/main`; name another base with `RUNNEL_SOURCES_INDEX_BASE`, which always fails when
+that base cannot be read.
 `.github/workflows/ci-platforms.yml` builds the shipped binaries and runs the library tests on
 Linux x86_64, Linux arm64 and macOS arm64, the platforms Runnel is distributed for.
 
@@ -116,6 +125,18 @@ When building on a laptop or constrained host:
   a directory of `sources/` holds anything else.
 - Exception: `sources/postgres/manifest.yaml` is the `kind: postgres` document of the built-in
   `postgres` source type. See [PostgreSQL source](docs/reference/sources/postgres.md).
+- The manifest format is a contract: a change to a schema or to the loader never turns a manifest
+  that loaded into one that is refused. Three test files guard it. `runnel/core/tests/shipped_sources.rs`
+  lowers every published version of every official source, not only the newest.
+  `runnel/core/tests/unit/manifest/corpus.rs` loads every manifest the repository keeps (sources,
+  examples, fixtures, documentation blocks). `runnel/core/tests/schema_snapshot.rs` compares every
+  schema of `schemas/` with the snapshot of the last release in
+  `runnel/core/tests/golden/schema-snapshot/` and fails on a breaking difference (a removed
+  property or enum value, a new required property, a narrowed type or bound) unless the owner
+  accepted it in the test's `ALLOWED_BREAKING` list. The same test checks that the `min_runnel` of
+  each entry of `sources/index.json` is not older than the manifest needs. After a release, take its
+  snapshot with `RUNNEL_BLESS_SCHEMA_SNAPSHOT=X.Y.Z cargo test -p runnel-core --test schema_snapshot bless_the_snapshot_of_a_release`
+  on the tagged commit.
 
 ## Vocabulary
 

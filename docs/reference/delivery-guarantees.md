@@ -362,6 +362,85 @@ already did before the run. Tests
 `incremental_append_deduped_replaces_view_and_advances_cursor_atomically` and
 `append_then_global_dedup_preserves_last_extraction_tie_across_reversed_dates`.
 
+## Streaming sources (experimental)
+
+A stream with a `streaming` block holds a connection open, or listens for requests, and commits what
+it receives in micro-batches (see [Streaming HTTP sources](../streaming-sources.md)). **Every form is
+experimental.** This section says what holds today and which test shows it. A statement with no test
+named is read from the code.
+
+**What holds for every form**
+
+- **A micro-batch is one run.** It commits through the destination's commit protocol (the first table
+  of this page), so the rows of the batch and the stream's position become visible together, or
+  neither does. The position is stored as a `TokenCursor` in the same commit. A run that fails or is
+  cancelled leaves the previous position, and the connection is dropped so that the next attempt
+  reads again from it. Tests: `a_dropped_connection_resumes_from_the_committed_position_without_losing_the_tail`,
+  `a_signal_ends_the_run_and_discards_the_open_batch` and, for a destination that refuses the commit,
+  `event_stream_commits_to_gcs_and_destination_failure_does_not_advance_the_cursor`.
+- **Delivery is at-least-once, never exactly-once.** An event read after the last committed position
+  is sent again after a drop, a crash or a restart, and a batch that a destination stored without
+  confirming it arrives again. A stream with no `primary_key`, or one in `write_mode: append`, keeps
+  the repeats. With a `primary_key` and `write_mode: append_deduped` a stream keeps one row for each
+  key, also when the sender sends the same messages again. Tests:
+  `an_event_stream_delivers_the_output_contract_and_a_replay_leaves_one_row_per_key` and
+  `webhook_rows_carry_the_output_contract_and_a_repeated_message_leaves_one_row_per_key`.
+- **The rows are the rows of a batch run.** The six `_runnel_*` columns of the
+  [output contract](output-contract.md) are in each part, in the contract's names and types, each row
+  holds a value in each of them, each part and the control store record the contract version, and
+  `append_deduped` and `append` keep the same columns. One test of each form checks that, with the
+  rule in `runnel/cli/tests/support/output_contract_check.rs`: the four pull forms in
+  `runnel/cli/tests/streaming_source_run.rs` (`output_contract_conformance`), the webhook in
+  `streaming_webhook_run.rs` and gRPC in `streaming_grpc_run.rs`.
+- **The schema drift policy is the batch one.** A new field is applied and reported with
+  `RNL-SCHEMA-DRIFT-ADDITIVE`, a type change that loses data is refused with
+  `RNL-SCHEMA-DRIFT-BREAKING` before anything is committed and the position does not move, and the
+  stream goes on once the schema is declared again. Proven for `event_stream`
+  (`an_event_stream_follows_the_schema_drift_policy_of_a_batch_run`). The other forms share the code
+  and have no drift test of their own. The additive change is in the text form of a run's result: the
+  JSON result of a chain of several runs is the last run's, and does not list it.
+- **A killed process.** Two tests kill `runnel run` between the staging of a batch and its commit,
+  and check that nothing committed is missing after the restart, that only rows of the uncommitted
+  batch may come twice, and that a deduplicating destination keeps one row for each key:
+  `full_a_kill_between_staging_and_commit_leaves_no_committed_row_missing` and
+  `full_a_kill_between_staging_and_commit_converges_under_deduplication`. Both are `#[ignore]`d
+  because of the 90 second lease of the dead run, and **no workflow runs them**, so nothing keeps
+  them passing.
+- **What the source decides.** A record the source never sent, or no longer holds when Runnel
+  reconnects (a position behind its retention), is not delivered, and Runnel cannot tell. Whether a
+  reconnect replays the events sent while Runnel was away depends on the server.
+- **No order is promised.** The tests compare rows as sets. No test asserts the order of rows in a
+  part, across batches or after a reconnect.
+
+**Form by form.** Every test below runs the `runnel` binary against a server or client the test file
+starts, into a local directory unless it says otherwise. No form ran against a live service.
+
+| Form | Position and resume | Tests through `runnel run` |
+| --- | --- | --- |
+| `event_stream` (server-sent events) | The event `id` goes back as `Last-Event-ID`, or a field of the event goes back in a header or a query parameter. `Retry-After` is honoured when the open is refused with `429` or `503`. | `an_event_stream_is_committed_in_batches_over_time`, `a_dropped_connection_resumes_from_the_committed_position_without_losing_the_tail`, `an_oversized_event_is_refused_without_advancing_the_cursor`, `maximum_duration_ends_the_run_with_a_clean_commit`, `a_signal_ends_the_run_and_discards_the_open_batch`, `full_refresh_selection_is_refused_for_a_streaming_stream`, `a_check_judges_each_micro_batch_and_a_failed_one_leaves_the_earlier_batches_committed`; on `gcs`, `s3` and `azure_blob` doubles: `event_stream_commits_to_gcs_and_destination_failure_does_not_advance_the_cursor`, `event_stream_commits_in_batches_to_s3_and_resumes`, `event_stream_commits_in_batches_to_azure_blob_and_resumes` |
+| `ndjson` (one long response) | A field of the line goes back in a header or a query parameter. | `chunked_ndjson_commits_in_batches_resumes_by_query_parameter_and_handles_drops`, `an_ndjson_stream_delivers_the_output_contract` |
+| Long polling (`ndjson` with `on_close: reconnect`) | Each completed response commits, and the next request carries the committed position. An empty answer is not a failure. | `long_polling_holds_open_until_events_arrive_commits_and_polls_again_with_cursor`, `a_long_polling_endpoint_that_answers_empty_again_and_again_does_not_exhaust_the_attempts`, `a_long_polling_stream_delivers_the_output_contract` |
+| `websocket` | A field of the message goes back in the handshake request. | `websocket_commits_in_batches_answers_pings_and_resumes_after_drop`, `websocket_refuses_oversized_message_without_advancing_cursor`, `a_websocket_401_with_no_credential_to_refresh_fails_the_run_after_one_handshake`, `a_websocket_stream_delivers_the_output_contract`. No test refreshes a token at the handshake and succeeds. |
+| `webhook` (Runnel listens) | The sender's number in `position_field`. The answer `200` comes only after the batch that holds the request is committed; a full queue or a failed commit gets the retry status, and the sender sends it again. Runnel does not remove a repeated request by itself. | `local_webhook_requests_are_acknowledged_after_each_batch_commits` (and the `gcs`, `s3` and `azure_blob` variants), `a_full_queue_gets_the_retry_status_and_the_resend_loses_nothing`, `a_failed_commit_is_not_acknowledged_and_the_resend_commits_after_recovery`, `unsigned_stale_and_oversized_requests_are_refused_and_the_handshake_is_echoed`, `serve_hosts_the_listener_commits_before_answering_and_stops_on_sigterm`, `webhook_rows_carry_the_output_contract_and_a_repeated_message_leaves_one_row_per_key` |
+| `grpc` (server streaming; the `grpc` Cargo feature, not in the release binary) | A field of the message goes back in the request message. `UNAVAILABLE` and `DEADLINE_EXCEEDED` reconnect from the committed position; `UNAUTHENTICATED` fails the run. | `a_dropped_connection_resumes_from_the_committed_position`, `a_call_ended_with_unavailable_is_resumed_from_the_committed_position`, `an_oversized_message_is_refused_without_advancing_the_position`, `a_grpc_stream_commits_to_gcs_and_resumes` (and `s3` and `azure_blob`), `grpc_rows_carry_the_output_contract` |
+
+**Destinations.** A streaming stream needs `sync_mode: incremental`. `local` is exercised by every
+test above; `gcs`, `s3` and `azure_blob` by the tests named for them, against in-process doubles. The
+database and warehouse destinations take a micro-batch through the same incremental path and have no
+streaming test of their own.
+
+**Telemetry.** The span `runnel.streaming.batch` and the metrics `runnel.streaming.batches`,
+`runnel.streaming.batch.records`, `runnel.streaming.batch.window.duration`,
+`runnel.streaming.batch.commit.lag` and `runnel.streaming.reconnects` are exported from a run
+(`the_batch_span_and_the_streaming_metrics_are_exported_through_a_run`). The webhook listener's
+counters are log events only, and there is no metric of how far the stream is behind its source.
+
+**Why they are experimental.** No form ran against a real service or a conformance server of its
+protocol; reconnect and resume are proven against test servers written for them; the bounded queue
+that holds a fast source back while a batch commits is not measured; a batch commits at its window
+and its size caps and nothing else sets the checkpoint cadence; no test asserts order; and the
+kill test above is run by no workflow.
+
 ## Incomplete pagination
 
 An `IGNORE` rule in a manifest error handler can treat the first response of a

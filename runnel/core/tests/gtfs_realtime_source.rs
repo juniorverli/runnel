@@ -78,8 +78,34 @@ impl RecordSink for Records {
     }
 }
 
+/// The newest published version of the source, read from the index: a literal here would keep
+/// the run on the first version after a newer one ships.
+fn newest_version() -> String {
+    let index: Value = serde_json::from_slice(
+        &std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/index.json"))
+            .expect("sources/index.json is readable"),
+    )
+    .expect("sources/index.json is JSON");
+    let number = |version: &str| -> Vec<u64> {
+        version
+            .split('.')
+            .map(|part| part.parse().expect("a version is numbers"))
+            .collect()
+    };
+    index["sources"]["gtfs-realtime"]["versions"]
+        .as_array()
+        .expect("the index lists versions of gtfs-realtime")
+        .iter()
+        .filter_map(|entry| entry["version"].as_str())
+        .max_by_key(|version| number(version))
+        .expect("the index lists a version of gtfs-realtime")
+        .to_owned()
+}
+
 fn shipped() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../sources/gtfs-realtime/0.1.0")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../sources/gtfs-realtime")
+        .join(newest_version())
 }
 
 fn descriptor() -> Vec<u8> {
