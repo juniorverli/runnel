@@ -631,6 +631,41 @@ fn external_table_streams_adopt_the_current_format_identity_in_one_swap() {
 }
 
 #[test]
+fn a_run_holding_the_pipeline_is_refused_and_a_pipeline_with_no_run_or_no_pointer_is_not() {
+    use crate::commit::{ActiveRun, ManifestInputs};
+    let mut store = external_destination("old-format");
+    require_no_active_run(&mut store, PIPELINE, T).unwrap();
+    require_no_active_run(&mut MemoryObjectStore::default(), PIPELINE, T).unwrap();
+
+    let mut pointer = read_pointer(&mut store);
+    pointer.active_run = Some(ActiveRun {
+        source_schema_observations: std::collections::BTreeMap::new(),
+        run_id: "run-1".into(),
+        attempt_id: "a".into(),
+        owner: "o".into(),
+        fence: 1,
+        lease_deadline: chrono::Utc::now() + chrono::Duration::hours(1),
+        created_at: None,
+        manifest_inputs: ManifestInputs::default(),
+        cursor_boundaries: std::collections::BTreeMap::new(),
+        resolved_secret_versions: std::collections::BTreeMap::new(),
+        repair_id: None,
+    });
+    let generation = store
+        .read(&pointer_path(PIPELINE), T)
+        .unwrap()
+        .unwrap()
+        .generation;
+    write_pointer(&mut store, &pointer, Some(generation));
+    let before = snapshot(&mut store);
+    assert_eq!(
+        require_no_active_run(&mut store, PIPELINE, T),
+        Err(CommitError::LeaseAlreadyHeld)
+    );
+    assert_eq!(snapshot(&mut store), before, "the check wrote");
+}
+
+#[test]
 fn the_history_of_a_migrated_view_names_the_parts_that_took_the_place_of_the_old_ones() {
     use crate::commit::{CommittedRun, SourceSyncMode, WriteMode};
     let mut store = v2_destination(&[("part-1.parquet", b"one")]);
