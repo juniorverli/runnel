@@ -422,15 +422,16 @@ fn a_migration_stopped_after_the_swap_finishes_the_deletion_when_it_runs_again()
         )
         .unwrap();
 
+    // The migration that runs again is all current, and it deletes what the stopped one left.
     let again = migrate(&mut store, false).unwrap();
     assert!(again.streams[0].already_current);
-    let gone = settle_superseded_parts(&mut store, PIPELINE, 3, T).unwrap();
-    assert!(gone.contains(&old.path));
-    // The part the pointer holds is never deleted, even when the record names it.
-    assert!(!gone.contains(&held.path));
-    store.verify_output(&held, T).unwrap();
+    assert_eq!(again.parts_settled, 1, "{again:?}");
     assert!(store.read_output(&old, 1 << 20, T).is_err());
+    // The part the pointer holds is never deleted, even when the record names it.
+    store.verify_output(&held, T).unwrap();
     // The record is settled: a third call deletes nothing.
+    let third = migrate(&mut store, false).unwrap();
+    assert_eq!(third.parts_settled, 0);
     assert!(
         settle_superseded_parts(&mut store, PIPELINE, 3, T)
             .unwrap()

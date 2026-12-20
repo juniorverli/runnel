@@ -316,6 +316,10 @@ pub struct ObjectMigration {
     pub streams: Vec<StreamMigration>,
     /// The generation of the pointer after the swap; `None` when nothing was swapped.
     pub pointer_generation: Option<u64>,
+    /// The superseded parts of an earlier attempt that this call deleted: an attempt that
+    /// published the pointer and stopped before the deletion leaves them, and the streams of this
+    /// call are all current by then, so no stream reports them.
+    pub parts_settled: u64,
 }
 
 /// The rewrite of one part: the bytes of the part under the step and the rows they hold, or an
@@ -450,7 +454,14 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
             replaced.push((stream, old_objects));
             report.streams.push(entry);
         }
-        if dry_run || replaced.is_empty() {
+        if dry_run {
+            return Ok(report);
+        }
+        if replaced.is_empty() {
+            // Every view is current: an earlier attempt published the pointer, and may have
+            // stopped before it deleted the parts it superseded, which its record still names.
+            report.parts_settled =
+                settle_superseded_parts(store, pipeline_id, step.to, timeout)?.len() as u64;
             return Ok(report);
         }
         // The superseded parts are written down before the swap and deleted after it, so a process
@@ -488,6 +499,9 @@ pub fn migrate_object_streams<S: CommitControlPort, O: crate::execution::ObjectP
                 .count() as u64;
             entry.parts_kept = old.len() as u64 - entry.parts_deleted;
         }
+        // Parts an earlier attempt left, which no stream of this call replaced.
+        let counted: u64 = report.streams.iter().map(|entry| entry.parts_deleted).sum();
+        report.parts_settled = (gone.len() as u64).saturating_sub(counted);
         return Ok(report);
     }
     Err(CommitError::ConcurrentModification)

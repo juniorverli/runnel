@@ -66,6 +66,8 @@ struct StepReport {
     to: u32,
     streams: Vec<Value>,
     lines: Vec<String>,
+    /// Superseded parts of an earlier attempt that this one deleted.
+    parts_settled: u64,
 }
 
 /// What the command did, for both output modes.
@@ -353,6 +355,7 @@ fn run(
                         to: step.to,
                         streams: Vec::new(),
                         lines: Vec::new(),
+                        parts_settled: 0,
                     };
                     adopt_identities(control, loaded, args, timeout, &mut report)?;
                     Ok(report)
@@ -414,6 +417,7 @@ fn table_step(
         to: step.to,
         streams: Vec::new(),
         lines: Vec::new(),
+        parts_settled: 0,
     };
     for table in renamed {
         report.streams.push(json!({
@@ -837,6 +841,7 @@ fn objects(
                 to: step.to,
                 streams: Vec::new(),
                 lines: Vec::new(),
+                parts_settled: migrated.parts_settled,
             };
             for stream in &migrated.streams {
                 count(
@@ -856,6 +861,12 @@ fn objects(
                     "parts_kept": stream.parts_kept,
                 }));
                 report.lines.push(object_line(stream, args.dry_run));
+            }
+            if migrated.parts_settled > 0 {
+                report.lines.push(format!(
+                    "Deleted {} superseded parts that an earlier attempt left.",
+                    migrated.parts_settled
+                ));
             }
             Ok(report)
         },
@@ -888,6 +899,19 @@ fn object_line(stream: &commit::StreamMigration, dry_run: bool) -> String {
     line
 }
 
+/// One step as a JSON object; `parts_settled` appears only when an earlier attempt left parts.
+fn step_value(step: &StepReport) -> Value {
+    let mut value = json!({
+        "from": step.from,
+        "to": step.to,
+        "streams": step.streams,
+    });
+    if step.parts_settled > 0 {
+        value["parts_settled"] = json!(step.parts_settled);
+    }
+    value
+}
+
 /// The report of one pipeline as a JSON object.
 fn report_value(report: &Report, dry_run: bool) -> Value {
     json!({
@@ -895,11 +919,7 @@ fn report_value(report: &Report, dry_run: bool) -> Value {
         "from_version": report.from,
         "to_version": CONTRACT_VERSION,
         "mode": report.mode,
-        "steps": report.steps.iter().map(|step| json!({
-            "from": step.from,
-            "to": step.to,
-            "streams": step.streams,
-        })).collect::<Vec<_>>(),
+        "steps": report.steps.iter().map(step_value).collect::<Vec<_>>(),
         "steps_remaining": report.steps_remaining,
     })
 }
