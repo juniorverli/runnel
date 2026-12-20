@@ -443,7 +443,8 @@ pub(crate) fn component_fields(
         // Decoders, extractors, and the async job family: the compiler
         // accepts exactly these fields (`execution/decode.rs`,
         // `compile_properties.rs`, `compile_async.rs`).
-        Some("JsonlDecode" | "XmlDecode" | "IterableDecode") => Some(&[]),
+        Some("JsonlDecode" | "IterableDecode") => Some(&[]),
+        Some("XmlDecode") => Some(&["namespaces"]),
         Some("JsonItemsDecode") => Some(&["items_path"]),
         // Runnel's own: a response body that is one protobuf message. `descriptor_file` is the
         // path the manifest names; the loader replaces it with `descriptor`, the bytes in base64.

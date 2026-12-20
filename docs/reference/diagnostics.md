@@ -2,7 +2,7 @@
 
 This page is generated from the Runnel and Runnel Enrich registry TSV files. Do not edit it by hand. Regenerate it with `cargo test -p runnel-core --test diagnostic_registry regenerate_reference -- --ignored`.
 
-895 codes in 107 families.
+896 codes in 107 families.
 
 ## adapter
 
@@ -530,6 +530,7 @@ This page is generated from the Runnel and Runnel Enrich registry TSV files. Do 
 | `RNL-EXECUTION-UNSUPPORTED` | A source or pipeline uses a feature that this build does not implement. |  |
 | `RNL-EXECUTION-WAIT-EXCEEDS-BUDGET` | A backoff or API-budget wait does not fit the retry-delay budget or the time left before the run deadline. |  |
 | `RNL-EXECUTION-WAIT-EXCEEDS-MAXIMUM` | A server-directed wait reached the strategy's max_waiting_time_in_seconds, so the run stops instead of waiting. |  |
+| `RNL-EXECUTION-XML-NAME-COLLISION` | An xml decoder with namespaces: strip met two names that become equal once their prefixes are dropped (a:id and b:id), so it refuses the body. | Set namespaces: keep to read the names as written, or ask the endpoint for a response whose names differ without their prefixes. A retry fails the same way. |
 
 ## export
 

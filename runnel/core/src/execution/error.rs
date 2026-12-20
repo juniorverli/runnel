@@ -530,6 +530,9 @@ pub enum ExecutionError {
     ProtobufBody,
     /// A response body is larger than the response limit a `protobuf` decoder may read.
     ProtobufBodyTooLarge,
+    /// An `xml` response decoder with `namespaces: strip` met two names that the drop of their
+    /// prefixes made one (`a:id` and `b:id` on an element, `a:item` and `b:item` under one).
+    XmlNameCollision,
     /// A worker task panicked while executing a bounded concurrent run.
     Concurrency,
     /// A cursor pagination token repeated within one stream partition.
@@ -784,6 +787,7 @@ impl ExecutionError {
             Self::ProtobufMessage => "RNL-EXECUTION-PROTOBUF-MESSAGE",
             Self::ProtobufBody => "RNL-EXECUTION-PROTOBUF-BODY",
             Self::ProtobufBodyTooLarge => "RNL-EXECUTION-PROTOBUF-BODY-TOO-LARGE",
+            Self::XmlNameCollision => "RNL-EXECUTION-XML-NAME-COLLISION",
             Self::Concurrency => "RNL-EXECUTION-CONCURRENCY",
             Self::PageTokenRepeated => "RNL-EXECUTION-PAGE-TOKEN-REPEATED",
             Self::PaginationResetRequested => "RNL-EXECUTION-PAGINATION-RESET-REQUESTED",

@@ -1,10 +1,47 @@
 //! XML response decoding into the JSON shape manifests read.
 use super::*;
+use std::collections::{HashMap, hash_map::Entry};
+
+/// What the `xml` decoder does with a namespace prefix or a namespace declaration.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::execution) enum XmlNamespaces {
+    /// A prefixed name or an `xmlns` attribute refuses the body: the decoder reads documents
+    /// without namespaces only. This is the default, and what the decoder did before the mode
+    /// existed.
+    #[default]
+    Refuse,
+    /// The prefix is dropped from every element and attribute name and the `xmlns` and
+    /// `xmlns:prefix` attributes are not read, so `<s:Item s:id="1">` is the record `Item` with
+    /// the field `@id`. Two names that the drop makes equal refuse the body with
+    /// `RNL-EXECUTION-XML-NAME-COLLISION`.
+    Strip,
+    /// Names are kept as written, `s:Item` and `@s:id`, and the declarations are read as the
+    /// attributes `@xmlns` and `@xmlns:s`.
+    Keep,
+}
+
+impl XmlNamespaces {
+    /// The mode a manifest names, `None` for a word that is not one.
+    pub(in crate::execution) fn parse(word: &str) -> Option<Self> {
+        match word {
+            "refuse" => Some(Self::Refuse),
+            "strip" => Some(Self::Strip),
+            "keep" => Some(Self::Keep),
+            _ => None,
+        }
+    }
+}
 
 pub(super) struct XmlNode {
+    /// The name the element has in the output.
     name: String,
+    /// The name the element has in the document, which its end tag repeats.
+    qualified: String,
     attributes: serde_json::Map<String, Value>,
     children: serde_json::Map<String, Value>,
+    /// For each name in `children`, the written name of the first child that took it. Kept
+    /// only when prefixes are stripped, to tell a repeated element from two that collide.
+    written: HashMap<String, String>,
     text: String,
 }
 
@@ -44,6 +81,36 @@ pub(super) fn xml_name(bytes: &[u8]) -> Result<String> {
     Ok(name.to_owned())
 }
 
+/// A name without a colon: the whole of an unprefixed name, or one side of a prefixed one.
+fn xml_ncname(part: &str) -> bool {
+    let mut characters = part.chars();
+    characters.next().is_some_and(xml_name_start) && characters.all(xml_name_char)
+}
+
+/// The name as written and the name it has in the output, under `mode`. `Refuse` reads a name
+/// as `xml_name` does, so that mode refuses what it always refused.
+fn xml_names(bytes: &[u8], mode: XmlNamespaces) -> Result<(String, String)> {
+    if mode == XmlNamespaces::Refuse {
+        let name = xml_name(bytes)?;
+        return Ok((name.clone(), name));
+    }
+    let written = std::str::from_utf8(bytes).map_err(|_| ExecutionError::Response)?;
+    let (prefix, local) = match written.split_once(':') {
+        Some((prefix, local)) => (Some(prefix), local),
+        None => (None, written),
+    };
+    // A second colon is not a name character, so `a:b:c` fails the check of its local part.
+    if !xml_ncname(local) || prefix.is_some_and(|prefix| !xml_ncname(prefix)) {
+        return Err(ExecutionError::Response);
+    }
+    let output = if mode == XmlNamespaces::Strip {
+        local
+    } else {
+        written
+    };
+    Ok((written.to_owned(), output.to_owned()))
+}
+
 pub(super) fn xml_name_start(character: char) -> bool {
     matches!(character,
         'A'..='Z' | '_' | 'a'..='z'
@@ -65,14 +132,20 @@ pub(super) fn xml_name_char(character: char) -> bool {
 pub(super) fn xml_node(
     start: &quick_xml::events::BytesStart<'_>,
     decoder: quick_xml::encoding::Decoder,
+    mode: XmlNamespaces,
 ) -> Result<XmlNode> {
-    let name = xml_name(start.name().as_ref())?;
+    let (qualified, name) = xml_names(start.name().as_ref(), mode)?;
     let mut attributes = serde_json::Map::new();
     for attribute in start.attributes().with_checks(true) {
         let attribute = attribute.map_err(|_| ExecutionError::Response)?;
-        let key = xml_name(attribute.key.as_ref())?;
-        if key == "xmlns" {
-            return Err(ExecutionError::Unsupported);
+        let (written, key) = xml_names(attribute.key.as_ref(), mode)?;
+        match mode {
+            XmlNamespaces::Refuse if key == "xmlns" => return Err(ExecutionError::Unsupported),
+            // A declaration binds a prefix; with the prefixes gone it has nothing to say.
+            XmlNamespaces::Strip if written == "xmlns" || written.starts_with("xmlns:") => {
+                continue;
+            }
+            _ => {}
         }
         let value = attribute
             .decoded_and_normalized_value(quick_xml::XmlVersion::Implicit1_0, decoder)
@@ -81,18 +154,46 @@ pub(super) fn xml_node(
             .insert(format!("@{key}"), Value::String(value.into_owned()))
             .is_some()
         {
-            return Err(ExecutionError::Response);
+            // The reader refuses a name written twice, so under `Strip` this is two names
+            // that the drop of their prefixes made one.
+            return Err(if mode == XmlNamespaces::Strip {
+                ExecutionError::XmlNameCollision
+            } else {
+                ExecutionError::Response
+            });
         }
     }
     Ok(XmlNode {
         name,
+        qualified,
         attributes,
         children: serde_json::Map::new(),
+        written: HashMap::new(),
         text: String::new(),
     })
 }
 
-pub(super) fn xml_child(parent: &mut XmlNode, name: String, value: Value) {
+/// Adds a finished element to its parent. `written` is the name the element has in the
+/// document: under `Strip` a child whose output name is taken by a child written otherwise
+/// (`a:item` beside `b:item` or `item`) refuses the body instead of joining its array.
+pub(super) fn xml_child(
+    parent: &mut XmlNode,
+    name: String,
+    written: String,
+    value: Value,
+    mode: XmlNamespaces,
+) -> Result<()> {
+    if mode == XmlNamespaces::Strip {
+        match parent.written.entry(name.clone()) {
+            Entry::Occupied(first) if *first.get() != written => {
+                return Err(ExecutionError::XmlNameCollision);
+            }
+            Entry::Occupied(_) => {}
+            Entry::Vacant(slot) => {
+                slot.insert(written);
+            }
+        }
+    }
     match parent.children.remove(&name) {
         None => {
             parent.children.insert(name, value);
@@ -107,9 +208,10 @@ pub(super) fn xml_child(parent: &mut XmlNode, name: String, value: Value) {
                 .insert(name, Value::Array(vec![previous, value]));
         }
     }
+    Ok(())
 }
 
-pub(super) fn decode_xml(body: &[u8]) -> Result<Value> {
+pub(super) fn decode_xml(body: &[u8], mode: XmlNamespaces) -> Result<Value> {
     use quick_xml::events::Event;
     let mut reader = quick_xml::Reader::from_reader(body);
     let mut stack: Vec<XmlNode> = Vec::new();
@@ -130,17 +232,18 @@ pub(super) fn decode_xml(body: &[u8]) -> Result<Value> {
                 if stack.len() >= MAX_XML_DEPTH {
                     return Err(ExecutionError::Budget);
                 }
-                stack.push(xml_node(&start, reader.decoder())?);
+                stack.push(xml_node(&start, reader.decoder(), mode)?);
             }
             Event::Empty(start) => {
                 if stack.len() >= MAX_XML_DEPTH {
                     return Err(ExecutionError::Budget);
                 }
-                let node = xml_node(&start, reader.decoder())?;
+                let node = xml_node(&start, reader.decoder(), mode)?;
                 let name = node.name.clone();
+                let written = node.qualified.clone();
                 let value = node.finish();
                 if let Some(parent) = stack.last_mut() {
-                    xml_child(parent, name, value);
+                    xml_child(parent, name, written, value, mode)?;
                 } else if root.replace((name, value)).is_some() {
                     return Err(ExecutionError::Response);
                 }
@@ -150,13 +253,14 @@ pub(super) fn decode_xml(body: &[u8]) -> Result<Value> {
                 // A well-formed XML document must close the element that was
                 // opened at this depth. Without this check `<a></b>` could be
                 // accepted and silently mapped as an `a` record.
-                if node.name.as_bytes() != end.name().as_ref() {
+                if node.qualified.as_bytes() != end.name().as_ref() {
                     return Err(ExecutionError::Response);
                 }
                 let name = node.name.clone();
+                let written = node.qualified.clone();
                 let value = node.finish();
                 if let Some(parent) = stack.last_mut() {
-                    xml_child(parent, name, value);
+                    xml_child(parent, name, written, value, mode)?;
                 } else if root.replace((name, value)).is_some() {
                     return Err(ExecutionError::Response);
                 }
