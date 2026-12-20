@@ -16,11 +16,12 @@
 //! | --- | --- | --- | --- |
 //! | `local` | `local`, once for each format of its manifest | `Atomic` | the hosted gate (`localfs` and `gcs`); the resume after a crash waits for a lease and is the ignored `full_local_resumes_after_a_crash` |
 //! | `duckdb` | `duckdb` | `Atomic` | the hosted gate (`duckdb`) |
+//! | `gcs` | `gcs`, once for each format of its manifest, over the floci-gcp emulator | `Atomic` | the ignored tests of the `gcs-emulator` job of the gate and of `dev/scripts/test-gcs-emulator.sh`; the resume after a crash is the ignored `full_gcs_resumes_after_a_crash` |
 //!
 //! # Porting another destination
 //!
-//! `postgres`, `mysql`, `mssql`, `clickhouse`, `snowflake`, `redshift`, `databricks`, `bigquery`, the
-//! object stores, `sheets`, `pubsub`, `kafka` and `devnull` are not ported yet. Each takes the same
+//! `postgres`, `mysql`, `mssql`, `clickhouse`, `snowflake`, `redshift`, `databricks`, `bigquery`, `s3`,
+//! `azure_blob`, `sheets`, `pubsub`, `kafka` and `devnull` are not ported yet. Each takes the same
 //! four steps, which `docs/reference/delivery-guarantees.md` ("Cross-destination conformance
 //! suite") also lists:
 //!
@@ -77,5 +78,7 @@ mod suite;
 
 #[cfg(feature = "duckdb")]
 mod duckdb;
+#[cfg(feature = "gcs")]
+mod gcs;
 #[cfg(all(feature = "localfs", feature = "gcs"))]
 mod local;

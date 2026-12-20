@@ -78,7 +78,9 @@ then its repair proof, and fails unless the number of tests it ran is the number
 The Gate workflow reports the checks `gate`, `feature-matrix` (one check that joins the parallel
 `feature-group` jobs), `postgres`, `mysql`, `mssql` and `repair-emulators` (the last two run the
 SQL Server suite and its repair proof, and the repair proof of the object stores, see
-[repair](docs/reference/repair.md#evidence-per-destination)); `gcs-emulator` reports and does not gate yet. A release
+[repair](docs/reference/repair.md#evidence-per-destination)). The check `gcs-emulator` (the Cloud Storage client, the commit path, the contract
+migration and the write-mode suite against the floci-gcp emulator) fails the workflow run when it fails; whether it blocks a merge is the
+ruleset's decision, and a release tag does not read it. A release
 tag is accepted only when those six checks succeeded for the tagged commit, see
 [Release](docs/operations/release.md).
 The release sweep (every package with all features, the database and emulator suites, the memory gate)

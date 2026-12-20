@@ -269,6 +269,12 @@ commits nothing and a new run completes it (the failed run's own key returns its
 killed process. The adapter test
 `a_failed_checkpoint_transaction_leaves_no_rows_and_no_cursor` is the proof for the open transaction.
 
+`gcs` is ported too, once for each format its manifest lists, over a real Cloud Storage client and the floci-gcp emulator
+(`runnel/cli/tests/write_modes/gcs.rs`). Its tests are ignored without the emulator and run in the `gcs-emulator` job of the
+Gate and in `dev/scripts/test-gcs-emulator.sh`. The crash is the same killed process as for `local`, and its resume half is
+the ignored test `full_gcs_resumes_after_a_crash`, which waits once for the lease of the killed runs and runs in the same
+job. The emulator is a third-party server, so the run shows the contract over the store's protocol and nothing about Google's service.
+
 The other types are not ported yet. The pattern, for each of them:
 
 1. Write `runnel/cli/tests/write_modes/<destination>.rs`: a struct that implements `Harness`, with the `type:` lines of a

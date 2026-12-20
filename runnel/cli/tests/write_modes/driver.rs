@@ -33,6 +33,8 @@ pub struct Workspace {
     pub dir: PathBuf,
     port: u16,
     pair: Pair,
+    /// Environment variables every run of this workspace gets, such as the endpoint of an emulator.
+    envs: Vec<(String, String)>,
 }
 
 impl Workspace {
@@ -51,10 +53,18 @@ impl Workspace {
             dir: dir.canonicalize().expect("canonical workspace"),
             port: source.port(),
             pair,
+            envs: Vec::new(),
         };
         workspace.write("source.yaml", &source_document(workspace.port));
         workspace.write("pipeline.yaml", &pipeline_document(workspace.port, pair));
         workspace
+    }
+
+    /// Every run of this workspace gets the variable `key` set to `value`.
+    #[must_use]
+    pub fn with_env(mut self, key: &str, value: &str) -> Self {
+        self.envs.push((key.to_owned(), value.to_owned()));
+        self
     }
 
     pub fn write(&self, name: &str, contents: &str) {
@@ -105,6 +115,9 @@ impl Workspace {
             .env_remove("RUNNEL_TEST_EGRESS_STRICT")
             .env_remove("RUNNEL_TEST_ABORT_AT")
             .current_dir(&self.dir);
+        for (key, value) in &self.envs {
+            command.env(key, value);
+        }
         if abort_after_upload {
             command.env("RUNNEL_TEST_ABORT_AT", "after_upload");
         }

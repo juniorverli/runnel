@@ -414,3 +414,50 @@ fn production_copy_follows_the_rewrite_token_until_done_and_returns_the_new_gene
         }
     }
 }
+
+#[test]
+fn the_access_check_asks_for_every_permission_a_run_uses() {
+    // A run creates parts and the pointer, replaces the pointer (which needs `delete` as well as
+    // `create`), reads back what it wrote and lists a prefix to recover.
+    assert_eq!(
+        RUN_PERMISSIONS,
+        [
+            "storage.objects.create",
+            "storage.objects.delete",
+            "storage.objects.get",
+            "storage.objects.list",
+        ]
+    );
+}
+
+#[test]
+fn the_access_check_names_each_permission_the_answer_leaves_out() {
+    let all: Vec<String> = RUN_PERMISSIONS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    assert!(missing_permissions(&all).is_empty());
+
+    // An identity that may only create objects passes a create-only check, and fails the second
+    // commit, which replaces the pointer.
+    let create_only = vec!["storage.objects.create".to_owned()];
+    assert_eq!(
+        missing_permissions(&create_only),
+        [
+            "storage.objects.delete",
+            "storage.objects.get",
+            "storage.objects.list"
+        ]
+    );
+
+    // The service answers only with the permissions the caller holds, in any order and with
+    // permissions that were not asked for.
+    let shuffled = vec![
+        "storage.objects.list".to_owned(),
+        "storage.buckets.get".to_owned(),
+        "storage.objects.create".to_owned(),
+        "storage.objects.get".to_owned(),
+    ];
+    assert_eq!(missing_permissions(&shuffled), ["storage.objects.delete"]);
+    assert_eq!(missing_permissions(&[]), RUN_PERMISSIONS);
+}
