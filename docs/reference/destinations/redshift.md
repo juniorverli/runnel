@@ -13,7 +13,7 @@
 | Formats | none |
 | How a commit becomes visible | Transaction. One Data API `BatchExecuteStatement` carries the pointer update, the run receipt and each stream's `DELETE` and `INSERT ... SELECT`; the service runs a batch as one transaction. |
 | Schema drift | typed columns: yes; additive: `refuse`; removal: `refuse`; widening: `refuse`. See [schema drift](../schema-drift.md). |
-| `runnel repair` | Yes, through one transaction per window. `--dedup` values: `none`, `skip_existing`, `when_changed`. Experimental. See [repair](../repair.md). |
+| `runnel repair` | Yes, through one transaction per window. `--dedup` values: `replace`, `skip_existing`, `when_changed`. Experimental: only a recording transport inside this repository has run it, never a Redshift cluster. See [repair](../repair.md#repair-on-table-destinations). |
 | Quality-check results stored | No. Checks run, and a result is not stored. |
 | Operations | `status`: yes. `state reset`: yes, through the control table. `gc`: no. `repartition`: no. |
 | Required settings | `region`, `database`, `s3_bucket`, `iam_role_arn` |
@@ -104,7 +104,11 @@ and the stream's staging table is emptied. The cursor column must be declared as
 `date-time-local` for `--dedup replace`; a primary key of top-level, declared columns is needed for `skip_existing`
 and `when_changed`. See [Repair on table destinations](../repair.md#repair-on-table-destinations).
 This path was exercised only against a recording transport inside this repository, never against a cluster: the
-tests cover the statements and how a window is composed, not how Redshift answers them.
+tests cover the statements and how a window is composed, not how Redshift answers them. It stays experimental until a
+repair runs end to end against a Redshift cluster. No test covers a resume after a kill, `repair abandon` or the
+repair's telemetry on this destination, and `--dedup replace` does not check that the window's bounds fit the cursor
+column (`RNL-REPAIR-BOUND-UNREPRESENTABLE` is raised on the other table destinations, not here): with a `DATE`
+cursor column, give a range whose bounds are midnights, or use `skip_existing` or `when_changed`.
 
 ## Schema drift
 

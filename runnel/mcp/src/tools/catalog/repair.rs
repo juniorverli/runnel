@@ -1,9 +1,10 @@
-//! The four `runnel repair` tools of the catalog. They are experimental: see `docs/reference/repair.md`.
+//! The four `runnel repair` tools of the catalog. A repair is proven on `gcs`, `local`, `s3`, `azure_blob`, `duckdb`,
+//! `postgres`, `mysql` and `mssql` and experimental on `snowflake` and `redshift`: see `docs/reference/repair.md`.
 use super::*;
 
 pub(super) const REPAIR_PLAN: Tool = command_tool!(
     "repair_plan",
-    "Run `runnel repair plan --json`: resolve the range, windows, deduplication and counts of one stream's repair behind the live cursor and print the `run_arguments` that run it. It writes nothing: it reads the commit pointer of the destination (`gcs`, `local`, `s3` or `azure_blob`) or the stream's table (`duckdb`, `postgres`, `mysql` or `mssql`), and with `count` set to `source` it also sends requests to the source. `snowflake` and `redshift` take part too and are experimental. Any other destination type is refused with RNL-REPAIR-DESTINATION-UNSUPPORTED.",
+    "Run `runnel repair plan --json`: resolve the range, windows, deduplication and counts of one stream's repair behind the live cursor and print the `run_arguments` that run it. It writes nothing: it reads the commit pointer of the destination (`gcs`, `local`, `s3` or `azure_blob`) or the stream's table (`duckdb`, `postgres`, `mysql` or `mssql`), and with `count` set to `source` it also sends requests to the source. `snowflake` and `redshift` take part too and are experimental: only fakes have exercised them. Any other destination type is refused with RNL-REPAIR-DESTINATION-UNSUPPORTED.",
     Class::Read,
     true,
     None,
@@ -78,7 +79,7 @@ pub(crate) fn replaces_rows(arguments: &Map<String, Value>) -> bool {
 
 pub(super) const REPAIR_RUN: Tool = command_tool!(
     "repair_run",
-    "Run `runnel repair run --json`: extract the range of one stream again, behind the live cursor, and commit it window by window with its own state. This writes to the destination (`gcs`, `local`, `s3`, `azure_blob`, or the stream's table in `duckdb`, `postgres`, `mysql` or `mssql`; `snowflake` and `redshift` are experimental) and never moves the live cursor. Take every argument from the `run_arguments` of `repair_plan`.",
+    "Run `runnel repair run --json`: extract the range of one stream again, behind the live cursor, and commit it window by window with its own state. This writes to the destination (`gcs`, `local`, `s3`, `azure_blob`, or the stream's table in `duckdb`, `postgres`, `mysql` or `mssql`; `snowflake` and `redshift` are experimental: only fakes have exercised them) and never moves the live cursor. Take every argument from the `run_arguments` of `repair_plan`.",
     Class::Writes("writes_destination"),
     true,
     None,

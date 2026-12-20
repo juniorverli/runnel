@@ -1,5 +1,11 @@
-//! Repair on Amazon Redshift (experimental): the statements that replace or add the rows of one
+//! Repair on Amazon Redshift: the statements that replace or add the rows of one
 //! window of a stream table, and the counts `repair plan` reads from it.
+//!
+//! Status: experimental. The statements and the way a window is composed are unit-tested in this
+//! file; no repair has run against a Redshift cluster, so no service has checked this SQL. `replace` has no
+//! check that the window's bounds fit the cursor column (the other table destinations refuse such a
+//! bound with `RNL-REPAIR-BOUND-UNREPRESENTABLE`), and no resume, `abandon` or telemetry test
+//! exists for this destination. See `docs/reference/repair.md#support-by-destination-and-operation`.
 //!
 //! A window is committed by one batch that the Data API runs as one transaction: the control table
 //! is locked, the pointer row moves by the window's progress, the rows of the window are replaced
@@ -394,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn a_repair_of_none_deletes_the_window_and_inserts_the_staged_rows() {
+    fn a_repair_of_replace_deletes_the_window_and_inserts_the_staged_rows() {
         let delete = delete_window_sql(
             TARGET,
             "updated_at",

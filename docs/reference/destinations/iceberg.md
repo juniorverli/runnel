@@ -15,7 +15,7 @@ Iceberg is not a destination type of its own. A `gcs` destination with `table: i
 | Formats | `parquet` |
 | How a commit becomes visible | Pointer, then snapshot. The destination's commit pointer commits first; a build with the `iceberg-rest` feature then publishes an Iceberg snapshot through a REST catalog. |
 | Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`, `apply`. See [schema drift](../schema-drift.md). |
-| `runnel repair` | Yes, through the commit pointer. `--dedup` values: `none`, `skip_existing`, `when_changed`. Experimental. See [repair](../repair.md). |
+| `runnel repair` | Yes, through the commit pointer of the destination, with `--dedup` values: `replace`, `skip_existing`, `when_changed`. Experimental (unproven): no repair test runs with `table: iceberg`, and the repair code does not look at it; whether a repair publishes the Iceberg snapshot of its windows, and what happens to a snapshot that still lists the data files a `replace` deletes, is not tested. See [repair](../repair.md#support-by-destination-and-operation). |
 | Quality-check results stored | Yes. Same as the destination. |
 | Operations | As the destination. |
 | Catalogs | `biglake` (Google, `gcs` only; live run 2026-11-20), and `rest`: none, bearer or OAuth2 client credentials (body or Basic client authentication), and AWS SigV4 for Glue and Amazon S3 Tables (the second likely unfit, see the Iceberg page). A `rest` catalog takes a namespace of up to 8 dot-separated levels. Every `rest` catalog is Experimental: no run against a real REST catalog is recorded. Recipes: [Iceberg destination](../../compatibility/iceberg-destination.md#catalog-recipes). |

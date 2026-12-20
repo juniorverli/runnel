@@ -15,7 +15,7 @@ Writes the same objects and commit pointer as `gcs` to a directory on the machin
 | Formats | `parquet`, `avro`, `csv`, `orc` |
 | How a commit becomes visible | Pointer. Same protocol as `gcs` on a directory: one conditional write of the commit pointer makes the objects and the cursor visible together. |
 | Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`, `apply`. See [schema drift](../schema-drift.md). |
-| `runnel repair` | Yes, through the commit pointer. `--dedup` values: `none`, `skip_existing`, `when_changed`. See [repair](../repair.md#evidence-per-destination). |
+| `runnel repair` | Yes, through the commit pointer. `--dedup` values: `replace`, `skip_existing`, `when_changed`. Proven end to end in the `repair-emulators` job of the Gate, against a directory. See [repair](../repair.md#evidence-per-destination). |
 | Quality-check results stored | Yes. Results are stored with the commit. |
 | Operations | `status`: yes. `state reset`: yes. `gc` (`runnel-ops gc`): yes. `repartition` (`runnel-ops repartition`): no. |
 | Required settings | `path`, `format` |

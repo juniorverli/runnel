@@ -85,7 +85,7 @@
     },
     "repair": {
       "type": "object",
-      "description": "Experimental. What runnel repair does on this destination type. A type without this block takes no part in a repair, and the repair commands refuse it. dedup lists the --dedup modes the type accepts; commit says how a window of a repair is committed: through the commit pointer of an object store, in one transaction of the destination's own tables, or in steps that are not one transaction (the destination's staged swap or load-then-merge). See docs/reference/repair.md.",
+      "description": "What runnel repair does on this destination type. A type without this block takes no part in a repair, and the repair commands refuse it with RNL-REPAIR-DESTINATION-UNSUPPORTED. Declaring the block makes the type take part in a repair; the proof that exists for each type is listed in docs/reference/repair.md, and a type whose stability is experimental is experimental for repair too. dedup lists the --dedup modes the type accepts; commit says how a window of a repair is committed: through the commit pointer of an object store, in one transaction of the destination's own tables, or in steps that are not one transaction (the destination's staged swap or load-then-merge). See docs/reference/repair.md.",
       "required": [
         "dedup",
         "commit"

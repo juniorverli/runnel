@@ -3,6 +3,9 @@
 //! page states are the ones the destination accepts. The modes come from the shipped manifest
 //! under `destinations/`; for each adapter this build compiles they are also compared with the
 //! pairs of source and write mode that `runnel validate` accepts (`operation_capabilities`).
+//! The repair table of `docs/reference/repair.md` (destination by operation) and the repair row of each
+//! page are compared with the repair block of each manifest, its stability, and the jobs of
+//! `.github/workflows/gate.yml` that prove it.
 //! A page cannot drift from the code without this test failing.
 
 use std::collections::BTreeSet;
@@ -10,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Once;
 
 use runnel_core::destinations::{
-    DestinationOperation, capabilities, catalog_entry, catalog_ids, parse_source_mode,
-    parse_write_mode,
+    DestinationOperation, REPAIR_DESTINATION_UNSUPPORTED, capabilities, catalog_entry, catalog_ids,
+    parse_source_mode, parse_write_mode, repair_dedup_declared, stability_declared,
 };
 
 fn root() -> PathBuf {
@@ -398,5 +401,307 @@ fn no_experimental_destination_is_in_the_default_build() {
                 "{id} is experimental and its feature {feature} is in the default build"
             );
         }
+    }
+}
+
+// ---- Repair: the support table of docs/reference/repair.md ----
+
+const REPAIR_SUPPORTED: &str = "supported";
+const REPAIR_UNPROVEN: &str = "experimental (unproven)";
+const REPAIR_REFUSED: &str = "refused (RNL-REPAIR-DESTINATION-UNSUPPORTED)";
+/// The commands of a repair, in the order of the columns of the support table. A repair that stopped
+/// is resumed by `run`, which has a column of its own because its proof is a case of its own.
+const REPAIR_OPERATIONS: [&str; 5] = ["plan", "run", "resume", "list", "abandon"];
+
+/// The cells of a Markdown table row.
+fn table_cells(line: &str) -> Vec<String> {
+    line.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(|cell| cell.trim().to_owned())
+        .collect()
+}
+
+/// The body of the `## heading` section of a page, up to the next `## `.
+fn section(page: &str, heading: &str) -> String {
+    let start = format!("\n## {heading}\n");
+    let from = page
+        .find(&start)
+        .unwrap_or_else(|| panic!("no section `{heading}`"))
+        + start.len();
+    let rest = &page[from..];
+    rest[..rest.find("\n## ").unwrap_or(rest.len())].to_owned()
+}
+
+/// The rows of the tables of a section that start with a backticked name, as cells.
+fn backticked_rows(section: &str) -> Vec<Vec<String>> {
+    section
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(table_cells)
+        .collect()
+}
+
+/// The first backticked word of a cell.
+fn first_quoted(cell: &str) -> String {
+    cell.split('`')
+        .nth(1)
+        .unwrap_or_else(|| panic!("no backticked word in {cell:?}"))
+        .to_owned()
+}
+
+/// The names of the jobs of a workflow file, in the order they are written.
+fn job_names(workflow: &str) -> Vec<String> {
+    let jobs = workflow
+        .lines()
+        .skip_while(|line| *line != "jobs:")
+        .skip(1)
+        .take_while(|line| line.is_empty() || line.starts_with(' '));
+    jobs.filter(|line| line.starts_with("  ") && !line.starts_with("   "))
+        .filter_map(|line| line.trim().strip_suffix(':').map(str::to_owned))
+        .filter(|name| !name.starts_with('#') && !name.contains(' '))
+        .collect()
+}
+
+/// The lines of one job of a workflow file.
+fn job_text(workflow: &str, job: &str) -> String {
+    let header = format!("  {job}:");
+    let mut lines = workflow.lines().skip_while(|line| *line != header);
+    assert!(lines.next().is_some(), "gate.yml has no job `{job}`");
+    lines
+        .take_while(|line| line.is_empty() || line.starts_with("   "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The jobs of the Gate that run the repair proof of `id` and gate a merge: the job that runs the
+/// test target of the proof for that destination, with the settings that make it run.
+fn gate_jobs_proving_repair(id: &str) -> Vec<String> {
+    let workflow = read(".github/workflows/gate.yml");
+    let gate_script = read("dev/scripts/gate.sh");
+    job_names(&workflow)
+        .into_iter()
+        .filter(|job| {
+            let text = job_text(&workflow, job);
+            if text.contains("continue-on-error") {
+                return false;
+            }
+            match id {
+                "local" => {
+                    text.contains("--test emulator_repair") && text.contains("--include-ignored")
+                }
+                "gcs" | "s3" | "azure_blob" => {
+                    let emulator = match id {
+                        "gcs" => "RUNNEL_TEST_FLOCI_GCP",
+                        "s3" => "RUNNEL_TEST_FLOCI_AWS",
+                        _ => "RUNNEL_TEST_FLOCI_AZ",
+                    };
+                    text.contains("--test emulator_repair")
+                        && text.contains("--include-ignored")
+                        && text.contains(emulator)
+                }
+                "postgres" | "mysql" | "mssql" => {
+                    text.contains("--test table_repair")
+                        && text.contains(&format!("--ignored {id}_"))
+                }
+                // The DuckDB cells are not ignored: the workspace test of the Gate runs them.
+                "duckdb" => {
+                    text.contains("dev/scripts/gate.sh test")
+                        && gate_script.contains("runnel/duckdb")
+                }
+                _ => false,
+            }
+        })
+        .collect()
+}
+
+/// What the code declares of a repair on `id`: refused when its manifest has no `repair` block,
+/// supported when it has one and the destination is stable, unproven when it has one and the
+/// destination is experimental. `iceberg` is an option of `gcs`, `s3` and `azure_blob`, has no
+/// manifest, and no repair code or test looks at it.
+fn declared_repair_status(id: &str) -> &'static str {
+    if id == "iceberg" {
+        assert!(
+            catalog_entry("iceberg").is_none(),
+            "iceberg has a manifest now"
+        );
+        for host in ["gcs", "s3", "azure_blob"] {
+            assert!(
+                repair_dedup_declared(host).is_some(),
+                "{host} no longer declares a repair, so `table: iceberg` on it is refused"
+            );
+        }
+        return REPAIR_UNPROVEN;
+    }
+    match (repair_dedup_declared(id), stability_declared(id)) {
+        (None, _) => REPAIR_REFUSED,
+        (Some(_), Some("stable")) => REPAIR_SUPPORTED,
+        (Some(_), _) => REPAIR_UNPROVEN,
+    }
+}
+
+#[test]
+fn the_repair_support_table_lists_every_destination_with_what_the_manifest_declares() {
+    assert_eq!(
+        REPAIR_DESTINATION_UNSUPPORTED, "RNL-REPAIR-DESTINATION-UNSUPPORTED",
+        "the refused cells of the table name this code"
+    );
+    let page = read("docs/reference/repair.md");
+    let table = section(&page, "Support by destination and operation");
+    let header = table
+        .lines()
+        .find(|line| line.starts_with("| Destination |"))
+        .map(table_cells)
+        .expect("the support table has a header");
+    let mut expected_header = vec!["Destination".to_owned()];
+    expected_header.extend(REPAIR_OPERATIONS.iter().map(|name| (*name).to_owned()));
+    expected_header.push("Proof job".to_owned());
+    assert_eq!(header, expected_header);
+
+    let mut stated = BTreeSet::new();
+    for row in backticked_rows(&table) {
+        assert_eq!(row.len(), header.len(), "{row:?}");
+        let id = first_quoted(&row[0]);
+        assert!(stated.insert(id.clone()), "{id} has two rows");
+        let status = declared_repair_status(&id);
+        for (operation, cell) in REPAIR_OPERATIONS
+            .iter()
+            .zip(&row[1..=REPAIR_OPERATIONS.len()])
+        {
+            assert_eq!(
+                cell, status,
+                "{id}: `{operation}` in repair.md and the manifest of {id} (repair block, stability) differ"
+            );
+        }
+        let proof = row.last().expect("proof job");
+        if status == REPAIR_SUPPORTED {
+            let jobs = gate_jobs_proving_repair(&id);
+            assert!(
+                jobs.contains(&first_quoted(proof)),
+                "{id}: repair.md names the job {proof}, the jobs of gate.yml that run its repair proof are {jobs:?}"
+            );
+        } else {
+            assert_eq!(
+                proof, "none",
+                "{id} has no proof job, so the cell says none"
+            );
+        }
+    }
+    let expected: BTreeSet<String> = destination_types()
+        .into_iter()
+        .chain(["iceberg".to_owned()])
+        .collect();
+    assert_eq!(
+        stated, expected,
+        "the support table has one row for each destination type and one for iceberg"
+    );
+}
+
+#[test]
+fn the_evidence_table_of_repair_md_names_the_jobs_and_labels_of_the_support_table() {
+    let page = read("docs/reference/repair.md");
+    let support = backticked_rows(&section(&page, "Support by destination and operation"));
+    let evidence = backticked_rows(&section(&page, "Evidence per destination"));
+    assert!(!evidence.is_empty());
+    let mut seen = BTreeSet::new();
+    for row in evidence {
+        assert_eq!(row.len(), 5, "{row:?}");
+        let id = first_quoted(&row[0]);
+        seen.insert(id.clone());
+        let status = declared_repair_status(&id);
+        let (job, label) = (&row[3], &row[4]);
+        if status == REPAIR_SUPPORTED {
+            assert_eq!(label, "stable", "{id}");
+            let jobs = gate_jobs_proving_repair(&id);
+            assert!(
+                jobs.contains(&first_quoted(job)),
+                "{id}: the evidence table names the Gate job {job}, the jobs of gate.yml that run its proof are {jobs:?}"
+            );
+            let in_support = support
+                .iter()
+                .find(|support_row| first_quoted(&support_row[0]) == id)
+                .unwrap_or_else(|| panic!("{id} has no row in the support table"));
+            assert_eq!(
+                first_quoted(job),
+                first_quoted(in_support.last().expect("proof job")),
+                "{id}: the evidence table and the support table name another job"
+            );
+        } else {
+            assert_eq!(label, "experimental", "{id}");
+        }
+    }
+    for id in destination_types() {
+        if declared_repair_status(&id) != REPAIR_REFUSED {
+            assert!(
+                seen.contains(&id),
+                "{id} declares a repair and has no evidence row"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_repair_row_of_each_destination_page_states_what_the_manifest_declares() {
+    let value_words = ["none", "replace", "skip_existing", "when_changed"];
+    for id in destination_types()
+        .into_iter()
+        .chain(["iceberg".to_owned()])
+    {
+        let page = read(&format!("docs/reference/destinations/{id}.md"));
+        assert!(
+            !page.contains("--dedup none"),
+            "{id}: `--dedup none` was renamed `replace`"
+        );
+        let row = fact_row(&page, "`runnel repair`");
+        let status = declared_repair_status(&id);
+        if status == REPAIR_REFUSED {
+            assert!(row.starts_with("No"), "{id}: {row}");
+            assert!(row.contains(REPAIR_DESTINATION_UNSUPPORTED), "{id}: {row}");
+            continue;
+        }
+        assert!(row.starts_with("Yes"), "{id}: {row}");
+        // The values of `--dedup` are the ones the manifest of the destination declares; iceberg
+        // takes those of the object store it sits on.
+        let declared: BTreeSet<String> =
+            repair_dedup_declared(if id == "iceberg" { "gcs" } else { id.as_str() })
+                .expect("a declared repair")
+                .into_iter()
+                .collect();
+        let stated: BTreeSet<String> = quoted(&row)
+            .into_iter()
+            .filter(|word| value_words.contains(&word.as_str()))
+            .collect();
+        assert_eq!(
+            stated, declared,
+            "{id}: the `--dedup` values of the page and the manifest differ"
+        );
+        let says_experimental = row.to_lowercase().contains("experimental");
+        assert_eq!(
+            says_experimental,
+            status == REPAIR_UNPROVEN,
+            "{id}: the repair row says {row:?}, the support table says {status}"
+        );
+    }
+}
+
+#[test]
+fn a_table_destination_page_says_that_a_repair_takes_append_deduped_streams() {
+    for id in destination_types() {
+        let manifest = catalog_entry(&id).expect("catalog entry").manifest;
+        let repairs_in_transactions = manifest["repair"]["commit"] == "transaction";
+        let has_append_deduped = manifest["write_modes"]
+            .as_array()
+            .expect("write_modes")
+            .iter()
+            .any(|mode| mode.as_str() == Some("append_deduped"));
+        if !(repairs_in_transactions && has_append_deduped) {
+            continue;
+        }
+        let page = read(&format!("docs/reference/destinations/{id}.md"));
+        let repair = section(&page, "Repair");
+        assert!(
+            repair.contains("`append_deduped`"),
+            "{id}: the Repair section says a repair works only on `append`, but the destination also repairs `append_deduped` streams"
+        );
     }
 }

@@ -13,7 +13,7 @@
 | Formats | none |
 | How a commit becomes visible | Transaction. One request carries one `BEGIN` … `COMMIT` transaction that moves the commit pointer, writes the run receipt and inserts the rows of each stream. |
 | Schema drift | typed columns: yes; additive: `apply`, `refuse`; removal: `keep`, `refuse`; widening: `refuse`. See [schema drift](../schema-drift.md). |
-| `runnel repair` | Yes, through one transaction per window. `--dedup` values: `none`, `skip_existing`, `when_changed`. Experimental. See [repair](../repair.md). |
+| `runnel repair` | Yes, through one transaction per window. `--dedup` values: `replace`, `skip_existing`, `when_changed`. Experimental: only a statement-recording fake inside this repository has run it, never a Snowflake account. See [repair](../repair.md#repair-on-table-destinations). |
 | Quality-check results stored | No. Checks run, and a result is not stored. |
 | Operations | `status`: yes. `state reset`: yes, through the control table. `gc`: no. `repartition`: no. |
 | Required settings | `account`, `database` |
@@ -191,7 +191,11 @@ cursor column must be declared as a date, a `date-time` or a `date-time-local` f
 of top-level, declared columns is needed for `skip_existing` and `when_changed`. See
 [Repair on table destinations](../repair.md#repair-on-table-destinations). This path was exercised
 only against a statement-recording fake inside this repository, never against a Snowflake account: the tests
-cover the statements and how a window is composed, not how Snowflake answers them.
+cover the statements and how a window is composed, not how Snowflake answers them. It stays experimental until a
+repair runs end to end against a Snowflake account. No test covers a resume after a kill, `repair abandon` or the
+repair's telemetry on this destination, and `--dedup replace` does not check that the window's bounds fit the cursor
+column (`RNL-REPAIR-BOUND-UNREPRESENTABLE` is raised on the other table destinations, not here): with a `DATE`
+cursor column, give a range whose bounds are midnights, or use `skip_existing` or `when_changed`.
 
 ## Schema drift
 
