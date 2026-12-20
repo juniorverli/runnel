@@ -125,7 +125,7 @@ The small channel (Runnel) carries raw data, `runnel-transform` is the floodgate
 
 ## Documentation and feedback
 
-[Create a connector](docs/operations/connector-from-documentation.md), [schedule a job](docs/operations/orchestrators.md) or [browse the documentation](docs/README.md). [Issues](https://github.com/juniorverli/runnel/issues) are welcome under the [contribution guidelines](CONTRIBUTING.md). [Report vulnerabilities privately](SECURITY.md).
+[Create a connector](docs/operations/connector-from-documentation.md), [schedule a job](docs/operations/orchestrators.md), [upgrade from an earlier release](docs/operations/upgrading.md) or [browse the documentation](docs/README.md). [Issues](https://github.com/juniorverli/runnel/issues) are welcome under the [contribution guidelines](CONTRIBUTING.md). [Report vulnerabilities privately](SECURITY.md).
 
 Public history starts with a snapshot of the first release candidate, developed in a private repository. I kept earlier history private because it included internal planning notes and imported third-party connector manifests whose licences do not all allow redistribution. I directed and reviewed extensive work by AI coding agents and checked the results with the test suites, emulator runs and database runs listed in the [changelog](CHANGELOG.md).
 

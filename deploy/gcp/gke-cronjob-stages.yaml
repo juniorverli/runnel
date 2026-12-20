@@ -1,0 +1,188 @@
+# Example GKE CronJobs for periodic `runnel-transform run` and `runnel-enrich run`. Example only, not run:
+# not applied to a cluster, and the two binaries were not started from these manifests.
+# Modelled on gke-cronjob.yaml, which runs `runnel run`; read its comments for the shared choices
+# (backoffLimit 0, the idempotency key from the Job name, UID 65532, a read-only root with a writable /tmp).
+#
+# The release image holds all five release binaries. Its entrypoint is `tini -- runnel`, and a Kubernetes
+# `command` replaces the entrypoint, so each container names tini, the binary and nothing else in `command`;
+# `args` carries the subcommand. Replace `<version>@sha256:<image-digest>` as in gke-cronjob.yaml, or
+# print the pinned reference with `deploy/resolve-image.sh <version>`.
+#
+# The schedules below are an example only: the extractor of gke-cronjob.yaml runs every 15 minutes, and
+# these start at minute 5 and minute 10 of each quarter hour. Choose the offsets for your own pipelines.
+# The NetworkPolicy of gke-networkpolicy.yaml selects pods by their `app` label; these pods use other
+# labels (`runnel-transform`, `runnel-enrich`), so that policy does not cover them until you add them.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: runnel-transform
+spec:
+  schedule: "5,20,35,50 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 60
+  jobTemplate:
+    spec:
+      # Keep 0: the key is the Job name, so a pod retry of a failed run returns the stored failure.
+      backoffLimit: 0
+      activeDeadlineSeconds: 840
+      template:
+        metadata:
+          labels:
+            app: runnel-transform
+        spec:
+          serviceAccountName: runnel-workload-identity
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 30
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: runnel-transform
+              image: "ghcr.io/juniorverli/runnel:<version>@sha256:<image-digest>"
+              command: ["/usr/bin/tini", "--", "/usr/local/bin/runnel-transform"]
+              args:
+                - "run"
+                - "--pipeline"
+                - "/etc/runnel/config/pipelines/example-derived/pipeline.yaml"
+                # Needed only when the Pipeline holds more than one transform stage.
+                # - "--stage"
+                # - "<stage-id>"
+                - "--idempotency-key"
+                - "$(RUNNEL_JOB_NAME)"
+                - "--json"
+              env:
+                - name: RUNNEL_JOB_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['job-name']
+                - name: RUNNEL_INSTANCE_MEMORY_BYTES
+                  valueFrom:
+                    resourceFieldRef:
+                      containerName: runnel-transform
+                      resource: limits.memory
+                      divisor: "1"
+              resources:
+                requests:
+                  cpu: "500m"
+                  memory: "512Mi"
+                limits:
+                  cpu: "1"
+                  memory: "1Gi"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: runnel-config
+                  mountPath: /etc/runnel/config
+                  readOnly: true
+                # Spool and spill files of the stage; size it for the window the stage reads.
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: runnel-config
+              configMap:
+                name: runnel-stage-config
+                items:
+                  - key: transform-pipeline.yaml
+                    path: pipelines/example-derived/pipeline.yaml
+            - name: tmp
+              emptyDir:
+                sizeLimit: 512Mi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: runnel-enrich
+spec:
+  schedule: "10,25,40,55 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 60
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 840
+      template:
+        metadata:
+          labels:
+            app: runnel-enrich
+        spec:
+          # Enrich calls Vertex AI with Application Default Credentials. With Workload Identity the
+          # Google service account behind this Kubernetes ServiceAccount needs the Vertex AI access the
+          # model call requires, in addition to the storage access of the extractor job.
+          serviceAccountName: runnel-workload-identity
+          restartPolicy: Never
+          terminationGracePeriodSeconds: 30
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: runnel-enrich
+              image: "ghcr.io/juniorverli/runnel:<version>@sha256:<image-digest>"
+              command: ["/usr/bin/tini", "--", "/usr/local/bin/runnel-enrich"]
+              args:
+                - "run"
+                - "--pipeline"
+                - "/etc/runnel/config/pipelines/example-enriched/pipeline.yaml"
+                # Needed only when the Pipeline holds more than one enrich stage.
+                # - "--stage"
+                # - "<stage-id>"
+                - "--idempotency-key"
+                - "$(RUNNEL_JOB_NAME)"
+                - "--json"
+              env:
+                - name: RUNNEL_JOB_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.labels['job-name']
+                - name: RUNNEL_INSTANCE_MEMORY_BYTES
+                  valueFrom:
+                    resourceFieldRef:
+                      containerName: runnel-enrich
+                      resource: limits.memory
+                      divisor: "1"
+                # An installation-wide token limit is optional. When RUNNEL_TOKEN_LIMIT is set,
+                # RUNNEL_TOKEN_LEDGER is required: see "Token limits" in docs/operations/enrich.md.
+                # - name: RUNNEL_TOKEN_LIMIT
+                #   value: "1000000"
+                # - name: RUNNEL_TOKEN_LEDGER
+                #   value: "<ledger-location>"
+              resources:
+                requests:
+                  cpu: "250m"
+                  memory: "512Mi"
+                limits:
+                  cpu: "1"
+                  memory: "1Gi"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: runnel-config
+                  mountPath: /etc/runnel/config
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: runnel-config
+              configMap:
+                name: runnel-stage-config
+                items:
+                  - key: enrich-pipeline.yaml
+                    path: pipelines/example-enriched/pipeline.yaml
+            - name: tmp
+              emptyDir:
+                sizeLimit: 512Mi

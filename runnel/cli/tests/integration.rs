@@ -22,6 +22,8 @@ mod deployment_contract;
 mod destination_refusals;
 #[path = "dockerfile_pins.rs"]
 mod dockerfile_pins;
+#[path = "docs_index.rs"]
+mod docs_index;
 #[path = "documentation_blocks.rs"]
 mod documentation_blocks;
 #[path = "duckdb_example_validate.rs"]

@@ -8,13 +8,20 @@ name: Orchestrator examples
 # kind cluster. None of them runs an orchestrator service, a cloud or a managed cluster. A change
 # to the Rust sources does not start this workflow by itself. The pinned versions in the requirements
 # files were written from memory: the first run of this workflow is their check, and the end-to-end
-# jobs were written without a run (see deploy/orchestrators/e2e/README.md).
+# jobs were written without a run (see deploy/orchestrators/e2e/README.md). Job `deploy-helpers`: shellcheck
+# of deploy/resolve-image.sh and its checks against stub `docker` and `cosign` commands, and a parse of the
+# two stage examples (deploy/gcp/*-stages.yaml); it contacts no registry and applies nothing. It was written
+# without a run, and the shellcheck on the runner image is assumed, not checked.
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - "deploy/orchestrators/**"
       - "deploy/gcp/gke-cronjob.yaml"
+      - "deploy/gcp/gke-cronjob-stages.yaml"
+      - "deploy/gcp/cloud-run-job-stages.yaml"
+      - "deploy/resolve-image.sh"
+      - "deploy/tests/resolve-image-checks.sh"
       - "deploy/short-interval/kubernetes-deployment.yaml"
       - "docs/operations/orchestrators.md"
       - ".github/workflows/orchestrators.yml"
@@ -24,6 +31,10 @@ on:
     paths:
       - "deploy/orchestrators/**"
       - "deploy/gcp/gke-cronjob.yaml"
+      - "deploy/gcp/gke-cronjob-stages.yaml"
+      - "deploy/gcp/cloud-run-job-stages.yaml"
+      - "deploy/resolve-image.sh"
+      - "deploy/tests/resolve-image-checks.sh"
       - "deploy/short-interval/kubernetes-deployment.yaml"
       - "docs/operations/orchestrators.md"
       - ".github/workflows/orchestrators.yml"
@@ -214,3 +225,46 @@ jobs:
         run: |
           chmod +x "$RUNNER_TEMP/bin/runnel"
           deploy/orchestrators/e2e/kubernetes/run-kind-checks.sh "$RUNNER_TEMP/bin/runnel"
+
+  deploy-helpers:
+    # The image resolver and the scheduled-stage examples. No registry, no cluster, no cloud.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Run shellcheck on the scripts
+        run: |
+          shellcheck --version
+          shellcheck deploy/resolve-image.sh deploy/tests/resolve-image-checks.sh
+      - name: Run the resolver against stub docker and cosign commands
+        run: |
+          deploy/tests/resolve-image-checks.sh
+      - name: Parse the stage examples
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install "PyYAML==6.0.2"
+          "$RUNNER_TEMP/venv/bin/python" - deploy/gcp/gke-cronjob-stages.yaml deploy/gcp/cloud-run-job-stages.yaml <<'PY'
+          import sys
+          import yaml
+
+          names = {"runnel-transform", "runnel-enrich"}
+          failed = False
+          for path in sys.argv[1:]:
+              with open(path, encoding="utf-8") as handle:
+                  documents = [d for d in yaml.safe_load_all(handle) if d is not None]
+              found = {d["metadata"]["name"] for d in documents}
+              if found != names:
+                  print(f"{path}: found {sorted(found)}, expected {sorted(names)}")
+                  failed = True
+              for document in documents:
+                  spec = document["spec"]
+                  if "jobTemplate" in spec:
+                      container = spec["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]
+                  else:
+                      container = spec["template"]["spec"]["template"]["spec"]["containers"][0]
+                  command = container.get("command")
+                  if command is None or command[:2] != ["/usr/bin/tini", "--"]:
+                      print(f"{path}: {document['metadata']['name']} does not start with tini")
+                      failed = True
+          sys.exit(1 if failed else 0)
+          PY

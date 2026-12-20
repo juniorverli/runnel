@@ -10,7 +10,109 @@ The default `runnel` build includes the `localfs` feature, and `runnel-transform
 with `--no-default-features` adds it with `--features localfs` (the `local` profile includes it), see
 [build features](build-features.md).
 
+## The destination block
+
+A Pipeline holds its destination as a block: `manifest` names the destination type and `config` holds its settings. There is no separate destination document. `runnel pipeline create` writes the block from flags, so the commands below produce the document shown after them. Run them from the repository root with `runnel` on the `PATH`: the `runnel` of a release archive, or the default build (`cargo build --release --locked -p runnel`, which leaves it in `target/release`). The bundle is a directory that holds `manifests/` and `pipelines/`. The Export and Derived sections below need `runnel-ops` and `runnel-transform` from the same release, beside `runnel`: `runnel` finds a companion only beside itself or through `RUNNEL_OPS_BIN`, `RUNNEL_TRANSFORM_BIN` and the like, and never on `PATH`.
+
+```sh
+# 1. A bundle for this guide, and one Pipeline that reads the PokeAPI manifest shipped inside the binary.
+mkdir -p target/local-guide && cd target/local-guide
+runnel pipeline create --pipeline pokeapi-raw --source pokeapi \
+  --destination local --destination-value path=data/raw --destination-value format=parquet \
+  --write-mode append --yes
+
+# 2. Validate offline: no network, nothing written.
+runnel validate --pipeline pipelines/pokeapi-raw/pipeline.yaml
+```
+
+Step 2 prints `Pipeline is valid (1 selected stream(s)).` The file the first command wrote is `pipelines/pokeapi-raw/pipeline.yaml`:
+
+```yaml
+# yaml-language-server: $schema=../../schemas/runnel-pipeline.schema.json
+api_version: runnel/v1
+kind: pipeline
+destination: {"config":{"format":"parquet","path":"data/raw"},"manifest":"local"}
+id: "pokeapi-raw"
+output: {"write_mode":"append"}
+source: {"manifest":"pokeapi"}
+streams: [{"name":"pokemon","sync_mode":"full_refresh"}]
+```
+
+The command also copied the manifest to `manifests/pokeapi/manifest.yaml` and pinned it in `product.lock`. The write mode and an optional `prefix` below the directory belong to the Pipeline's `output` block, as for every destination.
+
+`path` takes the place of `bucket`. It may be absolute or relative to the directory of the Pipeline file (here `pipelines/pokeapi-raw/data/raw`), whatever the working directory is. A leading `./` is allowed; `..` is refused. `runnel validate` checks it offline without creating the store:
+
+| Code | When |
+|---|---|
+| `RNL-VALUE-REQUIRED` | `path` is missing, at `/destination/config/path` |
+| `RNL-DESTINATION-PATH-INVALID` | a path with a parent, empty or dot segment, a trailing slash, a backslash or a control character; a leading `./` is allowed |
+
+A local destination has no `bucket` and no `table: iceberg`, and its Pipeline has no `output.events` block; each is refused as an unknown field. The control state lives in the same directory, so `RUNNEL_CONTROL_BUCKET` does not apply. A run record URI is a `file://` URI, for example `file:///srv/lake/raw/runs/<pipeline>/<run>.json`.
+
+## Raw: Runnel writes a directory
+
+The Pipeline above is the whole configuration of the raw run. Any manifest works in its place, and a stream with a cursor can select `incremental` with `--stream NAME:incremental` when it is created. The stream is written with the schema its manifest declares. This command contacts `pokeapi.co`:
+
+```sh
+# 3. Read the list of Pokémon and commit it to pipelines/pokeapi-raw/data/raw.
+runnel run --pipeline pipelines/pokeapi-raw/pipeline.yaml --idempotency-key pokeapi-raw-1
+```
+
+A rerun with the same `--idempotency-key` returns the stored outcome (`"reused": true` with `--json`) and reads nothing. A run with a new key reads again, and from the cursor the previous run committed when the stream is incremental. Here the stream is `full_refresh` with `append`, so each new key adds the records again.
+
+## Export committed data
+
+Because a local store keeps objects under hashed names with a 20-byte header, use `runnel-ops export` to inspect or extract committed rows without modifying the store. It is a separate executable (`cargo build --release --locked -p runnel-ops`), run from the same bundle:
+
+```sh
+# Decode and print up to 5 committed rows as JSON Lines (default limit: 100)
+runnel-ops export --pipeline pipelines/pokeapi-raw/pipeline.yaml --jsonl --max-records 5
+
+# Copy each committed part as a plain Parquet, Avro, CSV or ORC file, one folder per stream
+runnel-ops export --pipeline pipelines/pokeapi-raw/pipeline.yaml --out ./exported
+```
+
+`--stream <name>` limits either mode to one committed stream (an unknown stream exits 64 and lists the streams that exist). `--out` verifies each part's generation, size, and SHA-256 digest, strips the store header, refuses to overwrite an existing file, and prints a summary of streams, parts, bytes, and committed records. Use an output directory outside the store. `--jsonl` writes only JSON Lines to standard output in a stable order. A pipeline with no commit yet exits 1 (`pipeline_not_found`), which is what both commands print before step 3 has run.
+
+## Derived: Runnel Transform reads that directory and writes more tables
+
+A Runnel Transform stage is held by the same Pipeline, under its `transform` key. `runnel run` ignores it; `runnel-transform run` reads what `runnel run` committed to the directory and writes its output tables through the same commit protocol to the same destination. `runnel pipeline add` writes the stage and one starter SQL file for each table; the check it runs on the new stage is skipped, with a warning that says so, when no `runnel-transform` executable is found beside `runnel` (or at `RUNNEL_TRANSFORM_BIN`).
+
+```sh
+# 4. Add a Runnel Transform stage to the Pipeline. The default is one output table for the one selected stream.
+runnel pipeline add --pipeline pipelines/pokeapi-raw/pipeline.yaml --with transform
+```
+
+The lines it adds to `pipeline.yaml` are:
+
+```yaml
+transform:
+  pokeapi-raw-transform:
+    inputs: [{"stream":"pokemon"}]
+    outputs: {"pokemon":{"primary_key":["name","url"],"schema":{"properties":{"name":{"type":"string"},"url":{"format":"uri","type":"string"}},"required":["name","url"],"type":"object"},"sql":"sql/pokemon.sql"}}
+```
+
+and `pipelines/pokeapi-raw/sql/pokemon.sql` holds a query to edit: rename, cast and filter the columns of the relation `pokemon`, which is the raw rows.
+
+```sql
+-- Runnel Transform starter for stream `pokemon`. Edit freely: rename, cast and filter columns.
+-- `pokemon` is the raw relation: the rows the raw pipeline committed.
+SELECT
+  "name",
+  "url"
+FROM pokemon
+```
+
+```sh
+# 5. After step 3 has committed, transform what it committed.
+runnel-transform run --pipeline pipelines/pokeapi-raw/pipeline.yaml --idempotency-key pokeapi-raw-transform-1
+```
+
+`runnel-transform run` needs the `runnel-transform` executable ([Runnel Transform](transform.md#stages-in-the-pipeline) describes stages, `--stage` for a Pipeline with several, and the stage's output pipeline). Each run of Runnel Transform reads only the committed objects its cursor has not consumed, deduplicates by the output's `primary_key` and commits. A rerun with nothing new in raw is idle: it releases the lease and leaves the output's commit pointer as it was, except for its fencing epoch. A raw rewrite is read again in full, and the deduplication absorbs it, as for GCS.
+
 ## Quickstart with the cloud-free CLI
+
+This section is the test that holds the cloud-free profile, with the toolchain it needs. To run Runnel yourself without a cloud account, start at [The destination block](#the-destination-block) above, or at [the DuckDB quickstart](#quickstart-into-a-duckdb-file) below.
 
 Install the [pinned native DuckDB library](build-features.md#features) for your
 platform. Set `DUCKDB_LIB_DIR` to its directory and make the library available to
@@ -127,106 +229,6 @@ streams:
         url: {type: string, format: uri}
       required: [name, url]
 ```
-
-## The destination block
-
-A Pipeline holds its destination as a block: `manifest` names the destination type and `config` holds its settings. There is no separate destination document. `runnel pipeline create` writes the block from flags, so the commands below produce the document shown after them. Run them from the repository root with `runnel` on the `PATH` (the quickstart's `target/release` directory); the bundle is a directory that holds `manifests/` and `pipelines/`.
-
-```sh
-# 1. A bundle for this guide, and one Pipeline that reads the PokeAPI manifest shipped inside the binary.
-mkdir -p target/local-guide && cd target/local-guide
-runnel pipeline create --pipeline pokeapi-raw --source pokeapi \
-  --destination local --destination-value path=data/raw --destination-value format=parquet \
-  --write-mode append --yes
-
-# 2. Validate offline: no network, nothing written.
-runnel validate --pipeline pipelines/pokeapi-raw/pipeline.yaml
-```
-
-Step 2 prints `Pipeline is valid (1 selected stream(s)).` The file the first command wrote is `pipelines/pokeapi-raw/pipeline.yaml`:
-
-```yaml
-# yaml-language-server: $schema=../../schemas/runnel-pipeline.schema.json
-api_version: runnel/v1
-kind: pipeline
-destination: {"config":{"format":"parquet","path":"data/raw"},"manifest":"local"}
-id: "pokeapi-raw"
-output: {"write_mode":"append"}
-source: {"manifest":"pokeapi"}
-streams: [{"name":"pokemon","sync_mode":"full_refresh"}]
-```
-
-The command also copied the manifest to `manifests/pokeapi/manifest.yaml` and pinned it in `product.lock`. The write mode and an optional `prefix` below the directory belong to the Pipeline's `output` block, as for every destination.
-
-`path` takes the place of `bucket`. It may be absolute or relative to the directory of the Pipeline file (here `pipelines/pokeapi-raw/data/raw`), whatever the working directory is. A leading `./` is allowed; `..` is refused. `runnel validate` checks it offline without creating the store:
-
-| Code | When |
-|---|---|
-| `RNL-VALUE-REQUIRED` | `path` is missing, at `/destination/config/path` |
-| `RNL-DESTINATION-PATH-INVALID` | a path with a parent, empty or dot segment, a trailing slash, a backslash or a control character; a leading `./` is allowed |
-
-A local destination has no `bucket` and no `table: iceberg`, and its Pipeline has no `output.events` block; each is refused as an unknown field. The control state lives in the same directory, so `RUNNEL_CONTROL_BUCKET` does not apply. A run record URI is a `file://` URI, for example `file:///srv/lake/raw/runs/<pipeline>/<run>.json`.
-
-## Raw: Runnel writes a directory
-
-The Pipeline above is the whole configuration of the raw run. Any manifest works in its place, and a stream with a cursor can select `incremental` with `--stream NAME:incremental` when it is created. The stream is written with the schema its manifest declares. This command contacts `pokeapi.co`:
-
-```sh
-# 3. Read the list of Pokémon and commit it to pipelines/pokeapi-raw/data/raw.
-runnel run --pipeline pipelines/pokeapi-raw/pipeline.yaml --idempotency-key pokeapi-raw-1
-```
-
-A rerun with the same `--idempotency-key` returns the stored outcome (`"reused": true` with `--json`) and reads nothing. A run with a new key reads again, and from the cursor the previous run committed when the stream is incremental. Here the stream is `full_refresh` with `append`, so each new key adds the records again.
-
-## Export committed data
-
-Because a local store keeps objects under hashed names with a 20-byte header, use `runnel-ops export` to inspect or extract committed rows without modifying the store. It is a separate executable (`cargo build --release --locked -p runnel-ops`), run from the same bundle:
-
-```sh
-# Decode and print up to 5 committed rows as JSON Lines (default limit: 100)
-runnel-ops export --pipeline pipelines/pokeapi-raw/pipeline.yaml --jsonl --max-records 5
-
-# Copy each committed part as a plain Parquet, Avro, CSV or ORC file, one folder per stream
-runnel-ops export --pipeline pipelines/pokeapi-raw/pipeline.yaml --out ./exported
-```
-
-`--stream <name>` limits either mode to one committed stream (an unknown stream exits 64 and lists the streams that exist). `--out` verifies each part's generation, size, and SHA-256 digest, strips the store header, refuses to overwrite an existing file, and prints a summary of streams, parts, bytes, and committed records. Use an output directory outside the store. `--jsonl` writes only JSON Lines to standard output in a stable order. A pipeline with no commit yet exits 1 (`pipeline_not_found`), which is what both commands print before step 3 has run.
-
-## Derived: Runnel Transform reads that directory and writes more tables
-
-A Runnel Transform stage is held by the same Pipeline, under its `transform` key. `runnel run` ignores it; `runnel-transform run` reads what `runnel run` committed to the directory and writes its output tables through the same commit protocol to the same destination. `runnel pipeline add` writes the stage and one starter SQL file for each table; the check it runs on the new stage is skipped when no `runnel-transform` executable is installed.
-
-```sh
-# 4. Add a Runnel Transform stage to the Pipeline. The default is one output table for the one selected stream.
-runnel pipeline add --pipeline pipelines/pokeapi-raw/pipeline.yaml --with transform
-```
-
-The lines it adds to `pipeline.yaml` are:
-
-```yaml
-transform:
-  pokeapi-raw-transform:
-    inputs: [{"stream":"pokemon"}]
-    outputs: {"pokemon":{"primary_key":["name","url"],"schema":{"properties":{"name":{"type":"string"},"url":{"format":"uri","type":"string"}},"required":["name","url"],"type":"object"},"sql":"sql/pokemon.sql"}}
-```
-
-and `pipelines/pokeapi-raw/sql/pokemon.sql` holds a query to edit: rename, cast and filter the columns of the relation `pokemon`, which is the raw rows.
-
-```sql
--- Runnel Transform starter for stream `pokemon`. Edit freely: rename, cast and filter columns.
--- `pokemon` is the raw relation: the rows the raw pipeline committed.
-SELECT
-  "name",
-  "url"
-FROM pokemon
-```
-
-```sh
-# 5. After step 3 has committed, transform what it committed.
-runnel-transform run --pipeline pipelines/pokeapi-raw/pipeline.yaml --idempotency-key pokeapi-raw-transform-1
-```
-
-`runnel-transform run` needs the `runnel-transform` executable ([Runnel Transform](transform.md#stages-in-the-pipeline) describes stages, `--stage` for a Pipeline with several, and the stage's output pipeline). Each run of Runnel Transform reads only the committed objects its cursor has not consumed, deduplicates by the output's `primary_key` and commits. A rerun with nothing new in raw is idle: it releases the lease and leaves the output's commit pointer as it was, except for its fencing epoch. A raw rewrite is read again in full, and the deduplication absorbs it, as for GCS.
 
 ## Guarantees
 
