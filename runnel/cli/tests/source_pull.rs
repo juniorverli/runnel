@@ -12,10 +12,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const OLD: &str = "api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.1.0\n";
-const NEW: &str = "api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.2.0\n";
-const LATER: &str = "api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.3.0\n";
-const PAIR: &str = "api_version: runnel/v1\nkind: manifest\nid: pairs\nversion: 0.1.0\n";
+const OLD: &str = "api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.1.0\nbase_url: https://api.example.invalid/\nstreams:\n  - name: items\n    path: items\n    records_path: [items]\n";
+const NEW: &str = "api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.2.0\nbase_url: https://api.example.invalid/\nstreams:\n  - name: items\n    path: items\n    records_path: [items]\n";
+const LATER: &str = "api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.3.0\nbase_url: https://api.example.invalid/\nstreams:\n  - name: items\n    path: items\n    records_path: [items]\n";
+const PAIR: &str = "api_version: runnel/v1\nkind: manifest\nid: pairs\nversion: 0.1.0\nbase_url: https://api.example.invalid/\nstreams:\n  - name: items\n    path: items\n    records_path: [items]\n";
 const SIDECAR: &str = "descriptor bytes of the pair";
 
 fn digest(text: &str) -> String {
@@ -289,6 +289,41 @@ fn a_file_that_does_not_match_the_index_is_never_written() {
     assert!(!bundle.0.join("manifests").exists());
     let entries: Vec<_> = std::fs::read_dir(&bundle.0).unwrap().collect();
     assert!(entries.is_empty(), "the bundle is untouched");
+}
+
+#[test]
+fn a_manifest_that_does_not_load_in_this_binary_leaves_the_bundle_as_it_was() {
+    let mirror = Mirror::start();
+    // The file matches the index, and carries a stream field this release does not know.
+    let unreadable = format!("{NEW}    a_field_of_a_later_release: true\n");
+    mirror.put(
+        "/sources/index.json",
+        200,
+        &index().replace(&digest(NEW), &digest(&unreadable)),
+    );
+    mirror.put("/sources/items/0.2.0/manifest.yaml", 200, &unreadable);
+    let bundle = Bundle::new();
+    bundle.put("manifests/items/manifest.yaml", OLD);
+    let output = pull(&mirror.url(), &bundle.0, &["items", "--replace"]);
+    refused_with(&output, "RNL-SOURCE-PULL-MANIFEST-INVALID");
+    assert!(
+        err(&output).contains("RNL-MANIFEST-INVALID"),
+        "{}",
+        err(&output)
+    );
+    assert!(err(&output).contains("unchanged"), "{}", err(&output));
+    assert_eq!(std::fs::read_to_string(bundle.manifest()).unwrap(), OLD);
+    let folder: Vec<_> = std::fs::read_dir(bundle.0.join("manifests/items"))
+        .unwrap()
+        .collect();
+    assert_eq!(folder.len(), 1, "no temporary file stays");
+
+    let empty = Bundle::new();
+    refused_with(
+        &pull(&mirror.url(), &empty.0, &["items"]),
+        "RNL-SOURCE-PULL-MANIFEST-INVALID",
+    );
+    assert!(!empty.0.join("manifests").exists());
 }
 
 #[test]

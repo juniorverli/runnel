@@ -1,0 +1,7 @@
+release: 0.1.7
+commit: f74603c599f6d81cff2beb2373a5934f0eda1dc8
+Tag v0.1.7 points at this commit.
+Taken without compiling, byte for byte:
+  for f in $(git ls-tree --name-only f74603c599f6d81cff2beb2373a5934f0eda1dc8 schemas/ | grep '\.schema\.json$'); do git show f74603c599f6d81cff2beb2373a5934f0eda1dc8:$f > 0.1.7/$(basename $f); done
+  (cd 0.1.7 && sha256sum *.schema.json > SHA256SUMS)
+Never edit these files: they are what that release published.

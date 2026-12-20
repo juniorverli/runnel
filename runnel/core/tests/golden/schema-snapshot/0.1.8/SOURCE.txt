@@ -1,0 +1,7 @@
+release: 0.1.8
+commit: c8885aa2bd4d3ab28207e211bc510e4c42495491
+Tag v0.1.8 points at this commit. The schemas are byte-identical to 0.1.7.
+Taken without compiling, byte for byte:
+  for f in $(git ls-tree --name-only c8885aa2bd4d3ab28207e211bc510e4c42495491 schemas/ | grep '\.schema\.json$'); do git show c8885aa2bd4d3ab28207e211bc510e4c42495491:$f > 0.1.8/$(basename $f); done
+  (cd 0.1.8 && sha256sum *.schema.json > SHA256SUMS)
+Never edit these files: they are what that release published.

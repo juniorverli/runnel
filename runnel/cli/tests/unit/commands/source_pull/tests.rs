@@ -31,9 +31,9 @@ impl Drop for Bundle {
 const BASE: &str = "https://mirror.example/sources";
 /// The sidecar of the two-file version `pairs` below.
 const SIDECAR: &[u8] = b"\x0a\x05descriptor-bytes";
-const OLD: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.1.0\n";
-const NEW: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.2.0\n";
-const LATER: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.3.0\n";
+const OLD: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.1.0\nbase_url: https://api.example.invalid/\nstreams:\n  - name: items\n    path: items\n    records_path: [items]\n";
+const NEW: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.2.0\nbase_url: https://api.example.invalid/\nstreams:\n  - name: items\n    path: items\n    records_path: [items]\n";
+const LATER: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.3.0\nbase_url: https://api.example.invalid/\nstreams:\n  - name: items\n    path: items\n    records_path: [items]\n";
 
 fn index_text() -> Vec<u8> {
     let entry = |version: &str, bytes: &[u8], min_runnel: &str| {
@@ -439,7 +439,7 @@ fn only_a_loopback_mirror_may_use_plain_http() {
 
 /// A mirror whose id `pairs` has one version of two files: its manifest and a descriptor.
 fn pairs_mirror() -> Answers {
-    let manifest: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: pairs\nversion: 0.1.0\n";
+    let manifest: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: pairs\nversion: 0.1.0\nbase_url: https://api.example.invalid/\nstreams:\n  - name: items\n    path: items\n    records_path: [items]\n";
     let index = serde_json::to_vec(&json!({
         "schema_version": 1,
         "sources": {"pairs": {"versions": [{
@@ -551,5 +551,105 @@ fn a_refusal_names_a_closed_class_for_the_failure_counter() {
     assert_eq!(class("RNL-SOURCE-PULL-VERSION-UNSUPPORTED"), "arguments");
     assert_eq!(class("RNL-SOURCE-PULL-OFFLINE"), "environment");
     assert_eq!(class("RNL-SOURCE-PULL-HASH-MISMATCH"), "environment");
+    assert_eq!(class("RNL-SOURCE-PULL-MANIFEST-INVALID"), "environment");
     assert_eq!(class("RNL-SOURCE-PULL-WRITE-FAILED"), "resources");
+}
+
+/// A mirror whose id `items` has one version, 0.2.0, with the manifest `bytes` and a digest that
+/// matches them: what a published file this binary cannot read looks like.
+fn mirror_serving(bytes: &[u8]) -> Answers {
+    let index = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "sources": {"items": {"versions": [{
+            "version": "0.2.0",
+            "min_runnel": "0.1.8",
+            "date": "2026-12-18",
+            "files": [{"path": "items/0.2.0/manifest.yaml", "sha256": sha256_hex(bytes)}],
+        }]}},
+    }))
+    .unwrap();
+    let mut answers = Answers::new();
+    answers.insert(format!("{BASE}/index.json"), Ok(index));
+    answers.insert(
+        format!("{BASE}/items/0.2.0/manifest.yaml"),
+        Ok(bytes.to_vec()),
+    );
+    answers
+}
+
+/// A stream field no release knows: the file verifies against the index and does not lower.
+const UNREADABLE: &[u8] = b"api_version: runnel/v1\nkind: manifest\nid: items\nversion: 0.2.0\nbase_url: https://api.example.invalid/\nstreams:\n  - name: items\n    path: items\n    records_path: [items]\n    a_field_of_a_later_release: true\n";
+
+#[test]
+fn a_manifest_that_does_not_lower_never_replaces_the_one_in_the_bundle() {
+    let bundle = Bundle::new();
+    bundle.put("items", std::str::from_utf8(OLD).unwrap());
+    let refusal = pull_from(&mirror_serving(UNREADABLE), "items", &bundle, true).unwrap_err();
+    assert_eq!(refusal.code, "RNL-SOURCE-PULL-MANIFEST-INVALID");
+    assert!(
+        refusal.message.contains("RNL-MANIFEST-INVALID"),
+        "the first finding is named: {}",
+        refusal.message
+    );
+    assert!(
+        refusal.message.contains("0.2.0") && refusal.message.contains("unchanged"),
+        "{}",
+        refusal.message
+    );
+    assert_eq!(fs::read(bundle.manifest("items")).unwrap(), OLD);
+    let leftovers: Vec<String> = fs::read_dir(bundle.manifest("items").parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(leftovers, ["manifest.yaml"], "no temporary file stays");
+}
+
+#[test]
+fn a_manifest_that_does_not_lower_creates_nothing_in_an_empty_bundle() {
+    let bundle = Bundle::new();
+    for replace in [false, true] {
+        assert_eq!(
+            code(pull_from(
+                &mirror_serving(UNREADABLE),
+                "items",
+                &bundle,
+                replace
+            )),
+            "RNL-SOURCE-PULL-MANIFEST-INVALID"
+        );
+    }
+    assert!(!bundle.0.join("manifests").exists());
+    // A file that is not a document at all is refused the same way.
+    assert_eq!(
+        code(pull_from(
+            &mirror_serving(b"streams: [unclosed"),
+            "items",
+            &bundle,
+            false
+        )),
+        "RNL-SOURCE-PULL-MANIFEST-INVALID"
+    );
+    assert!(!bundle.0.join("manifests").exists());
+}
+
+#[test]
+fn a_manifest_the_bundle_already_holds_is_lowered_too() {
+    let bundle = Bundle::new();
+    bundle.put("items", std::str::from_utf8(UNREADABLE).unwrap());
+    assert_eq!(
+        code(pull_from(
+            &mirror_serving(UNREADABLE),
+            "items",
+            &bundle,
+            false
+        )),
+        "RNL-SOURCE-PULL-MANIFEST-INVALID"
+    );
+}
+
+#[test]
+fn only_plain_name_characters_of_a_location_reach_the_terminal() {
+    assert_eq!(printable("/streams/0/na\u{1b}[31mme"), "/streams/0/na31mme");
+    assert_eq!(printable(&"a".repeat(300)).len(), 100);
+    assert_eq!(printable(""), "");
 }

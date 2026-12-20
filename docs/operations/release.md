@@ -12,10 +12,34 @@ The workflow is `.github/workflows/release.yml`. It has run on GitHub as a dry r
 4. Optionally run the [release sweep](release-sweep.md) by hand on the commit to tag. The tag workflow does not call it.
 5. Start the workflow by hand first (Actions, Release, Run workflow). A manual run is always a dry run, see [Dry run](#dry-run). Then push `vX.Y.Z-rc.1`. That run publishes a GitHub pre-release and a signed image tagged `X.Y.Z-rc.1`, and nothing under a floating tag.
 6. Push `vX.Y.Z` from the commit that passed the dry run.
+7. [Snapshot the schemas of the release](#snapshot-the-schemas-of-the-release) in the first commit after the tag. No build is needed.
 
 A tag is only accepted for a commit on which the Gate workflow already succeeded: the `require-gate` job reads the checks of the tagged commit and fails with a message that names the missing or failed check. Push the tag after the Gate run of that commit on `main` has finished.
 
 A tag that is not `vX.Y.Z` or `vX.Y.Z-rc.N` does not start the workflow. The two tag filters are glob patterns, not regular expressions: `+` repeats the character class before it and `.` is literal. `v0.1.0-rc.1` matches the second filter only. A release candidate is created as a pre-release and is never marked as the latest release.
+
+## Snapshot the schemas of the release
+
+The schemas of `schemas/` are a contract, and `runnel/core/tests/schema_snapshot.rs` compares the working tree with the newest snapshot of a release, and each snapshot with the one before it. A snapshot is a folder `runnel/core/tests/golden/schema-snapshot/X.Y.Z/` that holds every `schemas/*.schema.json` exactly as the tag `vX.Y.Z` published it. It is taken with `git show`, so it needs no build and no test run. After the tag is pushed, in the first commit of the next version:
+
+```bash
+rel=X.Y.Z
+rev=v$rel   # the tag; before it exists, the release commit on main
+dir=runnel/core/tests/golden/schema-snapshot/$rel
+mkdir "$dir"
+for f in $(git ls-tree --name-only "$rev" schemas/ | grep '\.schema\.json$'); do
+  git show "$rev:$f" > "$dir/$(basename "$f")"
+done
+(cd "$dir" && sha256sum *.schema.json > SHA256SUMS)
+printf 'release: %s\ncommit: %s\n' "$rel" "$(git rev-parse "$rev^{commit}")" > "$dir/SOURCE.txt"
+```
+
+Then:
+
+- Add a third line to `SOURCE.txt` when the tag did not exist yet (for example `The tag did not exist when this was taken: this is the release commit on main`), and keep the command text of the older folders as the model.
+- Move every `UNRELEASED` entry of `ALLOWED_BREAKING` in `schema_snapshot.rs` to `release: "X.Y.Z"`: the break shipped with that release. The list is otherwise left alone.
+- Never edit a snapshot folder afterwards: `a_snapshot_is_the_files_its_digests_name` fails when a file is not the one its digest names. A tool that rewrites files across the repository (a rename, a formatter) must skip `runnel/core/tests/golden/schema-snapshot/`.
+- A manifest in `sources/index.json` whose `min_runnel` is `X.Y.Z` is checked against `X.Y.Z/runnel-manifest.schema.json` from then on (see [the sources index](../reference/sources/README.md)).
 
 ## Dry run
 
