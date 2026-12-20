@@ -281,7 +281,8 @@ jobs:
     # The ignored `full_` tests, which wait for the 90 second lease of a killed run or run a long
     # scenario: the five of the audit regression battery (`dev/scripts/gate.sh battery`, about four
     # minutes) and the two that kill a streaming `runnel run` between staging and commit (about 100
-    # seconds each, run side by side). They do not run in every Gate; a release runs them here.
+    # seconds each, run side by side) and the one of the write-mode suite (`local`, every pair and format in
+    # one test, about two minutes). They do not run in every Gate; a release runs them here.
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -307,6 +308,11 @@ jobs:
           cargo test --locked -p runnel --test streaming_source_run -- --ignored full_a_kill --nocapture --test-threads=2 2>&1 | tee target/ci/sweep/streaming-kill.log
           # 2 = full_a_kill_between_staging_and_commit_{leaves_no_committed_row_missing,converges_under_deduplication}.
           dev/scripts/count-executed-tests.sh 'Streaming kill between staging and commit' target/ci/sweep/streaming-kill.log 2
+      - name: Write-mode suite, resume after a crash
+        run: |
+          cargo test --locked -p runnel --test write_modes -- --ignored full_local --nocapture 2>&1 | tee target/ci/sweep/write-modes.log
+          # 1 = full_local_resumes_after_a_crash of runnel/cli/tests/write_modes/local.rs: one thread for each pair and format waits for the lease together.
+          dev/scripts/count-executed-tests.sh 'Write-mode suite (resume after a crash)' target/ci/sweep/write-modes.log 1
       - name: Retain the full profile logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

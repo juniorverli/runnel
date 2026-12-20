@@ -4,8 +4,8 @@ use runnel_core::commit::WriteMode;
 use serde_json::{Value, json};
 
 use crate::planner::{
-    Kind, atomic_sql, columns, control_cas, copy_into, exact_decimal, path_literal, publish_sql,
-    qualified, quote_ident, schema_additions, table_columns, target_ddl,
+    Kind, ORDINAL, atomic_sql, columns, control_cas, copy_into, exact_decimal, path_literal,
+    publish_sql, qualified, quote_ident, schema_additions, table_columns, target_ddl,
 };
 
 fn schema() -> Value {
@@ -352,4 +352,322 @@ fn a_widening_and_a_breaking_change_are_a_mismatch_and_change_nothing() {
             "{label}"
         );
     }
+}
+
+// ---- the winner of each key, read from the emitted MERGE ---------------------------------------
+//
+// No warehouse and no run-level fake exist for this crate. The evaluator below reads the statement
+// the planner emits (the ranking terms of its `ORDER BY`, the guard of `WHEN MATCHED`, the
+// `NOT MATCHED BY SOURCE` clause and the cast of the cursor column) and applies it to the rows of
+// the shared winner fixture with the warehouse's semantics: a null sorts by the stated placement
+// (the engine's default when none is stated), a comparison with a null is unknown and never
+// updates, and instants, integers and days compare as their typed values.
+
+const WINNER_PARITY_FIXTURE: &str =
+    include_str!("../../../../runnel/core/tests/fixtures/dedup/winner-parity.json");
+
+/// One term of the emitted `ORDER BY`.
+struct RankTerm {
+    column: String,
+    descending: bool,
+    nulls_first: bool,
+}
+
+/// The name inside one backtick-quoted identifier.
+fn unquoted(identifier: &str) -> String {
+    identifier
+        .strip_prefix('`')
+        .and_then(|rest| rest.strip_suffix('`'))
+        .unwrap_or_else(|| panic!("{identifier:?} is not a quoted identifier"))
+        .replace("``", "`")
+}
+
+/// The columns of the emitted `PARTITION BY`: the key.
+fn partition_columns(sql: &str) -> Vec<String> {
+    let (_, after) = sql
+        .split_once("PARTITION BY ")
+        .expect("the statement partitions the staged rows by key");
+    let (columns, _) = after
+        .split_once(" ORDER BY ")
+        .expect("the partition has an ordering");
+    columns.split(", ").map(unquoted).collect()
+}
+
+/// The terms of the emitted `ORDER BY`, first term first. A term without `NULLS` takes the
+/// engine's default: nulls first when ascending, last when descending.
+fn ranking_terms(sql: &str) -> Vec<RankTerm> {
+    let (_, after) = sql
+        .split_once(" ORDER BY ")
+        .expect("the statement ranks the staged rows");
+    let (order, _) = after
+        .split_once(") = 1")
+        .expect("the ranking keeps the first row of each key");
+    order
+        .split(", ")
+        .map(|term| {
+            let words: Vec<&str> = term.split_whitespace().collect();
+            let tail = words[1..].join(" ");
+            let (direction, nulls) = match tail.split_once("NULLS ") {
+                Some((direction, nulls)) => (direction.trim(), Some(nulls.trim())),
+                None => (tail.trim(), None),
+            };
+            let descending = match direction {
+                "" | "ASC" => false,
+                "DESC" => true,
+                other => panic!("the ranking term {term:?} has the unknown direction {other:?}"),
+            };
+            let nulls_first = match nulls {
+                None => !descending,
+                Some("FIRST") => true,
+                Some("LAST") => false,
+                Some(other) => panic!("NULLS must say FIRST or LAST, not {other:?}: {term}"),
+            };
+            RankTerm {
+                column: unquoted(words[0]),
+                descending,
+                nulls_first,
+            }
+        })
+        .collect()
+}
+
+/// The SQL type the statement casts a staged column to.
+fn cast_type(sql: &str, column: &str) -> String {
+    let start = format!("CAST(`{column}` AS ");
+    let end = format!(") AS `{column}`");
+    let (_, tail) = sql
+        .split_once(start.as_str())
+        .unwrap_or_else(|| panic!("the statement does not cast {column}: {sql}"));
+    let (kind, _) = tail
+        .split_once(end.as_str())
+        .unwrap_or_else(|| panic!("the cast of {column} does not end: {sql}"));
+    kind.to_owned()
+}
+
+/// The value of a column of a row as one comparable number, or `None` for null and missing. The
+/// ordinal column is the position of the row in the run.
+fn ranked_value(sql: &str, row: &Value, position: usize, column: &str) -> Option<i128> {
+    if column == ORDINAL {
+        return Some(i128::try_from(position).expect("a position fits"));
+    }
+    let value = row.get(column).filter(|value| !value.is_null())?;
+    let kind = cast_type(sql, column);
+    Some(match kind.as_str() {
+        "TIMESTAMP" => i128::from(
+            chrono::DateTime::parse_from_rfc3339(value.as_str().expect("an instant is text"))
+                .unwrap_or_else(|error| panic!("{value}: {error}"))
+                .timestamp_micros(),
+        ),
+        "DATE" => i128::from(
+            chrono::NaiveDate::parse_from_str(value.as_str().expect("a day is text"), "%Y-%m-%d")
+                .unwrap_or_else(|error| panic!("{value}: {error}"))
+                .signed_duration_since(
+                    chrono::NaiveDate::from_ymd_opt(1970, 1, 1).expect("the epoch"),
+                )
+                .num_days(),
+        ),
+        kind if kind.starts_with("DECIMAL(") => value
+            .to_string()
+            .parse::<i128>()
+            .unwrap_or_else(|error| panic!("{value}: {error}")),
+        other => panic!("the evaluator does not compare {other} values"),
+    })
+}
+
+/// How two ranked values order under one term; `Less` means the first row ranks first.
+fn compare_ranked(term: &RankTerm, a: Option<i128>, b: Option<i128>) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a, b) {
+        (None, None) => Ordering::Equal,
+        (None, Some(_)) if term.nulls_first => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(_), None) if term.nulls_first => Ordering::Greater,
+        (Some(_), None) => Ordering::Less,
+        (Some(a), Some(b)) if term.descending => b.cmp(&a),
+        (Some(a), Some(b)) => a.cmp(&b),
+    }
+}
+
+/// Whether the emitted `WHEN MATCHED` condition lets the staged row replace the committed one.
+/// An absent condition always does. A comparison with a null is unknown, so it does not.
+fn merge_guard_allows(sql: &str, committed: &Value, staged: &Value) -> bool {
+    let (_, after) = sql
+        .split_once(" WHEN MATCHED")
+        .expect("the statement updates matched rows");
+    let (guard, _) = after
+        .split_once(" THEN UPDATE SET ")
+        .expect("the update follows the condition");
+    if guard.is_empty() {
+        return true;
+    }
+    let inner = guard
+        .strip_prefix(" AND (")
+        .and_then(|rest| rest.strip_suffix(')'))
+        .unwrap_or_else(|| panic!("the evaluator does not read the condition {guard:?}"));
+    let (null_test, comparison) = inner
+        .split_once(" OR ")
+        .unwrap_or_else(|| panic!("the evaluator does not read the condition {guard:?}"));
+    let committed_column = null_test
+        .strip_prefix("t.")
+        .and_then(|rest| rest.strip_suffix(" IS NULL"))
+        .map(unquoted)
+        .unwrap_or_else(|| panic!("the evaluator does not read {null_test:?}"));
+    let (operator, strict) = if comparison.contains(" >= ") {
+        (" >= ", false)
+    } else if comparison.contains(" > ") {
+        (" > ", true)
+    } else {
+        panic!("the evaluator does not read the comparison {comparison:?}");
+    };
+    let (left, right) = comparison.split_once(operator).expect("an operator");
+    let staged_column = left
+        .strip_prefix("s.")
+        .map(unquoted)
+        .expect("the staged side");
+    let right_column = right
+        .strip_prefix("t.")
+        .map(unquoted)
+        .expect("the committed side");
+    assert_eq!(staged_column, committed_column, "{guard}");
+    assert_eq!(right_column, committed_column, "{guard}");
+    let Some(held) = ranked_value(sql, committed, 0, &committed_column) else {
+        return true;
+    };
+    match ranked_value(sql, staged, 0, &committed_column) {
+        None => false,
+        Some(incoming) if strict => incoming > held,
+        Some(incoming) => incoming >= held,
+    }
+}
+
+/// The names of the rows the target holds after the emitted `MERGE` ran over `committed` (the rows
+/// already in the target) and `current` (the staged rows of the run, in extraction order).
+fn merge_winners(sql: &str, committed: &[Value], current: &[Value]) -> Vec<String> {
+    assert!(sql.starts_with("MERGE INTO "), "{sql}");
+    assert!(sql.contains(" WHEN NOT MATCHED THEN INSERT "), "{sql}");
+    let keys = partition_columns(sql);
+    let terms = ranking_terms(sql);
+    let key_of = |row: &Value| {
+        keys.iter()
+            .map(|key| {
+                row.get(key)
+                    .map_or_else(|| "null".to_owned(), Value::to_string)
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    // The source: the first row of each key under the ranking.
+    let mut groups: std::collections::BTreeMap<String, Vec<(usize, &Value)>> =
+        std::collections::BTreeMap::new();
+    for (position, row) in current.iter().enumerate() {
+        groups.entry(key_of(row)).or_default().push((position, row));
+    }
+    let source: Vec<(String, &Value)> = groups
+        .into_iter()
+        .map(|(key, rows)| {
+            let (_, first) = rows
+                .into_iter()
+                .min_by(|(left_at, left), (right_at, right)| {
+                    terms
+                        .iter()
+                        .map(|term| {
+                            compare_ranked(
+                                term,
+                                ranked_value(sql, left, *left_at, &term.column),
+                                ranked_value(sql, right, *right_at, &term.column),
+                            )
+                        })
+                        .find(|order| order.is_ne())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .expect("a group has a row");
+            (key, first)
+        })
+        .collect();
+    // The merge: matched rows update when the condition allows, the rest insert, and an
+    // overwrite deletes the target rows that no staged row matched.
+    let deletes = sql.ends_with(" WHEN NOT MATCHED BY SOURCE THEN DELETE");
+    let mut target: Vec<(String, Value)> = committed
+        .iter()
+        .map(|row| (key_of(row), row.clone()))
+        .collect();
+    for (key, staged) in &source {
+        let slot = target.iter().position(|(held, _)| held == key);
+        match slot {
+            Some(at) => {
+                if merge_guard_allows(sql, &target[at].1, staged) {
+                    target[at].1 = (*staged).clone();
+                }
+            }
+            None => target.push((key.clone(), (*staged).clone())),
+        }
+    }
+    if deletes {
+        target.retain(|(key, _)| source.iter().any(|(staged, _)| staged == key));
+    }
+    let mut names: Vec<String> = target
+        .iter()
+        .map(|(_, row)| row["name"].as_str().expect("a name").to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+fn names_of(rows: &Value) -> Vec<String> {
+    let mut names: Vec<String> = rows
+        .as_array()
+        .expect("a list of names")
+        .iter()
+        .map(|name| name.as_str().expect("a name").to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn the_winner_of_each_key_follows_the_shared_parity_fixture() {
+    let fixture: Value = serde_json::from_str(WINNER_PARITY_FIXTURE).expect("the fixture parses");
+    let key = fixture["primary_key"].as_str().expect("a primary key");
+    let mut checked = 0;
+    for case in fixture["cases"].as_array().expect("cases") {
+        let cursor = case["cursor"]["field"].as_str().expect("a cursor field");
+        let mut properties = serde_json::Map::new();
+        properties.insert(key.to_owned(), json!({"type": "integer"}));
+        properties.insert(cursor.to_owned(), case["cursor"]["gcs_schema"].clone());
+        properties.insert("name".to_owned(), json!({"type": "string"}));
+        let declared = columns(&json!({"type": "object", "properties": properties}), false)
+            .expect("the fixture's columns");
+        let table = table_columns(&declared);
+        let committed = case["committed"].as_array().expect("committed rows");
+        let current = case["current_run"].as_array().expect("current rows");
+        for (mode, mode_name) in [
+            (WriteMode::AppendDeduped, "append_deduped"),
+            (WriteMode::OverwriteDeduped, "overwrite_deduped"),
+        ] {
+            for (variant, cursor_column) in
+                [("with_cursor", Some(cursor)), ("without_cursor", None)]
+            {
+                let sql = publish_sql(
+                    "`c`.`s`.`t`",
+                    "`c`.`s`.`st`",
+                    &table,
+                    mode,
+                    &[key.to_owned()],
+                    cursor_column,
+                )
+                .expect("the merge plans");
+                assert_eq!(
+                    merge_winners(&sql, committed, current),
+                    names_of(&case["winners"][mode_name][variant]),
+                    "{} {mode_name} {variant}: {sql}",
+                    case["name"]
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert_eq!(
+        checked, 12,
+        "three cases, two modes, with and without a cursor"
+    );
 }

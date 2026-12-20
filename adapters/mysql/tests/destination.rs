@@ -192,6 +192,17 @@ fn source_yaml(properties: &Value, required: &[&str], incremental: bool, stream:
     } else {
         ""
     };
+    source_yaml_declaring(properties, required, cursor, stream)
+}
+
+/// As [`source_yaml`], for a stream whose `incremental` block is `cursor`: the lines of the block,
+/// each ending in a newline, or an empty text for a stream that declares no cursor.
+fn source_yaml_declaring(
+    properties: &Value,
+    required: &[&str],
+    cursor: &str,
+    stream: &str,
+) -> String {
     format!(
         r#"api_version: runnel/v1
 kind: manifest
@@ -1282,6 +1293,165 @@ fn deduplicating_modes_refuse_a_record_with_a_null_or_missing_key() {
         }
         assert_eq!(id_name(&world, "id"), pairs(&[(1, "kept")]), "{mode}");
     }
+}
+
+// ---- the winner rule shared with the other destinations ----------------------------------------
+
+/// The fixture every deduplicating destination keeps: rows already committed, rows of the run, and
+/// the rows that must remain, for each write mode with and without a cursor.
+const WINNER_PARITY: &str =
+    include_str!("../../../runnel/core/tests/fixtures/dedup/winner-parity.json");
+
+/// A column the records of the fixture never carry. MySQL deduplicates `append_deduped` only for an
+/// incremental stream, and an incremental stream declares a cursor field; a stream "without a
+/// cursor" declares this one, so that every row ranks as null, exactly as a stream with no cursor.
+const UNUSED_CURSOR: &str = "position_marker";
+
+/// The lines of the source stream's `incremental` block that declare `field` as its cursor, read
+/// as a value of `kind` (the fixture's kind: `date-time`, `date` or `integer`). One window runs
+/// from the start to the clock, so a run reads its records once whatever their dates.
+fn parity_incremental(kind: &str, field: &str) -> String {
+    match kind {
+        "date-time" => format!(
+            "    incremental:\n      cursor_field: {field}\n      format: \"%Y-%m-%dT%H:%M:%SZ\"\n      read_formats: [\"%Y-%m-%dT%H:%M:%SZ\", \"%Y-%m-%dT%H:%M:%S%z\", \"%Y-%m-%dT%H:%M:%S.%fZ\"]\n      start: \"2024-01-01T00:00:00Z\"\n      beyond: allow\n"
+        ),
+        "date" => format!(
+            "    incremental:\n      cursor_field: {field}\n      format: \"%Y-%m-%d\"\n      start: \"2024-01-01\"\n      beyond: allow\n"
+        ),
+        "integer" => format!(
+            "    incremental:\n      type: incrementing_count\n      cursor_field: {field}\n"
+        ),
+        other => panic!("the fixture declares a cursor kind this test does not know: {other}"),
+    }
+}
+
+impl World {
+    /// As [`World::load`], for a source stream whose `incremental` block is `cursor` (empty when
+    /// the stream declares none) and a pipeline that reads it in `sync_mode`.
+    fn load_declaring(
+        &self,
+        mode: &str,
+        properties: &Value,
+        required: &[&str],
+        cursor: &str,
+        sync_mode: &str,
+    ) -> runnel_core::ValidatedConfiguration {
+        let source = self.dir.join("source.yaml");
+        let pipeline = self.dir.join("pipeline.yaml");
+        let destination = self.dir.join("destination.yaml");
+        std::fs::write(
+            &source,
+            source_yaml_declaring(properties, required, cursor, &self.stream),
+        )
+        .unwrap();
+        std::fs::write(
+            &pipeline,
+            format!(
+                "id: items-pipeline\n{}streams:\n  - name: {}\n    sync_mode: {sync_mode}\nconfig: {{}}\n",
+                self.pipeline_extra,
+                json!(self.stream)
+            ),
+        )
+        .unwrap();
+        let schema = json!({"type": "object", "properties": properties, "required": required});
+        std::fs::write(
+            &destination,
+            format!(
+                "type: mysql\nhost: 127.0.0.1\nport: {}\ndatabase: {}\nuser: root\npassword_secret: {PASSWORD_REFERENCE}\nallow_plain_loopback: true\ntable_prefix: runnel\nwrite_mode: {mode}\n{}schema: {schema}\n",
+                self.port, self.database, self.extra
+            ),
+        )
+        .unwrap();
+        fixture_pipeline::load(&source, &pipeline, &destination)
+            .unwrap_or_else(|failure| panic!("configuration invalid: {failure:?}"))
+    }
+}
+
+/// The `name` of every row that stays in a fresh table after the fixture's committed rows ran
+/// (run 1) and then its current-run rows (run 2) in `mode`, sorted. With `with_cursor` the stream
+/// declares the fixture's cursor field, a typed column of the fixture's schema; without it the
+/// stream ranks nothing: a full refresh declares no cursor, and an incremental stream, which
+/// always declares one, declares [`UNUSED_CURSOR`].
+fn parity_remaining(case: &Value, mode: &str, with_cursor: bool) -> Vec<String> {
+    let case_name = case["name"].as_str().expect("a case has a name");
+    let field = case["cursor"]["field"]
+        .as_str()
+        .expect("a cursor has a field");
+    let kind = case["cursor"]["kind"]
+        .as_str()
+        .expect("a cursor has a kind");
+    let label = if with_cursor {
+        "with_cursor"
+    } else {
+        "without_cursor"
+    };
+    let mut properties = plain_properties();
+    properties[field] = case["cursor"]["gcs_schema"].clone();
+    properties[UNUSED_CURSOR] = json!({"type": ["null", "integer"]});
+    let (sync_mode, block) = match (mode, with_cursor) {
+        ("append_deduped", true) => ("incremental", parity_incremental(kind, field)),
+        ("append_deduped", false) => ("incremental", parity_incremental("integer", UNUSED_CURSOR)),
+        ("overwrite_deduped", true) => ("full_refresh", parity_incremental(kind, field)),
+        ("overwrite_deduped", false) => ("full_refresh", String::new()),
+        other => panic!("the fixture has no winners for {other:?}"),
+    };
+    let world = World::new("parity");
+    let loaded = world.load_declaring(mode, &properties, &["id", "name"], &block, sync_mode);
+    let rows = |key: &str| -> Vec<Value> {
+        case[key]
+            .as_array()
+            .unwrap_or_else(|| panic!("case {case_name}: {key} is a list"))
+            .clone()
+    };
+    let source = records(rows("committed"));
+    for (run_id, key) in [("run-1", "committed"), ("run-2", "current_run")] {
+        *source.lock().unwrap() = rows(key);
+        run(&loaded, run_id, &source).unwrap_or_else(|failure| {
+            panic!("case {case_name}, mode {mode}, {label}: {run_id} ({key}) failed: {failure:?}")
+        });
+    }
+    let mut names: Vec<String> = world
+        .rows(&format!("SELECT name FROM {}", world.table("runnel_items")))
+        .into_iter()
+        .map(|row| row[0].clone().expect("a stored row has a name"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+#[ignore = "needs a disposable loopback MySQL: RUNNEL_TEST_MYSQL_DISPOSABLE=1, RUNNEL_TEST_MYSQL_PORT and RUNNEL_TEST_MYSQL_PASSWORD"]
+fn the_winner_of_each_key_follows_the_shared_parity_fixture() {
+    let fixture: Value = serde_json::from_str(WINNER_PARITY).expect("the fixture is JSON");
+    assert_eq!(fixture["primary_key"].as_str(), Some("id"));
+    let cases = fixture["cases"].as_array().expect("the fixture has cases");
+    assert!(!cases.is_empty(), "the fixture has cases");
+    let mut mismatches = Vec::new();
+    for case in cases {
+        for mode in ["append_deduped", "overwrite_deduped"] {
+            for (label, with_cursor) in [("with_cursor", true), ("without_cursor", false)] {
+                let mut expected: Vec<String> = case["winners"][mode][label]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("the fixture has winners for {mode} {label}"))
+                    .iter()
+                    .map(|name| name.as_str().expect("a winner is a name").to_owned())
+                    .collect();
+                expected.sort();
+                let actual = parity_remaining(case, mode, with_cursor);
+                if actual != expected {
+                    mismatches.push(format!(
+                        "case {}, mode {mode}, {label}:\n  actual   {actual:?}\n  expected {expected:?}",
+                        case["name"].as_str().unwrap_or("?")
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "rows that remain differ from the fixture's winners:\n{}",
+        mismatches.join("\n")
+    );
 }
 
 // ---- window commits --------------------------------------------------------------------------

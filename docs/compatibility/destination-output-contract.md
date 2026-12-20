@@ -296,11 +296,18 @@ _runnel_stage_ordinal DESC`, with a canonical row hash as a last deterministic
 tie-break. Only validated, quoted identifiers reach the SQL.
 
 A shared fixture (`runnel/core/tests/fixtures/dedup/winner-parity.json`)
-covers date-time, integer, and date cursors. Three tests must keep its expected
+covers date-time, integer, and date cursors. These tests must keep its expected
 rows: the core rule, GCS compaction through real Avro and Parquet objects, and
 the planned BigQuery `ORDER BY` applied to the same rows by an offline
 evaluator. That evaluator checks the ordering the planner emits; it is not real
-BigQuery. Real-dataset proof is a release gate below.
+BigQuery. The SQL destinations read the same fixture as well: DuckDB runs it in
+the hosted gate (`the_winner_of_each_key_follows_the_shared_parity_fixture` in
+`adapters/duckdb/tests/run.rs`), PostgreSQL, MySQL and SQL Server run it against a
+disposable server in their `test-*-local.sh` scripts, and Databricks applies its
+emitted SQL to the rows with an offline evaluator (`adapters/databricks/tests/unit/planner.rs`).
+ClickHouse does not meet it today: `open_a_clickhouse_overwrite_deduped_run_keeps_the_row_with_the_highest_cursor`
+(`adapters/clickhouse/tests/winner_parity.rs`) states the rule and fails until
+the ranking uses the cursor. Real-dataset proof is a release gate below.
 
 **Cursor requirements.** In a dedup mode, every selected stream that declares a
 cursor must satisfy all of these before any source request or cloud effect.

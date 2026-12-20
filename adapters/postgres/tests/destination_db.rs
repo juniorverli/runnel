@@ -161,6 +161,12 @@ fn source_yaml(properties: &Value, required: &[&str], incremental: bool) -> Stri
     } else {
         ""
     };
+    source_yaml_with(properties, required, cursor)
+}
+
+/// The same source with the stream's `incremental` block given as written (indented four spaces,
+/// each line ending in a newline), or none.
+fn source_yaml_with(properties: &Value, required: &[&str], cursor: &str) -> String {
     format!(
         r#"api_version: runnel/v1
 kind: manifest
@@ -256,16 +262,37 @@ impl World {
         required: &[&str],
         incremental: bool,
     ) -> runnel_core::ValidatedConfiguration {
-        std::fs::create_dir_all(dir).unwrap();
-        let source = dir.join("source.yaml");
-        let pipeline = dir.join("pipeline.yaml");
-        let destination = dir.join("destination.yaml");
-        std::fs::write(&source, source_yaml(properties, required, incremental)).unwrap();
         let sync_mode = if incremental {
             "incremental"
         } else {
             "full_refresh"
         };
+        self.load_source_in(
+            dir,
+            mode,
+            properties,
+            required,
+            &source_yaml(properties, required, incremental),
+            sync_mode,
+        )
+    }
+
+    /// Load a pipeline for the `items` stream under `dir` over the given source document, read in
+    /// `sync_mode`.
+    fn load_source_in(
+        &self,
+        dir: &Path,
+        mode: &str,
+        properties: &Value,
+        required: &[&str],
+        source_document: &str,
+        sync_mode: &str,
+    ) -> runnel_core::ValidatedConfiguration {
+        std::fs::create_dir_all(dir).unwrap();
+        let source = dir.join("source.yaml");
+        let pipeline = dir.join("pipeline.yaml");
+        let destination = dir.join("destination.yaml");
+        std::fs::write(&source, source_document).unwrap();
         std::fs::write(
             &pipeline,
             format!(
@@ -1334,6 +1361,174 @@ fn append_deduped_updates_by_key_and_lets_a_newer_cursor_win() {
         id_name(&world, "id"),
         pairs(&[(1, "one-new"), (2, "two-newer"), (3, "three")])
     );
+}
+
+// ---- the shared winner-rule fixture ----------------------------------------------------------
+
+/// The rows each key must keep, which every deduplicating destination agrees on.
+const WINNER_PARITY_FIXTURE: &str =
+    include_str!("../../../runnel/core/tests/fixtures/dedup/winner-parity.json");
+
+/// A stream that keeps a sync token declares no cursor a deduplicating write can rank by.
+const SYNC_TOKEN_BLOCK: &str = r#"    incremental:
+      type: sync_token
+      token_path: [sync]
+      initial_token: "*"
+      token_param: x-sync
+      inject_into: header
+"#;
+
+/// Answers the first request of a run with its records and a sync token, and every later one with
+/// none. A stream that keeps no sync token ignores the token.
+struct TokenHttp {
+    records: Vec<Value>,
+    answered: bool,
+}
+
+impl HttpPort for TokenHttp {
+    fn send(
+        &mut self,
+        _: &HttpRequest,
+        _: usize,
+        _: Duration,
+    ) -> Result<HttpResponse, ExecutionError> {
+        let records = if self.answered {
+            Vec::new()
+        } else {
+            self.records.clone()
+        };
+        self.answered = true;
+        Ok(HttpResponse {
+            status: 200,
+            headers: BTreeMap::new(),
+            body: serde_json::to_vec(&json!({ "results": records, "sync": "token" })).unwrap(),
+        })
+    }
+}
+
+/// The `incremental` block of a stream whose cursor is `field`, of the kind the fixture names.
+/// The window runs from a fixed start to the clock, in one request.
+fn parity_cursor_block(kind: &str, field: &str) -> String {
+    match kind {
+        "date-time" => format!(
+            "    incremental:\n      cursor_field: {field}\n      format: \"%Y-%m-%dT%H:%M:%SZ\"\n      start: \"2020-01-01T00:00:00Z\"\n"
+        ),
+        "date" => format!(
+            "    incremental:\n      cursor_field: {field}\n      format: \"%Y-%m-%d\"\n      start: \"2020-01-01\"\n"
+        ),
+        "integer" => format!(
+            "    incremental:\n      type: incrementing_count\n      cursor_field: {field}\n      start: 0\n"
+        ),
+        other => panic!("the fixture has a cursor kind this test cannot declare: {other}"),
+    }
+}
+
+/// Run one pipeline over `rows` and require that it succeeded; `context` names the combination.
+fn parity_run(
+    loaded: &runnel_core::ValidatedConfiguration,
+    run_id: &str,
+    rows: &[Value],
+    context: &str,
+) {
+    let mut http = TokenHttp {
+        records: rows.to_vec(),
+        answered: false,
+    };
+    let result = run_postgres_with_ports(
+        loaded,
+        run_id,
+        &format!("attempt-{run_id}"),
+        "owner",
+        &limits(),
+        &mut http,
+        &mut Password,
+        &mut SystemClock::default(),
+        &NotCancelled,
+        postgres_run_lease_policy(60).unwrap(),
+    );
+    let (state, code) = run_outcome_state(&result);
+    assert_eq!(
+        state, "succeeded",
+        "{context}: {run_id} ended {state} with code {code:?}"
+    );
+}
+
+/// A sorted list of the names a fixture lists.
+fn parity_names(value: &Value) -> Vec<String> {
+    let mut names: Vec<String> = value
+        .as_array()
+        .expect("the fixture lists names")
+        .iter()
+        .map(|name| name.as_str().expect("a name is text").to_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+#[ignore = "needs a disposable loopback PostgreSQL: RUNNEL_TEST_POSTGRES_DISPOSABLE=1 and RUNNEL_TEST_POSTGRES_PORT"]
+fn the_winner_of_each_key_follows_the_shared_parity_fixture() {
+    let fixture: Value =
+        serde_json::from_str(WINNER_PARITY_FIXTURE).expect("the parity fixture is JSON");
+    let cases = fixture["cases"].as_array().expect("the fixture has cases");
+    assert!(!cases.is_empty(), "the parity fixture has no case");
+    for case in cases {
+        let case_name = case["name"].as_str().expect("a case has a name");
+        let field = case["cursor"]["field"]
+            .as_str()
+            .expect("a case names its cursor field");
+        let kind = case["cursor"]["kind"]
+            .as_str()
+            .expect("a case names its cursor kind");
+        let committed = case["committed"]
+            .as_array()
+            .expect("a case lists its committed rows");
+        let current_run = case["current_run"]
+            .as_array()
+            .expect("a case lists the rows of its run");
+        // The cursor column is always a typed, nullable column of the table; whether the stream
+        // declares it as its cursor is what the two readings differ in.
+        let mut properties = json!({"id": {"type": "integer"}, "name": {"type": "string"}});
+        properties[field] = case["cursor"]["gcs_schema"].clone();
+        for (mode, sync_mode) in [
+            ("append_deduped", "incremental"),
+            ("overwrite_deduped", "full_refresh"),
+        ] {
+            for (reading, declares_cursor) in [("with_cursor", true), ("without_cursor", false)] {
+                let context = format!("case {case_name}, mode {mode}, {reading}");
+                let incremental_block = match (mode, declares_cursor) {
+                    (_, true) => parity_cursor_block(kind, field),
+                    ("append_deduped", false) => SYNC_TOKEN_BLOCK.to_owned(),
+                    (_, false) => String::new(),
+                };
+                let world = World::new("parity");
+                let source = source_yaml_with(&properties, &["id", "name"], &incremental_block);
+                let loaded = world.load_source_in(
+                    &world.dir,
+                    mode,
+                    &properties,
+                    &["id", "name"],
+                    &source,
+                    sync_mode,
+                );
+                // The committed rows are an earlier run of the same mode, so an overwrite is shown
+                // to keep none of them.
+                parity_run(&loaded, "run-1", committed, &context);
+                parity_run(&loaded, "run-2", current_run, &context);
+                let mut actual: Vec<String> = world
+                    .rows(&format!("SELECT name FROM {}", world.table("runnel_items")))
+                    .into_iter()
+                    .map(|row| row[0].clone().expect("a stored name"))
+                    .collect();
+                actual.sort();
+                let expected = parity_names(&case["winners"][mode][reading]);
+                assert_eq!(
+                    actual, expected,
+                    "{context}: the table holds {actual:?}, the fixture expects {expected:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
