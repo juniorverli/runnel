@@ -1317,6 +1317,7 @@ error text is in any field.
   | --- | --- |
   | `s3`, `azure_blob`, `local` | `config`, `secret`, `client_data`, `client_publication`, `client_control`, `store_open`, `events_prepare`, `lease_policy`, `run`; for `open_store`: `open_config`, `open_secret`, `open_client`; for `check`: `check_config`, `check_secret`, `check_client`, `check_write` |
   | `iceberg` | `catalog_open`, `pre_run`, `field_ids`, `publish` |
+  | `files` (the source) | `plan`, `cursor_read`, `secret`, `store_open`, `lease`, `list`, `object_read`, `object_decode`, `rows_emit`, `cursor_write` |
 
 - **`runnel_destination_retry`** (WARNING), the event defined under
   [Warehouse destinations](#warehouse-destinations), one for each call that is tried again. Today
@@ -1332,7 +1333,9 @@ error text is in any field.
 - **`runnel_step_failed`** (ERROR), one for a failure the destination ends the run with, or the
   files source refuses, when no other event names it. Fields: `component`, `step` and `reason`
   (a closed class: for `iceberg`, `credential`, `catalog`, `storage`, `conflict`, `schema`,
-  `config`, `budget`, `setup` or `other`).
+  `config`, `budget`, `setup` or `other`; for `files`, `limit`, `unreadable`, `schema` or `other`,
+  and a store that cannot be opened (an `s3://` or `az://` path whose settings its destination
+  would refuse) is `step: store_open`, `reason: other`).
 - **`runnel_iceberg_publication_pending`** keeps its fields and gains `step` (`publish`); its
   `reason` is now the closed class above, not the sentence the publication gave. The `table` field
   and the line `runnel` prints on stdout are unchanged.
