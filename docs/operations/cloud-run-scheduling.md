@@ -23,6 +23,13 @@ description of the Scheduler job below is what a job you create yourself must do
 mention Terraform describe the Cloud Run Service module of a deployment outside this repository; no file here
 creates a Scheduler job or a role for an orchestrator.
 
+Batch jobs without an HTTP endpoint: [`deploy/gcp/cloud-run-job.yaml`](../../deploy/gcp/cloud-run-job.yaml) runs
+`runnel run` as a Cloud Run Job, and [`deploy/gcp/cloud-run-job-stages.yaml`](../../deploy/gcp/cloud-run-job-stages.yaml)
+runs `runnel-transform run` and `runnel-enrich run` the same way (example only, not run; see
+[scheduled transform and enrich jobs](deployment-contract.md#scheduled-transform-and-enrich-jobs)). Cloud Run reads
+Artifact Registry, not ghcr.io: [`deploy/resolve-image.sh --mirror`](deployment-contract.md#resolve-a-release-image)
+verifies the release image and copies it to a registry you name.
+
 ## Who sends what
 
 Every caller of `/run`, `/status` and the hosted routes sends the token. Send it as

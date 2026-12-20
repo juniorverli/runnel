@@ -2,7 +2,7 @@
 
 This page holds the release rules of the production image: the procedure, what the workflow proves, how to verify a published image, and the base-image pins.
 
-The workflow is `.github/workflows/release.yml`. It has run on GitHub as a dry run and as a tag push: `v0.1.0-rc.1`, `v0.1.0-rc.2` and `v0.1.0-rc.3` were published with it as pre-releases, with a signed image that pulls without a login. Every statement below about what a tag push does describes the workflow text and the Rust tests that hold it (`runnel/cli/tests/release_workflow.rs`).
+The workflow is `.github/workflows/release.yml`. Its header records that it has run on GitHub as a dry run and as a tag push (the release candidates, `v0.1.0` and `v0.1.1` were published with it), and version tags exist in git through `v0.1.8`. This page does not say which of them the workflow published: the Actions page of the repository does. Every statement below about what a tag push does describes the workflow text and the Rust tests that hold it (`runnel/cli/tests/release_workflow.rs`); a signed image is one that `cosign verify` accepts, as below.
 
 ## Release procedure
 
@@ -10,8 +10,8 @@ The workflow is `.github/workflows/release.yml`. It has run on GitHub as a dry r
 2. Set `version = "X.Y.Z"` (or `"X.Y.Z-rc.N"` for a candidate) in the `[workspace.package]` table of `Cargo.toml`, and let `Cargo.lock` follow. A candidate's section in `CHANGELOG.md` is then `## [X.Y.Z-rc.N]`.
 3. Run the toolchain and pin tests: `cargo test -p runnel --test integration -- toolchain_agreement:: dockerfile_pins:: workflow_policy::` and `cargo test -p runnel --test release_workflow`.
 4. Optionally run the [release sweep](release-sweep.md) by hand on the commit to tag. The tag workflow does not call it.
-5. Start the workflow by hand first (Actions, Release, Run workflow). A manual run is always a dry run, see [Dry run](#dry-run). Then push `vX.Y.Z-rc.1`. That run publishes a GitHub pre-release and a signed image tagged `X.Y.Z-rc.1`, and nothing under a floating tag.
-6. Push `vX.Y.Z` from the commit that passed the dry run.
+5. Start the workflow by hand first (Actions, Release, Run workflow). A manual run is always a dry run, see [Dry run](#dry-run). Then push `vX.Y.Z-rc.1` when you want a candidate first. That run publishes a GitHub pre-release and a signed image tagged `X.Y.Z-rc.1`, and nothing under a floating tag.
+6. Push `vX.Y.Z` from the commit that passed the dry run (and the Gate).
 7. [Snapshot the schemas of the release](#snapshot-the-schemas-of-the-release) in the first commit after the tag. No build is needed.
 
 A tag is only accepted for a commit on which the Gate workflow already succeeded: the `require-gate` job reads the checks of the tagged commit and fails with a message that names the missing or failed check. Push the tag after the Gate run of that commit on `main` has finished.
@@ -72,7 +72,7 @@ cosign verify ghcr.io/juniorverli/runnel@sha256:<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
-The command needs cosign v2 and no key or secret: the signature is keyless, bound to the workflow identity above. Use the digest, never a tag, when you deploy.
+The command needs cosign v2 and no key or secret: the signature is keyless, bound to the workflow identity above. Use the digest, never a tag, when you deploy. [`deploy/resolve-image.sh`](../../deploy/resolve-image.sh) reads the digest of a release tag, runs this check with the same identity and prints the verified reference.
 
 The SBOM of each platform is in the release asset `sbom-<version>.spdx.json`. To read it from the registry instead:
 
@@ -97,7 +97,7 @@ The repository holds no secret for any step below.
 2. After the first push to GHCR, set the package visibility (public or private) and link the package to the repository in the GitHub package settings. A private package needs a pull credential for every consumer.
 3. Run the memory gate once on a hosted runner and read its result, so a failing gate does not first appear on a release tag.
 4. Confirm that both base-image digests name image indexes with `linux/amd64` and `linux/arm64` (see the check below). A single-platform digest fails one of the two native builds.
-5. Run `vX.Y.Z-rc.1` in a fork first. The workflow was never run: the `docker buildx` attestation handling of per-architecture indexes, the extraction of `.SBOM`, the `go install` of cosign and the artifact layout that `release` reads are written from documentation and unobserved.
+5. In a fork or a new repository that adopts the workflow, run `vX.Y.Z-rc.1` there first: the registry, the package visibility, the environment `release` and the OIDC permission are settings of each repository, and a dry run cannot prove them (see [Dry run](#dry-run)).
 6. Pin the BuildKit builder image. The `build` job runs `docker buildx create --driver docker-container`, which pulls `moby/buildkit` by tag. Read its digest and pass it with `--driver-opt image=` once the maintainers have chosen the version.
 7. Create the environment `release` (Settings, Environments) and, when a human should approve a release, add a required reviewer to it. The `publish` and `release` jobs name this environment and wait for that approval. The `build` job does not: it pushes the per-architecture images `<version>-amd64`, `<version>-arm64` and their `-ops` tags before the approval, and only the multi-architecture index, the signature and the GitHub release wait for it. Whether `build` should wait too is a maintainer decision.
 8. Decide the version policy text (semantic versioning); this page does not state one.

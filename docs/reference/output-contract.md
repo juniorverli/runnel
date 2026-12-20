@@ -600,11 +600,12 @@ destination. This is what the contract guarantees for them today, and the test t
   `enrich/cli/tests/golden/stage_column_names.json` pins all thirteen names, and
   `stage_column_names_golden` fails when one is added, renamed or dropped.
 
-What is not promised here: `runnel-ops migrate --pipeline <file>` moves the pipeline whose id the
-document carries. It does not read the stages of the document, so it does not name the output
-pipelines `<stage>--<table>`, and this page makes no promise that migrating the extraction moves the
-outputs of a stage. The row columns of Runnel Enrich have no type or nullability contract beyond
-the schema `runnel-enrich describe` prints.
+Migration: `runnel-ops migrate --pipeline <file>` over the document that declares a stage moves the
+stage's own pipeline and each output pipeline `<stage>--<table>` with the Pipeline's own destination
+(see [Stages](#stages)); give it the file that declares the stage.
+
+What is not promised here: the row columns of Runnel Enrich have no type or nullability contract
+beyond the schema `runnel-enrich describe` prints.
 
 ## Destinations that do not conform
 

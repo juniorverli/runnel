@@ -1,5 +1,7 @@
 # Release and upgrades runbook
 
+This page is the checklist of the people who make a release and of dependency upgrades. To move a deployment from one Runnel version to another, read [Upgrading Runnel](upgrading.md).
+
 Capture the source revision, lockfile diff, image digests, workflow run URLs,
 job conclusions and any live proof evidence together in the records repository.
 A procedure is ready when documented. An execution gate passes when its

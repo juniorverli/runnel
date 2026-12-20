@@ -328,8 +328,9 @@ Where `runnel` looks for the executable, to name it in that message and to start
    location.
 2. A file named `runnel-transform` in the directory of the running `runnel` executable.
 
-`PATH` is not searched. When none is found, the message names the places it searched and how to install Runnel Transform
-(`cargo install --locked --path transform/cli`, or build `runnel-transform-cli` and copy `runnel-transform` beside `runnel`).
+`PATH` is not searched. When none is found, the message names the places it searched and how to install Runnel Transform:
+"Install `runnel-transform` from the same release beside `runnel`, or set RUNNEL_TRANSFORM_BIN to its absolute path"
+(`common/runtime/src/companion.rs`). The release image holds it beside `runnel`.
 
 ## Runnel Transform in a serve project
 
