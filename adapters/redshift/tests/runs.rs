@@ -756,7 +756,7 @@ impl Warehouse {
                 .rows
                 .len();
             records(vec![vec![json!({"longValue": rows as u64})]])
-        } else if sql.starts_with("SELECT TO_CHAR(\"") {
+        } else if let Some(after_prefix) = sql.strip_prefix("SELECT TO_CHAR(\"") {
             // `count_by_day_sql` of a DATE cursor: the rows of `[begin, end)` by day.
             assert!(
                 sql.contains("AS DATE)"),
@@ -764,11 +764,7 @@ impl Warehouse {
             );
             let found = literals(sql);
             let (begin, end) = (found[1].clone(), found[2].clone());
-            let cursor = sql["SELECT TO_CHAR(\"".len()..]
-                .split('"')
-                .next()
-                .unwrap()
-                .to_owned();
+            let cursor = after_prefix.split('"').next().unwrap().to_owned();
             let table = &self.tables[&table_after(sql, " FROM ")];
             let at = column_position(table, &cursor);
             let mut days: BTreeMap<String, u64> = BTreeMap::new();
