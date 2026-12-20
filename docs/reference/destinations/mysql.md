@@ -211,7 +211,7 @@ failed, so it does not depend on the server's speed.
 one InnoDB transaction that replaces or adds the window's rows and records the repair's progress in the
 `runnel_control_objects` row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations)
 for what each `--dedup` does and what a failure leaves behind. The account needs `DELETE` on the stream's table besides
-the privileges above. Repair ran end to end against a disposable local MySQL 8.4 server in this repository's tests (a window, repetition, each `--dedup`, a failure, `repair abandon`, a killed process and a lost connection); it was not run against a managed service. The Gate runs these cases on every pull request (the `mysql` job; [evidence](../repair.md#evidence-per-destination)).
+the privileges above. Repair ran end to end against a disposable local MySQL 8.4 server in this repository's tests (a window, repetition, each `--dedup`, a failure, `repair abandon`, a killed process and a lost connection, a bound a `DATE` column cannot hold, the quality checks of a window, and a plan of a table whose cursor column is text); it was not run against a managed service. The Gate runs these cases on every pull request (the `mysql` job; [evidence](../repair.md#evidence-per-destination)).
 
 ## Schema evolution
 

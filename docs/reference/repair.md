@@ -60,20 +60,21 @@ together: no destination plans a repair that it cannot run.
   ([the cases](#evidence-per-destination)). The proof ran against a directory, an official emulator or a
   disposable server; no managed cloud service has run it.
 - **experimental (unproven)**: the repair is declared or reachable, and nothing has run it against a service or an
-  emulator. `snowflake` and `redshift` have unit tests of the statements they send (`adapters/snowflake/src/repair.rs`,
-  `adapters/redshift/src/repair.rs`, run by `gate`) and a manifest-level test that they declare a repair; there is no
-  resume, `abandon`, telemetry or bounds test, and `--dedup replace` does not check that the window's bounds fit the
-  cursor column. `table: iceberg` takes the repair of the object store it sits on: the repair code does not look at
-  the table format, no repair test uses it, and whether a repair publishes an Iceberg snapshot for its windows is
-  untested.
+  emulator. `snowflake` and `redshift` have unit tests of the statements they send and of the type and unit of the
+  cursor column (`adapters/snowflake/src/repair.rs`, `adapters/redshift/src/repair.rs`, run by `gate`) and a
+  manifest-level test that they declare a repair; there is no resume, `abandon` or telemetry test, and the refusal
+  of an unrepresentable bound is not tested through the binary. `table: iceberg` takes the repair of the object
+  store it sits on: the repair code does not look at the table format, no repair test uses it, and whether a
+  repair publishes an Iceberg snapshot for its windows is untested.
 - **refused (code)**: the command ends before any read or write with that diagnostic and names the destination
   type. `bigquery` and `databricks` publish a run by load jobs or staged files and a statement per stream, and have no
   repair window for that path; `clickhouse` keeps no commit pointer to record a repair's progress in; `kafka`,
   `pubsub`, `sheets` and `devnull` keep no table of rows that a range could be replaced in. `devnull` is also
   refused end to end through the binary (`runnel/cli/tests/audit_regression/repair.rs`).
 - On `gcs`, the `staging` layout has every case of the proof and the `flat_parts` layout has cases 1, 5, 8 and 9 (the
-  rest share the commit path). On `mssql`, the scenarios of a lost connection and of an unrepresentable bound are not
-  registered yet; the eight cases are.
+  rest share the commit path). On `duckdb`, `postgres`, `mysql` and `mssql`, four more scenarios run beside the eight
+  cases: abandon and a lost connection or a killed process around a window, a bound a `DATE` column cannot hold, the
+  quality checks of a window, and a plan of a table whose cursor column is text.
 
 ## Terms
 
@@ -565,9 +566,9 @@ What a window does to the table, in the transaction that also records the window
   lease is claimed, a request is sent or a statement is run. A bound the column cannot hold is refused with
   `RNL-REPAIR-BOUND-UNREPRESENTABLE`, which names the cursor field, the column type and the bound. Nothing of the
   table changes. Use a range whose bounds fall on the column's unit, or `--dedup skip_existing` or `when_changed`,
-  which compare keys and delete nothing by period. The check is implemented for `duckdb`, `postgres`, `mysql` and
-  `mssql`, and a test of it runs for the first three; `snowflake` and `redshift` do not run it, so on them a bound the column
-  cannot hold is not refused, and the delete of `replace` is cut at the column's own precision.
+  which compare keys and delete nothing by period. The check runs on `duckdb`, `postgres`, `mysql`, `mssql`,
+  `snowflake` and `redshift`; the proof through the binary covers the first four, and on `snowflake` and `redshift`
+  only the type and unit of the column are unit-tested.
 - The quality checks of the pipeline's stream run on a window's rows before its transaction begins, as they do
   on the object stores. A window that fails a check ends the run with `RNL-QUALITY-CHECK-FAILED`, commits nothing
   and leaves the table and the repair's progress as they were.
@@ -754,8 +755,8 @@ against a loopback source whose rows the test changes between runs:
 | `postgres` | a PostgreSQL 17 container | the same file, `postgres_repair_proof::cell_1` to `cell_8` | `postgres` | stable |
 | `mysql` | a MySQL 8.4 container | the same file, `mysql_repair_proof::cell_1` to `cell_8` | `mysql` | stable |
 | `mssql` | a SQL Server 2022 container | the same file, `mssql_repair_proof::cell_1` to `cell_8` | `mssql` | stable |
-| `snowflake` | in-repository fakes only | the unit tests of `adapters/snowflake/src/repair.rs` (statements and the composition of a window; no resume, `abandon`, telemetry or bounds test) | `gate` | experimental |
-| `redshift` | in-repository fakes only | the unit tests of `adapters/redshift/src/repair.rs` (the same limits) | `gate` | experimental |
+| `snowflake` | in-repository fakes only | the unit tests of `adapters/snowflake/src/repair.rs` (statements, the composition of a window and the unit of the cursor column; no resume, `abandon` or telemetry test) | `gate` | experimental |
+| `redshift` | in-repository fakes only | the unit tests of `adapters/redshift/src/repair.rs` (the same) | `gate` | experimental |
 
 The emulators are third-party implementations: a pass shows that the repair works over each store's protocol against a
 server Runnel did not write, and says nothing about the cloud services. The `flat_parts` layout shares the commit path

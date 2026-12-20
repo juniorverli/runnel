@@ -142,7 +142,7 @@ uncommitted rows; no test covers that case.
 one SQL Server transaction that replaces or adds the window's rows and records the repair's progress in the
 `runnel_control_objects` row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations)
 for what each `--dedup` does and what a failure leaves behind. The account needs `DELETE` on the stream's table besides
-the privileges above. Repair ran end to end against a disposable SQL Server 2022 container (a window, repetition, each `--dedup`, a resume after a kill, a failure at the source, `repair abandon`); it was not run against a managed service. The scenarios of a lost connection and of a bound the cursor column cannot hold (`RNL-REPAIR-BOUND-UNREPRESENTABLE`) run on the DuckDB, PostgreSQL and MySQL proofs and are not registered for SQL Server yet. The Gate runs these cases on every pull request (the `mssql` job; [evidence](../repair.md#evidence-per-destination)).
+the privileges above. Repair ran end to end against a disposable SQL Server 2022 container (a window, repetition, each `--dedup`, a resume after a kill, a failure at the source, `repair abandon`, a lost connection and a killed process while a window waits on a lock, a bound a `DATE` column cannot hold (`RNL-REPAIR-BOUND-UNREPRESENTABLE`), the quality checks of a window, and a plan of a table whose cursor column is text); it was not run against a managed service. The Gate runs these cases on every pull request (the `mssql` job; [evidence](../repair.md#evidence-per-destination)).
 
 ## Schema drift
 

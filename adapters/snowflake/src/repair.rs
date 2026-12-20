@@ -2,10 +2,11 @@
 //! a stream table, and the counts `repair plan` reads from it.
 //!
 //! Status: experimental. The statements and the way a window is composed are unit-tested in this
-//! file; no repair has run against a Snowflake account, so no service has checked this SQL. `replace` has no
-//! check that the window's bounds fit the cursor column (the other table destinations refuse such a
-//! bound with `RNL-REPAIR-BOUND-UNREPRESENTABLE`), and no resume, `abandon` or telemetry test
-//! exists for this destination. See `docs/reference/repair.md#support-by-destination-and-operation`.
+//! file; no repair has run against a Snowflake account, so no service has checked this SQL. No resume,
+//! `abandon` or telemetry test exists for this destination. `cursor_column` gives the type and unit
+//! of the cursor column, so that `replace` refuses a window bound the column cannot hold
+//! (`RNL-REPAIR-BOUND-UNREPRESENTABLE`) as the other table destinations do. See
+//! `docs/reference/repair.md#support-by-destination-and-operation`.
 //!
 //! A window is committed by one multi-statement transaction: the pointer row moves by the window's
 //! progress, the rows of the window are replaced or added, and the staging table is emptied. These
@@ -72,6 +73,22 @@ pub(crate) fn cursor_kind(columns: &[Column], cursor_field: &str) -> Option<Kind
         .find(|column| column.origin == Origin::Declared && column.name == cursor_field)
         .map(|column| column.kind)
         .filter(|kind| matches!(kind, Kind::Date | Kind::Timestamp | Kind::LocalTimestamp))
+}
+
+/// The cursor column as a repair's window bounds meet it: its type, and the smallest step of time it
+/// holds. A `DATE` holds whole days; `TIMESTAMP_TZ` and `TIMESTAMP_NTZ` hold the microseconds that
+/// [`bound`] writes. `None` when the column is not a declared date or timestamp.
+pub(crate) fn cursor_column(
+    columns: &[Column],
+    cursor_field: &str,
+) -> Option<runnel_core::destinations::RepairCursorColumn> {
+    use runnel_core::destinations::RepairCursorColumn;
+    match cursor_kind(columns, cursor_field)? {
+        Kind::Date => Some(RepairCursorColumn::new("DATE", 86_400_000_000)),
+        Kind::Timestamp => Some(RepairCursorColumn::new("TIMESTAMP_TZ", 1)),
+        Kind::LocalTimestamp => Some(RepairCursorColumn::new("TIMESTAMP_NTZ", 1)),
+        _ => None,
+    }
 }
 
 /// A window bound as a literal of the cursor column's type, built with an explicit format so that
@@ -287,6 +304,23 @@ mod tests {
                 Err("RNL-REPAIR-CURSOR-COLUMN-TYPE"),
                 "{refused}"
             );
+        }
+    }
+
+    #[test]
+    fn the_cursor_column_reports_the_unit_its_type_holds() {
+        use runnel_core::destinations::RepairCursorColumn;
+        let columns = columns();
+        assert_eq!(
+            cursor_column(&columns, "day"),
+            Some(RepairCursorColumn::new("DATE", 86_400_000_000))
+        );
+        assert_eq!(
+            cursor_column(&columns, "updated_at"),
+            Some(RepairCursorColumn::new("TIMESTAMP_TZ", 1))
+        );
+        for other in ["id", "note", "tags", "_runnel_loaded_at", "missing"] {
+            assert_eq!(cursor_column(&columns, other), None, "{other}");
         }
     }
 

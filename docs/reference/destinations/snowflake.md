@@ -193,9 +193,9 @@ of top-level, declared columns is needed for `skip_existing` and `when_changed`.
 only against a statement-recording fake inside this repository, never against a Snowflake account: the tests
 cover the statements and how a window is composed, not how Snowflake answers them. It stays experimental until a
 repair runs end to end against a Snowflake account. No test covers a resume after a kill, `repair abandon` or the
-repair's telemetry on this destination, and `--dedup replace` does not check that the window's bounds fit the cursor
-column (`RNL-REPAIR-BOUND-UNREPRESENTABLE` is raised on the other table destinations, not here): with a `DATE`
-cursor column, give a range whose bounds are midnights, or use `skip_existing` or `when_changed`.
+repair's telemetry on this destination. `--dedup replace` refuses a window bound the cursor column cannot hold
+(`RNL-REPAIR-BOUND-UNREPRESENTABLE`, as on the other table destinations; a `DATE` column holds midnights only); the type
+and unit of the column are unit-tested, the refusal through the binary is not.
 
 ## Schema drift
 

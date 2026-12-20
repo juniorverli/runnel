@@ -705,3 +705,53 @@ fn a_table_destination_page_says_that_a_repair_takes_append_deduped_streams() {
         );
     }
 }
+
+/// The text of every Rust file under `dir`, found recursively.
+fn rust_sources(dir: &Path) -> String {
+    let mut text = String::new();
+    for entry in std::fs::read_dir(dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()))
+    {
+        let path = entry.expect("directory entry").path();
+        if path.is_dir() {
+            text.push_str(&rust_sources(&path));
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            text.push_str(&std::fs::read_to_string(&path).expect("a Rust source file"));
+        }
+    }
+    text
+}
+
+#[test]
+fn a_table_destination_that_repairs_by_replace_checks_the_bounds_of_its_cursor_column() {
+    // `--dedup replace` deletes by the window's bounds. Core refuses a bound the cursor column
+    // cannot hold (`RNL-REPAIR-BOUND-UNREPRESENTABLE`) when the destination says what the column
+    // holds, so every destination that repairs in transactions must say it.
+    let mut checked = Vec::new();
+    for id in destination_types() {
+        let manifest = catalog_entry(&id).expect("catalog entry").manifest;
+        if manifest["repair"]["commit"] != "transaction" {
+            continue;
+        }
+        let sources = rust_sources(&root().join(format!("adapters/{id}/src")));
+        assert!(
+            sources.contains("fn repair_cursor_column("),
+            "{id} repairs in transactions and gives no cursor column to check the bounds of a replace against"
+        );
+        checked.push(id);
+    }
+    for id in [
+        "duckdb",
+        "postgres",
+        "mysql",
+        "mssql",
+        "snowflake",
+        "redshift",
+    ] {
+        assert!(checked.iter().any(|checked| checked == id), "{id}");
+    }
+    let page = read("docs/reference/repair.md");
+    assert!(
+        !page.contains("do not run it"),
+        "repair.md says that a table destination does not run the bounds check"
+    );
+}

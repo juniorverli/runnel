@@ -46,7 +46,7 @@ transaction that replaces or adds the window's rows and records the repair's pro
 row of the pipeline. See [Repair on table destinations](../repair.md#repair-on-table-destinations) for what each `--dedup`
 does and what a failure leaves behind. Repair ran end to end against a DuckDB file in this repository's tests (a window,
 repetition, each `--dedup`, a resume after a kill, a failure at the source, `repair abandon`, a lost commit
-acknowledgement, a rolled-back commit, a bound a `DATE` column cannot hold, and the quality checks of a window). The
+acknowledgement, a rolled-back commit, a bound a `DATE` column cannot hold, the quality checks of a window, and a plan of a table whose cursor column is text). The
 `gate` job runs these cases on every pull request ([evidence](../repair.md#evidence-per-destination)).
 
 ## See also

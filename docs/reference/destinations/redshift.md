@@ -106,9 +106,9 @@ and `when_changed`. See [Repair on table destinations](../repair.md#repair-on-ta
 This path was exercised only against a recording transport inside this repository, never against a cluster: the
 tests cover the statements and how a window is composed, not how Redshift answers them. It stays experimental until a
 repair runs end to end against a Redshift cluster. No test covers a resume after a kill, `repair abandon` or the
-repair's telemetry on this destination, and `--dedup replace` does not check that the window's bounds fit the cursor
-column (`RNL-REPAIR-BOUND-UNREPRESENTABLE` is raised on the other table destinations, not here): with a `DATE`
-cursor column, give a range whose bounds are midnights, or use `skip_existing` or `when_changed`.
+repair's telemetry on this destination. `--dedup replace` refuses a window bound the cursor column cannot hold
+(`RNL-REPAIR-BOUND-UNREPRESENTABLE`, as on the other table destinations; a `DATE` column holds midnights only); the type
+and unit of the column are unit-tested, the refusal through the binary is not.
 
 ## Schema drift
 
