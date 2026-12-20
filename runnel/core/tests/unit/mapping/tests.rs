@@ -568,7 +568,7 @@ fn a_declared_column_name_must_be_an_avro_name_in_avro_only() {
             "RNL-DESTINATION-MAPPING-UNSUPPORTED",
             "{name:?}"
         );
-        for format in ["parquet", "csv", "orc"] {
+        for format in ["parquet", "csv", "orc", "jsonl"] {
             assert!(
                 Mapper::compile_with_metadata(&schema, format).is_ok(),
                 "{name:?} is a column of {format}"

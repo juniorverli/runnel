@@ -310,7 +310,7 @@ fn compile_origin(value: Option<&Value>) -> Result<(String, OriginLocation, Stri
             diag(
                 "RNL-VIEW-ORIGIN-INVALID",
                 "/origin/format",
-                "Origin format must be avro, parquet, csv, or orc.",
+                "Origin format must be avro, parquet, csv, orc, or jsonl.",
             )
         })?;
     Ok((pipeline_id.to_owned(), location, format.to_owned()))
@@ -924,6 +924,7 @@ fn destination_format(format: &str) -> Result<DestinationFormat, ExecutionError>
         "parquet" => Ok(DestinationFormat::Parquet),
         "csv" => Ok(DestinationFormat::Csv),
         "orc" => Ok(DestinationFormat::Orc),
+        "jsonl" => Ok(DestinationFormat::Jsonl),
         _ => Err(ExecutionError::Unsupported),
     }
 }

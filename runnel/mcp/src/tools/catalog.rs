@@ -892,7 +892,7 @@ pub(crate) const TOOLS: &[Tool] = &[
             required("descriptor", Kind::Path, "Attachment descriptor file."),
             required(
                 "format",
-                Kind::Choice(&["parquet", "avro", "csv", "orc"]),
+                Kind::Choice(&["parquet", "avro", "csv", "orc", "jsonl"]),
                 "Committed part format."
             )
         ],
@@ -1188,7 +1188,7 @@ pub(crate) const TOOLS: &[Tool] = &[
             required("descriptor", Kind::Path, "Attachment descriptor file."),
             required(
                 "format",
-                Kind::Choice(&["parquet", "avro", "csv", "orc"]),
+                Kind::Choice(&["parquet", "avro", "csv", "orc", "jsonl"]),
                 "Committed part format."
             ),
             required("target_bucket", Kind::Text, "Target Cloud Storage bucket."),

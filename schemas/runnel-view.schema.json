@@ -68,7 +68,8 @@
             "avro",
             "parquet",
             "csv",
-            "orc"
+            "orc",
+            "jsonl"
           ]
         }
       }

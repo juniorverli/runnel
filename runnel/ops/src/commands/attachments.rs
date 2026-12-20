@@ -70,7 +70,7 @@ struct InventoryArgs {
     #[arg(long)]
     descriptor: PathBuf,
     /// Physical format of the committed stream; checked against its identity.
-    #[arg(long, value_parser = ["parquet", "avro", "csv", "orc"])]
+    #[arg(long, value_parser = ["parquet", "avro", "csv", "orc", "jsonl"])]
     format: String,
     #[arg(long, default_value_t = 1024)]
     max_objects: usize,
@@ -677,6 +677,7 @@ where
         "avro" => runnel_core::execution::DestinationFormat::Avro,
         "csv" => runnel_core::execution::DestinationFormat::Csv,
         "orc" => runnel_core::execution::DestinationFormat::Orc,
+        "jsonl" => runnel_core::execution::DestinationFormat::Jsonl,
         _ => return Err("attachments_scope_invalid"),
     };
     let mut report = InventoryReport {
