@@ -304,6 +304,9 @@ like every other event. Before, each was written straight to stderr and never ex
 | `runnel_panic` | `ERROR` | `event`, `level`, `message`, `panic_message`, `panic_payload`, `location`, `run_id`, `pipeline_id` | a panic; the stderr line is written first and always, then the event is exported when the log export is on |
 | `runnel_serve_runtime_unavailable` | `ERROR` | `reason`, `pipeline_id`, `suppressed` | the service answered `500 runtime_unavailable` |
 | `runnel_serve_busy` | `WARNING` | `reason`, `pipeline_id`, `suppressed` | the service answered `503 service_busy` |
+| `runnel_serve_started` | `NOTICE` | `transform_version`, `pipelines`, `max_concurrent_runs` | `runnel serve` of a project (several pipelines) started its pipelines, once per process, before its listener takes requests |
+| `runnel_serve_webhook_stopped` | `ERROR` | `reason` (`not_started`, `failing_in_a_row`), `error_code` (the diagnostic code the child gave, when it names one), `exit_code`, `failures_in_a_row` | the service of a webhook pipeline stopped restarting its listener child and ends: the child could not start (exit code 2 for the service) or failed 10 times in a row, each within a minute of its start (exit code 3). See [streaming webhooks](../reference/streaming-webhooks.md) |
+| `runnel_serve_webhook_restart` | `NOTICE` | `exited_cleanly` (flag), `failures_in_a_row` | the service of a webhook pipeline started the `runnel run` child that holds the listener again after it ended (a session reached its maximum duration, or a run failed). The wait before the restart is 100 ms when `failures_in_a_row` is 0, and otherwise 2 seconds, doubling with each failure up to 30 seconds. While no child runs, the port refuses connections. The event that ends the restarts is `runnel_serve_webhook_stopped` ([streaming webhooks](../reference/streaming-webhooks.md)) |
 
 `reason` of `runnel_serve_runtime_unavailable` is `handler_panicked` (a handler panicked or was
 cancelled), `run_unavailable` (the child could not be started or its answer could not be read) or
@@ -1387,7 +1390,7 @@ The command starts the OpenTelemetry providers like `run`, `check`, `read` and `
 | --- | --- | --- |
 | `runnel-transform` | `transform.run`, `transform.serve`, `transform.develop`, `transform.validate`, `transform.describe` | `outcome`, and `code` for a failure of `develop`, `validate` or `describe` |
 | `runnel-enrich` | `enrich.run`, `enrich.plan`, `enrich.eval`, `enrich.status`, `enrich.validate`, `enrich.describe`, `enrich.cache.prune`, `enrich.ledger.release`, `enrich.taxonomy.propose`, `enrich.taxonomy.approve`, `enrich.taxonomy.drift` | `outcome`, and `code` for a failure of every command but `run`, `plan` and `eval` |
-| `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history`, `runnel-ops.migrate`, `runnel-ops.attachments.inventory`, `runnel-ops.attachments.sync`, `runnel-ops.flat_parts` | `outcome`, and `code` for a failure of `attachments` and `flat-parts`; `runnel.migrate` is a child span of `runnel-ops.migrate` (see below) |
+| `runnel-ops` | `runnel-ops.gc`, `runnel-ops.repartition`, `runnel-ops.export`, `runnel-ops.history`, `runnel-ops.migrate`, `runnel-ops.attachments.inventory`, `runnel-ops.attachments.sync`, `runnel-ops.flat_parts`, and the child span `runnel.migrate` | `outcome`, and `code` for a failure of `attachments` and `flat-parts`; `runnel.migrate` is a child span of `runnel-ops.migrate` (see below) |
 | `runnel-mcp` | `runnel-mcp.tool.call` | `tool.name` (registered name or `unknown`), `tool.effect` (registered effect or `unknown`), `outcome`, `refusal.code` (see below) |
 
 | Meter | Name | Type | Unit | Attributes |
@@ -1406,10 +1409,12 @@ The command starts the OpenTelemetry providers like `run`, `check`, `read` and `
 | `runnel-enrich` | `enrich.model.retries` | counter | `{retry}` | `mode`, `pipeline_id`, `reason` |
 | `runnel-enrich` | `enrich.run.stops` | counter | `{stop}` | `mode`, `pipeline_id`, `stop_reason` |
 | `runnel-ops` | `runnel-ops.commands` | counter | `{command}` | `operation`, `outcome`, and `code` for a failed command that the [command table](#companion-commands) lists as observed |
+| `runnel-ops` | `runnel-ops.start_failures` | counter | `{failure}` | `class` (the same closed set as `runnel.start_failures`) |
 | `runnel-ops` | `runnel.migrate.parts_rewritten` | counter | `{part}` | `mode` (`objects`) |
 | `runnel-ops` | `runnel.migrate.tables_renamed` | counter | `{table}` | `mode` (`tables`) |
 | `runnel-ops` | `runnel.migrate.failures` | counter | `{failure}` | `stage` (`open`, `recover`, `version`, `identity`, `rewrite`, `objects`, `tables`, `external`, `record`) |
 | `runnel-mcp` | `runnel-mcp.commands` | counter | `{command}` | `operation`, `outcome`, `tool.name`, `refusal.code` |
+| `runnel-mcp` | `runnel-mcp.start_failures` | counter | `{failure}` | `class`. The instrument exists, as for every binary, but no code of `runnel-mcp` counts into it: a refused tool call is `runnel-mcp.commands` with the outcome `failed` |
 
 `operation` is the span name in the corresponding row. `outcome` is `succeeded`, `failed` or `cancelled`.
 Each run admitted by `runnel-transform serve` creates a `transform.run` child of the service span.
@@ -1444,6 +1449,15 @@ of the `runnel_command_finished` event that goes to OTLP (INFO level):
   message of a refusal are never exported.
 
 The label sets are bounded by the tool catalog and this list. A refused call has outcome `failed`.
+
+### Other events of the companions
+
+Two events are written outside the sections above. Both are top-level keys of one JSON line on stderr.
+
+| Event | Severity | Fields | When |
+| --- | --- | --- | --- |
+| `runnel_domain_event` | `INFO`; `WARNING` when the publication failed | `pipeline_id`, `event_type` (`taxonomy.proposed`), `published` (flag), `error_code` (the closed code of the failed publication, `null` when `published`) | One announcement of a domain event to the topic of the pipeline's `events` block: `runnel-enrich taxonomy drift` writes it when it proposes a taxonomy version. A pipeline with no `events` block writes nothing. The announcement of a run's rows is `runnel_events_publication`. |
+| `attachments_attempt_started` | none (written straight to stderr: no level filter, not exported) | `attempt` (a random UUID of this attempt) | `runnel-ops attachments sync` started one attempt. The `attempt` is the one its attachment-run records carry, so the lines of one attempt join. |
 
 ### Companion commands
 
@@ -1577,6 +1591,16 @@ jq -R -r 'fromjson? | select((.event // "") | startswith("runnel_transform_serve
 # The service stopping
 jq -R -c 'fromjson? | select(.event == "runnel_transform_serve_receive_failed") | {pipeline_id, step, reason}' serve.log
 ```
+
+## Keeping this page true
+
+The test `runnel/core/tests/telemetry_docs.rs` reads the source of every crate and this page, and fails when they disagree. It checks three kinds of name, each in both directions (a name in the code that the page lacks, and a name on the page that no code emits):
+
+- **Events**: the `runnel_*` event names the code writes (`"message"` or `"event"` of an event line, an `*_EVENT` constant) and `enrich.limit_reached`. They are found in backticks on this page; an event table has the name in its first column. An event that another page documents, and the events of the test hooks, are listed in the test with the page and the reason.
+- **Metrics**: every instrument the code builds, including the ones built through a helper (the test lists each helper and the names it builds) and the `{binary}.commands` and `{binary}.start_failures` pair of each binary. They are found in the first-name column of the tables that have a `Type` and a `Unit` column.
+- **Spans**: every span the code starts (`Phase::start`, `Operation::start`, the command wrappers and their tables). They are found in the tables with a `Parent` column or a `Span` column.
+
+A new event, instrument or span therefore needs a row in the matching table of this page in the same change. A name the test cannot place (a `runnel_` string that is not an event, an instrument built from a name it cannot read) fails with the list to add it to.
 
 ## Attribution
 

@@ -104,5 +104,7 @@ mod slo_latency;
 mod source_identity;
 #[path = "stream_identity_isolation.rs"]
 mod stream_identity_isolation;
+#[path = "telemetry_docs.rs"]
+mod telemetry_docs;
 #[path = "window_partition_files.rs"]
 mod window_partition_files;
