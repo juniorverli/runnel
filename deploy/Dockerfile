@@ -17,7 +17,7 @@ RUN mkdir -p /out/docs /out/manifests \
         cp "$path" "/out/manifests/$name.yaml" || exit 1; \
     done < sources/image-manifest-allowlist.sha256
 
-FROM debian:bookworm-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961d3376b179bc AS base
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS base
 RUN apt-get update && apt-get install --yes --no-install-recommends ca-certificates passwd tini \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 65532 runnel \
